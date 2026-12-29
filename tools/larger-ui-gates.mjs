@@ -140,6 +140,15 @@ const SCREENS = {
         await page.waitFor(`document.querySelector('[data-card-grid] [data-row="title"]')`, 'the outline cards');
     },
     topic: go((ids) => `/project/${ids.project}/tree/${ids.study}`, 'Details'),
+    // The end of a lesson part, a thumb-down given so its extra line is there.
+    lesson: async (page, ctx) => {
+        await page.go(`/project/${ctx.ids.project}/study/${ctx.ids.study}`, null);
+        const no = `document.querySelector('[role="group"] button[aria-label="No"]')`;
+        await page.waitFor(no, 'the question under the lesson');
+        if (!await page.evaluate(`${no}.getAttribute('aria-pressed') === 'true'`)) await page.press(no, 'No');
+        await page.waitFor(`${no}.getAttribute('aria-pressed') === 'true'`, 'the thumb-down');
+        await sleep(800);
+    },
     'new-course': STATES['new-course'],
     // The form behind "Create a course": name field, material list, the foot.
     'new-course-form': STATES['new-course-form'],
@@ -163,7 +172,7 @@ const SIZES = {
     'narrow-160%': { width: 800, height: 800, scale: 1, uiScale: 160, screens: ['topic', 'outline'] },
     // A phone at the largest text: the detail header cannot fit one line
     // even with Close as the X, so Close keeps its word on the second line.
-    'phone-160%': { width: 390, height: 844, scale: 1, uiScale: 160, screens: ['topic', 'settings-pattern'] },
+    'phone-160%': { width: 390, height: 844, scale: 1, uiScale: 160, screens: ['topic', 'settings-pattern', 'lesson'] },
     // 130% is where the three words of the colours switch stop fitting a line.
     'phone-130%': { width: 390, height: 844, scale: 1, uiScale: 130, screens: ['settings-colours'] },
 };
@@ -171,7 +180,7 @@ const LOOKS = ['light', 'dark', 'contrast'];
 // Without --looks: light everywhere, plus one dense screen in high contrast,
 // where a control's frame is drawn and an ancestor can cut it.
 const ALWAYS = new Set(['topic desktop contrast']);
-const runs = (screen, viewport, look) => (!SIZES[viewport].screens || SIZES[viewport].screens.includes(screen))
+const runs = (screen, viewport, look) => (screen !== 'lesson' || ['phone', 'phone-160%', 'desktop'].includes(viewport)) && (!SIZES[viewport].screens || SIZES[viewport].screens.includes(screen))
     && (looks ? !SIZES[viewport].uiScale || look === 'light' : look === 'light' || ALWAYS.has(`${screen} ${viewport} ${look}`));
 const wanted = Object.keys(SCREENS).filter((s) => !only || s.includes(only));
 if (!wanted.length) {
@@ -201,6 +210,18 @@ const COURSES = `(() => {
     const create = [...document.querySelectorAll('[data-page-column] button')].find((b) => b.textContent.trim() === 'New course')?.getBoundingClientRect();
     return { cards: document.querySelectorAll('[data-card-grid] [data-compact]').length, column: box('[data-page-column]'),
         desc: box('[data-card-desc]'), title: box('[data-compact] [data-row="title"]'), create: create ? { right: create.right } : null };
+})()`;
+
+// The end of a lesson part: the words, the thumbs and the button under them.
+const LESSON_END = `(() => {
+    const group = document.querySelector('[role="group"]:has(button[aria-label="No"])');
+    const next = [...group.closest('article').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Got it, continue');
+    const x = (el) => { const b = el?.getBoundingClientRect(); return b ? { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top), bottom: Math.round(b.bottom) } : null; };
+    const chapter = group.closest('article').parentElement.closest('article');
+    const text = document.createRange();
+    text.selectNodeContents(group.firstElementChild);
+    return { words: x(text), thumbs: x(group.lastElementChild), next: x(next),
+        icons: [...chapter.querySelectorAll('header button:last-child, button:has(svg.lucide-flag)')].map((b) => x(b).right) };
 })()`;
 
 // ---------------------------------------------------------------------------
@@ -690,6 +711,7 @@ try {
         const m = await page.evaluate(MEASURE);
         m.rows = /^(outline|topic) /.test(state) ? await page.evaluate(ROWS) : null;
         m.courses = state.startsWith('courses ') ? await page.evaluate(COURSES) : null;
+        m.end = state.startsWith('lesson ') ? await page.evaluate(LESSON_END) : null;
         m.axe = state.endsWith(' on') ? await page.evaluate(AXE_TARGETS) : [];
         await page.evaluate(UNPROBE);
         if (state.startsWith('topic ')) {
@@ -817,6 +839,18 @@ for (const [state, m] of Object.entries(seen)) {
                 g.reached && g.visible && g.w > 1 && g.h > 1 && g.moved === 0,
                 g.reached ? `${g.w}x${g.h}px, focus-visible ${g.visible}, title moved ${g.moved}px` : `Tab reached "${g.at}", not the grip`);
         }
+    }
+    if (m.end) {
+        const { words, thumbs, next } = m.end;
+        if (state.startsWith('lesson desktop ')) check(`${state}: the question, its thumbs and the button share a line`,
+            !!next && words.right <= thumbs.left && thumbs.right < next.left && thumbs.top < next.bottom && next.top < thumbs.bottom, JSON.stringify(m.end));
+        else check(`${state}: the question and the button under it share both edges`,
+            !!next && Math.abs(words.left - next.left) <= 1
+                && Math.abs(thumbs.top >= words.bottom ? thumbs.left - next.left : thumbs.right - next.right) <= 1, JSON.stringify(m.end));
+        check(`${state}: the chapter's icons end where its button does (${m.end.icons.length})`,
+            !!next && m.end.icons.length >= 3 && m.end.icons.every((right) => Math.abs(right - next.right) <= 1), JSON.stringify(m.end));
+        check(`${state}: the words of the question stay clear of its thumbs`,
+            words.right <= thumbs.left || words.bottom <= thumbs.top, JSON.stringify(m.end));
     }
     if (m.courses) {
         const { cards, column, desc, title, create } = m.courses;

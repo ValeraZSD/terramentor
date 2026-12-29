@@ -218,9 +218,35 @@ function fixTimingLists(svg: SVGSVGElement): void {
  * reference to the drawing's own gradient, marker or clip into `none`. The
  * lookahead restarts at the whitespace so backtracking the leading `\s*` cannot
  * slip past it either.
+ *
+ * A bracket left open at the end counts as closed, as it does in a browser.
  */
-const EXTERNAL_CSS_REF = /(?:-webkit-)?image-set\([^)]*\)|url\(\s*(?!\s*['"]?#)[^)]*\)/gi;
+const EXTERNAL_CSS_REF = /(?:-webkit-)?image-set\([^)]*(?:\)|$)|url\(\s*(?!\s*['"]?#)[^)]*(?:\)|$)/gi;
 const stripExternalCss = (css: string) => css.replace(/@import[^;]*;?/gi, '').replace(EXTERNAL_CSS_REF, 'none');
+
+const NAMES_RESOURCE = /url\(|image-set\(/i;
+/** The text a CSS parser reads: `\75rl(` is `url(`. */
+const readCssEscapes = (css: string) => css.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|\s)?|([^\n]))/gi, (_, hex, ch) => {
+    if (!hex) return ch;
+    const code = parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd';
+});
+/**
+ * Does it name a resource only once its escapes are read? Nobody draws like
+ * that: what does goes whole. Read again until nothing is left to read, as a
+ * name the parser has decoded once may be written out and parsed again.
+ */
+const hidesResource = (css: string) => {
+    const named = (text: string) => text.split(NAMES_RESOURCE).length;
+    const plain = named(css);
+    for (let pass = 0; css.includes('\\'); pass++) {
+        const read = readCssEscapes(css);
+        if (read === css) return false;
+        if (named(read) > plain || pass > 8) return true;
+        css = read;
+    }
+    return false;
+};
 
 /** Attributes whose value a SMIL element may REWRITE: none that can navigate or run. */
 const isDangerousTarget = (attributeName: string | null) => {
@@ -298,7 +324,11 @@ function scrub(svg: SVGSVGElement): void {
             // `fill="url(https://…)"`, `filter=`, `mask=`, `marker-start=`, a
             // `style` attribute: every presentation attribute can name a
             // resource, and each one is a request when the scene is drawn.
-            if (/url\(|image-set\(/i.test(attr.value)) {
+            if (hidesResource(attr.value)) {
+                el.removeAttribute(attr.name);
+                continue;
+            }
+            if (NAMES_RESOURCE.test(attr.value)) {
                 const next = stripExternalCss(attr.value);
                 if (next !== attr.value) el.setAttribute(attr.name, next);
             }
@@ -314,6 +344,39 @@ function scrub(svg: SVGSVGElement): void {
     // name every loading spinner in the app animates by) would restyle the app.
     // Scoped to this one drawing.
     scopeStyles(svg);
+}
+
+let idSeq = 0;
+/**
+ * Give one drawing's ids a name of their own. Two scenes on a page both call a
+ * gradient "metal" or a part "tooth", and `url(#metal)` or `<use href="#tooth">`
+ * means the FIRST on the page: the second would be painted with the other's.
+ */
+export function ownIds(svg: SVGSVGElement): void {
+    const all = [svg, ...Array.from(svg.querySelectorAll('*'))];
+    const own = new Set(all.map(el => el.id).filter(id => /^[a-z_\u0080-\uffff][\w.\-\u0080-\uffff]*$/i.test(id)));
+    if (!own.size) return;
+    // No hyphen: in begin="a-i1.end" a browser reads it as a minus, and the animation never starts.
+    const tag = `_i${(++idSeq).toString(36)}`;
+    // As it is written, in CSS and in begin= too: `gear\.1` is the part "gear.1".
+    const tagged = (written: string) => (own.has(written.replace(/\\(.)/g, '$1')) ? written + tag : written);
+    const inUrls = (text: string) => text.replace(/(url\(\s*["']?#)([^"')\s]+)/gi, (_, open: string, id: string) => open + tagged(id));
+    const inSelectors = (text: string) => text
+        .replace(/#((?:[\w-]|[\u0080-\uffff]|\\.)+)/g, (_, id: string) => `#${tagged(id)}`)
+        .replace(/(\[id=["']?)([^"'\]]+)/gi, (_, open: string, id: string) => open + tagged(id));
+    for (const el of all) {
+        for (const { name, value } of Array.from(el.attributes)) {
+            let next = inUrls(value);
+            if (name === 'id') next = tagged(value);
+            else if (/^aria-(?:labelledby|describedby)$/.test(name)) next = value.split(/\s+/).map(tagged).join(' ');
+            // begin="slide.end+0.5s": an animation that waits for another.
+            else if (name === 'begin' || name === 'end') next = value.replace(/((?:[\w-]|[\u0080-\uffff]|\\.)+)(?=\.[a-z])/gi, tagged);
+            else if (/href$/.test(name)) next = value.replace(/^(\s*#)(\S+)/, (_, open: string, id: string) => open + tagged(id));
+            if (next !== value) el.setAttribute(name, next);
+        }
+        // Selectors run up to each brace; a colour or a variable stands inside a rule.
+        if (el.localName === 'style') el.textContent = inUrls((el.textContent || '').replace(/[^{};]*\{/g, inSelectors));
+    }
 }
 
 let scopeSeq = 0;
@@ -340,7 +403,7 @@ function splitSelectors(list: string): string[] {
  * Parsed by the browser's own CSS parser (a `<style>` in an inert HTML
  * document — no network, no rendering), because a hand tokenizer is exactly
  * what a CSS escape (`\75 rl(`) walks past; the parser has already resolved
- * those by the time a rule is read back. Then rebuilt from the rules it
+ * those by the time a rule is read back (all but `declarations` below). Then rebuilt from the rules it
  * understood:
  *   - each selector is prefixed by the drawing's own scope attribute (a
  *     selector naming `svg` or `:root` means the drawing itself);
@@ -384,7 +447,9 @@ function scopeStyles(svg: SVGSVGElement): void {
         for (const r of rules) {
             if (r.type === 7 /* KEYFRAMES_RULE */) {
                 const name = (r as CSSKeyframesRule).name;
-                if (!renamed.has(name)) renamed.set(name, `${name}-${scope}`);
+                // A quoted name may hold anything, a whole rule too.
+                const own = /^[a-z_][\w-]*$/i.test(name) ? `${name}-${scope}` : `${scope}-${renamed.size}`;
+                if (!renamed.has(name)) renamed.set(name, own);
             }
         }
         return rules;
@@ -396,7 +461,13 @@ function scopeStyles(svg: SVGSVGElement): void {
         const out: string[] = [];
         for (let i = 0; i < style.length; i++) {
             const prop = style[i];
+            // So may a variable's, written in escapes.
+            if (/[^\w\-\u0080-\uffff]/.test(prop)) continue;
             let value = style.getPropertyValue(prop);
+            // `--x` and a value with var() come back as they were written.
+            if (hidesResource(value)) continue;
+            // The whole value: cut out of the middle, a reference can take a quote with it.
+            if (stripExternalCss(value) !== value) value = 'none';
             if (prop === 'animation-name' || prop === 'animation') value = renameAnimations(value);
             const important = style.getPropertyPriority(prop) ? ' !important' : '';
             out.push(`${prop}: ${value}${important};`);
@@ -424,7 +495,11 @@ function scopeStyles(svg: SVGSVGElement): void {
         }
     }).filter(Boolean).join('\n');
 
-    sheets.forEach((style, i) => { style.textContent = stripExternalCss(emit(parsed[i])); });
+    sheets.forEach((style, i) => {
+        const css = emit(parsed[i]);
+        // Every value is clean by now: a reference left is in a selector or a condition.
+        style.textContent = hidesResource(css) || stripExternalCss(css) !== css ? '' : css;
+    });
 
     if (renamed.size) {
         for (const css of inlineStyles(svg)) {
@@ -633,6 +708,22 @@ export function smallestLabelUnits(svg: SVGSVGElement, fallback = 16): number {
     return Number.isFinite(min) ? min : fallback;
 }
 
+/** Every size its words are written in, times `k` (sceneStage). A size in `em` follows by itself. */
+export function scaleLabelSizes(svg: SVGSVGElement, k: number): void {
+    if (Math.abs(k - 1) < 0.001) return;
+    const times = (n: string) => String(Math.round(parseFloat(n) * k * 100) / 100);
+    for (const node of [svg, ...Array.from(svg.querySelectorAll('text, tspan, g'))] as SVGElement[]) {
+        const units = /^\s*([\d.]+)\s*(?:px)?\s*$/;
+        const inline = units.exec(node.style?.fontSize || ''), attr = units.exec(node.getAttribute('font-size') || '');
+        if (inline) node.style.fontSize = `${times(inline[1])}px`;
+        if (attr) node.setAttribute('font-size', times(attr[1]));
+        else if (node === svg && !inline) node.setAttribute('font-size', times('16'));
+    }
+    for (const sheet of styleSheets(svg)) {
+        sheet.textContent = (sheet.textContent || '').replace(CSS_FONT_SIZE, (_, prefix: string, value: string, unit?: string) => `${prefix}${times(value)}${unit ?? 'px'}`);
+    }
+}
+
 export function sanitizeAnimatedSvg(code: string): SVGSVGElement {
     const svg = parseSvg(extractSvg(code.trim()));
     stripComments(svg);
@@ -655,6 +746,11 @@ export function sanitizeAnimatedSvg(code: string): SVGSVGElement {
     svg.removeAttribute('width');
     svg.removeAttribute('height');
 
+    // A word stretched or squashed to a width the author guessed.
+    for (const words of Array.from(svg.querySelectorAll('text, tspan, textPath'))) {
+        words.removeAttribute('textLength');
+        words.removeAttribute('lengthAdjust');
+    }
     floorLabelSizes(svg);
 
     const hasSmil = !!svg.querySelector('animate, animateTransform, animateMotion, set');

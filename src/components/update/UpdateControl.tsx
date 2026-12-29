@@ -100,7 +100,7 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
                 variant: 'subtle' as const,
             }
             : view.kind === 'failed'
-                ? { icon: <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />, label: t("Update failed"), variant: 'subtle' as const }
+                ? { icon: <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />, label: t("The update didn't finish"), variant: 'subtle' as const }
                 // A down arrow: pressing it downloads. A release's number names
                 // it; a nightly's is a date stamp too long for a header, so that
                 // one just says an update is there.
@@ -109,8 +109,8 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
     // above stays the button's name for a screen reader).
     const text = view.kind === 'downloading'
         ? (view.percent == null
-            ? <Counting word={t("Preparing")} percent={null} />
-            : <Counting word={preparing ? t("Preparing") : t("Downloading")} percent={view.percent} />)
+            ? <Counting text={t("Preparing…")} />
+            : <Counting text={preparing ? t("Preparing {{percent}}%", { percent: view.percent }) : t("Downloading {{percent}}%", { percent: view.percent })} />)
         : label;
 
     // On a phone the button is the icon alone, which readers passed over: a
@@ -285,10 +285,6 @@ function ProgressRing({ percent }: { percent: number | null }) {
  *  are even-width, so the button grows only when the count gains a digit
  *  (once, at 10%); a fixed slot right-aligned to hold "99%" kept the width
  *  still but left "2%" and the ellipsis floating away from their word. */
-function Counting({ word, percent }: { word: string; percent: number | null }) {
-    return (
-        <span>
-            {word}{percent == null ? '…' : <> <span className="tabular-nums">{percent}%</span></>}
-        </span>
-    );
+function Counting({ text }: { text: string }) {
+    return <span className="tabular-nums">{text}</span>;
 }

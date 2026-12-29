@@ -248,9 +248,6 @@ export const VISUAL_KIND_LABELS: Record<string, string> = {
     widget: k("Interactive"),
 };
 
-// With its extension: server/visualAuthor.js loads this file in Node.
-export { kindInSentence } from '../../utils/inSentence.ts';
-
 /** Returns the canonical visual kind for a fence language, or null if the block is ordinary code. */
 export function getVisualKind(language: string | undefined | null): string | null {
     if (!language) return null;

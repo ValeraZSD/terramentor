@@ -2,6 +2,7 @@
  * What the global assistant may PREPARE, which the learner presses.
  *
  *   [[check:PROJECT_ID:NODE_ID]]   open the app's own mastery check on a topic
+ *   [[practise:PROJECT_ID:SECTION_ID]]   practise the course's weakest topics
  *   ```card  topic/front/back ```  preview a flashcard, with an Add button
  *   ```report  kind/title/fields ``` preview a problem report, with a Review
  *                                  button that opens Report a problem filled in
@@ -46,10 +47,18 @@ import {
 } from '../../server/projectFields.js';
 import { SHORT_TOPICS } from '../../server/courseSize.js';
 import { LONGEST_CATCH_UP } from '../../server/daysOffModel.js';
+import { readLanguage } from '../../server/languageCatalog.js';
+import { DECK_PHOTO_MAX, WORD_ABOUT_MAX, wordAskCount, type PictureSide } from './wordList';
 
 export interface CheckTarget {
     projectId: number;
     nodeId: number;
+}
+
+/** Practice of a course's weakest topics; `section` null: anywhere in it. */
+export interface PracticeTarget {
+    projectId: number;
+    section: number | null;
 }
 
 export interface CardProposal {
@@ -75,11 +84,15 @@ const tidy = (s: string) => s.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n'
 
 /** `[[check:3:41]]`, matched loosely and validated after, like `[[open:…]]`. */
 const CHECK_RE = /\[\[\s*check\s*:\s*([^\]:]*?)\s*:\s*([^\]:]*?)\s*\]\]/gi;
-const PARTIAL_MARKER_RE = /\[\[[a-z0-9:-]*\]?$/i;
+/** `[[practise:3:41]]`: practice of a course's weakest topics, under one section or (`[[practise:3]]`) anywhere in it. */
+const PRACTICE_RE = /\[\[\s*practi[sc]e\s*:\s*([^\]:]*?)\s*(?::\s*([^\]:]*?)\s*)?\]\]/gi;
+/** Still being typed at the end of a stream, with the spaces the two above allow. */
+const PARTIAL_MARKER_RE = /\[\[\s*[a-z0-9-]*\s*(?::[^\]\n]*)?\]?$/i;
 
-export function splitChecks(content: string, streaming = false): { body: string; checks: CheckTarget[] } {
-    if (!content.includes('[[')) return { body: content, checks: [] };
+export function splitChecks(content: string, streaming = false): { body: string; checks: CheckTarget[]; practice: PracticeTarget | null } {
+    if (!content.includes('[[')) return { body: content, checks: [], practice: null };
     const checks: CheckTarget[] = [];
+    let practice: PracticeTarget | null = null;
     let body = content.replace(CHECK_RE, (_m, pid: string, nid: string) => {
         const projectId = asId(pid);
         const nodeId = asId(nid);
@@ -87,18 +100,24 @@ export function splitChecks(content: string, streaming = false): { body: string;
             checks.push({ projectId, nodeId });
         }
         return '';
+    }).replace(PRACTICE_RE, (_m, pid: string, section?: string) => {
+        const projectId = asId(pid);
+        const within = section === undefined ? null : asId(section);
+        // A section that is empty or no id is not the whole course.
+        if (projectId !== null && (within !== null || section === undefined)) practice ??= { projectId, section: within };
+        return '';
     });
     if (streaming) body = body.replace(PARTIAL_MARKER_RE, '');
-    return { body: body === content ? content : tidy(body), checks };
+    return { body: body === content ? content : tidy(body), checks, practice };
 }
 
 /** A complete prepared block (```card, ```project, …), on lines of its own.
  *  `capture` is read only to be undone: older answers offered a note for an
  *  Inbox, which no longer exists, so its words go back into the answer as a
  *  paragraph and it proposes nothing. */
-const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember|break|catchup)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
+const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|words|deck|save|wrong|remember|break|catchup)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
 /** An opener with no closer after it: still arriving, or never closed. */
-const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember|break|catchup)[ \t]*(?:\n([\s\S]*))?$/i;
+const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|words|deck|save|wrong|remember|break|catchup)[ \t]*(?:\n([\s\S]*))?$/i;
 /** A fence opener still being typed at the very end of a stream (`` ``ca ``). */
 const PARTIAL_OPENER_RE = /(^|\n)[ \t]*`{1,3}[a-z]*$/i;
 
@@ -586,6 +605,71 @@ function parseShort(text: string): ShortCourseProposal | null {
     return { name, from, icon: projectIconName(f.icon ?? ''), topics };
 }
 
+/**
+ * A list of words to learn, for the app to make into a deck. The answer names
+ * what the list is for; the words themselves are chosen, and each one checked,
+ * by the task the press starts (server/wordListDeck.js).
+ */
+export interface WordListProposal {
+    name: string;
+    /** What the list is for and its level; '' when the name says it all. */
+    about: string;
+    /** Catalog codes. `translateTo` null = not said: the page's own language. */
+    wordLanguage: string;
+    translateTo: string | null;
+    count: number;
+}
+
+/**
+ * A deck on any other subject, made by the same task: `translateTo` is the
+ * language of its cards, `pictures` the side a photo goes on, `besides` the
+ * deck or course whose cards it leaves out.
+ */
+export interface SubjectDeckProposal extends Omit<WordListProposal, 'wordLanguage'> {
+    subject: true;
+    pictures: PictureSide | null;
+    besides: number | null;
+}
+
+const MAX_WORD_LISTS = 1;
+
+function parseWords(text: string): WordListProposal | null {
+    const f = fieldsOf(text, {
+        name: 'name', title: 'name', about: 'about', 'what-for': 'about', 'words-in': 'words', language: 'words', words: 'words',
+        'meaning-in': 'meaning', 'meanings-in': 'meaning', count: 'count', 'how-many': 'count',
+    });
+    const name = projectName(f.name ?? '');
+    const wordLanguage = readLanguage(f.words)?.code;
+    if (!name || !wordLanguage) return null;
+    return {
+        name,
+        about: (f.about ?? '').replace(/\s+/g, ' ').trim().slice(0, WORD_ABOUT_MAX),
+        wordLanguage,
+        translateTo: readLanguage(f.meaning)?.code ?? null,
+        count: wordAskCount(f.count),
+    };
+}
+
+function parseDeck(text: string): SubjectDeckProposal | null {
+    const f = fieldsOf(text, {
+        name: 'name', title: 'name', about: 'about', 'what-for': 'about', 'written-in': 'language', language: 'language', 'cards-in': 'language',
+        photos: 'photos', photo: 'photos', pictures: 'photos', besides: 'besides', count: 'count', 'how-many': 'count',
+    });
+    const name = projectName(f.name ?? '');
+    if (!name) return null;
+    const side = (f.photos ?? '').toLowerCase();
+    const pictures = /\b(question|front)\b/.test(side) ? 'front' : /\b(answer|back)\b/.test(side) ? 'back' : null;
+    return {
+        subject: true,
+        name,
+        about: (f.about ?? '').replace(/\s+/g, ' ').trim().slice(0, WORD_ABOUT_MAX),
+        translateTo: readLanguage(f.language)?.code ?? null,
+        pictures,
+        besides: asId((f.besides ?? '').replace(/^#/, '')),
+        count: Math.min(wordAskCount(f.count), pictures ? DECK_PHOTO_MAX : Infinity),
+    };
+}
+
 function parseSave(text: string): SaveProposal | null {
     const f = fieldsOf(text, {
         file: 'file', attachment: 'file', 'attachment-id': 'file', id: 'file',
@@ -697,6 +781,8 @@ export interface WriteBlocks {
     links: LinkProposal[];
     courses: CourseDraftProposal[];
     shorts: ShortCourseProposal[];
+    /** A list of words, or what a deck on another subject is about, to make into a deck: at most one. */
+    wordLists: (WordListProposal | SubjectDeckProposal)[];
     saves: SaveProposal[];
     wrongs: WrongProposal[];
     outlines: OutlineProposal[];
@@ -709,7 +795,7 @@ export interface WriteBlocks {
 }
 
 export function splitWriteBlocks(content: string, streaming = false): WriteBlocks {
-    const none = { cards: [], reports: [], projects: [], topics: [], links: [], courses: [], shorts: [], saves: [], wrongs: [], outlines: [], remembers: [], breaks: [], catchUps: [] };
+    const none = { cards: [], reports: [], projects: [], topics: [], links: [], courses: [], shorts: [], wordLists: [], saves: [], wrongs: [], outlines: [], remembers: [], breaks: [], catchUps: [] };
     if (!content.includes('`')) return { body: content, ...none };
     const cards: CardProposal[] = [];
     const reports: ReportProposal[] = [];
@@ -718,6 +804,7 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
     const links: LinkProposal[] = [];
     const courses: CourseDraftProposal[] = [];
     const shorts: ShortCourseProposal[] = [];
+    const wordLists: (WordListProposal | SubjectDeckProposal)[] = [];
     const saves: SaveProposal[] = [];
     const wrongs: WrongProposal[] = [];
     const outlines: OutlineProposal[] = [];
@@ -773,6 +860,9 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
         } else if (k === 'short') {
             const s = parseShort(inner);
             if (s && shorts.length < MAX_COURSES) shorts.push(s);
+        } else if (k === 'words' || k === 'deck') {
+            const w = k === 'deck' ? parseDeck(inner) : parseWords(inner);
+            if (w && wordLists.length < MAX_WORD_LISTS) wordLists.push(w);
         }
         return '';
     };
@@ -781,7 +871,7 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
     if (streaming) body = body.replace(PARTIAL_OPENER_RE, '$1');
     // Tidied only where something came out: a blank line inside someone's
     // code block is theirs.
-    return { body: body === content ? content : tidy(body), cards, reports, projects, topics, links, courses, shorts, saves, wrongs, outlines, remembers, breaks, catchUps };
+    return { body: body === content ? content : tidy(body), cards, reports, projects, topics, links, courses, shorts, wordLists, saves, wrongs, outlines, remembers, breaks, catchUps };
 }
 
 const words = (s: string) => new Set((s.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []));
@@ -860,6 +950,10 @@ export function writeBlocksAsText(content: string): string {
         if (kind.toLowerCase() === 'course') {
             const c = parseCourse(inner);
             return c ? [c.name, c.goal].filter(Boolean).join('\n') : '';
+        }
+        if (/^(words|deck)$/i.test(kind)) {
+            const w = kind.toLowerCase() === 'deck' ? parseDeck(inner) : parseWords(inner);
+            return w ? [w.name, w.about].filter(Boolean).join('\n') : '';
         }
         if (kind.toLowerCase() === 'save') {
             const s = parseSave(inner);

@@ -50,7 +50,7 @@ export function placeRoute(place: TaskPlace): string | null {
  * for its logs, and where the title is the app's own sentence it also sends
  * the key (`labelKey`); a title that is the learner's own words (a topic, a
  * document) has no key and is shown as written. Drawn raw, the chip reads
- * "Preparing feed lessons" above a German "Feed-Lektionen".
+ * "Your next lessons" above a German "Lektionen".
  */
 export function taskTitle(
     task: { label: string; labelKey?: string | null; labelParams?: Record<string, unknown> | null },
@@ -63,7 +63,7 @@ export function taskTitle(
 // t(task.labelKey)), so they are marked here or the extractor would prune them.
 // i18n-source-gates asserts every `labelKey` in server/*.js against en.json.
 export const SERVER_TASK_LABEL_KEYS = [
-    k("Preparing feed lessons"),
+    k("Your next lessons"),
     k("Tuning spaced repetition"),
     k("Planning chat"),
     k("Placement for {{projectName}}"),
@@ -74,6 +74,7 @@ export const SERVER_TASK_LABEL_KEYS = [
     k("Naming {{count}} regions", { count: 0 }),
     k("Writing search words for {{count}} courses", { count: 0 }),
     k("Recovering math in “{{title}}”"),
+    k("Reading scanned pages of “{{title}}”"),
     k("Indexing “{{title}}”"),
     k("Study material · {{project}}"),
     k("Study material"),
@@ -86,13 +87,13 @@ export function taskStateKey(task: Pick<AITaskSummary, 'status'>): string {
         case 'running': return k("Running");
         case 'queued': return k("Waiting its turn");
         case 'done': return k("Finished");
-        case 'error': return k("Failed");
+        case 'error': return k("Not finished");
         default: return k("Cancelled");
     }
 }
 
 /** What KIND of job a task is. Client-side and closed, so `k()` marks it and the
- *  chip reads it through `t()` — the dock said "Feed lessons" in every language. */
+ *  chip reads it through `t()` — the dock said "Lessons" in every language. */
 export const KIND_LABEL: Record<AITaskSummary['kind'], string> = {
     today_chat: k("Assistant"),
     quiz: k("Quiz"),
@@ -101,10 +102,11 @@ export const KIND_LABEL: Record<AITaskSummary['kind'], string> = {
     create_project: k("New course"),
     widget: k("Widget"),
     visual: k("Visual"),
-    feed: k("Feed lessons"),
+    feed: k("Lessons"),
     embed: k("Indexing"),
     bulk: k("Study material"),
     recover: k("PDF recovery"),
+    scan: k("Reading files"),
     placement: k("Placement"),
     atlas: k("Atlas"),
     media_describe: k("Image descriptions"),

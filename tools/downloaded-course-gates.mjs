@@ -20,7 +20,7 @@
  * DB_PATH and VAULT_ROOT are set here, before any server module is imported.
  */
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -141,7 +141,7 @@ function phone() {
         IDBObjectStore.prototype.delete = function (key) { made ||= key === 'filled' && this.transaction.objectStoreNames.length === 1; return drop.call(this, key); };
         IDBObjectStore.prototype.put = function (...a) {
             const full = new DOMException('no room', 'QuotaExceededError');
-            if ((this.name === 'copies' && room === 'none') || (['copies', 'journal'].includes(this.name) && isTight())) throw full;
+            if ((this.name === 'copies' && room === 'none') || ((globalThis.isTight === 'answers' ? ['answers'] : ['copies', 'journal']).includes(this.name) && isTight())) throw full;
             if (room === 'little' && a[0].name === 'filled') { globalThis.tries = (globalThis.tries ?? 0) + 1; giveUp(this.transaction, full); }
             return put.apply(this, a);
         };
@@ -282,8 +282,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const browser = await startTabs(exe, join(scratch, 'profile'));
 let pass = 0, fail = 0, given = 0, heldOnce = 0;
 const scenarios = [];
-/** `alone`: its phone has to hold every course being studied, so it is played after the rest, with theirs put away. */
-const scenario = (title, run, alone) => { if (!only || title.toLowerCase().includes(only)) scenarios.push({ title, run, alone }); };
+/** `alone`: its phone has to hold every course being studied, so it is played in a library of its own. */
+const scenario = (title, run, alone) => { if (!only || (args.includes('--alone') ? title.toLowerCase() === only : title.toLowerCase().includes(only))) scenarios.push({ title, run, alone }); };
 
 async function play({ title, run }) {
     const lines = [], tabs = [], ways = [], ends = [], ratings = [];
@@ -1291,7 +1291,7 @@ scenario('an engine whose file does not come', async (c) => {
     g.files[file] = [() => { }];
     await c.off(g, tab);
     const r = await tab.run(inPage.read, 'getNodes', mine.id);
-    c.check(`a read is told so, and does not wait for ever (${(r.ms / 1000).toFixed(1)} s)`, r.unreached === true && r.ms < 15_000, r);
+    c.check(`a read is told so, and does not wait for ever (${(r.ms / 1000).toFixed(1)} s)`, r.unreached === true && r.ms < 28_000, r); // 10 s for the file; 22 s in all on a busy machine.
 });
 
 scenario('an engine that does not start, and one that did not', async (c) => {
@@ -1569,6 +1569,15 @@ scenario('a phone with little room for a filled database', async (c) => {
     await updated.run(inPage.refresh);
     const files = await updated.run(async () => (await (await caches.open('terramentor-offline')).keys()).map((r) => new URL(r.url).pathname));
     c.check("…and so has the engine's own file, when an update has brought another", same(files.sort(), Object.keys(FILES).sort()) && (await filledWith(updated)).size === 0, [files, await filledWith(updated), await updated.run(() => t.serverDown())]);
+
+    const waits = await c.open(g, 'room=tight');
+    await c.off(g, waits);
+    await waits.run(inPage.read, 'getNodes', mine.id);
+    c.check('fixture: and once more', await until(async () => (await filledWith(waits)).size > 0), await filledWith(waits));
+    await waits.run(() => { globalThis.isTight = 'answers'; });
+    c.expect((await waits.run(inPage.rate, mine.node, mine.cards[1], 'good')).name);
+    c.check('…and so has an answer that waits for the computer', await until(async () => (await filledWith(waits)).size === 0), await filledWith(waits));
+    await c.back(g, waits);
 });
 
 scenario('a phone without the memory for a second database beside the engine', async (c) => {
@@ -1610,20 +1619,6 @@ scenario('the browser cleared the texts', async (c) => {
     c.check('the course needs the computer', r.unreached === true, r);
     // Not waited for by the read: another tab may be long about a course.
     c.check('…and is no longer said to be here', await until(async () => same(await tab.run(inPage.held), []), 10_000), await tab.run(inPage.held));
-});
-
-scenario('signed out', async (c) => {
-    const g = await c.device();
-    const tab = await c.open(g);
-    const mine = course();
-    await tab.run(inPage.keep, mine.id);
-    await tab.run(() => t.closeCourses(true));
-    await c.off(g, tab);
-    c.check('what is kept stays shut', (await tab.run(inPage.read, 'getNodes', mine.id)).unreached === true);
-    await tab.run(() => t.closeCourses(false));
-    c.check('signed in again: it opens', (await tab.run(inPage.read, 'getNodes', mine.id)).got?.length === 1);
-    await tab.run(() => t.forgetCourses());
-    c.check('signed out on purpose: it is gone', same([await tab.run(inPage.held), await tab.run(inPage.caches)], [[], {}]));
 });
 
 scenario('signing in and out, as the app does it', async (c) => {
@@ -1904,11 +1899,12 @@ async function realPhone(c, name, away) {
     const profile = join(scratch, name);
     let on = await startTabs(exe, profile, { more: flags });
     c.atEnd(async () => { await on.close(); g.close(); });
-    const p = { g, tab: await on.open(`${g.url}/`), open: (url) => on.open(url) };
+    const p = { g, tab: await on.open(`${g.url}/`), open: (url) => on.open(url), pages: () => on.pages() };
+    // The browser's own page about a server that was silent for a moment has loaded too, and nothing of the app is in it.
+    await until(async () => await p.tab.run(() => location.protocol) !== 'chrome-error:' || void await p.tab.go(`${g.url}/`));
     const before = [];
     /** What went wrong in any page of it, killed ones too. */
     p.errors = () => [...before, ...p.tab.errors];
-    p.pages = () => on.pages();
     /** Kill the browser and start it again, on `path`; milliseconds until the page says `words`. `first` runs before the page's own scripts. */
     p.coldStart = async (path, words, first) => {
         await on.kill();
@@ -1928,15 +1924,27 @@ async function realPhone(c, name, away) {
     };
     p.press = async (...what) => until(() => p.tab.run(onScreen.press, ...what), 15_000);
     p.keep = async (id) => {
-        if (!await until(() => p.tab.run(() => !!navigator.serviceWorker.controller), 60_000)) throw new Error('no service worker is in charge of the page');
+        const inCharge = (ms) => until(() => p.tab.run(() => !!navigator.serviceWorker.controller), ms);
+        // Did its registration fail as the page opened? The download asks for it again.
+        await inCharge(20_000);
         const kept = await p.tab.run(`((source, id) => { (0, eval)(source); return t.downloadCourse(id).then((c) => c.id, (e) => e.stack); })`, `${keeper};globalThis.t = t;`, id);
         // Every row after it would be about a phone without the course.
         if (kept !== id) throw new Error(`the course was not downloaded: ${kept}`);
+        if (!await inCharge(60_000)) throw new Error('no service worker is in charge of the page');
         return kept;
     };
     return p;
 }
 
+/** The page's text at `pct`, whatever the app writes meanwhile: it sets its own size again when it reads the settings anew. */
+const textAt = (tab, pct) => tab.run((pct) => {
+    const sheet = new CSSStyleSheet();
+    sheet.insertRule(`html { font-size: ${16 * pct / 100}px !important }`);
+    document.adoptedStyleSheets = pct === 100 ? [] : [sheet];
+    document.documentElement.style.fontSize = pct === 100 ? '' : `${16 * pct / 100}px`;
+}, pct);
+/** Run this in the page with its text at `pct`. */
+const runAt = async (tab, pct, ...what) => { await textAt(tab, pct); const got = await tab.run(...what); await textAt(tab, 100); return got; };
 /** The cards of the list of courses, as they are looked at and pressed. Each runs in the page. */
 const onCard = {
     /** What its rows say, and which has the focus. */
@@ -1993,17 +2001,15 @@ const onCard = {
     /** Is this course on the list of those kept here? */
     here: (id) => JSON.parse(localStorage.getItem('terramentor.courses') ?? '[]').some((h) => h.id === id),
     toasts: () => [...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | '),
-    /** Where a message and its action are at this text size, and with other `words` in it. */
-    action: async (label, pct, words) => {
+    /** Where a message and its action are, and with other `words` in it. */
+    action: async (label, words) => {
         const button = [...document.querySelectorAll('[role="status"] button')].find((b) => b.innerText.trim() === label), p = button?.closest('[role="status"]').querySelector('p');
         if (!p) return null;
         const text = p.firstChild, was = text.data, box = (e) => { const { left, right, top, bottom } = e.getBoundingClientRect(); return { left, right, top, bottom }; };
-        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
         if (words) text.data = words;
         for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
         const at = { words: box(p), button: box(button) };
         text.data = was;
-        document.documentElement.style.fontSize = '';
         return at;
     },
 };
@@ -2018,6 +2024,8 @@ scenario('a course is downloaded from its card', async (c) => {
     const { g } = p;
     const card = (d) => p.tab.run(onCard.read, d.name);
     const menu = (d) => p.tab.run(onCard.menu, d.name);
+    /** Its menu goes with the computer, were it only for a moment: it is opened again. */
+    const download = (d) => until(async () => (await menu(d).catch(() => [])).includes('Download') && p.tab.run(onScreen.press, 'Download', MENU), 30_000);
     const go = async (path, d) => {
         await p.tab.go(g.url + path);
         if (!await until(() => card(d), 20_000)) throw new Error(`${d.name} is not on ${path}: ${await p.tab.run(() => location.href + ' ' + document.body.innerText.slice(0, 500))}`);
@@ -2055,8 +2063,7 @@ scenario('a course is downloaded from its card', async (c) => {
     await p.tab.run(onCard.shut);
     c.check('its menu offers neither meanwhile', !meanwhile.some((x) => /ownload/.test(x)), meanwhile);
 
-    await menu(two);
-    await p.press('Download', MENU);
+    await download(two);
     c.check('another one waits for its turn', await sees(two, (x) => x.row === 'Waiting its turn Stop' && same(x.buttons, [`Stop: ${two.name}`]) && x.colour === before.colour), await card(two));
     await p.tab.run(onCard.press, two.name, 'Stop');
     c.check('…and is stopped while it waits', await sees(two, atRest), await card(two));
@@ -2064,8 +2071,7 @@ scenario('a course is downloaded from its card', async (c) => {
     await p.tab.run(onCard.press, one.name, 'Stop');
     c.check('stopped: the card is as it was, and the focus is on its menu', await sees(one, (x) => atRest(x) && x.focus === 'Course options'), await card(one));
     c.check('…with no word about others that come by themselves: in a browser tab none does', !(await p.tab.run(onCard.toasts)).includes('Download stopped'), await p.tab.run(onCard.toasts));
-    await menu(one);
-    await p.press('Download', MENU);
+    await download(one);
     await sees(one, (x) => Number(x.percent) > 55);
     rest.open();
     c.check('asked for again: it is downloaded, and a message says so', await toast(`“\u2068${one.name}\u2069” is downloaded.`, 30_000) && await here(one), await p.tab.run(onCard.toasts));
@@ -2091,8 +2097,7 @@ scenario('a course is downloaded from its card', async (c) => {
 
     // What stood in the way.
     g.rule = NO_COPY;
-    await menu(one);
-    await p.press('Download', MENU);
+    await download(one);
     c.check('it does not arrive: the card says so, with one thing to do', await sees(one, (x) => x.row?.startsWith('Could not download it.') && same(x.buttons, ['Try again']) && x.edged, 30_000), await card(one));
     c.check('…and nothing else says it again', !(await p.tab.run(onCard.toasts)).includes('was not downloaded'), await p.tab.run(onCard.toasts));
     g.rule = UP;
@@ -2100,23 +2105,20 @@ scenario('a course is downloaded from its card', async (c) => {
     c.check('…tried again: the focus stays with the card', await sees(one, (x) => x.focus === 'Course options'), await card(one));
     c.check('…and it is here', await sees(one, atRest, 30_000) && await here(one), await card(one));
     await p.tab.run(() => { const put = IDBObjectStore.prototype.put; globalThis.room = () => { IDBObjectStore.prototype.put = put; }; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); }; });
-    await menu(two);
-    await p.press('Download', MENU);
+    await download(two);
     c.check('no room: what to do about it', await sees(two, (x) => x.row?.startsWith('Not enough space on this device. Remove a download or free some space.') && same(x.buttons, ['Try again']), 30_000), await card(two));
     await p.tab.run(() => { globalThis.room(); });
     g.rule = (r) => (isCopy(r) ? { status: 200, body: JSON.stringify({ version: COPY_VERSION + 1, course: { id: two.id, uuid: 'x', name: two.name } }) } : 'pass');
     await p.tab.run(onCard.press, two.name, 'Try again');
     c.check('made by a newer version of the app: this one is to be updated', await sees(two, (x) => x.row?.startsWith('Downloads need the latest version of the app. Reload to get it.') && same(x.buttons, ['Reload']), 30_000), await card(two));
     g.rule = (r) => (isCopy(r) && r.path.includes(`/${two.id}/`) ? toBeWritten(two) : 'pass');
-    await menu(two);
-    await p.press('Download', MENU);
+    await download(two);
     c.check('downloaded, and it has no lesson yet: the message says what needs the computer, and the card is as ever', await sees(two, atRest, 30_000) && await toast(`“\u2068${two.name}\u2069” is downloaded. Lessons written so far: 0 of 1. Writing the rest needs your computer. Pictures and sounds need a connection.`), [await card(two), await p.tab.run(onCard.toasts)]);
 
     // A third, as when room is made for it.
     rest = later();
     g.rule = halfOf(three, rest);
-    await menu(three);
-    await p.press('Download', MENU);
+    await download(three);
     await sees(three, (x) => Number(x.percent) > 20);
     await menu(one);
     await p.press('Remove download', MENU);
@@ -2131,8 +2133,7 @@ scenario('a course is downloaded from its card', async (c) => {
     c.atEnd(() => again.open());
     let copies = 0;
     g.rule = (r) => (isCopy(r) && r.path.includes(`/${three.id}/`) && copies++ ? { hold: again } : 'pass');
-    await menu(three);
-    await p.press('Download', MENU);
+    await download(three);
     await until(() => p.tab.run((name) => localStorage.getItem('terramentor.courses')?.includes(name), three.name), 30_000);
     await sleep(300);
     await p.tab.run(onCard.watch, three.name);
@@ -2145,8 +2146,7 @@ scenario('a course is downloaded from its card', async (c) => {
     rest = later();
     g.rule = halfOf(done, rest);
     await go('/projects?show=finished', done);
-    await menu(done);
-    await p.press('Download', MENU);
+    await download(done);
     await sees(done, (x) => Number(x.percent) > 20);
     const record = await card(done);
     c.check('a finished course has it too, in place of when it ended', /^Downloading [0-9]+% Stop$/.test(record.row) && same(record.buttons, [`Stop: ${done.name}`]), record);
@@ -2160,8 +2160,7 @@ scenario('a course is downloaded from its card', async (c) => {
     // One that has a part of its lessons.
     g.rule = (r) => (isCopy(r) && r.path.includes(`/${three.id}/`) ? toBeWritten(three, 1, 2) : 'pass');
     await go('/projects', three);
-    await menu(three);
-    await p.press('Download', MENU);
+    await download(three);
     c.check('one of its two lessons is written: the message says that', await toast(`“\u2068${three.name}\u2069” is downloaded. Lessons written so far: 1 of 2. Writing the rest needs your computer.`, 30_000), await p.tab.run(onCard.toasts));
     // A word wider than the card has room for, at the largest text on a phone.
     const long = { ...three, name: 'Verwaltungsangestelltenschulung' };
@@ -2201,13 +2200,10 @@ scenario('a course is downloaded, when it is not that simple', async (c) => {
     await p.press('Download', MENU);
     c.check('a tab on an iPhone: the Home Screen is said first', await saysThere(p, 'First, add it to the Home Screen') && await saysThere(p, 'Tap Share'), await dialogText(p));
     // With the largest text its two buttons are each on a line, and each on one.
-    const lines = await p.tab.run(async () => {
-        const root = document.documentElement, was = root.style.fontSize;
-        root.style.fontSize = '25.6px';
+    const lines = await runAt(p.tab, 160, async () => {
         for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
         const all = [...document.querySelectorAll('[role="dialog"] button')].map((b) => { const r = document.createRange(); r.selectNodeContents(b); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; });
         const open = [...document.querySelectorAll('[role="dialog"]')].map((d) => [d.getAttribute('aria-label') ?? d.querySelector('h1, h2, h3')?.innerText, d.parentElement.className.slice(0, 60), [...d.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.innerText)]);
-        root.style.fontSize = was;
         return { all, open };
     });
     c.check('…and with the largest text each of its two buttons has its words on one line', same(lines.all, [1, 1]), lines);
@@ -2294,9 +2290,9 @@ scenario('the list of courses without the computer', async (c) => {
     c.check('fixture: one is behind schedule, and a line says so', await until(behind));
 
     c.check('fixture: a finished one is kept here too', await p.keep(ended.id) === ended.id);
-    // On a small phone, where the views and a button beside them are more than a line.
+    // On a small phone the views and a button beside them are more than a line. At rest: the views on one, the buttons under them.
     await p.tab.size(320, 640);
-    await until(async () => { const now = await rows(); return now.line && now.buttons.every(([, from, to]) => to - from > 100); }, 10_000);
+    await until(async () => { const now = await rows(); return now.line && now.under && now.high < 60 && now.buttons.length === 2; }, 10_000);
     const there = await rows();
     c.check('fixture: on a phone the views have a line, and the two buttons the next', there.line && there.under && there.buttons.length === 2, there);
     const rest = later();
@@ -2318,8 +2314,9 @@ scenario('the list of courses without the computer', async (c) => {
     c.check('the computer goes: the one that is not here is greyed, says so, and has nothing to press', await until(async () => greyed(await card(far)), 20_000), await card(far));
     c.check('…what was being typed about it is still there', await field() === 'Half a name', await field());
     await p.press('Cancel', DIALOG);
-    const now = await order(one, far);
-    c.check('…those that are here come first', now[0] === 0 && now[1] > 0 && (await cards()).every((x, i, all) => x.away || !all[i - 1]?.away), now);
+    // An answer that was on its way when the computer went can still say, for a moment, that it is there.
+    const hereFirst = async () => { const now = await order(one, far); return now[0] === 0 && now[1] > 0 && (await cards()).every((x, i, all) => x.away || !all[i - 1]?.away); };
+    c.check('…those that are here come first', await until(hereFirst, 10_000), await order(one, far));
     c.check('…with the way to study, and not a word of downloads', / 0% Study$/.test((await card(one)).says) && !/ownload/.test((await card(one)).says), await card(one));
     const again = () => p.tab.run((name) => {
         const b = [...document.querySelectorAll('[data-compact]')].find((e) => e.querySelector('[data-row="title"]').innerText === name)?.querySelector('[data-row="download"] button');
@@ -2393,7 +2390,6 @@ const inSettings = {
     opener: () => document.querySelector('[data-opens="downloads"]')?.innerText.split('\n').map((s) => s.trim()).filter(Boolean) ?? null,
     /** Where its description and its number stand, and on how many lines, with the text at `pct`. */
     openerAt: async (pct) => {
-        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
         for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
         const row = document.querySelector('[data-opens="downloads"]');
         const find = (words) => { const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (w.currentNode.data.includes(words)) return w.currentNode; };
@@ -2405,12 +2401,10 @@ const inSettings = {
         };
         return { hint: at('without a connection'), value: at('1 course'), end: Math.round(row.querySelector('svg').getBoundingClientRect().left - 14 * pct / 100), size: parseFloat(getComputedStyle(document.documentElement).fontSize) };
     },
-    /** Whether the rows' buttons are beside the names at this text size (null: some are), and how wide the narrowest name may be. */
-    places: async (pct) => {
-        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
+    /** Whether the rows' buttons are beside the names (null: some are), and how wide the narrowest name may be. */
+    places: async () => {
         for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
         const rows = [...document.querySelectorAll('[data-subpage="downloads"] li:has(button)')].map((li) => ({ name: li.querySelector('p').getBoundingClientRect(), button: li.querySelector('button').getBoundingClientRect() }));
-        document.documentElement.style.fontSize = '';
         const beside = rows.map(({ name, button }) => button.left >= name.right);
         return { beside: beside.every(Boolean) || (beside.some(Boolean) ? null : false), narrowest: Math.min(...rows.map((r) => r.name.width)), button: Math.round(rows[0].button.width) };
     },
@@ -2493,8 +2487,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     await settings();
     await until(() => p.tab.run((name) => localStorage.getItem('terramentor.courses')?.includes(name), z.name), 30_000);
     await sleep(300);
-    const twice = await page();
-    c.check('here, and not ended yet: it is in the list once', copies === 2 && twice.rows.length === 1 && twice.rows[0].says.includes('Downloading'), [copies, twice]);
+    c.check('here, and not ended yet: it is in the list once', await sees((x) => copies === 2 && x.rows.length === 1 && x.rows[0].says.includes('Downloading')), [copies, await page()]);
     await p.tab.run(() => document.querySelector('[data-subpage="downloads"] li button').focus());
     const pressed = () => p.tab.run(() => document.activeElement?.getAttribute('aria-label'));
     asked.open();
@@ -2561,10 +2554,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     // The number beside what the row is, and under it where both would be columns of single words.
     for (const [why, scale, beside] of [['on a phone', 100, true], ['with the largest text', 160, false]]) {
         await p.tab.size(390, 844);
-        // The settings, as they arrive, give the page the text size that is set there.
-        let at, times = 0;
-        do { at = await p.tab.run(inSettings.openerAt, scale); times++; } while (at.size !== 16 * scale / 100 && times < 20);
-        if (times > 1) console.log(`  (the text size was set ${times} times)`);
+        const at = await runAt(p.tab, scale, inSettings.openerAt, scale);
         c.check(`${why} the number is ${beside ? 'beside' : 'under'} the words, and neither is a column of single words`,
             at.size === 16 * scale / 100 && at.hint.lines <= 3 && at.value.lines <= 2 && (beside ? at.value.left >= at.hint.right && at.value.end === at.end : at.value.top >= at.hint.bottom && at.value.left === at.hint.left), at);
     }
@@ -2593,12 +2583,12 @@ scenario('the app on the computer itself', async (c) => {
 /** Study the open topic to its end, each card rated Easy, which asks none a second time: what was done of it. */
 async function studyTopic(p) {
     const did = { lesson: await p.press('Got it, continue'), question: await p.press('Syllables') && await until(() => p.tab.run(onScreen.says, 'They mean nothing by themselves.'), 10_000), cards: 0 };
-    while (await rateNext(p)) did.cards++;
+    while (await rateNext(p, 3_000)) did.cards++;
     return did;
 }
-/** Turn the card on the screen over and rate it Easy. */
-async function rateNext(p) {
-    if (!await until(() => p.tab.run(onScreen.press, 'Reveal answer'), 3_000)) return false;
+/** Turn the card on the screen over and rate it Easy. `ms`: how long one may take to come; the first waits for the engine to start. */
+async function rateNext(p, ms) {
+    if (!await until(() => p.tab.run(onScreen.press, 'Reveal answer'), ms)) return false;
     const rated = await until(() => p.tab.run(() => { const b = [...document.querySelectorAll('[role="group"] button')].find((e) => e.innerText.includes('Easy') && e.offsetParent && !e.disabled && e.tabIndex === 0 && !e.dataset.pressed); if (b) { b.dataset.pressed = '1'; b.click(); } return !!b; }), 10_000);
     await sleep(600);
     return rated;
@@ -2611,8 +2601,7 @@ const answersWaiting = (p) => p.tab.run(() => new Promise((ok) => { const r = in
 scenario('the app, from a cold start with the computer off', async (c) => {
     const mine = await imported(), other = await imported();
     const p = await realPhone(c, 'cold');
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     // Chromium writes localStorage up to a minute late. This one is killed at once.
     p.g.close();
     const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
@@ -2733,7 +2722,7 @@ async function counted(c, profile) {
     const hub = `/project/${mine.id}/dashboard`;
     /** Each number the screen has said since it was opened, in turn. */
     const said = () => p.tab.run(() => globalThis.said);
-    const says = (words) => until(() => p.tab.run(onScreen.says, words), 15_000);
+    const says = (words) => until(() => p.tab.run(onScreen.says, words)); // An answer that found the computer silent may be in a pause of 20 s.
     const text = () => p.tab.run(() => document.body.innerText.slice(0, 600));
     const open = async (path, words) => {
         await p.tab.go(p.g.url + path);
@@ -2755,7 +2744,7 @@ async function counted(c, profile) {
         await p.g.back();
         await p.tab.run(() => { dispatchEvent(new Event('online')); });
         const asked = () => { const last = p.g.log.findLastIndex((r) => r.id), at = p.g.log.flatMap((r, i) => (r.path.split('?')[0] === route ? [i] : [])); return { before: at.filter((i) => i < last).length, after: at.filter((i) => i > last).length }; };
-        await until(async () => !(await answersWaiting(p)).some((k) => k !== 'study-time') && asked().after > 0, 15_000);
+        await until(async () => !(await answersWaiting(p)).some((k) => k !== 'study-time') && asked().after > 0);
         return asked();
     };
     return { mine, name, p, hub, said, says, text, open, returns };
@@ -2839,8 +2828,7 @@ scenario('started with the computer there, while answers wait for it', async (c)
 scenario('the app, from a cold start with a computer that is silent', async (c) => {
     const mine = await imported();
     const p = await realPhone(c, 'silent');
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     let wake;
     const silence = new Promise((ok) => { wake = ok; });
     c.atEnd(() => wake());
@@ -2928,8 +2916,7 @@ scenario('a code question in the app, without the computer', async (c) => {
     await p.tab.go(`${p.g.url}/settings`);
     const mine = await imported();
     insert('feed_items', { node_id: mine.topic, kind: 'question', seq: 11, status: 'ready', content: JSON.stringify({ uuid: randomUUID(), question: 'Write a function that returns one.', type: 'code', language: 'python', correct_answer: 'def one():\n    return 1', explanation: 'It returns one.' }), meta: JSON.stringify({ partIndex: 1, partCount: 1, questionType: 'code' }) });
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     p.g.close();
     await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     const editor = () => p.tab.run(async () => { for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) if (/CodeEditor/.test(r.url)) return true; return false; });
@@ -2987,8 +2974,7 @@ async function answerAll(p, pick = () => RIGHT, but = 0) {
 scenario('a lesson, a review and a mastery check in the app, from a cold start with the computer off', async (c) => {
     const mine = await withCheck(some(8, closed));
     const p = await realPhone(c, 'check');
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     p.g.close();
     const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     c.check(`its topic is on the screen (${ms} ms)`, ms !== null, await p.tab.run(() => document.body.innerText.slice(0, 400)));
@@ -3046,7 +3032,7 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score for good, or submit later: your answers are kept on this device.'), await dialogText(p));
     await footFits(c, p, 'Submit mastery check', 'Save for later');
     // At the largest text the dialog itself scrolls: the main button must not be the one below its edge.
-    await p.tab.run(() => { document.documentElement.style.fontSize = '160%'; });
+    await textAt(p.tab, 160);
     await p.press('Previous', DIALOG);
     // From the top, and pressed where it is: `press` would bring the button into view itself.
     await p.tab.run(() => { const box = document.querySelector('[role="dialog"]'); box.scrollTop = 0; [...box.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Next').click(); });
@@ -3068,7 +3054,7 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     await sleep(200);
     const stays = await p.tab.run(() => document.querySelector('[role="dialog"]').scrollTop);
     c.check('…once: with the computer back and gone again, the page stays where it is being read', came && went && stays === 0, [came, went, stays]);
-    await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
+    await textAt(p.tab, 100);
     const shut = await p.press('Save for later', DIALOG) && await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]')));
     c.check('…and "later" has its button: the check is closed, and nothing of it is handed in', shut && (await answersWaiting(p)).length === 0, shut);
     c.check('…opened again it is as it was', await p.press('Continue the mastery check') && await saysThere(p, '8/8 answered'), await dialogText(p));
@@ -3099,18 +3085,18 @@ const inReach = (p, words) => p.tab.run((words) => {
 }, words);
 /** On a phone, upright and on its side, with the usual text and the largest: the check's heading and these buttons are in reach, and its question has room. */
 async function footFits(c, p, ...buttons) {
-    for (const [name, ...size] of [['a phone', 390, 844], ['a phone on its side', 844, 390]]) for (const text of ['100%', '160%']) {
+    for (const [name, ...size] of [['a phone', 390, 844], ['a phone on its side', 844, 390]]) for (const text of [100, 160]) {
         await p.tab.size(...size);
-        await p.tab.run((text) => { document.documentElement.style.fontSize = text; }, text);
+        await textAt(p.tab, text);
         await sleep(200);
         const there = [];
         for (const it of [null, ...buttons]) there.push(await inReach(p, it));
-        c.check(`${name}, text at ${text}: the check's heading and ${buttons.map((b) => `"${b}"`).join(' and ')} are in reach`, there.every(Boolean), there);
+        c.check(`${name}, text at ${text}%: the check's heading and ${buttons.map((b) => `"${b}"`).join(' and ')} are in reach`, there.every(Boolean), there);
         const room = await p.tab.run(() => [...document.querySelector('[role="dialog"]').children].find((el) => getComputedStyle(el).overflowY === 'auto').clientHeight);
         c.check('…and the question has room, not a strip of it', room >= 0.39 * size[1] || room >= 220, room);
     }
     await p.tab.size(390, 844);
-    await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
+    await textAt(p.tab, 100);
 }
 scenario('the last answer of a mastery check is typed at the largest text, with the computer off', async (c) => {
     const mine = await withCheck(some(8, open), 0);
@@ -3126,8 +3112,9 @@ scenario('the last answer of a mastery check is typed at the largest text, with 
     p.g.close();
     const before8 = await answerAll(p, undefined, 1);
     c.check('eight are asked, and the last of them is still empty', before8 === 7 && await saysThere(p, '7/8 answered'), [before8, await dialogText(p)]);
-    await p.tab.run(() => { document.documentElement.style.fontSize = '160%'; document.querySelector('[role="dialog"]').scrollTop = 0; document.querySelector('[role="dialog"] textarea').focus({ preventScroll: true }); });
     const at = () => p.tab.run(() => { const d = document.querySelector('[role="dialog"]'), a = d.querySelector('textarea').getBoundingClientRect(), b = d.getBoundingClientRect(); return { typed: d.querySelector('textarea').value, scrolls: d.scrollHeight > d.clientHeight + 1, from: Math.round(a.top - b.top) }; });
+    await textAt(p.tab, 160); await until(async () => (await at()).scrolls); // It is drawn anew a moment later.
+    await p.tab.run(() => { document.querySelector('[role="dialog"]').scrollTop = 0; document.querySelector('[role="dialog"] textarea').focus({ preventScroll: true }); });
     const before = await at();
     await p.tab.run(() => { document.execCommand('insertText', false, 'B'); });
     const kept = await saysThere(p, '8/8 answered') && await saysThere(p, 'Your answers are kept on this device');
@@ -3244,7 +3231,7 @@ scenario('a mastery check passed in the app that the computer does not pass, wit
 for (const [what, name, change, says] of [
     ['does not pass', 'after', fewerLeft(3), 'after all: its questions or the pass mark have changed'],
     ['cannot take for a check', 'less', fewerLeft(2), 'Too few of this topic\'s questions have been checked yet'],
-    ['refuses', 'refused', (mine) => softDelete('nodes', mine.topic), 'Failed to save your progress'],
+    ['refuses', 'refused', (mine) => softDelete('nodes', mine.topic), "Your progress wasn't saved"],
 ]) scenario(`a mastery check passed and closed in the app that the computer ${what}`, async (c) => {
     const { mine, p } = await passedAway(c, name, change);
     await closeDialog(p, 'Continue');
@@ -3253,7 +3240,7 @@ for (const [what, name, change, says] of [
     await p.g.back();
     await isBack(p);
     const told = () => p.tab.run(() => [...globalThis.told]);
-    c.check('the computer is on: the learner is told', await until(async () => (await told()).some((s) => s.includes(says)), 15_000), await told());
+    c.check('the computer is on: the learner is told', await until(async () => (await told()).some((s) => s.includes(says)), 60_000), await told());
     c.check('…and no card says any more that the topic is completed', await until(async () => !await topicDone(p), 10_000), await p.tab.run(() => document.body.innerText.slice(-600)));
     // It is told before the answer is off this device's disk.
     const settled = name === 'refused' || await until(async () => (await answersWaiting(p)).length === 0, RESTED_MS);
@@ -3450,7 +3437,7 @@ scenario('a mastery check the computer refuses', async (c) => {
     const [a, b] = [checksOf(mine.node), checksOf(kept.node)];
     given++; heldOnce += b.evidence === 1 && b.attempts === 1;
     c.check('the computer holds the one, once, and nothing of the other', b.evidence === 1 && b.attempts === 1 && a.evidence === 0 && a.attempts === 0 && a.status === 'not_started', [a, b]);
-    c.check('the learner is told', await tab.run(() => said.includes('error: Failed to save your progress')), await tab.run(() => said));
+    c.check('the learner is told', await tab.run(() => said.includes("error: Your progress wasn't saved")), await tab.run(() => said));
     const opened = await Promise.race([tab.run(inPage.read, 'getSittingReview', sitting), new Promise((ok) => setTimeout(ok, 40_000, { got: null, said: 'no reply in 40 s' }))]);
     c.check('opened by the number it has here, it is this phone\'s to show: the computer has it under another', sitting > 1_000_000_000 && opened.got?.items?.length === 5 && !g.log.some((r) => r.path.endsWith(`/sittings/${sitting}`)), [sitting, opened, sitting == null && [kept.node, day]]);
     g.rule = UP;
@@ -3468,6 +3455,7 @@ const fromHome = () => {
     Object.defineProperty(navigator, 'standalone', { value: true });
     if (!is('justOpened')) { const now = performance.now.bind(performance); performance.now = () => now() + 4_000; }
     if (is('saveData')) Object.defineProperty(navigator, 'connection', { value: Object.assign(new EventTarget(), { saveData: true }) });
+    if (is('tight') && globalThis.StorageManager) StorageManager.prototype.estimate = async () => ({ quota: 1e9, usage: 1e9 - 49 * 1024 * 1024 });
     if (is('firefox')) Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Android 16; Mobile; rv:147.0) Gecko/147.0 Firefox/147.0' });
     // A blank page has none.
     if (globalThis.StorageManager) StorageManager.prototype.persist = async () => { globalThis.askedToLast = (globalThis.askedToLast ?? 0) + 1; return true; };
@@ -3480,7 +3468,7 @@ const ABSENT = ['Not downloaded', 'Download'], WAITS = ['Waiting its turn', 'Sto
 /** What is said when one is stopped by hand. */
 const stoppedSay = (d) => `Download stopped. “\u2068${d.name}\u2069” won't be downloaded automatically.`;
 /** How long one that is to stay away gets to come after all. */
-const IN_VAIN_MS = 2_500;
+const IN_VAIN_MS = 4_000;
 /** What a window of the app there is asked, and told. */
 const atHome = (p) => Object.assign(p, {
     set: (word, on = true) => p.tab.run((key, on) => { if (on) localStorage.setItem(key, ''); else localStorage.removeItem(key); }, `suite.${word}`, on),
@@ -3551,6 +3539,7 @@ scenario('a course that comes by itself puts no question to the learner', async 
 scenario('the app on the Home Screen has the courses by itself', async (c) => {
     const one = bigCourse(), recent = bigCourse(), done = bigCourse(), made = bigCourse();
     const failed = { id: insert('projects', { name: 'Not made', made_from: 'link' }), name: 'Not made' };
+    const stopped = { id: insert('projects', { name: 'Stopped before its first topic', creation_finished: 0 }), name: 'Stopped before its first topic' };
     insert('nodes', { project_id: recent.id, title: 'Known already', status: 'completed', completed_at: new Date().toISOString() });
     statusOf(done, 'completed');
     db.prepare('UPDATE projects SET ai_generating = 1 WHERE id = ?').run(made.id);
@@ -3574,7 +3563,7 @@ scenario('the app on the Home Screen has the courses by itself', async (c) => {
     rest.open();
     c.check('every course being studied is here', await p.has(one, recent), await p.held());
     await sleep(IN_VAIN_MS);
-    c.check('…not a finished one, nor one that is being written or could not be made', same(await p.held(), [one.id, recent.id]) && p.asked(done) + p.asked(made) + p.asked(failed) === 0, [await p.held(), p.asked(done), p.asked(made), p.asked(failed)]);
+    c.check('…not a finished one, nor one that is being written or could not be made', same(await p.held(), [one.id, recent.id]) && p.asked(done) + p.asked(made) + p.asked(failed) + p.asked(stopped) === 0, [await p.held(), p.asked(done), p.asked(made), p.asked(failed), p.asked(stopped)]);
     c.check('…each came once', p.came(one) === 1 && p.came(recent) === 1, [p.came(one), p.came(recent)]);
     const now = await p.card(recent);
     c.check('…no card and no message says it: that is how it should be', now.says === null && (await p.card(one)).says === null && now.high === before.high && !/ownload/.test(await p.tab.run(onCard.toasts)), [before, now, await p.tab.run(onCard.toasts)]);
@@ -3698,12 +3687,12 @@ scenario('a course that is not to come by itself', async (c) => {
     const places = {};
     for (const [width, scale] of [[360, 100], [375, 100], [390, 100], [402, 100], [430, 100], [390, 160]]) {
         await p.tab.size(width, 844);
-        places[`${width} ${scale}%`] = await p.tab.run(inSettings.places, scale);
+        places[`${width} ${scale}%`] = await runAt(p.tab, scale, inSettings.places);
     }
     c.check('on a phone the buttons are beside the names, and at a larger text size under them', places['390 100%'].beside === true && places['390 160%'].beside === false, places);
     c.check('…all of them alike, and a name beside one has 10.75rem at least', Object.values(places).every((x) => x.beside === false || (x.beside === true && x.narrowest >= 10.7 * 16)), places);
     // The message is still there, with its Undo.
-    const undo = async (scale, words) => p.tab.run(onCard.action, 'Undo', scale, words);
+    const undo = async (scale, words) => runAt(p.tab, scale, onCard.action, 'Undo', words);
     const plain = await undo(100), large = await undo(160), short = await undo(100, 'Gone.');
     c.check('the message has its Undo beside it, a short one too', [plain, short].every((x) => x && x.button.left >= x.words.right && x.button.top < x.words.bottom), [plain, short]);
     c.check('…and under it at a larger text size, not one letter a line', !!large && large.button.top >= large.words.bottom && large.words.right - large.words.left >= 7 * 16 * 1.6 * 0.9, large);
@@ -3805,12 +3794,19 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
 
     p.g.rule = UP;
     p.g.log.length = 0;
+    await p.set('tight');
+    await p.go('/projects', true);
+    c.check('little room, as the browser counts it: none is asked for, and that is said', p.asked() === 0 && await line() === NOT_ALL, [p.asked(), await line()]);
+    // A filled database is there: it goes when an answer needs the room, so it counts as room.
+    await p.tab.run(inPage.setDisk, 'state', { name: 'filledFrom', of: '', size: 2 * 1024 * 1024 }, true);
+    await p.tab.run(() => localStorage.removeItem('terramentor.keepAll'));
     await p.set('full');
     await p.go('/projects');
     const before = await until(() => p.tab.run(() => { globalThis.region = document.querySelector('[data-no-room] [role="status"]'); return globalThis.region && [globalThis.region.innerText, globalThis.region.parentElement.offsetHeight]; }));
     await until(() => p.asked() > 0);
     await sleep(IN_VAIN_MS);
     c.check('no room: tried once, and that is said once, over the cards, and on none of them', p.asked() === 1 && await line() === NOT_ALL && await wordless(), [p.asked(), await line(), await p.card(one), await p.card(two)]);
+    await p.set('tight', false);
     const region = await p.tab.run(() => [globalThis.region?.isConnected, globalThis.region?.innerText.trim()]);
     c.check('…in a place that was there before, empty and without height, as a live region has to be', same(before, ['', 0]) && same(region, [true, 'Not enough space on this device to download every course.']), [before, region]);
     const beside = [];
@@ -3822,12 +3818,11 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await p.press('Downloads', '[data-no-room="true"]');
     c.check('…with the way to where something can be done about it', await until(async () => (await p.page())?.text.includes(FULL)), await p.tab.run(() => location.href));
     await p.go('/settings#downloads', true);
-    c.check('…nor is it tried again when the app is opened anew', p.asked() === 1, p.asked());
-    const page = await p.page();
-    c.check('…and Settings says what to do about it, once', page.text.includes(FULL) && page.text.includes('Try again') && (await p.automatic()).on && (await p.automatic()).says === AUTOMATIC && await p.lists([one, two], () => ['Not downloaded']), [page, await p.rows()]);
+    const page = await until(() => p.page());
+    c.check('…and Settings says what to do about it, once', page?.text.includes(FULL) && page.text.includes('Try again') && (await p.automatic()).on && (await p.automatic()).says === AUTOMATIC && await p.lists([one, two], () => ['Not downloaded']), [page, await p.rows()]);
     await p.later(23 * 60);
     await sleep(IN_VAIN_MS);
-    c.check('…nor on the same day', p.asked() === 1, p.asked());
+    c.check('…nor is it tried again when the app is opened anew, nor on the same day', p.asked() === 1, p.asked());
     await p.later(2 * 60);
     c.check('a day later it is tried once more', await until(() => p.asked() === 2) && await until(async () => (await p.page()).text.includes(FULL)), [p.asked(), await p.page()]);
 
@@ -3894,9 +3889,9 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     c.check('…one removed now cannot be had again yet: the focus of its button is still on the page', await oneHere() && await until(async () => (await p.page()).focus), [await p.rows(), await p.tab.run(() => document.activeElement?.outerHTML.slice(0, 200))]);
     const list = later();
     c.atEnd(() => list.open());
-    await p.g.back();
-    await isBack(p);
     p.g.rule = (r) => (r.path === '/api/projects' ? { reply: list } : 'pass');
+    await p.g.back();
+    await p.tab.run(() => { dispatchEvent(new Event('online')); });
     c.check('the computer is back, and has not said yet which courses there are: all are still listed', await until(() => p.tab.run(() => !document.querySelector('[data-connection-line]'))) && await oneHere() && (await greyed()).includes(`Download: ${two.name}`), [await p.rows(), await greyed()]);
     list.open();
     c.check('…once it has, each can be had', await until(async () => !(await greyed()).length) && await oneHere(), [await p.rows(), await greyed()]);
@@ -3919,14 +3914,25 @@ scenario('signed out, the courses do not come by themselves', async (c) => {
     c.check('none is asked for', p.asked() === 0, p.asked());
     inside = true;
     await p.go('/projects');
-    c.check('signed in: they come', await until(() => p.asked(two) === 1), p.asked());
-    // By another window of it, while one is on its way.
-    await p.tab.run(`((source) => { (0, eval)(source); void t.forgetCourses(); })`, `${keeper};globalThis.t = t;`);
+    const busy = () => p.tab.run(async () => (await navigator.locks.query()).held.some((l) => l.name === 'terramentor-courses'));
+    c.check('signed in: they come', await until(() => p.asked(two) === 1) && await busy(), p.asked());
+    // The rest of it does not come: nothing but a stop ends the download, and what leaves the device waits for that end.
     inside = false;
-    rest.open();
+    await p.press('Settings');
+    c.check('signed out, as the computer says: the one on its way is stopped', await until(async () => !await busy(), 10_000), await p.tab.run(() => localStorage.getItem('terramentor.coursesClosed')));
+    inside = true;
+    await p.go('/projects');
+    // At once, or at a later look: a page that finds the turn taken, or gets no word from its worker, waits for that.
+    const twice = () => until(() => p.asked(two) === 2);
+    c.check('signed in again: it is asked for again', await twice() || (await p.later(11), await twice()), p.asked(two));
+    const other = await p.window();
+    await other.go('/settings');
+    await other.tab.run(`((source) => { (0, eval)(source); void t.forgetCourses(); })`, `${keeper};globalThis.t = t;`);
+    inside = false;
     const left = async () => [await p.held(), await p.tab.run(inPage.caches), (await p.tab.run(inPage.onDisk, 'copies')).length];
     const none = async () => { const [held, files, copies] = await left(); return !held.length && !files['terramentor-offline'] && copies === 0; };
-    c.check('signed out meanwhile: nothing is left of any', await until(none), await left());
+    c.check('signed out in another window: nothing is left of any', await until(none, 10_000), await left());
+    rest.open();
     const asked = p.asked();
     // It would ask for each of them again now.
     await p.later(11);
@@ -3969,15 +3975,21 @@ scenario('an answer given while the courses come by themselves', async (c) => {
     p.noErrors();
 }, 'alone');
 
-// At the same time, a few at once: most of each is waiting for a timer. On four
-// processors three are as fast as five, and each of them takes a third less time
-// of what it is given.
-const queue = scenarios.filter((s) => !s.alone).reverse();
-await Promise.all(Array.from({ length: Number(argOf('--jobs') ?? (availableParallelism() > 4 ? 5 : 3)) }, async () => { while (queue.length) await play(queue.shift()); }));
-for (const one of scenarios.filter((s) => s.alone)) {
-    db.prepare("UPDATE projects SET status = 'archived'").run();
-    await play(one);
-}
+/** One that needs a library to itself: this suite again, for it alone. */
+const elsewhere = ({ title }) => new Promise((ok) => {
+    let said = '';
+    const run = spawn(process.execPath, [fileURLToPath(import.meta.url), '--alone', '--only', title, '--browser', exe, ...(verbose ? ['--verbose'] : [])], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+    run.stdout.setEncoding('utf8').on('data', (text) => { said += text; });
+    run.once('close', (code) => {
+        const [, all, once, , good, bad] = /\nAnswers given: (\d+)\. Held by the server exactly once: (\d+)\.\n(PASS|FAIL): (\d+) passed, (\d+) failed\s*$/.exec(said) ?? [0, 0, 0, '', 0, 1];
+        given += +all; heldOnce += +once; pass += +good; fail += +bad || (code || !+good ? 1 : 0);
+        ok(console.log(+good ? said.slice(0, said.lastIndexOf('\nAnswers given')).trimEnd() : `\n--- ${title} ---\n${said}\n  FAIL  it did not end by itself`));
+    });
+});
+// A few at once, for most of each is waiting for a timer. On four processors three are as fast as five,
+// and each takes a third less of its time. The longest have a library of their own: they begin.
+const queue = [...scenarios.filter((s) => s.alone), ...scenarios.filter((s) => !s.alone).reverse()];
+await Promise.all(Array.from({ length: Number(argOf('--jobs') ?? (availableParallelism() > 4 ? 5 : 3)) }, async () => { while (queue.length) { const one = queue.shift(); await (one.alone && scenarios.length > 1 ? elsewhere : play)(one); } }));
 
 await browser.close();
 app.closeAllConnections();

@@ -225,6 +225,19 @@ for (const [name, description, want] of [
     ['Cambridge CAE English', '', 'en'],
     ['TCF Français', '', 'fr'],
     ['Français TCF', '', 'fr'],
+    // Traditional Chinese in the catalog leaves the plain names to Chinese.
+    ['Chinesisch', '', 'zh'],
+    ['Čínština pro začátečníky', '', 'zh'],
+    ['Lära mig tyska', '', 'de'],
+    ['ללמוד גרמנית', '', 'de'],
+    ['學習西班牙語', '', 'es'],
+    ['學習繁體中文', '', 'zh-Hant'],
+    ['学习繁体中文', '', 'zh-Hant'],
+    ['学习中文', '', 'zh'],
+    ['學習國語', '', 'zh'], ['中國語言學習', '', 'zh'],
+    ['韓國語入門', '', 'ko'], ['韓國語言學習', '', 'ko'], ['韩国语入门', '', 'ko'],
+    ['泰國語會話', '', 'th'], ['泰国语会话', '', 'th'],
+    ['用中文學習繁體中文', '', 'zh-Hant'],
 ]) {
     check(`"${name || description}" -> ${want}`, named(name, description) === want, `got ${named(name, description)}`);
 }
@@ -266,6 +279,7 @@ check('a language merely mentioned is offered for confirmation', same(mentions('
 check('...and "French cooking" too', mentions('Learn French cooking').includes('fr'));
 check('two languages to learn: both offered, neither decided', same([...mentions('Learn Dutch and German')].sort(), ['de', 'nl']));
 check('the named language is not also listed as a mention', !mentions('Learn Dutch').includes('nl'));
+check('"traditional" alone names no language, nor does 國語 or 華語 inside another word', ['Traditional woodworking', '學習外國語', '各國語言入門', '清華語言學'].every(n => same(mentions(n), []) && named(n, '') === null));
 check('no language at all: nothing named, nothing mentioned', same(L.findLearningLanguage({ name: 'Calculus', description: 'Limits and derivatives' }), { named: null, mentioned: [] }));
 check('empty and absent input are safe', same(L.findLearningLanguage({}), { named: null, mentioned: [] }) && same(L.findLearningLanguage(), { named: null, mentioned: [] }));
 
@@ -299,10 +313,6 @@ check('...a Dutch file under an English app -> English (it was Dutch, from the f
 r = R({ name: 'les 11.2', filesLanguage: 'nl' });
 check('...and with nothing at all about the learner, the files\' language is the last resort', r.code === 'nl' && r.source === 'files');
 check('the catalog lookup returns the same shared entries as language.js', C.catalogLanguage('nl') === nl && C.catalogLanguage('xx') === null);
-const modal = (await import('node:fs')).readFileSync(new URL('../src/components/NewProjectModal.tsx', import.meta.url), 'utf8');
-check('the dialog imports the resolution and the rule instead of keeping its own',
-    /from '\.\.\/\.\.\/server\/creationLanguage\.js'/.test(modal) && /resolveCreationLanguage\(/.test(modal)
-    && /from '\.\.\/\.\.\/server\/learningLanguage\.js'/.test(modal) && /automaticAs=\{automaticAs\}/.test(modal));
 
 /* ── 3. the identity call carries the one question, only when there is one ─ */
 console.log('\n--- 3. the confirmation rides on the existing identity call ---');
@@ -316,6 +326,7 @@ const parse = (raw, cands) => P.parseIdentityDecision(JSON.stringify(raw), { nam
 const keep = { keep_name: true, name: '', keep_description: true, description: '' };
 check('"nl" confirms the candidate', parse({ ...keep, teaches_language: 'nl' }, [nl]) === 'nl');
 check('"NL" is the same answer', parse({ ...keep, teaches_language: 'NL' }, [nl]) === 'nl');
+check('"zh-Hant" confirms Traditional Chinese', parse({ ...keep, teaches_language: 'zh-Hant' }, [{ code: 'zh-Hant', name: 'Traditional Chinese', endonym: '繁體中文' }]) === 'zh-Hant');
 check('"" is "not a language course"', parse({ ...keep, teaches_language: '' }, [nl]) === null);
 check('a language that was not a candidate is refused', parse({ ...keep, teaches_language: 'de' }, [nl]) === null);
 check('true with exactly one candidate confirms it', parse({ ...keep, teaches_language: true }, [nl]) === 'nl');
@@ -760,6 +771,7 @@ setSetting('user_profile', '');
 setSetting('ui_language', 'en');
 
 // The dialog runs the same function on the same inputs.
+const modal = (await import('node:fs')).readFileSync(new URL('../src/components/NewProjectModal.tsx', import.meta.url), 'utf8');
 const callAt = modal.indexOf('resolveCreationLanguage({');
 const callEnd = modal.indexOf('\n    }).code;', callAt);
 const dialogCall = callEnd > callAt ? modal.slice(callAt, callEnd + '\n    }).code;'.length) : modal.slice(callAt, callAt + 600);

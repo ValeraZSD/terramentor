@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useStore } from '../store';
 import CardsPanel from './deck/CardsPanel';
 import {
     CheckCircle2, Zap, Loader2,
-    MessageSquare, BarChart3, Play,
+    MessageSquare, SearchX, Play,
     Layers, FileText, LayoutGrid, Wrench, ShieldCheck, Compass, History, Timer, Images
 } from 'lucide-react';
 import { useCoursePhotos } from '../hooks/usePhotoPractice';
@@ -21,7 +21,7 @@ import { DashboardSection, ToolGrid, ToolRow } from './dashboard/DashboardSectio
 import { CourseStanding } from './dashboard/CourseStanding';
 import { PhaseProgress } from './dashboard/PhaseProgress';
 import { ProjectStudyTimeSection } from './studyTime/StudyTime';
-import { todayStr } from '../utils/tree';
+import { isWrittenInPhases, todayStr } from '../utils/tree';
 import { topLevelWords } from '../utils/outlineWords';
 import { pretty } from '../utils/locale';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +29,12 @@ import { headStartConsequence } from './feed/HeadStartBanner';
 import ContinueCreationCard from './creation/ContinueCreationOffer';
 import { LoadFailedPage, useReloadWithAnswers } from './LoadFailed';
 import { fromDevice } from '../offline/fromDevice';
+
+/** The server's own word that there is no such course; a gateway's 404 has no key. */
+const isMissing = (error: unknown) => {
+    const e = error as { status?: number; data?: { messageKey?: string } } | null;
+    return e?.status === 404 && e.data?.messageKey === 'Course not found';
+};
 
 /**
  * A course's page: the one thing to do next, how it is going under it, then
@@ -40,6 +46,10 @@ export default function StudyDashboard() {
     const paceData = useStore(s => s.paceData);
     const currentProjectId = useStore(s => s.currentProjectId);
     const projects = useStore(s => s.projects);
+    const projectsLoaded = useStore(s => s.projectsLoaded);
+    const projectsLoadError = useStore(s => s.projectsLoadError);
+    const setView = useStore(s => s.setView);
+    const goTo = useStore(s => s._navigate);
     const studyProject = useStore(s => s.studyProject);
     const setWorkspaceView = useStore(s => s.setWorkspaceView);
     const addToast = useStore(s => s.addToast);
@@ -60,33 +70,89 @@ export default function StudyDashboard() {
 
     // The course whose hub this mount has had an answer for. The first render comes
     // before the effect asks, so until the answer is in, an empty store means "coming",
-    // not "No Data Available" (it flashed for a frame on every open).
+    // not "nothing here" (which flashed for a frame on every open).
     const [answeredFor, setAnsweredFor] = useState<number | null>(null);
     // Why the first load came back empty-handed: the hub then says so and offers
-    // Try again, never "No Data Available" for a course that has data.
+    // Try again, never "Course not found" for a course that is there.
     const [loadError, setLoadError] = useState<unknown>(null);
     const [attempt, setAttempt] = useState(0);
     const [asking, setAsking] = useState(false);
+    // Everyone waiting for the answer: two may ask before it comes.
+    const settled = useRef<(() => void)[]>([]);
     useEffect(() => {
-        if (!currentProjectId) return;
+        if (currentProjectId == null) return;
         let live = true;
         setAsking(true);
         // The verdict stands beside the share, so it is read again with it: a
         // topic finished in Study changes both.
         const { projects: courses, loadPaceData } = useStore.getState();
         if (courses.find(p => p.id === currentProjectId)?.deadline) void loadPaceData(currentProjectId);
-        void useStore.getState().loadDashboard(currentProjectId).then(result => {
+        void useStore.getState().loadDashboard(currentProjectId).then(async result => {
+            // The hub opened, or the course is gone, and the list on screen says
+            // otherwise: added or deleted on another device since. It is read
+            // again; an unlisted course waits for that before the page speaks.
+            const { projectsLoaded: listHere, loadProjects } = useStore.getState();
+            const inList = () => useStore.getState().projects.some(p => p.id === currentProjectId);
+            let failed: unknown = result.success ? null : result.cause ?? new Error('');
+            if (live && listHere && (result.success ? !inList() : inList() && isMissing(result.cause))) {
+                const read = loadProjects({ silent: true });
+                if (result.success) {
+                    await read;
+                    // Still not in it: the list failed, or this device answered
+                    // with the courses it keeps. No proof the course is gone.
+                    if (!inList()) failed = useStore.getState().projectsLoadError ?? new Error('');
+                }
+            }
             if (!live) return;
             setAsking(false);
             setAnsweredFor(currentProjectId);
-            setLoadError(result.success ? null : result.cause ?? new Error(''));
+            setLoadError(failed);
+            settled.current.splice(0).forEach(done => done());
         });
         return () => { live = false; };
     }, [currentProjectId, attempt]);
-    const unloaded = !dashboard && loadError != null;
+    // The page needs the hub and the course's own row. Opened by its address, the
+    // hub can answer before the list of courses, or the list can fail alone.
+    const hubError = answeredFor === currentProjectId ? loadError : null;
+    // Only the computer's word for this course. The list proves nothing: offline,
+    // it has only the courses kept on this device.
+    const missing = isMissing(hubError);
+    // With a list here, an old failure to read it again waits for this course's answer.
+    const listError = project || (projectsLoaded && answeredFor !== currentProjectId) ? null : projectsLoadError;
+    const failure = dashboard && project ? null : hubError ?? listError;
+    const unloaded = failure != null && !missing;
+    const loadAgain = () => {
+        setAttempt(n => n + 1);
+        // A list that is here is read again by the load itself, if it has to be.
+        // Handed back, so Try again shows it is trying until both have answered.
+        return Promise.all([
+            new Promise<void>(done => { settled.current.push(done); }),
+            projectsLoaded ? null : useStore.getState().loadProjects({ silent: true }),
+        ]);
+    };
+    // The list came to disagree with the last answer: the course was deleted under
+    // its open page, or brought back while the page said it was gone. Ask again.
+    // Before the paint, so the old answer is not drawn for a frame.
+    const listed = project != null;
+    useLayoutEffect(() => {
+        if (!projectsLoaded || answeredFor !== currentProjectId || listed !== isMissing(loadError)) return;
+        setLoadError(null);
+        setAttempt(n => n + 1);
+        // Only a change of the list asks: the answer's own disagreement is settled by the load.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [listed, projectsLoaded]);
+    // A hub that came after the refusal (another read of it, once the course was
+    // brought back) is the newer word: ask again, which settles the list too.
+    useLayoutEffect(() => {
+        if (!dashboard || !missing) return;
+        setLoadError(null);
+        setAttempt(n => n + 1);
+        // Only a new hub asks, never the refusal itself: that would ask for ever.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [dashboard]);
     // Not while a load is out: Try again's own answer brings the line down,
     // and a second load then would drop the one that just arrived.
-    useReloadWithAnswers(unloaded, fromDevice(dashboard), () => setAttempt(n => n + 1), asking);
+    useReloadWithAnswers(unloaded, fromDevice(dashboard) && !missing, loadAgain, asking);
 
     const handleRefresh = async () => {
         if (!currentProjectId) return;
@@ -94,17 +160,38 @@ export default function StudyDashboard() {
         void useStore.getState().loadPaceData(currentProjectId);
         const result = await useStore.getState().loadDashboard(currentProjectId);
         if (!result.success) {
-            addToast('error', tr("Failed to refresh dashboard"), result.error);
+            addToast('error', tr("Couldn't refresh this page"), result.error);
         }
     };
 
+    // No course: the page is on its way in or out, and says nothing meanwhile.
+    if (currentProjectId == null) return <div className="flex-1 page-canvas" />;
+
     // Full-page spinner only on initial load; background refreshes preserve stale data
-    if (!dashboard && (dashboardLoading || (currentProjectId != null && answeredFor !== currentProjectId))) {
+    const loading = (
+        <div className="flex-1 flex items-center justify-center page-canvas">
+            <div className="text-center">
+                <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" />
+                <p className="text-secondary font-medium">{tr("Loading your study hub…")}</p>
+            </div>
+        </div>
+    );
+    if (!dashboard && (dashboardLoading || answeredFor !== currentProjectId)) return loading;
+
+    // An old link, or a course deleted on another device. Trying again would not bring it.
+    if (missing) {
         return (
             <div className="flex-1 flex items-center justify-center page-canvas">
-                <div className="text-center">
-                    <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" />
-                    <p className="text-secondary font-medium">{tr("Loading your study hub…")}</p>
+                <div role="status" className="w-full max-w-sm mx-auto px-6 text-center">
+                    <SearchX className="w-12 h-12 mx-auto mb-4 text-faint" aria-hidden="true" />
+                    <h2 className="text-heading font-semibold text-strong">{tr("Course not found")}</h2>
+                    <p className="mt-1 text-body text-balance text-secondary">
+                        {tr("It may have been deleted. Choose another course, or bring this one back.")}
+                    </p>
+                    <div className="mt-5 flex flex-wrap justify-center gap-2">
+                        <Button variant="primary" onClick={() => setView('projects')}>{tr("Go to Courses")}</Button>
+                        <Button variant="neutral" onClick={() => goTo?.('/settings#library/recently-deleted')}>{tr("Recently deleted")}</Button>
+                    </div>
                 </div>
             </div>
         );
@@ -112,20 +199,11 @@ export default function StudyDashboard() {
 
     if (unloaded) {
         return (
-            <LoadFailedPage className="flex-1" title={tr("Couldn't load your study hub")} waiting={tr("Waiting for your study hub")} error={loadError} onRetry={() => setAttempt(n => n + 1)} />
+            <LoadFailedPage className="flex-1" title={tr("Couldn't load your study hub")} waiting={tr("Waiting for your study hub")} error={failure} onRetry={loadAgain} />
         );
     }
 
-    if (!dashboard || !project) {
-        return (
-            <div className="flex-1 flex items-center justify-center page-canvas">
-                <div className="text-center text-muted">
-                    <BarChart3 className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                    <p className="text-lg font-medium">{tr("No Data Available")}</p>
-                </div>
-            </div>
-        );
-    }
+    if (!dashboard || !project) return loading;
 
     const { heroTask, milestones, quizSummary, stats } = dashboard;
     const hasCards = (project.card_count ?? 0) > 0 || dashboard.flashcardSummary.totalCards > 0;
@@ -144,6 +222,9 @@ export default function StudyDashboard() {
     // A topic finished or a question set made: the course is being studied, and
     // finding where to start is no longer the page's question. The offer moves to Tools (`PlacementTool`).
     const underWay = stats.completedNodes > 0 || quizSummary.totalQuizzes > 0;
+    // Creating it stopped before its first topic: "Continue creating" is the
+    // one thing to do here, so nothing beside it asks for topics by hand.
+    const stoppedEmpty = stats.totalNodes === 0 && isWrittenInPhases(project) && !project.ai_generating;
 
     // Hero task — the most urgent learning item, and the page's ONE primary.
     const nextUp = (
@@ -312,7 +393,7 @@ export default function StudyDashboard() {
                 <ToolRow
                     icon={FileText}
                     title={tr("Add teaching material")}
-                    hint={tr("One phase per reply, written by a chatbot you already use")}
+                    hint={tr("A chatbot you already use writes the lessons, one phase at a time")}
                     onClick={() => setShowMaterial(true)}
                 />
                 {currentProjectId != null && (
@@ -331,7 +412,7 @@ export default function StudyDashboard() {
                 {/* A creation that stopped before it finished this course (the
                     app closed mid-run, a failure) is carried on from here. It
                     renders nothing for a course with nothing missing. */}
-                {currentProjectId && <ContinueCreationCard projectId={currentProjectId} />}
+                {currentProjectId && <ContinueCreationCard projectId={currentProjectId} primary={stoppedEmpty} />}
 
                 {/* Bands: the one thing to do; how it is going; the cards; the
                     phases, full width so every bar is one long row; and the time studied
@@ -343,7 +424,7 @@ export default function StudyDashboard() {
                     page's shape from one day to the next. */}
                 <DashboardBands bands={[
                     { key: 'next', minRem: 0, slots: [
-                        { key: 'next', node: nextUp },
+                        { key: 'next', node: stoppedEmpty ? null : nextUp },
                     ] },
                     { key: 'standing', minRem: 0, slots: [
                         {
@@ -355,6 +436,7 @@ export default function StudyDashboard() {
                                     percent={stats.progressPercent}
                                     verdict={paceData?.verdict ?? null}
                                     deadline={project.deadline}
+                                    weakest={dashboard?.weakest}
                                     onRefresh={() => void handleRefresh()}
                                 />
                             ),
@@ -414,8 +496,8 @@ export default function StudyDashboard() {
                 />
             )}
 
-            {/* Pass two of the chat-model authoring route, reachable from the
-                project it belongs to rather than only from the grid's ⋮ menu. */}
+            {/* Pass two of the chat-model authoring route, reached from the
+                project it belongs to. */}
             {currentProjectId && (
                 <Modal
                     isOpen={showMaterial}

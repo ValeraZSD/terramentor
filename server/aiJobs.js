@@ -1,7 +1,7 @@
 /*
  * Which model does each kind of AI work, and what answers when it fails.
  *
- * SIX JOBS, named by what the learner sees. Planning a course and writing its
+ * SEVEN JOBS, named by what the learner sees. Planning a course and writing its
  * lessons are one job. An operation (`structure`, `verify`, ...) says how hard
  * to think and how long to wait; a JOB says which model, so routing a job never
  * changes the wire a call sends.
@@ -14,6 +14,9 @@
  * a list whose connections were all removed stops the job with a message
  * instead of using the main model.
  *
+ * READING FILES (scanned pages, a PDF's lost math) follows the vision job's list
+ * until it has its own: most people have one model that sees.
+ *
  * With no rows the chain is exactly `[getAISettings()]`.
  *
  * A batch tool's env override (AI_PROVIDER / AI_BASE_URL / AI_MODEL) wins over
@@ -23,11 +26,11 @@
 import db, { NOW_ISO } from './database.js';
 import { aiEnvOverride, getAISettings, NO_BALANCE_RE, noModelError, nothingConnected, REASONING_EFFORTS, SPEND_LIMIT_RE } from './ai.js';
 import { connectionInUse, reconcile, settingsForConnection } from './aiConnections.js';
-import { KeyedError, statusError } from './clientError.js';
+import { aiSentence, KeyedError, statusError } from './clientError.js';
 import { extension } from './extension.js';
 
 /** Every job, in the order the settings screen lists them. */
-export const AI_JOBS = ['conversation', 'courses', 'questions', 'checks', 'vision', 'small'];
+export const AI_JOBS = ['conversation', 'courses', 'questions', 'checks', 'vision', 'files', 'small'];
 
 /** Not a job: the list behind the main model, for every job without its own. */
 export const BACKUPS = 'backups';
@@ -42,6 +45,7 @@ const JOB_OF_OPERATION = {
     structure: 'courses',
     project_identity: 'courses',
     course_shape: 'courses',
+    planning_notes: 'courses',
     search_words: 'courses',
     authoring: 'courses',
     instruments: 'courses',
@@ -58,6 +62,8 @@ export function jobOf({ job, operation } = {}) {
     return JOB_OF_OPERATION[operation] || 'small';
 }
 
+/** The list a job runs on: its own, and for reading files the vision job's when it has none. */
+const listOf = (routes, job) => (job === 'files' && !routes.files?.length ? routes.vision : routes[job]) || [];
 
 const bad = (key, params) => statusError(400, key, params);
 
@@ -124,6 +130,7 @@ export function setJobRoute(job, route) {
         q().dropFrom.run(job, entries.length);
         // A note is about the list it happened on. New backups change the list
         // of every job that has none of its own.
+        if (job === 'vision' && !getJobRoutes().files.length) q().forget.run('files');
         if (job !== BACKUPS) q().forget.run(job);
         else for (const [j, list] of Object.entries(getJobRoutes())) if (j !== BACKUPS && !list.length) q().forget.run(j);
     })();
@@ -141,7 +148,7 @@ export function clearJobRoutes() {
 // built from, so a call that fails after its list was saved again leaves no
 // note on the new one. A save to another job's list does not drop the note.
 const timesSet = {};
-const listsSetOf = (job, own) => `${timesSet[job] ?? 0}${own ? '' : `/${timesSet[BACKUPS] ?? 0}`}`;
+const listsSetOf = (job, own) => `${timesSet[job] ?? 0}${job === 'files' ? `+${timesSet.vision ?? 0}` : ''}${own ? '' : `/${timesSet[BACKUPS] ?? 0}`}`;
 const stamped = (chain, job, own) => Object.defineProperty(chain, 'listsSet', { value: { job, own, at: listsSetOf(job, own) }, enumerable: false });
 
 /**
@@ -160,7 +167,8 @@ export function noteFallback(job, index, err, model = '', chainSet = null) {
         // 400 by provider); a 429 or 402 whose body says the balance is gone is
         // out of credit, not busy.
         const body = String(err?.responseBody ?? '').slice(0, 4000);
-        const kind = err?.emptyReply ? 'empty'
+        const kind = err?.finishReason === 'content_filter' ? 'declined'
+            : err?.emptyReply ? 'empty'
             : http && SPEND_LIMIT_RE.test(body) ? 'limit'
             : (http === 429 || http === 402) && NO_BALANCE_RE.test(body) ? 'credit'
             : http ? 'http'
@@ -197,13 +205,14 @@ function entrySettings(entry, inUse = null) {
  * the learner can say where that work goes now.
  *
  * An extension has the last word (server/extension.js `modelChain`): it may
- * change the list, or throw.
+ * change the list, or throw. It is also told the `operation` the call names, so
+ * it can tell a course's outline from its lessons, which are one job.
  */
 export function chainFor(job, options = {}) {
     const decide = extension().modelChain;
     const chain = chainOf(job, options, typeof decide === 'function');
     if (typeof decide !== 'function') return chain;
-    const changed = decide(chain, job);
+    const changed = decide(chain, job, options.operation);
     if (!Array.isArray(changed) || changed.length === 0 || !changed.every((s) => s && typeof s === 'object')) {
         throw new Error('The extension\'s modelChain hook answered no list of connections');
     }
@@ -230,7 +239,7 @@ function chainOf(job, { model = null, quiet = false } = {}, extended = false) {
     if (aiEnvOverride()) return stamped([first], job, false);
     const routes = getJobRoutes();
     const read = (entry) => entrySettings(entry, inUse);
-    const listed = routes[job] || [];
+    const listed = listOf(routes, job);
     const own = listed.map(read).filter(Boolean);
     if (own.length) return stamped(own, job, true);
     if (listed.length) {
@@ -265,7 +274,7 @@ export function jobReady(job) {
     if (typeof extension().modelChain === 'function') return true;
     if (aiEnvOverride()) return !!main.model;
     const routes = getJobRoutes();
-    if ((routes[job] || []).length || routes[BACKUPS].length) return true;
+    if (listOf(routes, job).length || routes[BACKUPS].length) return true;
     return !nothingConnected(main) && !!main.model;
 }
 
@@ -288,6 +297,22 @@ export function firstChoice(job, { model = null, quiet = false } = {}) {
         if (err?.unavailable === true || err?.final === true) return { ...chainOf(job, { model, quiet }, true)[0], unavailable: true };
         throw err;
     }
+}
+
+/**
+ * The refusal every call would get now, when an extension holds all models back
+ * (a spent allowance): its sentence, for the status. Null when a call goes out.
+ */
+export function heldBack() {
+    let refusal = null;
+    for (const job of ['conversation', 'courses']) {
+        try { chainFor(job, { quiet: true }); return null; }
+        catch (err) {
+            if (err?.final !== true || err.noModel) return null;
+            refusal = err;
+        }
+    }
+    return refusal && aiSentence(refusal);
 }
 
 /**

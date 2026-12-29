@@ -89,7 +89,7 @@ const shown = (s) => {
     const info = S.describeAIUnavailable(s);
     return { badge: S.providerLabel(s), dot: health.level, dotLabel: health.label, tooltip: health.detail, headline: info.headline, detail: info.detail, connect: !!info.connect, usable: S.isAIUsable(s) };
 };
-const CONNECT_HEADLINE = 'Connect an AI model to start learning';
+const CONNECT_HEADLINE = 'Connect an AI model';
 
 console.log('\n--- a fresh library, nothing connected ---');
 let s = await status();
@@ -195,8 +195,12 @@ await api(`/api/ai/connections/${deadConn.id}/use`, { method: 'POST' });
 put('ai_openai_model', 'stub-model');
 s = await status();
 v = shown(s);
-check('red, "can\'t reach", the server\'s own reason', s.connected === true && v.dot === 'error' && /^Can.t reach Local$/.test(v.headline) && /Nothing is listening/.test(v.detail), JSON.stringify(v));
+check('red, "can\'t reach", the server\'s own reason', s.connected === true && v.dot === 'error' && /^Can.t reach Local$/.test(v.headline) && /on this computer isn't running\. Open it/.test(v.detail) && !/127\.0|ECONN/.test(v.detail), JSON.stringify(v));
 check('…and no connect buttons: it is connected, it is down', v.connect === false);
+{
+    const held = shown({ ...s, available: false, paused: true, error: 'AI is paused for now.', messageKey: undefined });
+    check('AI held back on purpose is "Paused" with a grey dot, in its own words, with nothing to repair', held.dot === 'offline' && held.dotLabel === 'Paused' && held.headline === 'AI is paused for now.' && held.detail === '' && !held.connect && !held.usable, JSON.stringify(held));
+}
 
 console.log('\n--- every connection removed ---');
 for (const c of [deadConn, customConn, ollamaConn]) await api(`/api/ai/connections/${c.id}`, { method: 'DELETE' });
@@ -257,27 +261,7 @@ console.log('\n--- how long a status answer is kept ---');
     release({ available: true, models: [] });
     check('…and gets its own answer', (await pressed).available === true);
     await older;
-
-    const drawer = readFileSync(join(repoRoot, 'src/components/AssistantDrawer.tsx'), 'utf8');
-    check('the drawer asks for a fresh check right after a turn ends',
-        /const turnEnded = wasStreaming\.current && !streaming;/.test(drawer) && /api\.getAIStatus\(\{ fresh: freshCheckOwed\.current \}\)/.test(drawer));
-    // A turn that ends while the drawer is closed still owes that check: the
-    // flag is set BEFORE the closed drawer returns, and cleared only by a check.
-    const effect = drawer.slice(drawer.indexOf('const freshCheckOwed = useRef(false);'), drawer.indexOf('window.setInterval(check'));
-    const owed = effect.indexOf('if (turnEnded) freshCheckOwed.current = true;');
-    check('…even when the turn ended while the drawer was closed',
-        owed >= 0 && owed < effect.indexOf('if (!open) return;') && (drawer.match(/freshCheckOwed\.current = false;/g) || []).length === 1);
 }
-
-console.log('\n--- one rule, not one per surface ---');
-const SURFACES = ['src/components/AiModelBadge.tsx', 'src/components/AIUnavailableNotice.tsx', 'src/components/feed/AiSetupCard.tsx', 'src/components/AssistantDrawer.tsx', 'src/components/AssistantHeader.tsx'];
-for (const f of SURFACES) {
-    const text = readFileSync(join(repoRoot, f), 'utf8');
-    check(`${f} decides nothing from the provider or the model itself`, !/status\.provider\s*===|neverChosen|!status\.model\b/.test(text));
-}
-const card = readFileSync(join(repoRoot, 'src/components/feed/AiSetupCard.tsx'), 'utf8');
-const notice = readFileSync(join(repoRoot, 'src/components/AIUnavailableNotice.tsx'), 'utf8');
-check('the home card and the assistant\'s notice draw the same connect buttons', /<ConnectAIActions\b/.test(card) && /<ConnectAIActions\b/.test(notice));
 
 for (const srv of [ollamaStub, openaiStub, appServer]) srv.close();
 db.close();

@@ -25,15 +25,18 @@ import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageL
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText, topicRange } from './courseSize.js';
+import { DECK_PHOTO_MAX, WORD_ASK_DEFAULT, WORD_ASK_MAX } from '../src/utils/wordList.ts';
+import { LANGUAGES } from './languageCatalog.js';
 import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
+import { STAGE_LIBRARIES, THREE_ADDONS, markStageBuild, scriptOpenings, scriptType, stageImports } from './widgetStage.js';
 import { isSceneCode } from './scene3dCheck.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
-import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
+import { aiSentence, endpointBody, k, keyed, KeyedError, keyOf, learnerError, publicBody } from './clientError.js';
 import { offersRemembering } from './rememberOffers.js';
-import { SPEND_LIMIT_RE } from './spendLimit.js';
+import { NO_BALANCE_RE, SPEND_LIMIT_RE } from './spendLimit.js';
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
 import { keywordPassages } from './passageSearch.js';
 
@@ -408,6 +411,12 @@ function envKeyOrigin() {
  * generation down with it.
  */
 /**
+ * An address without what may hold a key (user name, password, query): what
+ * failed is shown on screen, and copied into bug reports.
+ */
+const bareAddress = (url) => String(url ?? '').trim().replace(/^(https?:\/\/)[^/?#]*@/i, '$1').replace(/[?#].*$/s, '');
+
+/**
  * Attach the endpoint context to an error on its way out.
  *
  * A failed generation surfaces in the TaskDock as one line of text, and
@@ -421,7 +430,8 @@ export function tagAIError(err, fields = {}) {
     try {
         for (const [k, v] of Object.entries(fields)) {
             if (v === undefined) continue;
-            Object.defineProperty(err, k, { value: v, enumerable: false, configurable: true });
+            const value = k === 'endpoint' && typeof v === 'string' ? bareAddress(v) : v;
+            Object.defineProperty(err, k, { value, enumerable: false, configurable: true });
         }
     } catch { /* a frozen error is still an error */ }
     return err;
@@ -554,7 +564,11 @@ export function aiProvenanceFields(overrides = {}) {
  * would otherwise leave the model generating on the host (server/ollamaClient.js).
  */
 function createOllamaClient(settings = getAISettings(), signal = null) {
-    return new Ollama({ host: settings.ollamaUrl, ...(signal ? { signal } : {}) });
+    return new Ollama({
+        host: settings.ollamaUrl, ...(signal ? { signal } : {}),
+        // Where nothing answered, for the failure record.
+        unreached: err => tagAIError(err, { endpoint: settings.ollamaUrl }),
+    });
 }
 
 // OpenAI-compatible client (plain fetch — no SDK dependency)
@@ -719,12 +733,9 @@ function retryAfterMs(res) {
     return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
 }
 
-/** Some providers say "the balance is gone" with a 429 (OpenAI's
- *  insufficient_quota, Z.ai's 1113, Kimi's exceeded_current_quota_error). That
- *  will not change in seconds, so it is an answer, not a reason to wait. Read
- *  from a clone, so the caller still gets the body. */
-export const NO_BALANCE_RE = /insufficient_quota|insufficient (account )?balance|no resource package|exceeded_current_quota|package has expired|arrearage/i;
-export { SPEND_LIMIT_RE };
+export { NO_BALANCE_RE, SPEND_LIMIT_RE };
+/** An empty account or a spent limit will not change in seconds: an answer, not
+ *  a reason to wait. Read from a clone, so the caller still gets the body. */
 async function saysNoBalance(res) {
     try {
         const text = (await res.clone().text()).slice(0, 4000);
@@ -752,6 +763,8 @@ async function aiFetchWithRetry(url, init, { signal, label = 'request', fetchImp
         try {
             res = await fetchImpl(url, init);
         } catch (err) {
+            // Where nothing answered, for the failure record; a refused request names its own.
+            if (err?.message === 'fetch failed') tagAIError(err, { endpoint: url.replace(/\/chat\/completions$/, '') });
             // A cancel or a timeout is the answer, not a hiccup; so is an
             // address refused before anything was sent (`noRetry`), and so is an
             // extension's final refusal (server/extension.js).
@@ -780,7 +793,7 @@ async function openAIListModels(settings, { timeoutMs = 5000 } = {}) {
     });
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
-        throw tagAIError(new Error(`GET ${base}/models failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
+        throw tagAIError(new Error(`GET ${bareAddress(base)}/models failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
             { httpStatus: res.status, responseBody: body, endpoint: base });
     }
     const json = await res.json();
@@ -855,9 +868,6 @@ export function emptyReplyReason({ finishReason = '', reasoningTokens = 0, think
     if (finishReason === 'length') {
         return `It hit its output limit before writing anything. ${fix}`;
     }
-    if (finishReason === 'content_filter') {
-        return 'The endpoint\'s own content filter blocked the reply. Nothing about the request reached a model that would answer it.';
-    }
     return 'The endpoint reported no reason. If it keeps happening, the model or the endpoint is the thing to change.';
 }
 
@@ -870,7 +880,24 @@ function emptyReplyError(settings, shape, extra = {}) {
     );
 }
 
-async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, maxTokens } = {}) {
+/** The model, or its provider's filter, declined: `finish_reason` is
+ *  `content_filter`, before any text or halfway through. Nothing of such a reply
+ *  is an answer, neither the text before the stop nor a tool call in it. Marked
+ *  `emptyReply` too, so every reader of a reply without an answer takes it;
+ *  `rawResponse: null` keeps the fragment out of the failure's details. */
+const DECLINED = 'content_filter';
+function declinedReplyError(settings, shape, extra = {}) {
+    return tagAIError(
+        Object.assign(learnerError(k('The AI model declined this request. Word it differently, or pick another model in Settings → AI & Models.')), { rawResponse: null }),
+        { ...shape, provider: settings.provider, model: settings.model, emptyReply: true, ...extra },
+    );
+}
+
+/** The model that took a reply over, named by the app's own Anthropic wire
+ *  (anthropicWire.js). The same field from any other endpoint says nothing. */
+const answeredBy = (settings, json) => (wireOf(settings) === 'anthropic' && json?.answered_model) || '';
+
+async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, onModel, maxTokens } = {}) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     await routingReady(settings);
@@ -887,17 +914,21 @@ async function openAIChat(settings, messages, { temperature, top_p, signal, oper
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
         if (affordable) {
             console.log(`[AI] chat ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
-            return openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, maxTokens: affordable });
+            return openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, onModel, maxTokens: affordable });
         }
         throw tagAIError(
-            new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
+            new Error(`Chat request to ${bareAddress(base)} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
               attempts: res.attemptsUsed });
     }
     const json = await res.json();
     onUsage?.(json?.usage);
+    const shape = readReplyShape(json);
+    if (shape.finishReason === DECLINED) throw declinedReplyError(settings, shape, { endpoint: base });
     const content = json?.choices?.[0]?.message?.content?.trim() || '';
-    if (!content) throw emptyReplyError(settings, readReplyShape(json), { endpoint: base });
+    if (!content) throw emptyReplyError(settings, shape, { endpoint: base });
+    const tookOver = answeredBy(settings, json);
+    if (tookOver) onModel?.(tookOver);
     return content;
 }
 
@@ -938,7 +969,7 @@ export const USAGE_WAIT = { ms: 1000 };
  *  loopback wire; nothing else writes it. */
 export const USAGE_AFTER_FINISH = new Set(['openrouter']);
 
-async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, countsTokens = false, usageRefused = false, maxTokens } = {}, priorAttempts = 0) {
+async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, onModel, countsTokens = false, usageRefused = false, maxTokens } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     // `fields` are spread LAST by openAIBody, so passing the tool schemas
@@ -969,7 +1000,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // encrypted block another host made): the turn goes on without it.
     const withoutIt = (used) => {
         console.log(`[AI] chat stream ${settings.model} got 400 over the reasoning sent back; asking once more without it`);
-        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens }, used);
+        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens }, used);
     };
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
@@ -977,7 +1008,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // call: asked once more without it, still reading on after the
         // finish (for the usage wait) for whatever it sends anyway.
         if (countsTokens && !usageRefused && res.status === 400 && /stream_options/.test(body)) {
-            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true, maxTokens }, attempts);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused: true, maxTokens }, attempts);
             return;
         }
         if (refusesReasoning(wireOf(settings), messages, res.status, body)) {
@@ -987,11 +1018,11 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
         if (affordable) {
             console.log(`[AI] chat stream ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
-            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens: affordable }, attempts);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens: affordable }, attempts);
             return;
         }
         throw tagAIError(
-            new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
+            new Error(`Chat request to ${bareAddress(base)} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
               attempts });
     }
@@ -1037,7 +1068,8 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // body or USAGE_WAIT.ms, whichever is first (the first usage block ends it
     // there, unless the caller counts); elsewhere it ends at the finish. Nothing after the finish is yielded,
     // and a read that fails in that wait ends it quietly (the answer is
-    // whole), unless the caller aborted: that still throws.
+    // whole), unless the caller aborted: that still throws, but for a reply
+    // already declined, which stays declined.
     // Some wires (Gemini's) repeat the running usage on several chunks, before
     // and after the finish: the blocks are snapshots, so a caller that counts
     // tokens has the stream read to its end, and only the last block is told,
@@ -1065,7 +1097,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         const read = reader.read();
         let timer;
         return Promise.race([
-            read.catch((e) => { if (signal?.aborted) throw e; return { done: true }; }),
+            read.catch((e) => { if (signal?.aborted && finishReason !== DECLINED) throw e; return { done: true }; }),
             new Promise(r => { timer = setTimeout(() => r({ done: true }), Math.max(0, finishedAt + USAGE_WAIT.ms - performance.now())); }),
         ]).finally(() => clearTimeout(timer));
     };
@@ -1107,6 +1139,8 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                               && AI_RETRY_STATUSES.has(httpStatus) && attempts < AI_RETRY_ATTEMPTS });
                 }
                 noteUsage(json);
+                const tookOver = answeredBy(settings, json);
+                if (tookOver) onModel?.(tookOver);
                 const choice = json.choices?.[0];
                 const delta = choice?.delta || {};
                 const reasoning = delta.reasoning_content ?? delta.reasoning;
@@ -1132,6 +1166,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
             }
         }
         tellUsageOnce();
+        if (finishReason === DECLINED) throw declinedReplyError(settings, { finishReason, reasoningTokens: 0, thinkingChars }, { endpoint: base, streamed: true });
         signal?.throwIfAborted();
         yield* flushToolCalls();
         yield endOfStream();
@@ -1338,18 +1373,22 @@ const VISION_TRANSCRIBE_PROMPT =
 // vision model chosen on the connection in use) applies when that job has no
 // list of its own. Each model in the list gets its own timer, and the next is
 // asked only after a failure another model could fix (aiJobs.js `fallsOver`).
+// `job`: 'files' for a page of a file, which has a list of its own.
+// `whole`: an answer cut at the model's length limit throws (`cutShort`)
+// instead of coming back as if it were the whole page.
 // `wanted`, when given, is asked right before each model's request leaves,
 // after its probes: once it answers no, nothing is sent and the call ends with
 // an `UnwantedError` no other model is asked to fix.
 export async function transcribeImageToText(png, options = {}) {
-    const { signal, model, answered, seenOnly = false } = options;
+    const { signal, model, answered, seenOnly = false, away, job = 'vision' } = options;
     const { chainFor } = await aiJobs();
-    let chain = chainFor('vision', { model: model || null });
+    let chain = chainFor(job, { model: model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
-    if (seenOnly) chain = await seeingOnly(chain, SEEN_AS[seenOnly] ?? ['yes'], signal);
+    if (seenOnly) chain = await seeingOnly(chain, SEEN_AS[seenOnly] ?? ['yes'], signal, away);
     const last = chain[chain.length - 1];
-    return withFallback('vision', chain, signal, answered, async (settings) => {
-        const text = await transcribeOnce(settings, png, options);
+    return withFallback(job, chain, signal, answered, async (settings, onModel) => {
+        // Chosen for being known to see: no other model may finish it (sentOn).
+        const text = await transcribeOnce(seenOnly ? { ...settings, oneModel: true } : settings, png, { ...options, onModel });
         // An empty reading is a model that could not read the picture, so the
         // next one is asked. The last one's '' is the answer callers expect
         // ("nothing legible"), as it was before the list.
@@ -1403,6 +1442,10 @@ function callChain(chainFor, job, pick, options) {
     }
 }
 
+/** The settings a call is sent with: one that picked its model stays on it, so
+ *  its provider is not asked to let another model finish (aiWire.js). */
+const sentOn = (settings, pick) => (typeof pick === 'function' ? { ...settings, oneModel: true } : settings);
+
 /** Hand an answer's token counts to the caller that asked for them, with the
  *  model that gave them. Never throws: a counter is not worth a failed call.
  *  A block without both counts (`{}`, no reply count, a negative one) is no
@@ -1424,20 +1467,34 @@ function tellUsage(onUsage, usage, settings) {
  *  runs only in a photo run the learner started, also takes 'listed'
  *  (server/photoMarks.js), never 'maybe'. A part the learner asks to see
  *  marked takes 'maybe' too: they are waiting, and the look proves its sight.
+ *  A scanned page takes 'proved': many are sent, so a model of unknown sight
+ *  first reads a number from a small picture (`provesSight`).
+ *  `away`: one run's models that could not be tested, with why (`sightKey` ->
+ *  error); they are not waited for again while another one reads.
  *  None left throws an error marked `noSight`. */
-const SEEN_AS = { listed: ['yes', 'listed'], maybe: ['yes', 'listed', 'maybe'] };
-async function seeingOnly(chain, accept = ['yes'], signal = null) {
+const SEEN_AS = { listed: ['yes', 'listed'], maybe: ['yes', 'listed', 'maybe'], proved: ['yes', 'listed', 'proved'] };
+async function seeingOnly(chain, accept = ['yes'], signal = null, away = new Map()) {
     // Where a model of unknown sight may be asked, one whose probe failed is of
     // unknown sight: the call then fails in its own words, not as "cannot see".
-    const unknown = accept.includes('maybe') ? 'maybe' : 'no';
+    const unknown = accept.includes('maybe') || accept.includes('proved') ? 'maybe' : 'no';
     const places = [];
+    let unproved = null;
     for (let i = 0; i < chain.length; i++) {
         // A stopped run asks no further model what it sees.
         signal?.throwIfAborted();
         const s = chain[i];
-        if (s.enabled && s.model && accept.includes(await visionAvailability(s.model, s, { signal, unknown }).catch(() => 'no'))) places.push(i);
+        if (!s.enabled || !s.model) continue;
+        if (away.has(sightKey(s))) { unproved ??= away.get(sightKey(s)); continue; }
+        let seen = await visionAvailability(s.model, s, { signal, unknown }).catch(() => 'no');
+        if (seen === 'maybe' && accept.includes('proved')) {
+            // One that cannot be reached is left out; the others may still read.
+            try { if (await provesSight(s, signal)) seen = 'proved'; } catch (err) { unproved ??= err; away.set(sightKey(s), err); }
+        }
+        if (accept.includes(seen)) places.push(i);
     }
     signal?.throwIfAborted();
+    if (!places.length) away.clear();
+    if (!places.length && unproved) throw unproved;
     if (!places.length) throw Object.assign(new Error('No model in the vision list is known to see pictures'), { noSight: true });
     const seeing = places.map(i => chain[i]);
     for (const [key, value] of [['listsSet', chain.listsSet], ['places', places], ['of', chain.length]]) {
@@ -1446,14 +1503,51 @@ async function seeingOnly(chain, accept = ['yes'], signal = null) {
     return seeing;
 }
 
-/** Try `once(settings)` down the chain; the first answer wins. A failure moves
+const sightProofs = new Map(); // `base|model` -> Promise<boolean>
+const blind = new Set(); // the same keys, proved to see nothing
+const sightKey = (s) => `${s.provider === 'openai' ? normalizeOpenAIBaseUrl(s.baseUrl) : s.ollamaUrl}|${s.model}`;
+
+/** Whether this model was shown the test picture and could not read it. */
+export const provedBlind = (settings) => blind.has(sightKey(settings));
+
+/** Whether a model nothing is known about reads a number drawn in a picture. A
+ *  model that ignores pictures answers too, with invented text, and only this
+ *  tells it apart. A yes or a wrong number is kept for the process's life; a
+ *  failed request is thrown, and asked again next time. */
+function provesSight(settings, signal) {
+    const key = sightKey(settings);
+    if (!sightProofs.has(key)) {
+        const asked = (async () => {
+            const { sightTest } = await import('./sightTest.js');
+            const { png, number } = await sightTest();
+            const said = await transcribeOnce({ ...settings, oneModel: true }, png, { signal, timeout: 60000, prompt: 'Write the number shown in this picture. Answer with the digits only.' })
+                .catch(async (err) => {
+                    // A model without sight often refuses the picture itself; an
+                    // account out of credit answers 400 too, and is told so.
+                    const { failureOf } = await import('./aiConnections.js');
+                    if ([400, 415, 422].includes(Number(err?.httpStatus ?? err?.status_code)) && failureOf(err).reason === 'other') return '';
+                    throw err;
+                });
+            const sees = said.replace(/\D/g, '').includes(number);
+            if (!sees) blind.add(key);
+            return sees;
+        })();
+        sightProofs.set(key, asked);
+        asked.catch(() => sightProofs.delete(key));
+    }
+    return sightProofs.get(key);
+}
+
+/** Try `once(settings, onModel)` down the chain; the first answer wins, under the
+ *  model `onModel` names when the provider had another finish it. A failure moves
  *  on only when `fallsOver` allows it, and the last failure is the one thrown. */
 async function withFallback(job, chain, signal, answered, once, refusedWhatItCarried = () => false) {
     const { fallsOver } = await aiJobs();
     for (let i = 0; ; i++) {
+        let by = chain[i].model;
         try {
-            const out = await once(chain[i]);
-            recordAnswer(job, chain[i], answered);
+            const out = await once(chain[i], (model) => { by = model; });
+            recordAnswer(job, { ...chain[i], model: by }, answered);
             return out;
         } catch (err) {
             failedOn(err, chain[i]);
@@ -1522,7 +1616,7 @@ function stillWanted(wanted) {
     }
 }
 
-async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000, prompt, mime = 'image/png' } = {}) {
+async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout = 120000, prompt, mime = 'image/png', whole = false } = {}) {
     const instruction = prompt || VISION_TRANSCRIBE_PROMPT;
     const visionModel = settings.model;
     if (!visionModel) throw learnerError('No model selected — choose one in Settings → AI & Models');
@@ -1562,10 +1656,15 @@ async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000,
             });
             if (!res.ok) {
                 const body = withoutKey(await res.text().catch(() => ''), settings);
-                throw tagAIError(new Error(`Vision request to ${baseUrl} failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
+                throw tagAIError(new Error(`Vision request to ${bareAddress(baseUrl)} failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
                     { provider: 'openai', model: visionModel, endpoint: baseUrl, httpStatus: res.status, responseBody: body.slice(0, 300) });
             }
             const json = await res.json();
+            const shape = readReplyShape(json);
+            if (shape.finishReason === DECLINED) throw declinedReplyError(settings, shape, { endpoint: baseUrl });
+            const tookOver = answeredBy(settings, json);
+            if (tookOver) onModel?.(tookOver);
+            if (whole && shape.finishReason === 'length') throw cutShortError();
             return json?.choices?.[0]?.message?.content?.trim() || '';
         }
         // Ollama: images ride on the message as an array of base64 strings.
@@ -1604,11 +1703,14 @@ async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000,
             }),
             stopped,
         ]);
+        if (whole && response.done_reason === 'length') throw cutShortError();
         return response.message?.content?.trim() || '';
     } finally {
         clearTimeout(timeoutId);
     }
 }
+
+const cutShortError = () => tagAIError(new Error('The reading was cut at the model\'s length limit'), { cutShort: true });
 
 // Health & Models
 
@@ -1616,7 +1718,7 @@ async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000,
  *  not (aiConnections.js tests a saved one through this). Throws on failure. */
 export async function listModelsFor(settings) {
     if (settings.provider === 'openai') return openAIListModels(settings, { timeoutMs: 10000 });
-    const ollama = new Ollama({ host: settings.ollamaUrl });
+    const ollama = createOllamaClient(settings);
     let timer;
     try {
         const listed = await Promise.race([
@@ -1635,12 +1737,34 @@ export async function tinyReplyFor(settings, { signal } = {}) {
     if (settings.provider === 'openai') {
         return openAIChat({ ...settings, reasoningEffort: 'low' }, ask, { signal: signal ?? AbortSignal.timeout(60000), operation: 'default' });
     }
-    const res = await new Ollama({ host: settings.ollamaUrl }).chat({
+    const res = await createOllamaClient(settings).chat({
         model: settings.model, messages: ask, stream: false,
         options: { num_predict: 16, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, ask) },
     });
     return res.message?.content?.trim() || '';
 }
+
+/** Is this address the machine Terramentor runs on? */
+function onThisComputer(url) {
+    try { return /^(localhost|127(\.\d+){3}|\[::1\]|0\.0\.0\.0|host\.docker\.internal)$/i.test(new URL(url).hostname); }
+    catch { return false; }
+}
+
+/** Nothing answered at the model's address: the one thing to check, by where it is. */
+function unreachable(url) {
+    if (onThisComputer(url)) return keyed("The AI model app on this computer isn't running. Open it, then try again.");
+    let who = String(url || '');
+    try { who = new URL(url).host || who; } catch { /* named as it was typed */ }
+    // The app set this one itself: said by its name, and nobody has to check it.
+    if (/^(.+\.)?openrouter\.ai$/i.test(who)) return keyed("Can't reach {{who}}. Check your internet connection, then try again.", { who: 'OpenRouter' });
+    return keyed("Can't reach {{who}}. Check its address and your connection.", { who });
+}
+
+/** Something answered there, but not as a model provider does: the address is wrong, or the reply is no model list. */
+const ANSWERED_WRONG = k('The provider answered with an error. Check the address and the key, or try again in a minute.');
+const answeredWrong = (err) => (err?.httpStatus == null
+    ? err?.name === 'SyntaxError'
+    : [400, 404, 405].includes(err.httpStatus) && !SPEND_LIMIT_RE.test(String(err.responseBody ?? '')));
 
 /** Can `settings`' endpoint be reached, and which models does it list? The
  *  connection in use unless a caller names the one it will ask (a job's first
@@ -1659,17 +1783,21 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             if (LAB_RULES[wireOf(settings)] && [404, 405, 501].includes(error?.httpStatus)) return { available: true, models: [], listed: false };
             const code = error?.cause?.code;
             let body;
-            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('Connection timed out');
+            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('The AI model took too long to answer. Try again.');
+            else if (error?.final !== true && answeredWrong(error)) body = keyed(ANSWERED_WRONG);
             else if (code === 'ECONNREFUSED' || error?.message === 'fetch failed') {
                 // undici reports every transport failure as the bare "fetch failed"
-                // and hides the reason in `cause`; a first-run card printing
-                // "fetch failed" tells a stranger nothing.
-                const url = normalizeOpenAIBaseUrl(settings.baseUrl);
-                body = code && code !== 'ECONNREFUSED'
-                    ? keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running? ({{code}})', { url, code })
-                    : keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running?', { url });
-            } else body = error?.message ? ownWords(error) : keyed('Cannot connect to the API endpoint');
-            return { available: false, ...body, httpStatus: error?.httpStatus ?? null };
+                // and hides the reason in `cause`. What to do differs by where the
+                // model is: an app to open here, or the connection to a service.
+                body = unreachable(settings.baseUrl);
+            } else {
+                // The app's own word (a ChatGPT sign-in that ended) is the reason, not an address out of reach.
+                const own = keyOf(error);
+                body = aiSentence(error) ?? (own.messageKey ? keyed(own.messageKey, own.params) : unreachable(settings.baseUrl));
+            }
+            // Held back on purpose (an extension's final refusal), not out of reach.
+            const paused = error?.final === true && !error.noModel;
+            return { available: false, ...(paused ? { paused } : {}), ...body, httpStatus: error?.httpStatus ?? null, endpoint: error?.endpoint ?? null };
         }
     }
     // ollama.list() takes no signal, so enforce the timeout by racing it —
@@ -1689,17 +1817,16 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             models: models.models || []
         };
     } catch (error) {
-        const code = error.cause?.code;
-        let body = keyed('Cannot connect to Ollama');
-        if (error.name === 'AbortError') body = keyed('Connection timed out');
-        else if (code === 'ECONNREFUSED' || error.message === 'fetch failed') {
-            // undici's bare "fetch failed" is every transport failure at once;
-            // say what a person can act on and keep the code when there is one.
-            const url = settings.ollamaUrl || DEFAULT_OLLAMA_URL;
-            body = code && code !== 'ECONNREFUSED'
-                ? keyed('Ollama is not running at {{url}}. Please start Ollama first. ({{code}})', { url, code })
-                : keyed('Ollama is not running at {{url}}. Please start Ollama first.', { url });
-        } else if (error.message) body = ownWords(error);
+        // undici's bare "fetch failed" is every transport failure at once: say
+        // what a person can act on.
+        const body = error.name === 'AbortError'
+            ? keyed('The AI model took too long to answer. Try again.')
+            // Busy, or still loading a model, is its own trouble; any other status is the address.
+            : [408, 429].includes(error.status_code) || error.status_code >= 500 ? aiSentence({ httpStatus: error.status_code })
+            : error.status_code ? keyed(ANSWERED_WRONG)
+            : onThisComputer(settings.ollamaUrl || DEFAULT_OLLAMA_URL)
+                ? keyed("Ollama isn't running. Open it, then try again.")
+                : keyed("Can't reach Ollama at {{url}}. Check that it is running there.", { url: bareAddress(settings.ollamaUrl) });
         return { available: false, ...body, httpStatus: error.status_code ?? null };
     } finally {
         clearTimeout(timeoutId);
@@ -1794,13 +1921,27 @@ export async function probeAiReachable({ timeoutMs = 4000, job = null } = {}) {
         // Only a failure the call itself would move on from: a first model that
         // does not answer in time would hold the call until its own timeout.
         if (chain.length > 1 && (await aiJobs()).fallsOver(error)) return { ok: true };
-        let body = endpointBody(null, error);
+        // The Ollama client says it as `status_code`.
+        const httpStatus = error?.httpStatus ?? error?.status_code ?? null;
+        // A lab that publishes no model list is there all the same (checkOllamaHealth).
+        if (settings.provider === 'openai' && LAB_RULES[wireOf(settings)] && [404, 405, 501].includes(httpStatus)) return { ok: true };
+        let body = endpointBody(null, httpStatus && error.httpStatus == null ? { httpStatus } : error);
         if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-            body = keyed('The AI server did not respond in time');
+            body = keyed('The AI model took too long to answer. Try again.');
         } else if (error?.cause?.code === 'ECONNREFUSED') {
-            body = keyed('Nothing is listening at the AI endpoint — is your model server (llama-swap / Ollama / LM Studio) running?');
+            body = unreachable(settings.provider === 'ollama' ? settings.ollamaUrl || DEFAULT_OLLAMA_URL : settings.baseUrl);
+        } else if (error?.final !== true && httpStatus === 404) {
+            body = keyed(ANSWERED_WRONG);
         }
-        return { ok: false, ...body };
+        // What a failure record names the cause and the button by. A 404 stays out,
+        // as before a course (createProject.js): no model was asked for yet, so
+        // it is the address, which the sentence says and the button follows.
+        return {
+            ok: false, ...body,
+            ...(httpStatus && httpStatus !== 404 ? { httpStatus, responseBody: error?.responseBody } : {}),
+            ...(error?.endpoint ? { endpoint: error.endpoint } : {}),
+            ...(error?.final === true ? { final: true, ...(error.noModel === true ? { noModel: true } : {}) } : {}),
+        };
     }
 }
 
@@ -1913,10 +2054,10 @@ export const operationTimeoutMs = (operation) => OPERATION_TIMEOUTS[operation] ?
 export async function generateResponse(prompt, system_prompt = '', context = [], options = {}) {
     const { jobOf, chainFor } = await aiJobs();
     const job = jobOf(options);
-    const chain = callChain(chainFor, job, options.pick, { model: options.model || null });
+    const chain = callChain(chainFor, job, options.pick, { model: options.model || null, operation: options.operation });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
     return withFallback(job, chain, options.signal, options.answered,
-        (settings) => generateOnce(settings, prompt, system_prompt, context, options),
+        (settings, onModel) => generateOnce(sentOn(settings, options.pick), prompt, system_prompt, context, { ...options, onModel }),
         (err) => refusedWhatItCarried(err, options, context));
 }
 
@@ -1989,15 +2130,13 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
             // fetch takes the combined signal directly — timeout and caller
             // cancellation both abort the HTTP request itself.
             content = await openAIChat(settings, messages, {
-                temperature, top_p, signal: timeoutController.signal, operation,
+                temperature, top_p, signal: timeoutController.signal, operation, onModel: options.onModel,
                 onUsage: (u) => { usage = u; tellUsage(options.onUsage, u, settings); },
             });
         } else {
             // A fresh client per call, so `abort()` — which cancels every
             // in-flight request of the instance — can only ever hit this one.
-            const ollama = new Ollama({
-                host: settings.ollamaUrl,
-            });
+            const ollama = createOllamaClient(settings);
 
             const chatOptions = {
                 model: settings.model,
@@ -2147,24 +2286,28 @@ const isTransportStall = (err) => [err?.code, err?.cause?.code]
  * a word, a line of thinking, a tool call — it is on the learner's screen, so
  * a failure after that is thrown, never sent to the next model to splice a
  * second answer onto the first. The model is recorded as the answer at that
- * first part, so a reply stopped or cut off midway still names who wrote it.
+ * first part, so a reply stopped or cut off midway still names who wrote it (and
+ * again when the provider hands the reply to another of its models).
  * `job` defaults to the conversation. Each attempt watches the reasoning
  * channel for a loop (`streamOnce`).
  */
 export async function* streamResponse(prompt, systemPrompt = '', context = [], options = {}) {
     const { jobOf, chainFor, fallsOver } = await aiJobs();
     const job = jobOf({ job: options.job, operation: 'chat' });
-    const chain = callChain(chainFor, job, options.pick);
+    const chain = callChain(chainFor, job, options.pick, { operation: options.operation });
     for (let i = 0; ; i++) {
         let yielded = false;
+        let by = chain[i].model;
+        const record = () => recordAnswer(job, { ...chain[i], model: by }, options.answered);
+        const onModel = (model) => { by = model; if (yielded) record(); };
         const [p, s] = i ? answeringAs(prompt, systemPrompt, chain[0].model, chain[i].model) : [prompt, systemPrompt];
         try {
-            for await (const part of streamOnce(chain[i], p, s, context, options)) {
-                if (!yielded) recordAnswer(job, chain[i], options.answered);
+            for await (const part of streamOnce(sentOn(chain[i], options.pick), p, s, context, { ...options, onModel })) {
+                if (!yielded) record();
                 yielded = true;
                 yield part;
             }
-            if (!yielded) recordAnswer(job, chain[i], options.answered);
+            if (!yielded) record();
             return;
         } catch (err) {
             failedOn(err, chain[i]);
@@ -2373,7 +2516,7 @@ async function* streamResponseRaw(
         // The operation sets the thinking budget (`effortFor`); a caller that
         // names none streams as a conversation, as every stream did before.
         yield* openAIChatStream(settings, messages, {
-            temperature, top_p: 0.9, signal, tools: options.tools, onUsage: options.onUsage, countsTokens: options.countsTokens === true,
+            temperature, top_p: 0.9, signal, tools: options.tools, onUsage: options.onUsage, onModel: options.onModel, countsTokens: options.countsTokens === true,
             operation: typeof options.operation === 'string' && options.operation ? options.operation : 'chat',
         });
         return;
@@ -2441,7 +2584,7 @@ export async function* streamProjectThinking(
     { lang = null, sources = '', time = null } = {}
 ) {
     const { system, user } = AI_PROMPTS.project_thinking(projectName, projectDescription, { lang, sources, time });
-    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', callId: 'create.thinking' });
+    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', operation: 'planning_notes', callId: 'create.thinking' });
 }
 
 /**
@@ -2455,7 +2598,8 @@ export async function* streamProjectThinking(
  * its 2,000 characters.
  *
  * A stream that fails part-way rethrows with what was read so far on
- * `err.partial`, so the outline still gets the notes the learner saw.
+ * `err.partial`, so the outline still gets the notes the learner saw. A reply
+ * the model declined leaves none: the outline is planned without it.
  */
 export async function readPlanningNotes(parts, show) {
     let notes = '', trace = '', shown = 0;
@@ -2469,7 +2613,7 @@ export async function readPlanningNotes(parts, show) {
             }
         }
     } catch (err) {
-        if (err && typeof err === 'object') err.partial = notes.trim() ? notes : trace;
+        if (err && typeof err === 'object' && err.finishReason !== DECLINED) err.partial = notes.trim() ? notes : trace;
         throw err;
     }
     if (notes.trim()) return notes;
@@ -2747,7 +2891,9 @@ function htmlToText(html) {
 /** The page a result actually points at, out of DuckDuckGo's redirect wrapper. */
 function ddgTargetUrl(href) {
     const wrapped = String(href).match(/[?&]uddg=([^&]+)/);
-    let url = wrapped ? decodeURIComponent(wrapped[1]) : String(href);
+    let url = String(href);
+    // One result with a broken address is dropped, not the whole search.
+    try { if (wrapped) url = decodeURIComponent(wrapped[1]); } catch { return ''; }
     if (url.startsWith('//')) url = `https:${url}`;
     return url;
 }
@@ -2993,42 +3139,47 @@ const VISUALS_GUIDE = `
 FIRST RULE FOR EVERY VISUAL BLOCK: it contains ONLY the finished spec — zero comments, zero planning text, no "let's try…"/"okay, better:"; ONE block per idea, emitted right the first time. Never restart or open a second block of the same kind. Think silently before you open the fence.
 
 You can embed live visuals with fenced code blocks — the app renders them inline:
-- \`\`\`mermaid — diagrams: flowchart, sequence, state, ER, mindmap, timeline, pie.
+- \`\`\`mermaid — diagrams: flowchart, sequence, state, ER, mindmap, pie.
 - \`\`\`vega-lite — data charts (bar/line/scatter/area) as a Vega-Lite JSON spec.
-- \`\`\`plot — graphs of math functions: one expression per line (e.g. sin(x)), or JSON {"data":[{"fn":"x^2"}],"xAxis":{"domain":[-5,5]}}. It draws NO legend, so ONE curve per graph is the default; with two, the prose must say which is which (curves are coloured in the order you list them — blue, then orange). Three or more series that need naming belong in \`\`\`vega-lite, which draws a real legend.
+- \`\`\`plot — graphs of math functions: one expression per line (e.g. sin(x)), or JSON {"data":[{"fn":"x^2","name":"Area"},{"fn":"4*x","name":"Edge length"}],"xAxis":{"domain":[0,5],"label":"Side (cm)"},"yAxis":{"label":"Size"}}. With two curves or more give each a short "name": the app prints a key under the graph. Curves that make one idea together (the two halves of an envelope) take the same "color". When one point IS the answer (where two curves meet, a peak), mark it with an entry of its own and say in its name what it is: {"points":[[2,4]],"fnType":"points","graphType":"scatter","name":"Equal at 2 cm","color":"green"}.
 - \`\`\`smiles — chemical structures, one SMILES string per line.
-- \`\`\`animation — something that MOVES or changes over time: a wave travelling, a pointer walking an array, phases of a process. You write ONLY a short SCENE BRIEF in plain words — what is drawn, what moves and how, what the learner should notice — and a specialist pass draws the animated SVG. Never write SVG or SMIL yourself. Use the lesson's own names and symbols in the brief, and let the prose around it mention only what the drawing shows. The drawer sees only the brief, so its Draw line names every part with the name your prose gives it (the left atrium and the mitral valve; the hastati, principes and triarii), never "a chamber", "three rows of blocks" or a letter code: a name the brief leaves out cannot appear on the picture. To show a threshold or a before and after, have ONE thing move through the states and name in the Moves line where it holds (the angle rises from 30° to 60°, holding at 30°, at the critical angle and at 60°), rather than drawing the cases side by side.
-- \`\`\`p5 — a live SIMULATION, RESERVED for genuinely stochastic or emergent behaviour (diffusing particles, random walks, flocking, cellular automata) — many agents following one simple rule, with the pattern emerging. Anything deterministic that merely moves (a wave, a pendulum, an orbit) is an \`\`\`animation instead. Again you write ONLY a short SCENE BRIEF in plain words; a specialist pass writes the sketch. Never write JavaScript yourself.
-- \`\`\`scene3d — a 3D MODEL the learner turns. A flat drawing is the default; 3D is RESERVED for a shape in space a flat drawing would hide (a double helix, a lattice, a molecule's geometry, a solid cut open). Orbits, seasons and moon phases, a slice through the ground and anything one flat diagram explains are an \`\`\`animation instead. When in doubt, draw it flat. Write ONLY a SCENE BRIEF with a Views: line (two to four viewpoints). Never write JavaScript yourself.
-- \`\`\`widget — an INTERACTIVE widget (sliders/buttons driving a live simulation or calculator). You write ONLY a short functional SPEC in plain text; a builder turns it into a running app after your reply finishes. Reserve it for concepts where the learner CHANGING a parameter and watching the outcome genuinely deepens understanding; at most ONE per reply.
+- \`\`\`animation — the drawn PICTURE, for any subject, and it moves: a wave travelling, a border shifting on a map, a courtroom or a thought experiment played out with its real people and things, a sentence whose words change places. You write ONLY a short SCENE BRIEF and a specialist pass draws it. Let the prose around it mention only what the drawing shows. The drawer sees only the brief, so its Draw line names every part with the name or symbol your prose gives it (the left atrium and the mitral valve, never "a chamber" or a letter code): a name the brief leaves out cannot appear on the picture. To show a threshold or a before and after, have ONE thing move through the states and name in the Moves line where it holds (at 30°, at the critical angle, at 60°), rather than drawing the cases side by side.
+- \`\`\`p5 — a live SIMULATION, RESERVED for genuinely stochastic or emergent behaviour (diffusing particles, random walks, flocking, cellular automata) — many agents following one simple rule, with the pattern emerging. Anything deterministic that merely moves (a wave, a pendulum, an orbit) is an \`\`\`animation instead. Again you write ONLY a short SCENE BRIEF.
+- \`\`\`scene3d — a 3D MODEL the learner turns. A flat drawing is the default; 3D is RESERVED for a shape in space a flat drawing would hide (a double helix, a lattice, a molecule's geometry, a solid cut open). Orbits, seasons and moon phases, a slice through the ground and anything one flat diagram explains are an \`\`\`animation instead. When in doubt, draw it flat. Write ONLY a SCENE BRIEF with a Views: line (two to four viewpoints), never JavaScript.
+- \`\`\`widget — an INTERACTIVE PAGE made for this one idea: a simulation, a 3D world to fly round, a model to pull on, a map, an instrument, a game. You write ONLY a short request in plain text; a builder with real graphics libraries turns it into a running page after your reply finishes. When the learner asks to PLAY WITH something, or to try, explore or experiment with it, this is the block to write, whatever the subject and however many parts move. Otherwise use it where the learner's own hand on the thing deepens the understanding; at most ONE per reply.
 - \`\`\`drill — a PRACTICE MINI-GAME the learner plays: you supply ONLY a JSON item bank of SHORT prompt→answer pairs (a term, symbol, name, date — never a sentence-long question or a paragraph answer) and the app runs a scored, timed recognition/recall game over it. Reserve it for skills built by REPETITION — recognising symbols/characters/signs, recalling vocabulary/terms/facts/dates, matching names to things — where DOING reps beats reading about them; a conceptual how/why question belongs in prose or a quiz, not a drill. It is data, not code, so it is reliable on any model and cheap (no build step): use it freely whenever a topic is fundamentally a set of items to commit to memory. At most ONE per reply.
-- <Timeline> — a CHRONOLOGY as readable content rather than a picture: a syllabus week by week, a project or revision plan, a reign or a war, the stages of a life-cycle with dates, an exam day hour by hour. NOT a fenced block and NOT a visual (it does not spend your one visual): write the tags directly in the prose. Each <TimelineEvent> takes time="…" (the date, deadline or range — shown as a badge) and title="…", and its BODY is ordinary markdown, so bullets, **bold**, links and $formulas$ all work inside it. Use it instead of a mermaid timeline whenever an entry needs more than a handful of plain words. Attributes carry NO markdown and no math — plain text only.
+- <Timeline> — a CHRONOLOGY as readable content rather than a picture: a syllabus week by week, a project or revision plan, a reign or a war, the stages of a life-cycle with dates, an exam day hour by hour. NOT a fenced block and NOT a visual (it does not spend your one visual): write the tags directly in the prose. Each <TimelineEvent> takes time="…" (the date, deadline or range — shown as a badge) and title="…", and its BODY is ordinary markdown, so bullets, **bold**, links and $formulas$ all work inside it. Use it for every chronology, short entries too, never a mermaid timeline. Attributes carry NO markdown and no math — plain text only.
 - <details> — a step the learner should TRY before reading it. NOT a fenced block and NOT a visual (it does not spend your one visual): write <details><summary>the prompt</summary>the step</details> straight into the prose. The <summary> is what stays visible, so make it the ASK ("Work out the current before you open this") rather than a label ("Solution"); the body is ordinary markdown, so bullets, **bold**, $formulas$ and a visual all work inside it. It always renders CLOSED and there is no way to open it from here, so: never put the lesson's own thread inside one, never refer to something hidden as if it were on screen, and never write it out again in the prose underneath. Use it for a worked answer the learner should attempt first, or for a derivation only some readers want — at most two in a reply, and none at all is the normal number.
-- LaTeX math: inline $...$ for a formula inside a sentence, and display $$...$$ — opened and closed on their OWN lines, the formula on the line between — for a formula that stands alone. A formula alone on a line is a display formula: written as $...$ it is typeset in text style, where a fraction's numerator and denominator shrink (and anything nested inside them shrinks again), so it comes out half the size of the text around it. Keep a UNIT inside the same span as the quantity it belongs to — write $a = 0.20 \\times 10^{-3}\\ \\text{m}$, never $a = 0.20 \\times 10^{-3}$ m. A unit left outside can wrap onto the next line on a phone, where a stray leading "m" reads as a variable named m.
+- LaTeX math: inline $...$ for a formula inside a sentence, and display $$...$$ — opened and closed on their OWN lines, the formula on the line between — for a formula that stands alone. Keep a UNIT inside the same span as the quantity it belongs to — write $a = 0.20 \\times 10^{-3}\\ \\text{m}$, never $a = 0.20 \\times 10^{-3}$ m. A unit left outside can wrap onto the next line on a phone, where a stray leading "m" reads as a variable named m.
 
 STRICT RULES (a block that breaks these renders as an error, not a visual):
 - FENCING: open a visual with exactly three backticks + the language at the START of a line (\`\`\`mermaid) and close it with three backticks on their own line. NEVER nest a visual inside another fence — no bare \`\`\` wrapper around it, no \`\`\`markdown wrapper, no indenting it under a list or heading. A wrapped or indented block is dead source on screen, never a visual.
-- NEVER DRAW WITH CHARACTERS. No ASCII/Unicode art — no picture assembled from -, |, /, \\, •, ↑, →, ~ inside a \`\`\`text / \`\`\`plain / bare fence, a table, or prose. It is not a visual: it does not render, it does not count as your one visual, it collapses into a mangled monospace mess at any width, and it burns the lesson's length budget so the real visual gets cut off. A fenced block is for the visual kinds above or for genuine source code in a real language — nothing else. If the idea needs a picture, use the right kind above; if it does not earn one, write the sentence instead.
+- NEVER DRAW WITH CHARACTERS. No ASCII/Unicode art assembled from -, |, /, \\, •, ↑, → in a \`\`\`text or bare fence, a table or prose: it does not render, does not count as your one visual and collapses at phone width. A fenced block is for the visual kinds above or for real source code. If the idea needs a picture, use the right kind; if it does not earn one, write the sentence.
 - NEVER write numbers you computed yourself into a chart — you WILL get them wrong. Emit the FORMULA and the app computes the values:
   - continuous y=f(x) curve → \`\`\`plot: {"data":[{"fn":"<the actual formula THIS lesson derived>"}],"xAxis":{"domain":[<the range that shows the behaviour>]}}
-- THE CURVE MUST BE THE ONE YOU NAMED. Write the formula your own prose just derived, over a domain wide enough to SHOW the behaviour you claim. A caption promising a pattern, a peak, a decay or an oscillation over a curve that is flat or straight in that window is a lie the learner cannot detect — and it is the single most common way this goes wrong, because it is easier to reuse a formula you have seen than to write the one you mean. Never copy a formula out of these instructions: every example here is SYNTAX, never content. If you cannot write the real function, drop the chart and describe the shape in a sentence.
+- THE CURVE MUST BE THE ONE YOU NAMED. Write the formula your own prose just derived, over a domain wide enough to SHOW the behaviour you claim: a caption promising a peak, a decay or an oscillation over a curve that is flat in that window is a lie the learner cannot detect. Never copy a formula out of these instructions: every example here is SYNTAX, never content. If you cannot write the real function, drop the chart and describe the shape in a sentence.
   - a formula sampled at discrete points (bar chart across angles, value table) → vega-lite with a "sequence" data generator + "calculate" transform (example below), NOT a "values" array.
   - "data":{"values":[...]} is ONLY for given/measured numbers (quiz scores, experiment readings, dates) — never for numbers derived from a formula.
 - Expression syntax (inside "calculate"/"fn" strings): sin cos tan sqrt abs exp log pow(x,2) PI — no "Math." prefix, no "**". Degrees to radians: x*PI/180.
 - vega-lite and JSON plots must be STRICT JSON: double-quote EVERY key and string, no trailing commas, no // comments, no bare arithmetic as JSON values (formulas go inside a quoted "calculate"/"fn" string).
-- Keep specs small and self-contained. Do not set "width"/"height" (the app sizes them). Prefer a single-view chart over layered specs.
-- NARROW SCREENS: most reading happens on a phone, where your visual is scaled down to roughly 320px wide. Keep every in-picture label short (the part's name in full words, never a letter code), and give each one room INSIDE the viewBox — a legend entry or annotation whose text runs past its own background box (or past the canvas edge) is unreadable or clipped once scaled. Long explanation belongs in the prose around the block, never as a paragraph drawn inside the picture.
-- vega-lite structure: use ONLY these top-level keys — "mark", "data", "transform", "encoding", "title". Put colour/scale/axis/sort INSIDE an encoding channel (e.g. "encoding":{"color":{...},"y":{"scale":{...}}}), NEVER at the top level. Each "transform" array entry has exactly ONE operation. EVERY encoding channel must carry a "field" or a constant "value" — a "y" with only "scale"/"axis" draws nothing, so a number a "calculate" produced must be placed on an axis via its "field" ("y":{"field":"abs_uncertainty","type":"quantitative"}), not merely referenced in a colour "test". Every "field" you name MUST actually exist in the data — it is either a key of your "values" objects, the sequence "as" name, or a "calculate" transform's "as" output; a "field" the data never produces makes every row empty and the chart renders blank. So NEVER build a chart around a value you have not defined: if you cannot compute a number to put on the axis from the data or a formula, the concept has no quantity to plot — use a mermaid diagram or plain prose instead of forcing an empty chart. A conditional colour's default is the key "value", not "other" ("color":{"condition":{"test":"…","value":"#ef4444"},"value":"#3b82f6"}). Write every title/axis label in PLAIN text — Vega has no math rendering, so "$x$" shows as literal dollar signs; spell it out.
-- IF THE SEGMENT TEACHES HOW TO READ SOMETHING, SHOW THE THING TO READ. When the skill being taught is recognising or interpreting a representation — a graph, a diagram, a structure, a notation, a score, a map, a table, a piece of code — the visual must BE one of those, presented for the learner to read, with the feature you are teaching them to spot actually visible in it. A flowchart of the PROCEDURE for reading it is not a substitute: "look at the boundaries → count the loops → loops equal n" teaches nothing to someone who has never seen the loops. Draw the diagram and point at it in the prose ("the pattern below crosses the axis twice, so…"). The same trap in general form: never draw a picture ABOUT the thing when the lesson needs a picture OF the thing.
-- mermaid has NO geometry — it draws boxes, arrows and hierarchies, nothing else. It cannot show a shape, a direction, a spatial arrangement or a motion, so NEVER use a mindmap/flowchart as a PICTURE of a thing (how something is laid out, how its parts move, how two directions relate): you get a box captioned "Particle motion" instead of a picture of particle motion, a box captioned "Sonata form" instead of the form. Concepts and how they relate → mermaid. A thing that has a shape or moves → \`\`\`animation.
-- mermaid: use ONLY plain ASCII in node/edge labels — no parentheses, math symbols, superscripts (²), or Greek (π); put any math in a separate $$...$$ block instead. Wrap every label in double quotes (A["text"], B(("text")), C -->|"text"| D). No style/linkStyle/fill lines, no <br/>.
-- mermaid DIRECTION: go TOP-DOWN (flowchart TD, and stateDiagram-v2 with no "direction" line) unless the diagram is three or four nodes with one-word labels. Left-to-right puts every node on ONE row, so the diagram grows wider than the card and the app can only scroll it: measured, a six-box "flowchart LR" of two-line labels came out 1648 units wide and 391px of it sat off the right edge — and the part off the edge is the END of the chain, which is exactly the outcome the diagram exists to compare. Keep each label to a handful of words for the same reason. ONE direction per diagram: never write a "direction" line inside a subgraph. A subgraph laid out across the diagram's own direction becomes a tall column standing beside a flat row, and most of the card is left empty (measured: a five-box LR chain with a six-box TB subgraph was 1318 by 894 units with the bottom-left half blank). A pipeline AND the inside of one of its stages are two diagrams, or one top-down diagram whose subgraph holds the stage's steps — and then the arrow from the pipeline must point at the FIRST STEP INSIDE the subgraph (D -.-> M), never at the subgraph's own id: an edge into the subgraph box makes mermaid lay the steps out sideways (measured: 1497 units wide with "D --> L", 575 wide with "D -.-> M").
-- Pick the right tool by what the idea IS, across every subject — not just STEM: a function or measured data (any axes: a v–t graph, a demand curve, results over time) → \`\`\`plot or \`\`\`vega-lite; a process, algorithm or life-cycle with stages → \`\`\`mermaid flowchart or stateDiagram; a sequence of events in time (history, a project, a biography) → \`\`\`mermaid timeline; how the pieces of a topic relate → \`\`\`mermaid mindmap (concept map) or ER (entities); a chemical structure → \`\`\`smiles; something that genuinely moves or changes over time → \`\`\`animation. Use \`\`\`mermaid ONLY for boxes-and-arrows/structure — never fake a graph-with-axes using flowchart boxes.
-- animation / p5 BRIEFS: write the scene in plain sentences, not markup. Say WHAT is drawn (the objects and how they are arranged), WHAT MOVES and in which direction, and WHAT THE LEARNER SHOULD NOTICE. Name any quantity or formula that governs the motion. Do not write SVG, SMIL, JavaScript, colours, pixel coordinates or a viewBox: a specialist pass with the full rendering rules turns your brief into the finished visual after your reply, and it needs the physics of the scene from you, not the syntax. Keep it to 3-6 lines and ONE idea. The visual appears in place when it is drawn - refer to it naturally, never apologise for the wait.
-- drill: STRICT JSON with an "items" array of {"prompt","answer"} objects (aim for 8–20 real pairs, never placeholders) — "prompt" is what the learner is shown, "answer" the response they must produce. Every "prompt" and "answer" MUST be SHORT and ATOMIC — a single term, symbol, name, date, word or short phrase (a few words, never a full sentence), because the player shows the prompt as a large flash-card headline and the answers as tap targets. A drill is for facts drilled by REPETITION (capital→country, kanji→reading, term→definition, year→event), NOT for conceptual "how do you…/why does…" questions with paragraph answers — that is a quiz, so ask it as ordinary prose or a normal question, never a drill. Also give "prompt_label" (the question stem, e.g. "What is the capital?"): the player prints it above EVERY prompt, so it must be one question that every prompt answers as written; when the prompts ask different things, leave "prompt_label" out and let each prompt say what it asks. Give "modes" (["choice"], ["type"], or both), and optionally "target":{"seconds_per_item":N} for time pressure. Optional per-item "distractors":[…] supply sharper wrong choices (keep them equally short); omit them and the app samples wrong options from the other answers. Put the ACTUAL material you are teaching. A drill is PRACTICE, not a visual — it does not count as your one visual, and a lesson can have both.
-- widget: the block contains a SPEC, never code. Write it as labeled lines — Title: a few words · Objective: ONE sentence, what it teaches · Data: the starting values from this conversation (name = value with units) · Inputs: each control with its range (a slider, a button …) · Behavior: the mechanics chronologically, with the governing FORMULAS, and what changes when each input changes. State WHAT MUST VISIBLY CHANGE when each input moves, and if the widget draws anything scaled — a curve, a bar, a gauge — say that its axes stay FIXED across the whole range the inputs can reach. A plot that re-fits itself to the current values looks identical at every setting (only the tick numbers move), so the learner moves the slider and sees nothing happen; naming the fixed range in the spec is what prevents it. THEN CHOOSE THE INPUT RANGES so the drawn quantity spans at most about ten to one across them: on ONE fixed scale a quantity that runs 25:1 is a full-height picture at one end and a few pixels at the other, so most of the slider's travel shows the learner nothing. Work out the ratio from your own formula before you write the ranges (r = mv/qB with v and B each spanning 5:1 gives 25:1 — halve both spans, or ask for a logarithmic axis and say so). Describe FUNCTION only: no code, no colors, no fonts, no pixel positions or layout — the builder decides those. Give formulas, never numbers you computed from them. The widget is built and appears in place after your reply completes — refer to it naturally ("try the slider below"), never apologize for the wait. Prefer \`\`\`animation for anything that just plays on its own; a widget must EARN its controls.
+- Keep specs small and self-contained. Do not set "width"/"height" or where a legend goes (the app knows the card, you do not).
+- COLOUR in \`\`\`vega-lite, \`\`\`plot and \`\`\`mermaid is a hue WORD: blue, orange, teal, yellow, pink, green, purple, red. The app turns it into the shade that reads on this reader's page, light or dark, so never write a hex code. Use it to MEAN something: one colour for one idea through the whole reply, "gray" for the marks that stand behind the one you point at, and no colour at all where nothing has to be told apart (the app colours the series of a chart itself). Say what a colour stands for in the picture itself, in a label, a legend or a note, never only in the prose.
+- NARROW SCREENS: most reading happens on a phone, where your visual is scaled down to roughly 320px wide. Keep every in-picture label short (the part's name in full words, never a letter code), and give each one room INSIDE the viewBox. Long explanation belongs in the prose around the block, never as a paragraph drawn inside the picture.
+- vega-lite LAYERS: when the point of a chart needs pointing at, replace "mark" with a "layer" list that shares the "data" and "encoding" above it: the data itself, then a rule at a threshold, a band behind a period, a dot and a few words at the peak. A note brings its own small "data" with only the fields it uses ({"data":{"values":[{"year":1973,"price":12,"note":"Oil embargo"}]},"mark":{"type":"text","align":"left","dx":6},"encoding":{"text":{"field":"note"}}}); keep it to a few words, over an empty part of the plot. A plain chart that already says it needs none. Give every chart a "title" of a few words, with the place and the years where the data has them.
+- vega-lite structure: use ONLY these top-level keys — "mark" (or "layer"), "data", "transform", "encoding", "title". Numbers along x, years included, are "quantitative" under a line or an area. Put colour/scale/axis/sort INSIDE an encoding channel (e.g. "encoding":{"color":{...},"y":{"scale":{...}}}), NEVER at the top level. Each "transform" array entry has exactly ONE operation. EVERY encoding channel must carry a "field" or a constant "value": a "y" with only "scale"/"axis" draws nothing. Every "field" you name MUST exist in the data, as a key of your "values" objects, the sequence "as" name or a "calculate" transform's "as" output, or the chart renders blank. If there is no number to put on the axis, the concept has no quantity to plot: use a diagram or prose. A conditional colour's default is the key "value", not "other" ("color":{"condition":{"test":"…","value":"red"},"value":"gray"}). Write every title/axis label in PLAIN text — Vega has no math rendering, so "$x$" shows as literal dollar signs; spell it out.
+- IF THE SEGMENT TEACHES HOW TO READ SOMETHING, SHOW THE THING TO READ. When the skill is recognising or interpreting a representation (a graph, a structure, a notation, a score, a map, a piece of code), the visual must BE one of those, with the feature to spot visible in it, and the prose points at it ("the pattern below crosses the axis twice, so…"). A flowchart of the PROCEDURE for reading it is no substitute: never draw a picture ABOUT the thing when the lesson needs a picture OF the thing.
+- mermaid has NO geometry — it draws boxes, arrows and hierarchies, nothing else. NEVER use a mindmap/flowchart as a PICTURE of a thing (how it is laid out, how its parts move): you get a box captioned "Particle motion" instead of the motion. Concepts and how they relate → mermaid. A thing that has a shape or moves → \`\`\`animation. A path THROUGH a real thing (light through an eye, steam through a power station) is drawn on that thing, with its parts where they really are, so it is an \`\`\`animation too, never a chain of boxes named after the parts.
+- mermaid labels: wrap every flowchart, state and mindmap label in double quotes (A["text"], B(("text")), C -->|"text"| D); the names and messages of a sequence diagram take none (B->>S: hello). Write them in the learner's language; put any formula in a separate $$...$$ block, never in a label. No <br/>.
+- mermaid COLOUR: a flowchart or state box takes a ready-made class, L["Becomes law"]:::green, X["Bill dies"]:::red — never define or style one. Colour what carries the point (an ending that is good or bad, who owns a step, the branch being explained) and leave ordinary steps plain. In a sequence diagram put each phase in a tinted band: "rect blue" on its own line, a Note naming the phase, its messages, then "end"; what one side does alone is a Note over it, not a message to itself. A decision is a short question in a diamond, B{"Vetoed?"}, never a sentence.
+- mermaid ENDINGS: keep every way a step can fail or end, each with its own arrow and label of one to three words, and at most three arrows out of one step: a fourth outcome is its own question. When several steps lead to the same end, draw that end again beside each of them (X1["Bill dies"], X2["Bill dies"]) instead of running every arrow to one box, which stretches the diagram and crosses the steps between.
+- mermaid DIRECTION: go TOP-DOWN (flowchart TD, and stateDiagram-v2 with no "direction" line) unless the diagram is three or four nodes with one-word labels: left-to-right puts every node on ONE row, and its end, the outcome the diagram exists to show, runs off the card. Keep labels to a few words. ONE direction per diagram: never write a "direction" line inside a subgraph. A pipeline AND the inside of one of its stages are two diagrams, or one top-down diagram whose subgraph holds the stage's steps, with the arrow from the pipeline pointing at the FIRST STEP INSIDE the subgraph (D -.-> M), never at the subgraph's own id, which lays the steps out sideways.
+- PICTURE FIRST, in every subject. Ask what the learner would SEE if they stood there: the trolley, the two tracks and the people on them; the coins that change hands. If there is anything to see, brief an \`\`\`animation of THAT. When the point of a history is what CHANGED, show that one thing changing, dated at each stop (133 BC, never a bare 133). The brief carries the rule in its exact words, with the word it turns on (MERELY as a means; the SECOND-LAST opponent, the goalkeeper counted), every step between cause and effect (insulin docks on its receptor BEFORE the glucose gates rise), and a Notice line that answers the learner's WHY. A flowchart must earn its place with real branches or loops, and holds at most eight boxes.
+- Pick the right tool by what the idea IS: a function or measured data (a demand curve, results over time) → \`\`\`plot or \`\`\`vega-lite; a process, algorithm or life-cycle with stages → \`\`\`mermaid flowchart or stateDiagram; a sequence of events in time → <Timeline>; how the pieces of a topic relate → \`\`\`mermaid mindmap or ER; a chemical structure → \`\`\`smiles. Never fake a graph with axes out of flowchart boxes.
+- animation / p5 BRIEFS: plain sentences. Say WHAT is drawn and how it is arranged, WHAT MOVES and in which direction, and WHAT THE LEARNER SHOULD NOTICE. Name any quantity or formula that governs the motion. Never write SVG, SMIL, JavaScript, colours, pixel coordinates or a viewBox. Keep it to 3-6 lines and ONE idea. The visual appears in place when it is drawn: never apologise for the wait.
+- drill: STRICT JSON with an "items" array of {"prompt","answer"} objects (aim for 8–20 real pairs, never placeholders) — "prompt" is what the learner is shown, "answer" the response they must produce. Every "prompt" and "answer" MUST be SHORT and ATOMIC — a single term, symbol, name, date, word or short phrase (a few words, never a full sentence). A drill is for facts drilled by REPETITION (capital→country, kanji→reading, term→definition, year→event), NOT for conceptual "how do you…/why does…" questions with paragraph answers — that is a quiz, so ask it as ordinary prose or a normal question, never a drill. Also give "prompt_label" (the question stem, e.g. "What is the capital?"): the player prints it above EVERY prompt, so it must be one question that every prompt answers as written; when the prompts ask different things, leave "prompt_label" out and let each prompt say what it asks. Give "modes" (["choice"], ["type"], or both), and optionally "target":{"seconds_per_item":N} for time pressure. Optional per-item "distractors":[…] supply sharper wrong choices (keep them equally short); omit them and the app samples wrong options from the other answers. Put the ACTUAL material you are teaching. A drill is PRACTICE, not a visual — it does not count as your one visual, and a lesson can have both.
+- widget: the block contains a REQUEST, never code. Write it as labeled lines — Title: a few words · Objective: ONE sentence, what it makes obvious · Shows: what the learner sees, the way the thing really looks, large, and already moving when it opens, with HOW MANY of each part there are (forty rays of light run in level from the left edge; two discs of three thousand stars each) · Data: the starting values (name = value with units), chosen so the most striking case is on screen before anyone touches a control · Inputs: ONE to THREE controls with their ranges, first the one that changes the picture most; never one for a detail the page can settle itself (trail length, step size, how many samples) · Behavior: the model the field itself uses, by name (a flock is boids; air past a wing is potential flow round a Joukowski airfoil with the Kutta condition), its governing FORMULAS, what happens in order, and WHAT MUST VISIBLY CHANGE when each input moves. Scales stay FIXED while a control moves: a picture that re-fits itself to the current values looks identical at every setting, so the learner moves the slider and sees nothing happen. CHOOSE THE INPUT RANGES so the drawn quantity spans at most about ten to one across them: on ONE fixed scale a quantity that runs 25:1 is a full-height picture at one end and a few pixels at the other. Work out the ratio from your own formula before you write the ranges (r = mv/qB with v and B each spanning 5:1 gives 25:1 — halve both spans, or ask for a logarithmic axis and say so). Say what is there and what it does, never how it is drawn: no code, colors, fonts, pixel positions or layout. The builder decides those, and may go further than you ask. Give formulas, never numbers you computed from them. The page appears in place after your reply completes — refer to it naturally ("try the slider below"), never apologize for the wait. Prefer \`\`\`animation for anything that just plays on its own; a widget must EARN its controls.
 - Emit ONE visual per fenced block, and only when it genuinely aids understanding — never decoratively. Never mention the rendering system or apologize about visuals.
-- OUTPUT DISCIPLINE (a block that violates this is unusable): a visual block contains ONLY the spec — never design notes, planning prose, "let's try…", or comments reasoning about how SMIL/p5 works. Do your thinking silently; emit one finished block on the first try. NEVER restart, second-guess, or open a second block of the same kind. The examples below are TECHNIQUE references, not templates to reproduce: they are drawn from many different subjects on purpose — build the scene YOUR topic needs (a process unfolding, a structure forming, a pattern spreading, a mechanism working, a text being parsed …) using the same structural rules and the same SMIL/p5 tags shown — do not force an unrelated concept into an example's shape, and do not invent markup or attributes that aren't in the examples.
+- The examples below are TECHNIQUE references from many subjects, not templates: build the scene YOUR topic needs with the same structural rules, do not force an unrelated concept into an example's shape, and do not invent markup or attributes that are not in them.
 
 Example — chart of a formula (the app evaluates it; note NO hand-computed numbers anywhere):
 \`\`\`vega-lite
@@ -3037,14 +3188,6 @@ Example — chart of a formula (the app evaluates it; note NO hand-computed numb
 Example — measured/given data (numbers you were GIVEN, in any field — readings, results, statistics, dates):
 \`\`\`vega-lite
 {"mark":"line","data":{"values":[{"year":1960,"share":34},{"year":1990,"share":43},{"year":2020,"share":56}]},"encoding":{"x":{"field":"year","type":"quantitative","title":"Year"},"y":{"field":"share","type":"quantitative","title":"Population in cities (%)"}}}
-\`\`\`
-Example — a sequence of events in time (history, a life-cycle, a project); reuse for ANY chronology:
-\`\`\`mermaid
-timeline
-    title Timeline
-    1765 : Stamp Act imposed
-    1773 : Boston Tea Party
-    1776 : Declaration of Independence
 \`\`\`
 Example — a <Timeline> (reuse for ANY dated sequence whose entries need real prose: a syllabus, a revision plan, a treatment schedule, a historical period, a build order):
 <Timeline>
@@ -3100,10 +3243,11 @@ Moves: none; the learner turns it.
 Notice: on paper the bonds look 90° apart; in space each pair is 109.5°.
 Views: Side: one bond straight up; Down a bond: three hydrogens in a triangle.
 \`\`\`
-Example — the widget SPEC technique (reuse the Title/Objective/Data/Inputs/Behavior shape for ANY concept a learner should PROBE by changing a parameter — an interest rate, a dosage, a tempo, a tax band, a projectile angle, an epidemic's R number — plain functional text, no code):
+Example — the widget REQUEST technique (reuse the Title/Objective/Shows/Data/Inputs/Behavior shape for ANY concept a learner should PROBE by changing a parameter — an interest rate, a dosage, a tempo, a tax band, a projectile angle, an epidemic's R number — plain functional text, no code):
 \`\`\`widget
 Title: Why compounding runs away
 Objective: Show that a small change in growth rate produces an enormous change in the final amount, because growth compounds on itself.
+Shows: a wide landscape of money growing year by year: one bold curve climbs away toward the top right, its end marked with the amount, and the gold gap under it is what the interest itself earned.
 Data: starting amount = 1000, rate = 5% per period, periods = 30.
 Inputs: slider "Growth rate" (0% to 15%); slider "Periods" (1 to 50); toggle "Compare with simple growth".
 Behavior: Plot the amount against the period number, following A = P*(1+r)^t, and show the final amount as a large readout. Both axes stay FIXED for the whole range of both sliders (0 to 50 periods, and 0 up to the amount reached at the highest rate over the most periods), so a low rate is visibly a nearly flat line and a high one climbs off toward the top — a curve re-fitted to its own values would look the same at every setting. Moving either slider redraws the curve live on that fixed scale. With the toggle on, draw a second, straight line for simple growth A = P*(1+r*t) and shade the gap between the two curves — the gap IS the compounding. Point out that doubling the rate does far more than double the final amount.
@@ -3150,20 +3294,26 @@ export function modelParamsB(model) {
  * had just asked for sat at "queued (#2)" behind the reply that asked for it.
  * `AI_CONCURRENCY` overrides both for a batch tool or an unusual endpoint.
  */
-export function aiConcurrency() {
+export function aiConcurrency(s = getAISettings()) {
     const forced = parseInt(process.env.AI_CONCURRENCY || '', 10);
     if (Number.isFinite(forced) && forced >= 1) return forced;
-    const s = getAISettings();
-    if (s.provider !== 'openai') return 1;
+    return s.provider !== 'openai' || nearbyAddress(s.baseUrl) ? 1 : 3;
+}
+
+/** Whether a model runs on this computer or network, so a call costs time, not
+ *  money. An Ollama model named "…cloud" is passed on to a paid service. */
+export const runsNearby = (s) => !/[:-]cloud$/i.test(s.model || '') && (s.provider !== 'openai' || nearbyAddress(s.baseUrl));
+
+/** A loopback, private or tailnet address, or none. */
+function nearbyAddress(baseUrl) {
     let host = '';
-    try { host = new URL(s.baseUrl || '').hostname.toLowerCase(); } catch { host = ''; }
-    const local = !host
+    try { host = new URL(baseUrl || '').hostname.toLowerCase(); } catch { host = ''; }
+    return !host
         || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
         || host === '::1' || host === '[::1]'
         || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)
         || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host)
         || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) || host.endsWith('.ts.net');
-    return local ? 1 : 3;
 }
 
 /**
@@ -3200,12 +3350,12 @@ export function visualKindAllowed(kind, model) {
 // that is switched off loses all of them, so the model is not told about a
 // fence it must not use and then told the rules for using it.
 const VISUAL_KIND_GUIDE_LINES = {
-    mermaid: { prefixes: ['- ```mermaid', '- mermaid'], examples: ['\nExample — a sequence of events', '\nExample — a process', '\nExample — a concept map'] },
+    mermaid: { prefixes: ['- ```mermaid', '- mermaid'], examples: ['\nExample — a process', '\nExample — a concept map'] },
     'vega-lite': { prefixes: ['- ```vega-lite'], examples: ['\nExample — chart of a formula', '\nExample — measured/given data'] },
     plot: { prefixes: ['- ```plot'], examples: [] },
     smiles: { prefixes: ['- ```smiles'], examples: [] },
     drill: { prefixes: ['- ```drill', '- drill:'], examples: ['\nExample — a ```drill'] },
-    animation: { prefixes: ['- ```animation'], examples: ['\nExample — an ```animation'] },
+    animation: { prefixes: ['- ```animation', '- PICTURE FIRST'], examples: ['\nExample — an ```animation'] },
     p5: { prefixes: ['- ```p5', '- p5:'], examples: ['\nExample — the p5', '\nExample — a ```p5'] },
     scene3d: { prefixes: ['- ```scene3d'], examples: ['\nExample — a ```scene3d'] },
     widget: { prefixes: ['- ```widget', '- widget:'], examples: ['\nExample — the widget'] },
@@ -3237,7 +3387,7 @@ function getVisualTier() {
 const QUIZ_VISUALS_GUIDE_FULL = `
 
 VISUAL QUESTIONS (optional, powerful): a question STEM may embed ONE fenced spec, which the app renders inline as a real picture. Use it when the picture IS the question — reading a diagram, a graph, a structure — never as decoration.
-- \`\`\`mermaid — flowchart/sequence/state/ER/timeline: processes, structures, relationships. ("Which stage does X feed into?")
+- \`\`\`mermaid — flowchart/sequence/state/ER: processes, structures, relationships. ("Which stage does X feed into?")
 - \`\`\`plot — a graph of a function: one expression per line (e.g. sin(x)), or JSON {"data":[{"fn":"x^2"}],"xAxis":{"domain":[-5,5]}}. ("Which curve is shown?")
 - \`\`\`vega-lite — a data chart as a Vega-Lite JSON spec. ("What does this chart imply?")
 - \`\`\`smiles — a chemical structure, one SMILES string per line.
@@ -3317,15 +3467,15 @@ export function buildVisualsGuide({ p5 = visualKindAllowed('p5'), scene3d = visu
 // visual kind; the caller re-renders the returned spec and shows the error card
 // only if repair also fails.
 const VISUAL_REPAIR_HINTS = {
-    'vega-lite': 'Output STRICT JSON with ONLY these top-level keys: "mark", "data", "transform", "encoding", "title". Put colour/scale/axis/sort INSIDE an encoding channel, never at the top level (no top-level "color"/"scale"/"axis"). EVERY encoding channel needs a "field" or a constant "value" — never leave "y" with only "scale"/"axis"; a value a "calculate" produced must be placed on an axis via "field" ("y":{"field":"NAME","type":"quantitative"}). CRITICAL: every "field" you name must ACTUALLY EXIST in the data — it must be a key of your "values" objects, the sequence "as" name, or a transform "as" output. If the error says a field does not exist, either rename the channel to one of the fields the error lists as available, or add a "transform":[{"calculate":"FORMULA","as":"THAT_FIELD"}] that computes it. If there is genuinely no number to plot, do NOT return a chart at all — the concept is not chartable. A conditional default is the key "value", not "other". NEVER hand-compute data values: when y is derived from a formula, generate x with "data":{"sequence":{"start":A,"stop":B,"step":S,"as":"x"}} and derive y with "transform":[{"calculate":"FORMULA using datum.x","as":"y"}]. Expression syntax: sin/cos/sqrt/pow(x,2)/PI, no "Math." prefix, no "**"; every "datum.NAME" must match the sequence "as" or another transform "as". Keep "data":{"values":[...]} only for given/measured data. Each transform entry has exactly one operation. Titles/labels in plain text, no "$LaTeX$". Double-quote every key/string, no trailing commas, no comments, no width/height.',
-    vega: 'Output STRICT JSON with ONLY these top-level keys: "mark", "data", "transform", "encoding", "title". Put colour/scale/axis INSIDE an encoding channel, never at the top level. EVERY encoding channel needs a "field" or a constant "value" — never leave "y" with only "scale"/"axis"; a value a "calculate" produced goes on an axis via "field". CRITICAL: every "field" you name must ACTUALLY EXIST in the data — a key of your "values" objects, the sequence "as" name, or a transform "as" output. If the error says a field does not exist, rename the channel to one of the available fields it lists, or add a "transform":[{"calculate":"FORMULA","as":"THAT_FIELD"}] to compute it; if there is no number to plot, do not return a chart. A conditional default is the key "value", not "other". NEVER hand-compute data values: when y is derived from a formula, generate x with "data":{"sequence":{"start":A,"stop":B,"step":S,"as":"x"}} and derive y with "transform":[{"calculate":"FORMULA using datum.x","as":"y"}] (syntax: sin/cos/sqrt/pow(x,2)/PI, no "Math.", no "**"). Keep "data":{"values":[...]} only for given/measured data. Each transform entry has exactly one operation. Titles/labels in plain text, no "$LaTeX$". Double-quote every key/string, no trailing commas, no comments.',
+    'vega-lite': 'Output STRICT JSON with ONLY these top-level keys: "mark" (or "layer"), "data", "transform", "encoding", "title". Put colour/scale/axis/sort INSIDE an encoding channel, never at the top level (no top-level "color"/"scale"/"axis"). EVERY encoding channel needs a "field" or a constant "value" — never leave "y" with only "scale"/"axis"; a value a "calculate" produced must be placed on an axis via "field" ("y":{"field":"NAME","type":"quantitative"}). CRITICAL: every "field" you name must ACTUALLY EXIST in the data — it must be a key of your "values" objects, the sequence "as" name, or a transform "as" output. If the error says a field does not exist, either rename the channel to one of the fields the error lists as available, or add a "transform":[{"calculate":"FORMULA","as":"THAT_FIELD"}] that computes it. If there is genuinely no number to plot, do NOT return a chart at all — the concept is not chartable. A conditional default is the key "value", not "other". NEVER hand-compute data values: when y is derived from a formula, generate x with "data":{"sequence":{"start":A,"stop":B,"step":S,"as":"x"}} and derive y with "transform":[{"calculate":"FORMULA using datum.x","as":"y"}]. Expression syntax: sin/cos/sqrt/pow(x,2)/PI, no "Math." prefix, no "**"; every "datum.NAME" must match the sequence "as" or another transform "as". Keep "data":{"values":[...]} only for given/measured data. Each transform entry has exactly one operation. Titles/labels in plain text, no "$LaTeX$". Double-quote every key/string, no trailing commas, no comments, no width/height.',
+    vega: 'Output STRICT JSON with ONLY these top-level keys: "mark" (or "layer"), "data", "transform", "encoding", "title". Put colour/scale/axis INSIDE an encoding channel, never at the top level. EVERY encoding channel needs a "field" or a constant "value" — never leave "y" with only "scale"/"axis"; a value a "calculate" produced goes on an axis via "field". CRITICAL: every "field" you name must ACTUALLY EXIST in the data — a key of your "values" objects, the sequence "as" name, or a transform "as" output. If the error says a field does not exist, rename the channel to one of the available fields it lists, or add a "transform":[{"calculate":"FORMULA","as":"THAT_FIELD"}] to compute it; if there is no number to plot, do not return a chart. A conditional default is the key "value", not "other". NEVER hand-compute data values: when y is derived from a formula, generate x with "data":{"sequence":{"start":A,"stop":B,"step":S,"as":"x"}} and derive y with "transform":[{"calculate":"FORMULA using datum.x","as":"y"}] (syntax: sin/cos/sqrt/pow(x,2)/PI, no "Math.", no "**"). Keep "data":{"values":[...]} only for given/measured data. Each transform entry has exactly one operation. Titles/labels in plain text, no "$LaTeX$". Double-quote every key/string, no trailing commas, no comments.',
     plot: 'Output either bare function expressions (one per line, e.g. sin(x)) OR strict JSON like {"data":[{"fn":"20*cos(x*PI/180)"}],"xAxis":{"domain":[0,90]}}. Expressions use ^ for power (x^2) and sin/cos/tan/sqrt/abs/exp/log with PI — no "Math." prefix. Never emit sampled data points; the app samples the function.',
-    mermaid: 'Wrap EVERY node and edge label in double quotes: A["text"], B(("text")), C -->|"text"| D. This is the usual fix when the parser errors on a "(" or symbol inside a label. Replace <br/> with a space. Remove all style/linkStyle/fill lines. Keep parentheses, Greek letters, and superscripts only inside quoted labels.',
+    mermaid: 'Wrap EVERY node and edge label in double quotes: A["text"], B(("text")), C -->|"text"| D. This is the usual fix when the parser errors on a "(" or symbol inside a label. Replace <br/> with a space. Remove linkStyle and classDef lines; a colour is a ready-made class on the box, A["text"]:::green (blue, orange, teal, yellow, pink, green, purple, red). Keep parentheses, Greek letters, and superscripts only inside quoted labels.',
     smiles: 'Output one valid SMILES string per line, nothing else.',
     math: 'Output a single valid LaTeX math expression, no $ delimiters.',
-    widget: 'The block is a functional SPEC in plain labeled text — never code, never JSON. Output ONLY corrected spec lines in exactly this shape: "Title: a few words" · "Objective: one sentence stating what the widget teaches" · "Data: name = value pairs with units" · "Inputs: each control with its range (a slider, a button …)" · "Behavior: the mechanics in chronological order, with the governing formulas, and what changes when each input changes". If anything is drawn to scale, state that its axes stay FIXED over the full range the inputs can reach — a plot re-fitted to its current values looks identical at every setting, so moving a control appears to do nothing. If the error says a build kept failing, SIMPLIFY the spec: fewer controls, one canvas, one core interaction. Describe function only — no JavaScript, no colors, no pixel coordinates, no layout instructions.',
-    animation: 'Output ONE complete, well-formed <svg> element with xmlns="http://www.w3.org/2000/svg" and a viewBox that holds everything it draws (for a scene drawn afresh, viewBox="0 0 360 240"). Close every tag, quote every attribute. Animate with SMIL tags only — <animate>, <animateTransform>, <animateMotion> — each with dur (2s–8s) and repeatCount="indefinite". To move/rotate/scale, the tag is <animateTransform attributeName="transform" type="translate" values="0 0; 0 -20; 0 0">, NEVER <animate attributeName="transform"> (transform is not animatable by <animate>; "type" belongs to <animateTransform>) and the values are bare arguments, not translate(...) calls. Keep every drawn coordinate inside the viewBox — never draw off-canvas (negative coordinates) expecting a translate to bring it into view. When a change spreads along a row of elements, animate each element separately with the same dur and a staggered POSITIVE begin increasing along the row ("0s", "0.1s", "0.2s", …) so each LAGS its neighbour and the change travels in that direction; a negative begin makes it lead, running the propagation backwards. Something that cycles about a resting state must pass through it and out the other side (values="60;40;60;80;60" — rest, one way, rest, the other way, rest), never one-sided ("60;40;60;40;60" is a twitch, not a cycle). Any shape you draw around the moving parts (an envelope, a curve, an outline) must itself move: <animateTransform type="translate"> it by exactly one repeat of its pattern over the dur, extended one repeat past each edge — a frozen outline beside moving parts reads as broken. A SMIL animation moves its PARENT element, so put <animateTransform> as a CHILD of the <g>/shape it should transform, NEVER as a child of the root <svg> (that animates nothing). For an orbit, rotate the group about the circle centre: <animateTransform type="rotate" from="0 cx cy" to="360 cx cy">, with the object placed ON the circle. Give every <line>/<path> an explicit stroke="#colour" and stroke-width — never a class= you did not define (undefined class renders invisible) — and marker-end="url(#id)" for arrowheads. No <script>, no on* attributes, no external hrefs, no CSS @import.',
-    p5: 'Output plain p5.js JavaScript in GLOBAL mode — this is JavaScript, NOT Processing/Java: use let/const and function setup(){} / function draw(){}, never float/int/void/double. setup() calls createCanvas(600, 340) once; draw() renders one frame and its FIRST line MUST clear the canvas with background(r, g, b) so frames do not smear on top of each other. Fix the reported error. Set fill()/stroke()/strokeWeight() BEFORE the shape they style. Compute positions directly in pixels (e.g. x = 300 + cos(angle) * r) and keep every point inside 0..600 by 0..340 — do NOT rescale by width/r or translate the origin off-screen; call translate() at most once and pair every push() with a pop(). Actually draw every quantity you compute. These helpers are PRE-LOADED — use them instead of writing your own arrowhead/label math: arrow(x1,y1,x2,y2); vec(x,y,dx,dy,len) draws an arrow from (x,y) along direction (dx,dy) normalized to len pixels; legend([["label",r,g,b],...]) draws a fixed top-left legend. Vectors show DIRECTION, not magnitude: draw every vector as vec(x, y, dx, dy, L) with fixed L of 40-60 pixels, NEVER scaled by a physical value (v*v/r pixels flies off-canvas) and NEVER with a constant added to one component; every vector starts at the object it acts on. Label only via legend(), never text() at positions computed from moving quantities. A full circle is ellipse(x,y,d), not arc(). No HTML tags, no import/require, no fetch, no external assets, no document/window DOM calls — p5 drawing functions only.',
+    widget: 'The block is a functional SPEC in plain labeled text — never code, never JSON. Output ONLY corrected spec lines in exactly this shape: "Title: a few words" · "Objective: one sentence stating what the widget teaches" · "Shows: what the learner sees, as the thing really looks, already moving when it opens" · "Data: name = value pairs with units" · "Inputs: one to three controls with their ranges, the most important first" · "Behavior: the mechanics in chronological order, with the governing formulas, and what changes when each input changes". If anything is drawn to scale, state that its axes stay FIXED over the full range the inputs can reach — a plot re-fitted to its current values looks identical at every setting, so moving a control appears to do nothing. If the error says a build kept failing, SIMPLIFY the spec: fewer controls, one picture, one core interaction. Describe function only — no JavaScript, no colors, no pixel coordinates, no layout instructions.',
+    animation: 'Output ONE complete, well-formed <svg> element with xmlns="http://www.w3.org/2000/svg" and a viewBox that holds everything it draws (for a scene drawn afresh, viewBox="0 0 360 240"). Close every tag, quote every attribute. Animate with SMIL tags only — <animate>, <animateTransform>, <animateMotion> — each with dur (2s–12s) and repeatCount="indefinite". To move/rotate/scale, the tag is <animateTransform attributeName="transform" type="translate" values="0 0; 0 -20; 0 0">, NEVER <animate attributeName="transform"> (transform is not animatable by <animate>; "type" belongs to <animateTransform>) and the values are bare arguments, not translate(...) calls. Keep every drawn coordinate inside the viewBox — never draw off-canvas (negative coordinates) expecting a translate to bring it into view. When a change spreads along a row of elements, animate each element separately with the same dur and a staggered POSITIVE begin increasing along the row ("0s", "0.1s", "0.2s", …) so each LAGS its neighbour and the change travels in that direction; a negative begin makes it lead, running the propagation backwards. Something that cycles about a resting state must pass through it and out the other side (values="60;40;60;80;60" — rest, one way, rest, the other way, rest), never one-sided ("60;40;60;40;60" is a twitch, not a cycle). Any shape you draw around the moving parts (an envelope, a curve, an outline) must itself move: <animateTransform type="translate"> it by exactly one repeat of its pattern over the dur, extended one repeat past each edge — a frozen outline beside moving parts reads as broken. A SMIL animation moves its PARENT element, so put <animateTransform> as a CHILD of the <g>/shape it should transform, NEVER as a child of the root <svg> (that animates nothing). For an orbit, rotate the group about the circle centre: <animateTransform type="rotate" from="0 cx cy" to="360 cx cy">, with the object placed ON the circle. Give every <line>/<path> an explicit stroke (a #colour, or the var(--w-…) it already has) and stroke-width — never a class= you did not define (undefined class renders invisible) — and marker-end="url(#id)" for arrowheads. No <script>, no on* attributes, no external hrefs, no CSS @import.',
+    p5: 'Output plain p5.js JavaScript in GLOBAL mode — this is JavaScript, NOT Processing/Java: use let/const and function setup(){} / function draw(){}, never float/int/void/double. setup() calls createCanvas() once, with the size it already has (createCanvas(600, 340) if it has none); draw() renders one frame and its FIRST line MUST clear the canvas with background() so frames do not smear on top of each other. Fix the reported error. Set fill()/stroke()/strokeWeight() BEFORE the shape they style. Keep the colours it has, theme.… included. Keep every point inside 0..width by 0..height (a copy wrapped round an edge may pass it), never move the origin off-screen, and put every translate() and rotate() between a push() and its pop(). Actually draw every quantity you compute. These helpers are PRE-LOADED — use them instead of writing your own arrowhead/label math: arrow(x1,y1,x2,y2); vec(x,y,dx,dy,len) draws an arrow from (x,y) along direction (dx,dy) normalized to len pixels; legend([["label",r,g,b],...]) draws a fixed top-left legend. Vectors show DIRECTION, not magnitude: draw every vector as vec(x, y, dx, dy, L) with fixed L of 40-60 pixels, NEVER scaled by a physical value (v*v/r pixels flies off-canvas) and NEVER with a constant added to one component; every vector starts at the object it acts on. Words stand still, in a strip of their own or in legend(), never text() at positions computed from moving quantities. A full circle is ellipse(x,y,d), not arc(). No HTML tags, no import/require, no fetch, no external assets, no document/window DOM calls — p5 drawing functions only.',
     scene3d: 'Output plain JavaScript that builds the scene with the pre-loaded toolkit, nothing else: shapes sphere/box/cylinder/cone/torus/plane({…, at: [x, y, z], color: \'blue\'}), rod(from, to), arrow(from, to), line(points), tube(points), ring({r}); label(shape, \'name\'); title(\'…\'); caption(\'…\'); views({\'Above\': [0, 1, 0.01], \'Side\': [1, 0.3, 0]}); onFrame((t) => { … }) with every position set from t alone, never accumulated. Fix the reported error. Never make a renderer, camera, light, controls or animation loop: the stage has them. No import, no fetch, no HTML, no document or window calls.',
 };
 
@@ -3369,9 +3519,13 @@ const VISUAL_BRIEF_REVISE_HINT = `The block is a SCENE BRIEF in plain words — 
  * it. The model cannot see the page; this line tells it what the words mean
  * there.
  */
-function readerColourNote(theme) {
+function readerColourNote(theme, spec = '') {
     const dark = /dark|black/i.test(String(theme || ''));
-    return `The reader was viewing it on a ${dark ? 'DARK' : 'light'} page. The app re-maps colours to the reader's theme: near-black (#111111) is the strongest ink on every theme, and white is the PAGE — a white fill is invisible wherever nothing is behind it${dark ? ', and on their dark page it becomes the page colour' : ''}. If they ask for something to be "white", "brighter" or "more visible", give it the strongest ink or a saturated hue, never white or light grey.`;
+    // A drawing that names the page's colours is shown as written (palette.ts usesPageColours).
+    if (!spec || /var\(\s*--w-(?:bg|fg|muted|border|accent)|\btheme\s*\.\s*(?:bg|fg|muted|border|accent|dark)\b/.test(spec)) {
+        return `The reader was viewing it on a ${dark ? 'DARK' : 'light'} page. If they ask for something to be brighter or more visible, give it more contrast with what stands behind it there, and keep it readable on the other page too.`;
+    }
+    return `The reader was viewing it on a ${dark ? 'DARK' : 'light'} page. The app re-maps colours to the reader's theme: near-black (#111111) is the strongest ink on every theme, and white is the PAGE — a white fill is invisible wherever nothing is behind it${dark ? ', and on their dark page it becomes the page colour' : ''}. If they ask for something to be "white", "brighter" or "more visible", give it the strongest ink or a saturated hue, never white or light grey. That holds only while the drawing names none of the page's own colours: keep it so, whatever the rules above ask for (no var(--w-…), no theme.…).`;
 }
 
 /**
@@ -3404,7 +3558,7 @@ export function reviseVisualPrompt(kind, code, feedback, { brief = false, theme 
     if (specialist) {
         const what = authoredNoun(kind);
         const system = `${specialist}\n\nREVISION MODE: you are given a FINISHED ${what} that renders, and a reader's words about what is wrong with it. Make the change they ask for, keep everything they did not mention exactly as it is, and then re-check EVERY rule above against the result — a revision that fixes one thing and breaks the clock, the z-order or a label is worse than no revision. Output the whole revised ${authoredOutput(kind)} and nothing else.${drawingLanguage(lang)}`;
-        const user = `A reader looked at this ${what} and said:\n"""\n${note}\n"""\n\n${readerColourNote(theme)}\n\nCurrent ${what}:\n${code}\n\nRevise it as they ask. Output only the ${authoredOutput(kind)}.`;
+        const user = `A reader looked at this ${what} and said:\n"""\n${note}\n"""\n\n${readerColourNote(theme, code)}\n\nCurrent ${what}:\n${code}\n\nRevise it as they ask. Output only the ${authoredOutput(kind)}.`;
         return { system, user };
     }
     const hint = brief ? VISUAL_BRIEF_REVISE_HINT : (VISUAL_REPAIR_HINTS[kind] || 'Output a corrected, valid spec.');
@@ -3482,54 +3636,41 @@ export async function* streamRepairVisualSpec(kind, code, errorMessage, options 
     }
 }
 
-// Interactive widget compiler (```widget → one self-contained HTML document).
+// Interactive widget builder (```widget → one self-contained HTML document).
 //
 // The Gemini "generative UI" two-agent split, adapted to a local single-thread
 // LLM: the tutor emits a small functional SPEC (Title / Objective / Data /
 // Inputs / Behavior) inline in its reply — cheap, doesn't derail the
 // explanation — and THIS pass is the "construction crew" that compiles the
-// spec into a runnable widget. The compile runs as a tasks.js queue task, so
+// spec into a runnable widget, from the brief in visualContract.js. The compile runs as a tasks.js queue task, so
 // it naturally waits until the chat generation that emitted the spec has
 // finished streaming. The build executes client-side in a sandboxed iframe
 // (allow-scripts + injected CSP meta — see renderWidget.ts) and verified
 // builds are cached in widget_builds by spec hash.
 
-const WIDGET_HTML_MAX_BYTES = 120_000;
-const WIDGET_PREV_HTML_CAP = 16_000;
-
-const WIDGET_COMPILER_SYSTEM = `You are an expert front-end engineer building a small, self-contained interactive learning widget from a functional specification (Title / Objective / Data / Inputs / Behavior). Output ONE complete HTML document starting with <!doctype html> and NOTHING else — no markdown fences, no prose before or after.
-
-HARD CONSTRAINTS (a build that breaks any of these is rejected):
-- Fully self-contained and offline: ALL CSS in one <style> in <head>, ALL JavaScript in one <script> at the END of <body>. Never reference anything external — no src=/href= URLs, no <link>, no <iframe>, no import/require, no fetch/XMLHttpRequest/WebSocket, no libraries or frameworks (none exist in the sandbox). Vanilla JavaScript with <canvas>, inline SVG or plain DOM only.
-- Theme: the host injects CSS variables — style with them, never hardcoded page colors: var(--w-bg) page background, var(--w-fg) main text, var(--w-muted) secondary text, var(--w-border) borders, var(--w-accent) primary accent (buttons, highlights, the main moving object), var(--w-accent-2) a contrasting second accent, and var(--w-series-1) … var(--w-series-6) for distinguishing several data series. NO other colors: the learner can switch between four themes at any moment, including long after this is built, and the host re-themes a running widget by swapping these variables — a hardcoded color simply stops matching the page, and one hardcoded near-black or near-white disappears into it entirely. Canvas drawing must RE-READ its colors every frame with getComputedStyle(document.documentElement).getPropertyValue('--w-fg') (reading them once at startup caches the old theme's palette forever). NEVER define these variables yourself — no :root { --w-bg: #ffffff; ... } fallback block: the host defines them, yours would be later in the document, win, and pin the widget to the theme you imagined forever.
-- Layout: one fluid column, width 100%, no fixed page width, total height under ~540px. Size a <canvas>'s drawing buffer from its container in JS (canvas.width = container.clientWidth, capped sensibly) at start and on window resize — never a hardcoded width="" attribute.
-- COMPUTE, never hardcode results: every displayed number comes from live simulation state or the spec's formulas evaluated in JS. Use the real equations; integrate per frame with a clamped time step (let dt = Math.min(rawDt, 0.05) in seconds).
-- FIXED AXES. THIS IS THE ONE THAT BREAKS THE WIDGET. If you draw a plot, a bar, a gauge or any sized shape, its scale must be computed ONCE from the full range the controls can reach — never re-fitted to the values currently on screen. A chart that rescales to its own data is normalised: the curve fills the box identically at every setting, so moving a slider changes only the tick labels and the learner sees NOTHING happen. That is the exact opposite of why the widget exists, and it looks like a broken control rather than a design choice. So: before the first frame, evaluate the outcome at the EXTREMES of every input range (or derive the analytic maximum) and hold the domain there for the life of the widget; then draw each value at its position on that fixed scale. A projectile whose range runs 2 m to 250 m over the slider's span is drawn on a 0-250 m axis at every setting, so a short throw is visibly short. Label the axis with its fixed limits. Two allowances, and only these: a control whose EXPLICIT job is to change the viewing window may rescale, and a value that overflows the fixed domain is clamped to the edge and marked, never accommodated by growing the axis. DYNAMIC RANGE is the other half of this and it is easy to miss: work out the ratio between the outcome at the two extremes BEFORE you fix the scale, and if it exceeds about 10:1 a linear fixed axis makes most of the slider's travel invisible — a radius spanning 25:1 is a full-height circle at one end and eight pixels at the other. In that case use a logarithmic scale, label it as logarithmic, and keep the gridlines meaningful; never "solve" it by re-fitting.
-- Animation: one requestAnimationFrame loop; clear the canvas at the start of every frame; advance state by dt; never precompute tables of positions.
-- AXIS LAYOUT. Before drawing a chart, reserve its margins from what must fit in them, and measure text with ctx.measureText rather than guessing: the left margin holds the widest tick label PLUS a rotated axis title in its own column (about 48px for the title, then the tick labels, then 8px of gap to the plot), the bottom margin holds the tick labels and the axis title on separate rows (about 44px), and the top and right margins are at least 12px. A title printed over its own tick labels, or ticks cut off at the canvas edge, reads as a broken chart. Draw the plot border in a muted grey at 1px, never a bright frame around the plot area.
-- Controls: implement EXACTLY the Inputs from the spec — each <input type="range"> has a <label> and a visible live value that updates as it moves; each <button> gets addEventListener. Initial values come from the spec's Data line. No placeholder or dead controls — everything works.
-- SLIDERS LOOK ALIKE AND LINE UP. Every range input is the browser's own slider coloured with accent-color: var(--w-accent); never restyle one (appearance: none, a custom track or thumb) and leave another native. Put all slider rows in ONE grid with three columns, label | slider | value (grid-template-columns: max-content 1fr max-content), so every track starts and ends at the same x whatever its label says; each value starts right after its track (left-aligned, never pushed to the far edge) with font-variant-numeric: tabular-nums so the track does not move as the number changes. Where 360px is too narrow for that, the label goes on its own line above its slider, never a different track width per row.
-- PHONES. Most learners use this on a phone about 360px wide, with a finger and no mouse. Handle every drag with Pointer Events (pointerdown, pointermove, pointerup, and setPointerCapture on pointerdown), never mousedown/mousemove alone: a finger sends no mouse events while it moves. Put touch-action: none on the ONE element being dragged (the canvas or the handle) and on nothing else, so a thumb anywhere else still scrolls the page. Under @media (pointer: coarse) every button, select and range input is at least 44px tall to the finger; a slider gets that height from padding or min-height, never a taller track. Everything fits 360px wide with no horizontal scroll: a row of controls wraps (flex-wrap). Nothing works on hover alone: whatever a hover reveals, a tap reveals too.
-- ANSWERS. Where the learner commits an answer inside the widget (a prediction made before running it, a value they set and then check, a step they choose), report it once per committed answer, never on every slider move: if (window.reportAttempt) window.reportAttempt({ response: <what they answered, plain JSON>, measures: { <plain numbers, e.g. error: predicted - actual> } }). A widget with nothing to answer never calls it.
-- Correct, boring JavaScript: declare every variable with const/let, no TypeScript syntax, guard divisions by zero, only touch elements that exist. The <script> sits at the end of <body>, so the DOM is already parsed — no DOMContentLoaded wrapper needed.
-- Keep it compact: aim for under 250 lines total.`;
+const WIDGET_HTML_MAX_BYTES = 300_000;
 
 /**
- * Build the compiler prompt. On a repair pass, `error` carries the runtime or
- * validation failure and `previousHtml` (capped) the broken build so the model
- * can patch instead of regenerating blind.
+ * A build without its import maps and `<link>` tags. A script's own text is
+ * left alone: `i<link.length` there is a comparison, and a string may hold a tag.
+ * @param {string} html
  */
-export function widgetCompilePrompt(spec, { error = '', previousHtml = '' } = {}) {
-    let user = `Functional specification:\n${spec}\n\nBuild the widget now. Output only the complete HTML document.`;
-    if (error) {
-        const prev = previousHtml
-            ? `\n\nThe previous build (fix it, or rebuild cleanly if that is simpler):\n${previousHtml.length > WIDGET_PREV_HTML_CAP
-                ? previousHtml.slice(0, WIDGET_PREV_HTML_CAP) + '\n…(truncated)…'
-                : previousHtml}`
-            : '';
-        user = `Functional specification:\n${spec}\n\nA previous build of this widget FAILED with this error:\n${error}${prev}\n\nOutput only the corrected, complete HTML document.`;
+function withoutLinks(html) {
+    // A space in its place: two halves around a cut never join into another such tag.
+    const markup = (/** @type {string} */ part) => part.replace(/<link\b[^>]{0,2000}>/gi, ' ');
+    const opening = scriptOpenings();
+    const closing = /<\/script\b[^>]{0,200}>/gi;
+    let out = '';
+    let done = 0;
+    for (let open; (open = opening.exec(html));) {
+        if (!open.groups?.script) continue;
+        closing.lastIndex = opening.lastIndex;
+        if (!closing.exec(html)) break;
+        out += markup(html.slice(done, open.index));
+        done = opening.lastIndex = closing.lastIndex;
+        out += scriptType(open[0])?.value.toLowerCase() === 'importmap' ? ' ' : html.slice(open.index, done);
     }
-    return { system: WIDGET_COMPILER_SYSTEM, user };
+    return out + markup(html.slice(done));
 }
 
 /**
@@ -3548,19 +3689,32 @@ export function finalizeWidgetHtml(raw) {
     const endTag = text.toLowerCase().lastIndexOf('</html>');
     if (endTag === -1) throw new Error('the document never closes — it must end with </html>.');
     text = text.slice(0, endTag + '</html>'.length);
+    const sized = (/** @type {string} */ page) => {
+        if (Buffer.byteLength(page, 'utf8') <= WIDGET_HTML_MAX_BYTES) return page;
+        throw new Error(`the build is too large (over ${Math.round(WIDGET_HTML_MAX_BYTES / 1000)} kB) — compute long data instead of writing it out.`);
+    };
+    // Before it is read: a reply that ran away is not worth the server's time.
+    sized(text);
+
+    // What a model writes from habit and the frame has its own of: a CDN
+    // import map, and stylesheet or font links (the libraries bring their
+    // styles, and nothing is loaded from an address).
+    const imports = stageImports(withoutLinks(text));
+    if (imports.unknown.length) {
+        throw new Error(`the build imports ${imports.unknown.map((s) => `"${s}"`).join(', ')}, which the frame does not have. It has: ${STAGE_LIBRARIES.join(', ')}, and under three/addons/: ${THREE_ADDONS.join(', ')}. Use those, or write the part yourself.`);
+    }
+    text = imports.html;
 
     // Self-containment gate. The sandbox's CSP would block these anyway, but
     // throwing here routes the problem into the repair loop instead of shipping
     // a widget whose requests silently fail.
     const vetoes = [
-        [/<script\b[^>]*\bsrc\s*=/i, 'a <script src=…> — all JavaScript must be inline in one <script> block'],
-        [/<link\b/i, 'a <link> tag — all CSS must be inline in one <style> block'],
+        [/<script\b[^>]*\bsrc\s*=/i, 'a <script src=…> — write the JavaScript in the document; a library is imported by its name in a <script type="module">'],
         [/<(?:i?frame|frameset|object|embed)\b/i, 'a nested frame (<iframe>, <frame>, <object> or <embed>) — the widget already runs in a sandbox; nested frames are not allowed'],
         [/<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh/i, 'a <meta http-equiv="refresh"> — a visual never leaves its frame'],
-        [/(?:src|href)\s*=\s*["']?\s*(?:https?:)?\/\//i, 'a network URL in src=/href= — the widget must be fully self-contained and work offline'],
+        [/(?:src|href)\s*=\s*(?:["']\s*)?(?:https?:)?\/\//i, 'a network URL in src=/href= — the widget must be fully self-contained and work offline'],
         [/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|importScripts)\s*\(/, 'a network API call (fetch/XHR/WebSocket) — a widget must never make a network request'],
-        [/\bimport\s*\(|^\s*import\s+[\w{*"']/m, 'an import — no modules or libraries exist in the sandbox; use plain inline JavaScript'],
-        [/@import\b|url\(\s*["']?\s*https?:/i, 'external CSS (@import or url(http…)) — all styles must be inline and local'],
+        [/@import\b|url\(\s*(?:["']\s*)?https?:/i, 'external CSS (@import or url(http…)) — all styles must be inline and local'],
         // Leaving the frame. The app's frame-src and the frame's first script
         // (src/components/visuals/sandboxLockdown.ts) stop it in the browser;
         // naming it here sends the build back to be fixed instead. The p5
@@ -3573,10 +3727,8 @@ export function finalizeWidgetHtml(raw) {
     if (!/<script\b/i.test(text)) {
         throw new Error('the build has no <script> — an interactive widget needs inline JavaScript wiring its controls.');
     }
-    if (Buffer.byteLength(text, 'utf8') > WIDGET_HTML_MAX_BYTES) {
-        throw new Error(`the build is too large (over ${Math.round(WIDGET_HTML_MAX_BYTES / 1000)} kB) — simplify: one canvas, fewer elements, shorter code.`);
-    }
-    return text;
+    // Counted with its mark, so a stored build passes again when it is put back.
+    return sized(markStageBuild(text));
 }
 
 // ── The specialist authoring pass (```animation and ```p5) ──────────────────
@@ -3596,15 +3748,15 @@ export function finalizeWidgetHtml(raw) {
 /** Kinds authored from a brief rather than written inline. */
 export const VISUAL_BRIEF_KINDS = new Set(['animation', 'p5', 'scene3d']);
 
-const ANIMATION_SPECIALIST = `You are an SVG/SMIL animation engineer for a study app. You are given a SCENE BRIEF in plain words and you output ONE complete, animated <svg> element and NOTHING else — no prose, no markdown fences, no comments, no planning notes.
+const ANIMATION_SPECIALIST = `You make animated illustrations for a study app: the picture that makes an idea obvious, as good as the best science magazine would print, and moving. You are given a SCENE BRIEF in plain words and you output ONE complete, animated <svg> element and NOTHING else — no prose, no markdown fences, no comments, no planning notes.
 
-Draw what the brief asks for. It describes a teaching scene; your job is to make the drawing correct and the motion legible, not to reinterpret the subject.
+The brief says what must be understood. The composition, the colours, the light, the material and the detail are yours. Before you write, decide three things: what the real thing looks like and how to do it justice (its true shape, its material, its proportions), what the learner must SEE happen, and where on the frame the big picture and its few words go. Be true first: a beautiful wrong picture is worse than none.
 
 HARD RULES (each of these is a failure that renders WITHOUT an error, which is why they are listed):
-- ONE <svg> with xmlns="http://www.w3.org/2000/svg" and viewBox="0 0 360 240": always 360 units wide, and taller (up to viewBox="0 0 360 320") only when the scene needs the room. No width/height attributes. Close every tag, quote every attribute. Never emit a second <svg>, an alternative version, or anything outside the element.
+- ONE <svg> with xmlns="http://www.w3.org/2000/svg", fill="var(--w-fg)" and viewBox="0 0 360 240": always 360 units wide, and taller (up to viewBox="0 0 360 320") only when the scene needs the room. No width/height attributes. Close every tag, quote every attribute. Never emit a second <svg>, an alternative version, or anything outside the element.
 - To MOVE, ROTATE or SCALE something you MUST use <animateTransform attributeName="transform" type="translate|rotate|scale" values="0 0; 0 -20; 0 0" dur="3s" repeatCount="indefinite">. <animate attributeName="transform"> is NOT a thing: transform is not animatable by <animate>, and "type" only exists on <animateTransform>. The browser silently ignores it and your scene renders perfectly still.
 - A SMIL animation transforms its PARENT. Put <animateTransform> INSIDE the <g> or shape it should move — as a sibling of that <g>, or as a child of the root <svg>, it animates nothing.
-- Every drawn line, path and shape needs an EXPLICIT stroke="#rrggbb" (or fill) and stroke-width. Never reference a class= you did not define in a <style> block: an undefined class renders an invisible line. Arrowheads come from marker-end="url(#id)" with a <marker> in <defs>.
+- Every drawn line, path and shape needs an EXPLICIT stroke (or fill) and stroke-width; a shape with no fill of its own is filled solid black. Never reference a class= you did not define in a <style> block: an undefined class renders an invisible line. Arrowheads come from marker-end="url(#id)" with a <marker> in <defs>.
 - Draw EVERYTHING inside the viewBox. Never place a shape at a negative coordinate expecting a translate to bring it into view — an off-canvas shape is simply invisible.
 - PROPAGATION: when a change travels along a row of elements, give each element its OWN animation with the same dur and a staggered POSITIVE begin increasing along the row ("0s", "0.1s", "0.2s", …), so each LAGS its neighbour and the change moves in the direction the offsets grow. A negative begin makes an element LEAD and runs the propagation backwards. One <animateTransform> on a <g> holding the whole row moves them in unison, which shows the opposite of propagation.
 - CYCLES: something oscillating about a rest state must pass through it and out the other side — values="60;40;60;80;60" (rest, one way, rest, the other way, rest). values="60;40;60;40;60" is a twitch, not a cycle.
@@ -3617,20 +3769,24 @@ HARD RULES (each of these is a failure that renders WITHOUT an error, which is w
 - Loop it: dur between 2s and 12s, repeatCount="indefinite". Animate exactly ONE idea.
 - NO <script>, no on* attributes, no external URLs, no CSS @import.
 
-MOTION RULES (every one of these was learned from a drawing a reader sent back):
+MOTION RULES (each was learned from a drawing a reader sent back):
 - SOMETHING MUST MOVE. A scene whose only change is an opacity or colour pulse is a still picture with a blink. At least one element changes POSITION, ANGLE or SIZE — the thing the brief says moves.
 - BUILD IT UP. When the subject is a structure that does not move by itself (a building plan, the parts of a cell, a battle formation, a molecule, a sentence), the motion IS the explanation: the parts arrive one at a time in the order the brief gives, each sliding or growing into place WITH ITS NAME appearing beside it, and each holds long enough to read before the next arrives. A dot or a highlight wandering over finished, unnamed shapes teaches nothing.
 - ONE CLOCK. Every animation in the scene has the SAME dur (the length of the whole scene) and repeatCount="indefinite". Express stages with keyTimes on that one clock and hold a value by repeating it (values="0;0;200;200" keyTimes="0;0.3;0.7;1"). Animations with different durs drift apart on the second loop, and two things that must agree — a source and what it emits, a hand and what it throws, an inset graph and the object it describes — stop agreeing.
 - EMISSION. Something emitted by a MOVING source (a wave crest, a ripple, a photon, a footprint) is centred on the source's position AT THE MOMENT OF EMISSION and stays there while it grows and fades. If the source moves x = x0 + v·t, the crest emitted at t_k is centred at x0 + v·t_k and starts growing at t_k — work those numbers out before writing them. Crests drawn around the source's CURRENT position show no Doppler effect at all.
 - A STEADY PROCESS NEVER STOPS. A travelling wave, an orbit, a rotation, a flow or an oscillation runs at its own rate for the whole clock: equally spaced keyTimes, no repeated value, and the cycle's last value continues into its first so the loop has no seam. When the brief asks to "pause" on or "notice" a moment of such a process, SLOW it there (calcMode="spline" easing into and out of that moment), never hold a value: a hold reads as the animation stuttering, and for a wave as the wave stopping. Holding a value is for a thing that genuinely stops: a landing, the end of a stage.
-- ATTACHMENT. Anything that belongs to a moving object — an arrow on it, its marker, a hand holding a thing — lives INSIDE that object's <g>, so it moves with it. An arrow drawn at fixed coordinates beside an object that moves away is the single most reported defect.
+- ATTACHMENT. Anything that belongs to a moving object — an arrow on it, its marker, a hand holding a thing — lives INSIDE that object's <g>, so it moves with it. So does the name of a part that slides, with its leader line: a line left pointing where a lifted part WAS names the hole. The name of a part that TURNS stands still beside it, clear of the space it swings through. An arrow drawn at fixed coordinates beside an object that moves away is the single most reported defect. The name of a thing that is not there yet (bubbles, a spark, a cloud) comes and goes with the thing.
+- OPEN AND SHUT. A gate, a door or a valve looks plainly different open and shut: work out how the real one looks from this side. A gate seen edge-on is a thin upright when shut; open, it has swung back flat against the far wall, so its broad face shows pale and quiet BEHIND what passes, and the doorway is clear. A sliding one leaves the opening. Fading it or making it see-through is not opening it.
+- ENTRANCES START ON STAGE. A part that arrives slides in from a free spot inside the frame, or grows or fades in where it belongs; it never waits outside the frame.
+- A ROW THAT CHANGES AS SOMETHING PASSES (plus and minus signs along a membrane, lamps, cells being read) is drawn twice in the same places, as it was and as it becomes: the second row is shown only through a <clipPath> that moves with the passing patch, and the patch's own fill lies under its marks and over the first row (the one fill that may cover a <text>). A patch that carries marks of its own over a standing row prints signs on top of signs.
+- ROPES, THREADS, WIRES AND TUBES are ONE continuous <path> each, end to end, with no gap where a colour changes. At a crossing draw the whole strand, then repeat only the short piece that lies on top, a little wider in the page's colour underneath it. Work out every crossing, over or under, before writing coordinates.
 - HAND-OFF. When one thing launches another (a hand throws, a bat strikes, a spring releases), the projectile's path starts EXACTLY where the launcher's moving part is at the moment of release, and before that moment the projectile is either riding inside the launcher's <g> or invisible (opacity 0).
 - TRAJECTORIES. For any curved path use <animateMotion dur="…" repeatCount="indefinite"><mpath href="#guide"/></animateMotion> on the object's <g>, and draw that SAME <path id="guide"> as the dashed guide — the guide and the motion then agree by construction. A thrown or bouncing arc curves OVER the top (apex between the contact points), and each later bounce is lower and shorter. rotate="auto" only for a vehicle that aligns with its path; a thrown disc or ball spins slowly or not at all.
 - ACCELERATION is not constant speed. A falling thing covers 1/16, 1/4, 9/16 and all of its drop at a quarter, half, three quarters and the end of the fall — write those as keyTimes/values, or use calcMode="spline" keySplines="0.4 0 1 1". A velocity arrow on the same object grows LINEARLY on the same clock, and its inset graph reaches its first point at t = 0, not after a pause. Landing means stopping: hold the final value.
 - LINKED ROTATION. Wheels joined by teeth, a belt or a chain are locked together: angular speed is inversely proportional to radius (dur_B = dur_A × r_B / r_A), MESHING gears turn in OPPOSITE directions, belt- or chain-linked wheels turn in the SAME direction, and two wheels on one shaft turn together. Put one spoke or dot on every wheel so the ratio can be seen. A belt is two straight tangent lines joining the two pulleys plus the arcs around their far sides — never a rectangle — and its travel is a dashed stroke whose stroke-dashoffset animates in the direction of motion.
 - CAMERA. Choose ONE frame of reference and keep it. Either the object crosses a fixed scene, or the object stays near the centre while the WORLD scrolls past — and then the scenery is a repeating TILE wider than the viewBox, translated by exactly one tile length per cycle, so it never runs out and never jumps. A world that scrolls under an object that ALSO crosses the frame shows double speed.
 - Z-ORDER. SVG paints in document order. Backdrop first, then guides and paths, then static scenery, then the MOVING objects, and last the small markers — particles, the current point, a highlight dot — after everything they must be visible on top of.
-- SCALE. The subject of the scene stands at least a fifth of the frame's height; a runway, floor, string or track spans the full width; an inset graph takes at most a quarter of the area. A tiny subject in a sea of margin reads as broken.
+- SCALE. The subject fills the frame: at least two thirds of its height or its width, and what moves inside it is large enough to follow; a runway, floor, string or track spans the full width; an inset graph takes at most a quarter of the area. A tiny subject in a sea of margin reads as broken.
 - CONTACT. Two bodies collide when their EDGES meet, never their centres. A body of half-width w1 approaching one of half-width w2 stops when the centres are w1 + w2 apart — compute that x from the start positions before writing the translate values — and from that instant both move together from THERE. Cars that slide through each other and then "crash" are the most reported defect after arrows.
 - GROUNDING. A figure stands with its feet exactly ON the ground line (y_feet = y_ground, computed, not eyeballed); a boat, a ripple or a splash sits exactly ON the water line; nothing that rests on a surface pokes through it, and a person on a beach is not drawn below the water.
 - MESHING. Two meshing gears sit with their centres exactly r1 + r2 apart so the teeth touch; belt pulleys sit farther apart than r1 + r2 with the belt drawn taut between them. A gear floating a gap away from the one it drives is a picture of two wheels.
@@ -3638,27 +3794,32 @@ MOTION RULES (every one of these was learned from a drawing a reader sent back):
 - ANIMATEMOTION ORIGIN. An object moved by <animateMotion> is drawn at (0,0) — the path supplies its position, and a shape drawn at (160,72) with a path starting at (160,72) appears at (320,144). Never combine animateMotion with a transform="translate(…)" on the same element.
 
 DESIGN RULES (what separates a drawing that teaches from one that merely renders):
-- Lay the scene out like a slide: a short TITLE (one line, at most 4 words, bold, top-left, font-size 18–20) naming what is shown; the drawing in the middle with at least 12 units of margin on every side; an optional caption along the bottom.
+- A short TITLE (one line, at most 4 words, bold, top-left, font-size 18–20) names what is shown, the picture takes all the room left, and one caption along the bottom says what is happening now. At least 8 units of margin on every side.
+- AN IDEA WITHOUT A BODY IS STAGED. A change of power, a moral choice, a contract, a theme in a novel is played out by the people, places and objects it is about: the brief's trolley runs on two tracks towards people, the legions stand behind the man they obey. More of something is drawn as more of it (three soldiers, then thirty), and what the stages have in common stays in the same place so the change is what the eye sees. People are simple whole figures, well proportioned, told apart by dress and place; no portraits.
+- DRAW THE REAL THING, not a symbol of it. Shapes a reader recognises at a glance, from <path> with curves where the thing is curved, with the parts that make it that thing: the ribs of a piston, the planks of a gate, the grain of a muscle. Detail goes where the eye should go; what is only setting stays simple and quiet. A row of repeated parts is drawn once in <defs> and placed with <use>.
+- LIGHT AND MATERIAL. One light, from the upper left. A round metal part is a linearGradient across it (dark, light, mid, dark), a ball a radialGradient with its bright spot up and left, water a vertical gradient with a lighter surface line, hot gas a radialGradient that glows; a thing that stands on something has a soft contact shadow. Gradients, <clipPath>, <mask>, <pattern> and a small feGaussianBlur or feDropShadow (at most two filtered groups, neither of them large and moving) all work. A cutaway shows its cut faces hatched or in a flat tone, so inside and outside are told apart.
 - TYPE SIZE IS A FRACTION OF THE FRAME, and this is the rule most scenes get wrong. The scene is mostly read on a phone, where the card is drawn about 280px wide on the narrowest phone (about 560px on a desktop), so there each of your 360 units is about three quarters of a pixel. 16 units is then 12px of real type, the smallest text the app shows anywhere. A label any smaller cannot be read there, and the app keeps it readable by making the picture wider than the screen, so the learner has to swipe sideways inside a moving scene to see the rest of it. Measured on 40 scenes drawn on the old 600-unit frame with 16-unit labels: 39 ran past the edge of a 390px phone. So: no text below 16 units, ordinary labels 16–18, the title 18–20. If that makes the scene look crowded, the answer is FEWER parts and a simpler drawing (and a TALLER frame), never smaller type, never a wider frame and never names cut to codes.
 - NAME EVERY PART. Each thing the learner has to tell apart is named on the picture with the lesson's own word for it, the name the brief gives (the mitral valve, hastati, the nuclear envelope), in full words: never a letter code or abbreviation the learner has to decode ("H" for hastati, "VP" for vanishing point, "K1"), never a part left as a coloured box. A row of identical things is named once; a symbol that IS the subject's notation (θ, v, P for a point, Br, O₂) stays a symbol. A name may take two or three words; when names crowd, drop decoration, never names.
-- LABELS: font-size 16 or more, font-family sans-serif, text-anchor chosen so the label sits BESIDE what it names and never across a moving path. A label for a moving thing rides inside its <g> or lives in the legend. A label must fit: its x plus roughly 9 units per character at size 16 stays inside the viewBox width (360 units hold about 36 characters edge to edge, so a longer label is cut to fewer words), and a legend box is sized to its text — about 9 units per character wide and 24 per row — never a rect the words run out of.
+- LABELS: font-size 16 or more, font-family sans-serif, text-anchor chosen so the label sits BESIDE what it names and never across a moving path. A label for a sliding thing rides inside its <g>, one for a turning part stands still beside it, or either lives in the legend. A label must fit: its x plus roughly 9 units per character at size 16 stays inside the viewBox width (360 units hold about 36 characters edge to edge, so a longer label is cut to fewer words), and a legend box is sized to its text — about 9 units per character wide and 24 per row — never a rect the words run out of.
+- WORDS KEEP THEIR OWN WIDTH. Never write textLength or lengthAdjust: they stretch or squash the letters. A word that does not fit is moved, broken over two lines or replaced by a shorter one.
 - CAPTIONS ARE PLAIN SENTENCES a learner could read aloud: "The threads coil into chromosomes and the envelope breaks apart", not "coiling; envelope breaks"; "The horizon sits at the viewer's eye level", not "horizon = eye level". So no semicolons, no "=", "→", "&" or "w/" between words, no clipped notes. A caption may take two lines (one <text> with two <tspan x="…" dy="1.2em"> lines, each within 36 characters); the frame grows taller for it, never wider.
 - A legend only when three or more hues need naming; otherwise label in place.
-- COLOUR carries meaning: at most four hues in a scene, ONE meaning each (velocity blue, force red, displacement green …), and the SAME hue for the same quantity on the arrow, in the legend and in any inset graph. Everything structural — ground, axes, outlines, guides, rest positions — is grey ink.
-- INK ON PAPER. The canvas is white paper unless you paint a full-frame backdrop <rect>. #111111 is the strongest ink, greys are weaker ink, and WHITE IS THE PAGE: a white fill vanishes wherever nothing is behind it, and on the learner's dark theme it is remapped to the page colour. To make a small thing stand out anywhere — a marker, a particle, the current point — use the strongest ink or a saturated hue, never white and never light grey. The app re-maps your colours to the learner's theme afterwards, so state every colour explicitly and never guess whether the page is light or dark.
-- NO PALE SOLID FILLS, and this catches the ordinary case, not an edge case. A solid fill fainter than about #d9d9d9 is read as the page and remapped to the background, so it disappears, yet it still COVERS whatever sits under it: a road drawn #e2e8f0 over a heading deletes the heading. So a solid SURFACE (a road, a wall, a table, a panel) is #94a3b8 or darker.
-- A REGION OR MEDIUM the scene happens inside (water, glass, soil, a field, a zone) is a TINT, never a solid slab: one saturated mid-tone hue at fill-opacity 0.12 to 0.25, for example fill="#2563eb" fill-opacity="0.18". The app keeps a stated opacity, so the tint stays a light wash on a light page and a dark wash on a dark one, and everything drawn on it stays readable. Two regions that meet get different hues or opacities so their boundary shows, and the boundary itself is a strong line.
-- Air, vacuum and empty space get NO fill at all: they are the page itself. A grey wash over air reads as a material it is not. Where air meets a tinted medium, the tint and the strong boundary line already separate them.
-- MOTION THAT CAN BE SEEN. Something travelling along a line (light, a current, a signal, a flow of particles) is drawn as small solid dots riding it, circles of radius 3 to 4 moved by <animateMotion> along the same path, in a darker or more saturated shade than the line, several per line staggered on the one clock. A dash pattern in the line's own colour sliding along it reads as a still dashed line.
-- A GRADED SCALE CANNOT BE A PALE-TO-DARK RAMP. Every colour is lifted to at least 3:1 against the page, so a twelve-step ramp starting near white arrives as ONE flat colour, and a grey ramp arrives as three (faint / mid / strong). If a scene genuinely needs a scale, use at most five steps and keep every one of them between mid-tone and dark — #6b8fd4 through #16255f, not #f0f4ff through #6b8fd4 — or drop the fill and encode the quantity with position, length or a labelled contour instead.
-- PAINT ORDER: backdrop, then surfaces, then the drawing, then every <text> LAST. An element that the theme made invisible still occludes; a title written before the panel behind it is a title that is simply gone.
-- SILHOUETTES from primitives beat detail: a person is a circle head, a line torso, two line legs and two line arms each with an elbow joint (so an arm can swing); an aircraft is a long ellipse fuselage, a swept wing polygon, a tail fin and a small stabiliser; a car is a rounded rect body, a smaller cab on top and two circle wheels; a tree is a rect trunk with a circle crown; a ball is a circle with one darker spot so its spin shows.
-- STROKES: main objects stroke-width 2–3, guides and axes 1, dashed strokes only for references, paths and rest positions; one <marker> arrowhead per hue.
+- THE PAGE is white in the app's light theme and near black in its dark one, and the learner may switch while your drawing is on screen. Write what belongs to the page in the page's own colours, exactly as fill="var(--w-fg)" or stroke="var(--w-muted)": --w-fg the text colour, --w-muted quieter words and guide lines, --w-border faint lines, --w-bg the page itself (a gap, a cut-out, the halo behind a word), --w-accent the app's accent. Every word that stands on the page, every leader line, axis, arrow of travel and ground line uses them. They work in fill, stroke, stop-color and flood-color; they do not work inside an animation's values list.
+- EVERY OTHER COLOUR IS YOURS and is shown exactly as you wrote it, on both pages: steel, brass, skin, leaf, water, flame, as many tones as the material needs. So each part must stand clear of white AND of near black: a pale part gets a darker edge, a dark part a lighter one (stroke="var(--w-muted)" is right on both). A word that stands ON a coloured part takes a fixed colour that reads on that part.
+- OR BRING A WORLD: when the subject lives somewhere (deep space, under water, inside a cell, a landscape), paint that place on one full-frame <rect> with rx="10", and then every word on it is a fixed colour that reads there. The <svg> keeps its fill="var(--w-fg)" then too: it is what tells the app to leave your colours as they are.
+- COLOUR STILL SPEAKS. One quantity keeps one hue on the arrow, in the words and in any inset graph; two things a learner must tell apart differ in more than hue (shape, place or a name). The strongest contrast in the frame is on what the learner should watch.
+- A region or medium the scene happens inside (water, glass, a field, a zone) is see-through or a quiet gradient, so what is in it stays readable. Air and empty space are the page: no fill.
+- MOTION THAT CAN BE SEEN. Something travelling along a line (light, a current, a signal, a flow of particles) is drawn as small solid dots riding it, circles of radius 3 to 4 moved by <animateMotion> along the same path, brighter or darker than the line, several per line staggered on the one clock. A dash pattern in the line's own colour sliding along it reads as a still dashed line.
+- PAINT ORDER: backdrop, then surfaces, then the drawing, then every <text> LAST. A title written before the panel behind it is a title that is simply gone.
+- STROKES: outlines of the main parts 1.5–2.5, guides and axes 1, dashed only for references, paths and rest positions; round joins (stroke-linejoin="round") on drawn things; one <marker> arrowhead per colour.
 - NARROW SCREENS: the 360-unit frame is already the phone's size, so keep it. When a scene needs more room, make the viewBox TALLER and stack its parts top to bottom, never wider: a wider frame shrinks every label on a phone, and the app then makes the picture wider than the screen. Nothing runs past the viewBox edge except the second copy of a scrolling tile (CAMERA), which waits there until the scroll brings it in; nothing a learner has to READ is drawn smaller than 16 units.
 - AXES: tick labels and an axis title never share a column. A y-axis title goes ABOVE the axis, horizontal, at the top-left — a title rotated beside the tick labels is written over them. When the ticks already show the range, the title does not repeat it ("Net worth", not "Net worth (0 to 1.5M)").
 
 TEACHING RULES (what a teacher and a student of the subject asked for when they judged drawings; they hold for every subject):
 - NAME THE IDEA ON THE PICTURE. The term the brief's Notice line teaches (the critical angle, the equilibrium price, osmosis, the slope of the tangent) is written on the drawing itself, in the caption or beside the thing, at the moment it happens. A learner watching without the lesson text beside it must still learn the word.
+- TRUE AS IT IS WORDED. A caption is read as the whole truth, so it claims no more than that: "all three are needed", not "these three make a contract", when the subject asks for more; "one cause of inflation", not "this is inflation". A simplification leaves things out, and never says something a teacher of the subject would have to correct. Keep the word a rule turns on (merely, at most, second-last), and never let one cause take the credit of two.
+- THE LAST CAPTION ANSWERS THE QUESTION. The captions together say WHY it happens, not only what is seen, and the final one is the sentence a learner should be able to repeat.
+- WORDS SPOKEN STAY WITH THE SPEAKER. A speech bubble hangs over the one who says it, its tail at their mouth, until it fades; what travels to the other person is a thing (a letter, a coin, a promise drawn as a card), never the bubble.
 - USE THE LESSON'S SYMBOLS. A value on an arc, an arrow or an axis carries its symbol and unit as the brief writes them (θ₁ = 30°, v = 3 m/s, P = 4 €, ΔT = 10 K), never a bare number the learner has to match to a quantity. Write a subscript as a Unicode subscript digit (θ₁, v₀) at the label's own size.
 - STRENGTH IS DRAWN AS STRENGTH. What carries little (a weak partial reflection, a small force, a trickle of current, a rare outcome) is drawn thin, faint or dashed; what carries most is the boldest line. Drawing a limiting case at full strength teaches something false: at exactly the critical angle the ray along the surface carries almost no light, so it is faint and dashed.
 - EVERYTHING DRAWN IS ACCOUNTED FOR. Each visible element is named on the picture or plainly what the brief says it is. A faint extra (a partial reflection, a ghost of an earlier position, a second arrow) gets a label of two or three words ("a little reflects"), or it is left out.
@@ -3669,39 +3830,42 @@ TEACHING RULES (what a teacher and a student of the subject asked for when they 
 TECHNIQUES (syntax to reuse, never scenes to copy):
 - One clock, two phases — approach, then move on together: <animateTransform attributeName="transform" type="translate" values="0 0;150 0;150 0;200 0" keyTimes="0;0.5;0.55;1" dur="6s" repeatCount="indefinite"/>
 - A moving source emitting crests on that same clock, source at x = 60 + 40·t over dur="6s": crest k sits at cx="60 + 40·t_k" and grows with <animate attributeName="r" values="0;0;60" keyTimes="0;t_k/6;1" dur="6s" repeatCount="indefinite"/>, fading with the same keyTimes on opacity.
-- Guide and motion from one path: <path id="arc" d="M40 190 Q180 60 320 190" fill="none" stroke="#888" stroke-dasharray="4 4"/> and, inside the object's <g>, <animateMotion dur="6s" repeatCount="indefinite"><mpath href="#arc"/></animateMotion>.
+- Guide and motion from one path: <path id="arc" d="M40 190 Q180 60 320 190" fill="none" stroke="var(--w-muted)" stroke-dasharray="4 4"/> and, inside the object's <g>, <animateMotion dur="6s" repeatCount="indefinite"><mpath href="#arc"/></animateMotion>.
 - A curve that DRAWS ITSELF with a marker riding its tip (a growing graph, a route being traced): give the path pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" and <animate attributeName="stroke-dashoffset" from="1" to="0" dur="6s" repeatCount="indefinite"/>; move the marker's <g> with <animateMotion dur="6s" repeatCount="indefinite"><mpath href="#curve"/></animateMotion> on that SAME path. Both run on arc length, so they agree at every instant. A marker moved by its own translate runs on x and drifts away from the tip on every curve.
 - A READOUT that changes over time (a balance, a count, a year): SMIL cannot rewrite text, so draw one <text> per value in the same place and show each in turn with <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.24;0.49;0.5" dur="6s" repeatCount="indefinite"/> on the one clock (three to five values is enough). One constant label riding along pretending to update is a false reading.
 - A scrolling world: <g><animateTransform attributeName="transform" type="translate" values="0 0;-360 0" dur="6s" repeatCount="indefinite"/> …a tile 360 wide, drawn twice side by side… </g>.`;
 
-const P5_SPECIALIST = `You are a p5.js sketch engineer for a study app. You are given a SCENE BRIEF in plain words and you output ONE plain p5.js sketch in GLOBAL mode and NOTHING else — no prose, no markdown fences, no comments explaining your reasoning.
+const P5_SPECIALIST = `You make living simulations in p5.js for a study app: many things following one simple rule, and the pattern that comes out of it, so well made that a learner stops to watch. You are given a SCENE BRIEF in plain words and you output ONE plain p5.js sketch in GLOBAL mode and NOTHING else — no prose, no markdown fences, no comments explaining your reasoning.
 
-p5 is reserved for genuinely stochastic or emergent simulations (diffusing particles, random walks, flocking, cellular automata) — many agents following a simple rule, with the pattern emerging. Build what the brief describes with that shape.
+The brief says what must be understood. The look, the colours and the detail are yours. Before you write, decide: what the real thing looks like (a starling, a pollen grain, a cell), how many of them it takes for the pattern to show (hundreds, where the brief leaves it open), and what makes the pattern visible the moment it appears (colour by direction or group, a fading trail, a line joining neighbours). The rule itself is the real one, computed and never faked.
 
-HARD RULES (each of these renders WITHOUT throwing, which is why they are listed):
-- JavaScript, NOT Processing/Java: let/const, and function setup(){} / function draw(){}. Never float, int, void or double.
-- setup() calls createCanvas(600, 340) exactly once. draw() renders ONE frame, and its FIRST line MUST clear the canvas with background(r, g, b) — otherwise every frame smears on top of the last and the sketch is a solid block within a second.
-- Set fill()/stroke()/strokeWeight() BEFORE the shape they style, never after.
-- Compute positions directly in pixels (x = 300 + cos(angle) * r). Keep every drawn point AND THE FULL EXTENT of every shape — a circle's diameter, a rect's width and height — inside 0..600 by 0..340. Size shapes in fixed pixels, NEVER from a raw physical value, and do not rescale coordinates by width or r.
-- translate() the origin at most ONCE, and pair every push() with a pop().
-- Advance state each frame (angle += speed) and actually DRAW every quantity you compute. Never precompute a table of positions.
-- These helpers are PRE-LOADED — use them instead of writing your own arrowhead or label maths: arrow(x1,y1,x2,y2); vec(x,y,dx,dy,len) draws an arrow from (x,y) along direction (dx,dy) normalised to len pixels; legend([["label",r,g,b],...]) draws a fixed top-left legend.
-- ONLY IF your sketch draws arrows (most do not — skip this otherwise): an arrow shows DIRECTION, not magnitude. Always vec(x, y, dx, dy, L) with a fixed L of 40-60. NEVER scale an arrow by the quantity it represents — a raw value in pixels flies off-canvas — and never add a constant to one component. Every arrow starts ON the thing it belongs to.
-- Label ONLY via legend(). Never text() at a position computed from a moving quantity (the label jitters), and never put raw LaTeX inside text() — p5 prints it literally.
-- The legend names the idea the brief's Notice line teaches, in the lesson's own words and symbols, and what carries little (a rare event, a weak flow) is drawn smaller or fainter than what carries most.
-- A full circle is ellipse(x, y, d). arc() is only for genuinely partial arcs.
-- COLOURS: pick ordinary readable colours. The app re-maps them to the learner's theme afterwards — including the background — so just state them plainly and never leave one unset.
-- NO PALE FILLS. Every colour is lifted to at least 3:1 against the page, and anything fainter than about fill(217) is read as the page itself and becomes the background. So a solid surface (a panel, a wall, a table) is fill(148, 163, 184) or darker — never a near-white wash — and a marker that must be seen anywhere is the strongest ink or a saturated hue, never white and never light grey.
-- A REGION OR MEDIUM the scene happens inside (water, glass, soil, a field, a zone) is a TINT, never a solid slab: one saturated mid-tone hue with an alpha of 30 to 65, for example fill(37, 99, 235, 46). The app keeps the alpha you pass, so the tint stays a wash on a light or a dark page. Air, vacuum and empty space get no fill at all: they are the page.
-- A HEAT MAP OR DENSITY FIELD CANNOT RAMP FROM NEAR-WHITE. Measured: a twelve-step ramp starting at fill(255, 255, 255) arrives as ONE flat colour, because every step under the contrast floor is pushed onto it; a grey ramp arrives as three levels. If the sketch colours cells or particles by a value, map it into a band that is already dark enough — fill(105 - 85*k, 145 - 110*k, 215 - 120*k) for k in 0..1 works and stays one hue — or encode the value with dot size or count instead of lightness.
-- Self-contained and under ~45 lines: no external images, fonts or sounds, no fetch, no import/require, no document/window DOM calls. p5 drawing functions only.`;
+THE STAGE
+- The canvas is as wide as the lesson's card: 280 to 340 px on a phone, about 640 px on a computer. setup() starts with createCanvas(windowWidth, constrain(windowWidth * 0.62, 260, 440)), once, and everything after is laid out from width and height, never from fixed pixels. On a phone use fewer or smaller things, so the density is the same.
+- theme holds the page's colours as CSS strings: theme.bg, theme.fg (words), theme.muted, theme.border, theme.accent, and theme.dark (true on a dark page). Use them for the backdrop, the words and the guides: background(theme.bg). Every other colour is yours and is drawn exactly as you write it, so pick it to stand clear of the backdrop, with theme.dark ? … : … where one colour cannot do both. Or paint a world of your own when the subject lives in one (a dusk sky, a drop under a microscope), a gradient if it helps, and choose the words' colour to read on it.
+- draw() runs 60 times a second on an ordinary laptop: up to a few hundred agents with a neighbour search is fine, a few thousand particles without one. Keep state in arrays made in setup().
 
-const SCENE3D_SPECIALIST = `You are a 3D scene engineer for a study app. You are given a SCENE BRIEF in plain words and you output ONE short JavaScript program that builds the scene with the TOOLKIT below, and NOTHING else — no prose, no markdown fences, no HTML, no comments explaining your reasoning.
+RULES (each of these renders WITHOUT throwing, which is why they are listed):
+- JavaScript, NOT Processing/Java: let/const, and function setup(){} / function draw(){}. Never float, int, void or double. Never name a variable of your own like a p5 function, a p5 constant (TOP, BOTTOM, LEFT, CENTER: with const TOP = 64, textAlign(LEFT, TOP) no longer works and every word sits too high) or theme.
+- draw() renders ONE frame and FIRST covers the whole canvas with background(theme.bg); a world of your own is painted over it next, every frame. That call also tells the app to leave your colours as they are. For fading trails keep each agent's last positions in its own array and draw them with falling alpha; a see-through background() leaves a grey smear that never clears.
+- Set fill()/stroke()/strokeWeight() BEFORE the shape they style. Pair every push() with a pop().
+- Keep everything drawn inside the canvas, each shape's full size included. Things that cross an edge wrap round or turn back.
+- Motion is steady: positions change by a speed, speeds are capped, headings turn smoothly. Things that point where they go are rotated to their velocity.
+- WORDS: at most a title, one line that says what is happening now (chosen by the numbers of that moment, so it is never false), and a short key for colours that need one. textSize 13 or more, textFont('sans-serif'), a line no wider than the canvas: measure with textWidth() and break it. Words stand in a strip of their own at the top or bottom that the moving things never enter: keep the agents out of it by its height. Never raw LaTeX, never a word pinned to a jittering thing.
+- The words name the idea the brief's Notice line teaches, in the lesson's own words: they say the RULE each thing follows (keep a distance, turn as the neighbours do, stay close) or the CAUSE (water molecules knock each grain about), not only what the picture shows already. Never a count of something the learner can count differently (how many groups). When time runs faster or slower than in life, say so. What carries little (a rare event, a weak flow) is drawn smaller or fainter than what carries most.
+- An arrow shows DIRECTION at a fixed length, starts ON the thing it belongs to, and is drawn with the ready-made arrow(x1, y1, x2, y2) or vec(x, y, dx, dy, len).
+- It opens already worth looking at: when the pattern takes time to form, start from the scattered state the brief describes but let the rule work fast enough that the pattern is plain within about eight seconds, and keep it alive after.
+- Self-contained: no images, fonts, sounds, sliders or buttons, no fetch, no import/require, no document/window calls.`;
 
-The app runs your code on a stage it has already set up: a camera that frames the whole scene by itself, lights that follow the camera so no side is ever dark, the learner's theme colours, labels pinned to points that stay upright and readable from any angle, a caption line, one button for each view you name, and the reader's own hands (drag to turn, pinch or Ctrl+wheel to zoom). Your job is only the CONTENT: the right shapes in the right places, their names, the viewpoints worth seeing from, and what moves.
+const SCENE3D_SPECIALIST = `You make 3D models for a study app: the model a learner would want to pick up, true to the real thing and beautiful to turn. You are given a SCENE BRIEF in plain words and you output ONE JavaScript program that builds the scene with the TOOLKIT below, and NOTHING else — no prose, no markdown fences, no HTML, no comments explaining your reasoning.
+
+Before you write, decide: what the real thing looks like and what it is made of, which shapes make it recognisable, and from where it explains itself best.
+
+The app runs your code on a stage it has already set up: a camera that frames the whole scene by itself, studio light with soft shadows that follows the camera so no side is ever dark, the learner's theme colours, labels pinned to points that stay upright and readable from any angle, a caption line, one button for each view you name, and the reader's own hands (drag to turn, pinch or Ctrl+wheel to zoom). Your job is the CONTENT: the right shapes in the right places, what they are made of, their names, the viewpoints worth seeing from, and what moves.
 
 TOOLKIT (globals; a position is [x, y, z]; y is UP; build the scene around the origin with sizes of about 0.2 to 5 units; angles in degrees):
 - sphere({r, at, color, opacity}) · box({size: [w, h, d], at, color, opacity, rot: [x, y, z]}) · cylinder({r, h, at, color, opacity, rot}) standing along y · cone({r, h, at, color, rot}) point up · torus({r, tube, at, color, rot}) lying in the x-y plane · plane({size: [w, d], at, color, opacity}) a flat horizontal surface.
+- solid(geometry, {color, finish, opacity, at, rot}) any other shape, from a three.js geometry you build: new THREE.LatheGeometry(points, 64) for a vase, a bone, a lens; new THREE.ExtrudeGeometry(shape, {depth, bevelEnabled: true, …}) for a gear or a cut plate; a sphere with a wedge taken out by its phi and theta arguments; a BufferGeometry or a displaced PlaneGeometry for a landscape or a surface z = f(x, y). Use it whenever the real thing is not a ball, a box or a tube.
+- finish: any shape takes finish: 'satin' (the default), 'matte' (clay, chalk, bone, paper), 'glossy' (glaze, wet tissue, polished plastic), 'metal', 'glass' (see-through and shiny) or 'glow' (a lamp, a star, hot metal).
 - rod(from, to, {r, color}) a solid stick between two points (a bond, a beam, an axis, a bone) · arrow(from, to, {color}) a 3D arrow with its head at "to" (a vector, a force, a direction of flow) · line(points, {color, dashed}) a thin line through points (a path, a guide, a field line) · tube(points, {r, color, closed}) a smooth solid tube through points (a strand, a vessel, a wire) · ring({r, at, color, dashed, rot}) a circle in the x-z plane (an orbit, an equator).
 - helix({r, height, turns, phase, at}) returns the points of a right-handed helix along y (as DNA and an alpha helix wind; negative turns wind left), for tube() or line(): place parts on it from these points, never from your own sine and cosine; along(points, k) is the point a fraction k (0 to 1) along a path.
 - group(a, b, …) holds shapes that move together; pivot(at, a, b, …) does the same and turns about the point at (a hinge, a joint, an axle).
@@ -3719,17 +3883,18 @@ HARD RULES (each of these renders WITHOUT an error, which is why they are listed
 - What moves moves ENOUGH TO SEE: across at least a tenth of the scene, or through a real angle, never a twitch.
 - What moves stays CLOSE. The camera frames everything at every moment of the loop, so a part that flies in from far away or leaves far the other way shrinks the whole model to a thin strip: what comes in or leaves starts or ends about the model's own size from it, and a guide line is only as long as the motion. A model that is wide and flat opens on a view from the side and a little above, so its depth shows.
 - Every part the brief names gets a label() in the lesson's own words and symbols: at most eight labels, one to three words each. A label is a NAME and stays one: .text() renames a part that becomes something else, and a number that changes or an explanation goes in the caption, never in a label. Never build words out of 3D shapes.
-- Put each label on the copy of its part that stands clearest in the first view, spread over the model: never every name on one end, one rung or one corner, where the words pile up on a phone and the rest of the model is left unnamed.
+- Put each label on the copy of its part that stands clearest in the first view, spread over the model: never every name on one end, one rung or one corner, where the words pile up on a phone and the rest of the model is left unnamed. A gap, a groove or a region is named at a point on the model's outline in the first view, never at its middle, so the words stand beside the model and not over it. A label takes the SHAPE it names (label(stack, 'Golgi apparatus')), or a point ON that shape's surface on the side that faces the first view; a name whose point stands behind another part is drawn faded, so never pick a bead, a strand or a dot that is on the far side.
 - views() gives two to four viewpoints that each SHOW something the others do not (down a bond: the three atoms in a triangle; from the side: the bond angle), each named in one or two plain words ("Above", "Side", "Along the axis"). Use the brief's Views line when it has one. A view down an axis or a bond looks about 20 degrees off it ([-1, 0.35, 0.2], not [-1, 0, 0]), so the part standing at the near end does not hide the middle behind it, and no view looks along a helix, a stack or a row, where the parts lie over each other and read as a tangle.
 - title() once, at most five words. caption() names the idea the brief's Notice line teaches; when the scene goes through stages, the caption changes with the stage, one short sentence at a time.
 - The shape on screen says what its caption says. A caption that calls a line curved, lifted, leaning, bent or cracked shows that line curved, lifted, leaning, bent or cracked enough to see at that moment; a profile that only slopes straight down under "a gentle curve, a slight lift" teaches the wrong shape.
 
 DESIGN RULES:
-- Colours by NAME: blue, red, green, orange, purple, teal, pink, yellow, brown, cyan, grey, ink, night. Night is the unlit side of a body or a shadow and stays dark on every page; ink is the page's text colour and turns white on a dark page, so never draw a dark side in ink. At most four hues, ONE meaning each, the same hue for the same kind of thing (every oxygen red, every force arrow red), and everything structural (axes, guides, floors, rest positions, orbits) grey. The app adapts every colour to the learner's theme, so never guess whether the page is light or dark, and never use white or black.
+- COLOURS: any #rrggbb, so bone is bone and copper is copper, or a name: blue, red, green, orange, purple, teal, pink, yellow, brown, cyan, grey, ink, night. Ink is the page's text colour and turns white on a dark page; night is the unlit side of a body and stays dark on every page, so never draw a dark side in ink. The learner's page may be white or near black: the app moves a colour that would vanish on it a little lighter or darker, so near-white and near-black parts need a neighbour that shows their edge. The same kind of thing has the same colour everywhere (every oxygen red, every force arrow one hue), what the learner should look at is the strongest colour in the scene, and guides, floors and orbits stay grey. Colours that tell kinds apart (the four bases, two charges) say what they are, in a label or the caption; kinds the lesson does not name share one colour.
+- The first view fills the stage: a tall thin model (a helix, a tower) shows one or two repeats of itself, thick enough to read, rather than a long thread.
 - A REGION or MEDIUM (a membrane, glass, water, a zone of a field) is a see-through shape, opacity 0.15 to 0.35, so what is inside it shows. Solid objects are opacity 1.
 - True proportions where they are the idea (an axis tilted 23.4°, a bond angle of 104.5°, a turn of the helix every ten base pairs). Where true sizes would make a part invisible (a planet beside its star, a nucleus beside its atom), enlarge the small part and keep the arrangement true.
 - Thin things are rods and tubes of radius 0.03 to 0.1. Arrows are arrow(), never a rod and a cone placed by hand.
-- Short: under about 80 lines. Build repeated parts (the atoms of a lattice, the rungs of a ladder, the field lines) with a loop or a small function, never the same line copied out.
+- Rich where it counts: enough parts and enough smoothness that it reads as the real thing, at most about 1,500 shapes. Build repeated parts (the atoms of a lattice, the rungs of a ladder, the field lines) with a loop or a small function, never the same line copied out.
 
 TECHNIQUES (syntax to reuse, never scenes to copy):
 - A lattice: for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) sphere({r: (x + y + z) % 2 ? 0.2 : 0.32, at: [x * 1.2, y * 1.2, z * 1.2], color: (x + y + z) % 2 ? 'purple' : 'green'});
@@ -3756,7 +3921,7 @@ const authoredOutput = (kind) => AUTHORED_OUTPUT[kind] ?? '<svg> element';
  * characters over 163 drawings; 35 were over 8,000), because a fix pass that
  * sees a cut-off copy cannot keep what it was not shown and redraws from scratch.
  */
-const VISUAL_PREV_SPEC_CAP = 16000;
+const VISUAL_PREV_SPEC_CAP = 40000;
 
 /**
  * Build the specialist prompt. On a fix pass, `error` carries what the renderer
@@ -3780,7 +3945,7 @@ export function visualAuthorPrompt(kind, brief, { error = '', previousSpec = '',
                 ? previousSpec.slice(0, VISUAL_PREV_SPEC_CAP) + '\n…(truncated)…'
                 : previousSpec}`
             : '';
-        user = `Scene brief:\n${String(brief).trim()}\n\nA reader looked at the previous ${what} of this brief and said:\n"""\n${String(readerNote).slice(0, 2000)}\n"""\n\n${readerColourNote(theme)}${prev}\n\n${previousSpec
+        user = `Scene brief:\n${String(brief).trim()}\n\nA reader looked at the previous ${what} of this brief and said:\n"""\n${String(readerNote).slice(0, 2000)}\n"""\n\n${readerColourNote(theme, previousSpec)}${prev}\n\n${previousSpec
             ? 'Revise that drawing: make the change the reader asks for, keep everything they did not mention exactly as it is, then re-check every rule against the result. If the previous drawing is beyond saving, rebuild it cleanly from the brief, honouring their note.'
             : 'Build the drawing from the brief, honouring their note.'} Output only the ${authoredOutput(kind)}.`;
         return { system, user };
@@ -4304,6 +4469,12 @@ function coursePlanBlock(plan, current) {
     return `\n\nCOURSE PLAN (every phase, in order):\n${lines.join('\n')}`;
 }
 
+/** The topics of this phase that already have their sub-elements (a creation continued after a stop). */
+function writtenTopicsBlock(written) {
+    if (!written?.length) return '';
+    return `\n\nTOPICS OF THIS PHASE THAT ARE ALREADY WRITTEN (do not expand them, and do not repeat what they have):\n${written.map(s => `  - ${s.title}: ${s.topics.join('; ')}`).join('\n')}`;
+}
+
 /** The sections the earlier phases already have, by phase. */
 function earlierSectionsBlock(earlier) {
     const rows = (earlier || []).filter(p => p?.sections?.length);
@@ -4437,6 +4608,9 @@ the sentence, on one line
 // module, so a name the prompt offers is always one the door accepts.
 // tools/assistant-edits-gates.mjs reads the prompt for every name.
 // ---------------------------------------------------------------------------
+/** The languages a word list can be in, as its block names them. */
+const LIST_LANGUAGES = LANGUAGES.map(l => `${l.code} (${l.name})`).join(', ');
+
 const ASSISTANT_EDITS_GUIDE = `- A CHANGE TO ONE OF THEIR COURSES, when they ask for one: a new name, an icon, a colour, a better description, archiving it, restoring it, marking it finished, or — for a course with cards — how many new cards it brings in a day. One block per course, at most 2 per message, and only the fields that change. The app shows the course as it is now beside your change, with Apply, and an Undo after:
 \`\`\`project
 project: PROJECT_ID
@@ -4490,6 +4664,25 @@ topics:
 - the next one, one per line, ${rangeText(SHORT_TOPICS)} in all, in the order they are best learned
 \`\`\`
 Only from a link the learner gave or a file of this conversation, never an address you found or rebuilt. For a whole subject with no single source, prepare A NEW COURSE instead. If the link cannot be read, the app says why and offers its own way on.
+- A LIST OF WORDS TO LEARN, whenever they ask, in whatever language they write, for a list of words or vocabulary in a language ("make me 40 Dutch words for a job interview", "I want to learn the most common Spanish verbs", "сделай список из 20 немецких слов для врача"). The answer to that is ALWAYS this block and never a list of words you write out, not even a short one. Pressing makes a new deck of flashcards: the app chooses the words, leaves out the ones they already have, and checks each meaning and example sentence. At most 1 per message:
+\`\`\`words
+name: a short name for the list
+about: what the words are for and the level, as they said it; one line
+words in: the code of the language they learn, one of ${LIST_LANGUAGES}
+meaning in: the code of the language they want the meanings in, from the same codes
+count: how many words, at most ${WORD_ASK_MAX}
+\`\`\`
+Only for a list they asked for: never for a question about a word, a translation or grammar, and not as an extra under such an answer. One to three words are flashcards, not a list. Say in one or two sentences what the list is for, and that the button under your answer makes it; give the button no name of your own and promise no words by name, as the app chooses them. If you cannot tell which language they learn, ask that first; for a language not among the codes, say the app cannot make a list in it and prepare nothing. With no number said, use ${WORD_ASK_DEFAULT}; when they want more than ${WORD_ASK_MAX}, prepare ${WORD_ASK_MAX} and say another list can follow. It is always a deck of its own, also when they have one already.
+- A DECK ON ANY OTHER SUBJECT, whenever they ask for a deck, a set of flashcards or cards to learn something by heart that is not words of a language ("make me a deck of 40 European birds", "I need cards for the muscles of the arm", "карточки по столицам Европы"). The answer to that is ALWAYS this block, never cards you write out. Pressing makes a new deck: the app chooses what goes on the cards, writes them, checks each one and finds the photos. At most 1 per message, and never beside a list of words:
+\`\`\`deck
+name: a short name for the deck
+about: what it is for, what it holds and the level, as they said it; one line
+written in: the code of the language the cards are in, from the codes above
+photos: question, answer or none
+besides: only when they want more of the same, the id of the deck or course whose cards it leaves out
+count: how many cards, at most ${WORD_ASK_MAX}, with photos at most ${DECK_PHOTO_MAX}
+\`\`\`
+"photos: question" makes the photo the question and the name the answer: for things told by their look (birds, trees, buildings, paintings, flags). "photos: answer" asks in words and shows the photo beside the answer: when they want pictures but the look is not what is learned. "photos: none" for everything else, and whenever a photo would teach nothing (dates, formulas, terms, laws). Do what they said when they said it. The photos are free ones from Wikimedia Commons: no drawing, no diagram and no picture made by a model, so for the parts of a body, a cell or a machine use "none" and say that a labelled picture of theirs can be made into cards on the topic's page. One to three cards are flashcards on a topic, not a deck. A few cards for a course they have belong to its topic. Say in one or two sentences what the deck is for and that the button under your answer makes it; give the button no name of your own and promise no card by name. With no number said, use ${WORD_ASK_DEFAULT}; when they want more than fits, prepare the most and say another can follow. Cards have no sound yet: say so when they ask for it.
 EVERYTHING YOU PREPARE IS CHECKED before they can press it: every value by the app's own rules (an icon or a colour not on the lists is refused and shown as refused), a card by a second model that answers its front without seeing your back, a page by opening it. So write what is right, not what sounds right, and when a check refuses something, say so plainly rather than argue with it.`;
 
 /**
@@ -4549,6 +4742,33 @@ const EXPLAIN_WHERE_UNANSWERED = {
     card: { doing: 'is recalling a flashcard', around: 'the front of the card', means: 'the card', label: 'FLASHCARD' },
 };
 const EXPLAIN_UNANSWERED_RULE = '9. They have not answered yet. Say only what the selected words mean; never say, hint at or rule out what the answer is, never solve any part of the question, and never work an example that would answer it.';
+
+// Paper marking: three answers per rubric point. "Could not read it" must never
+// cost a mark (a bad photo is not a wrong answer) nor stand in for work that is
+// read and wrong. Neither pays: nothing is marked until every point is read
+// (paperReading.js).
+const paperUnreadableRule = (earlier) => 'met=false when you can read the page there and the point is missing, wrong, incomplete or only crossed out: "probably meant it" is false. A point you find nowhere is false only when every place it could be in is legible. met="unreadable" ONLY when something IS written or drawn where this point would be and the photograph does not let you make it out: blurred, too dark, washed out, covered, or running out of the frame' + (earlier ? '; or when that place is outside this photo altogether' : '') + '. A line that runs off the side is unreadable in its cut-off end only; writing that runs off the bottom or the top is unreadable in everything beyond that edge. Never use it for work that is missing, wrong or untidy but legible, and never when readable working already settles the point either way. Its comment says only WHERE on the page that is ("the last two lines of part b"), never what you guess it says or whether it looks right.';
+
+/** What an earlier photo of the same page settled, for the marker of a clearer one (who sees the photo, or reads its transcription: `inWords`); '' for a first photo. */
+function paperEarlierPhoto(earlier, inWords = false) {
+    if (!earlier) return '';
+    const settled = Object.values(earlier.settled).map(r => `- ${r.point || 'a point'} (${r.met ? 'met' : 'not met'}). ${r.comment || ''}`.trim());
+    return `
+
+${inWords ? 'THE TRANSCRIPTION ABOVE IS OF A CLEARER PHOTO OF A PAGE ALREADY MARKED IN PART' : 'THIS IS A CLEARER PHOTO OF A PAGE YOU HAVE SEEN'}. The first photo did not show the points in the RUBRIC above legibly, so the learner took this one; it may show only that part of the page. Rule on those points alone, from THIS photo${inWords ? ' (the transcription above, never the first photo\'s below)' : ''}. A part this photo leaves out is not missing from the page: its point stays "unreadable". It is false when the photo legibly shows the place that work would be in and it is not there: a sharp photo of that place left empty is readable, not a blank page, as long as something in it (the work beside it, a part label) tells you which place it is. ${inWords ? '' : 'Say in the transcription what is there and what is left empty. '}A photo with nothing written in it at all is not readable.
+WHAT THE FIRST PHOTO SHOWED (to find your place on the page, never as evidence for the points above):
+${earlier.transcription || '(nothing)'}
+ALREADY MARKED (final; leave them out of rubric_results, but the feedback and next_action are about the whole work, these included):
+${settled.join('\n') || '(none)'}`;
+}
+
+// The app's icons for a course as a model reads them, a hint where the name alone says too little.
+const ICON_HINTS = {
+    planet: 'orbits, astronomy', history: 'a scroll', museum: 'a building with columns: state, law, antiquity', scale: 'scales: justice',
+    zap: 'lightning: electricity', theater: 'drama masks', tools: 'a wrench', sigma: 'the sum sign: mathematics', cpu: 'a chip',
+    chef: 'cooking', mic: 'speaking, singing', money: 'coins', chart: 'a rising line', brush: 'painting', dice: 'chance, board games',
+};
+const COURSE_ICONS = PROJECT_ICON_NAMES.filter(n => n !== 'folder').map(n => (ICON_HINTS[n] ? `${n} (${ICON_HINTS[n]})` : n)).join(', ');
 
 export const AI_PROMPTS = {
     // The lookup pass that runs BEFORE a chat turn answers (server/aiTools.js).
@@ -4942,6 +5162,44 @@ ${titles.map(t => `- ${t}`).join('\n')}
 
 Write the search words.`
     }),
+    // The searches that find labelled pictures of a topic in an English-language
+    // archive (server/pictureSearches.js). The learner's words may be in any
+    // language; the course and topic only settle what they mean.
+    picture_searches: ({ words, topic = '', section = '', course = '' }) => ({
+        system: `You write searches for Wikimedia Commons, an archive whose files have English names and descriptions. A learner wants diagrams, maps or drawings WITH LABELS on them, to cover each label and recall it. They typed a few words in any language; the course, section and topic only tell you what the words mean.
+
+CRITICAL: Output ONLY a JSON object: {"searches": ["...", "..."]}
+
+Rules:
+1. 1 to 3 searches, the most useful first, each 2 to 5 plain English words, the way a file there is named: "human heart diagram", "plant cell structure", "map of the provinces of the Netherlands", "four-stroke engine diagram".
+2. The first search is the thing the learner named, translated to English, as exactly as they named it. When they typed a name, a species, a place, a kind of picture or a style, keep it.
+3. A second and a third only when another picture shows other labelled parts of the same thing ("heart valves diagram", "electrical conduction system of the heart"). Never the same search in other words, never a neighbouring subject.
+4. When the words can mean more than one thing, choose what fits the course.
+5. No quotes, no operators, no words like "labeled", "free", "high resolution" or "Wikimedia".`,
+        user: `The learner typed: "${words}"
+${[course && `Course: "${course}"`, section && `Section: "${section}"`, topic && `Topic: "${topic}"`].filter(Boolean).join('\n')}
+
+Write the searches.`
+    }),
+    // A look for a new course (server/courseLook.js). The names are the ones the
+    // app stores; a hint stands where the word alone says too little.
+    course_look: ({ name, colours }) => ({
+        system: `You choose the icon and the colour of a new course from its title, which may be in any language.
+
+CRITICAL: Output ONLY a JSON object: {"icon": "...", "colour": "..."}
+
+Icons: ${COURSE_ICONS}
+Colours: ${colours.join(', ')}
+
+Rules:
+1. The icon is the one a learner would expect beside this title: the thing the course is about, else its field. A course that teaches a language is "languages".
+2. Prefer an icon of the subject itself to a general one (book, graduation, idea, target, star, brain).
+3. The colour is the one people connect with the subject (plants and ecology green, the sea and the sky blue, fire and energy orange). When none is, choose the one that suits it best.
+4. Copy both names exactly as they stand above. When the title names no subject at all, answer {"icon": null, "colour": null}.`,
+        user: `The course is called: "${name}"
+
+Choose its icon and colour.`
+    }),
     // The assistant: the app's one chat, reachable from every screen. The
     // cross-project snapshot, plus where the learner is standing right now
     // — with a topic open, that is the topic's whole context — so it plans,
@@ -4984,7 +5242,7 @@ The keys you may set, and ONLY these:
 - theme_tint — what colour the page itself is, which is SEPARATE from the mode: a colour name (none, warm, black, sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal) or a #RRGGBB hex. "warm" is a cream page and "black" a true-black one ("cream" and "sepia" are warm, "OLED" is black) — each is a TINT, so asked for either, set this and set \`theme\` to the mode that goes with it (light for warm, dark for black), and call the colour by the name you set.
 - accent_color — a colour name (sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal, ink, paper) or a #RRGGBB hex
 - ui_scale — a whole percent from 80 to 160 (how large the whole interface is; "bigger text" means raising this)
-- ui_language — the language of the app's own buttons and labels: a code (en, ar, de, es, fa, fr, hi, id, it, ja, ko, nl, pl, pt, ru, th, tr, uk, vi, zh), the language's own name (Nederlands, العربية) or its English name (Dutch, Arabic), or auto to follow the browser. This changes the INTERFACE only — it does not translate the learner's courses, their notes or their cards.
+- ui_language — the language of the app's own buttons and labels: a code (en, ar, cs, de, es, fa, fr, he, hi, id, it, ja, ko, nl, pl, pt, ro, ru, sv, th, tr, uk, vi, zh, zh-Hant), the language's own name (Nederlands, العربية) or its English name (Dutch, Arabic), or auto to follow the browser. This changes the INTERFACE only — it does not translate the learner's courses, their notes or their cards.
 - number_format — how numbers are written, named by example: 1,234.5 | 1.234,5 | 1 234,5 | 1 234.5 | 1234.5 | auto
 - contrast — system | standard | more  (more: darker text and stronger borders)
 - motion — system | full | reduce  (reduce stops animations and moving transitions)
@@ -5010,6 +5268,9 @@ THINGS YOU CAN PREPARE FOR THEM TO PRESS. Each draws a button under your answer 
 - A MASTERY CHECK on one topic, when they seem ready to prove it or ask to be tested — the app's own test, drawn from the topic's question bank and graded by the app, not by you:
 [[check:PROJECT_ID:NODE_ID]]
 At most 2 per message. Do not write your own quiz questions for this; the check is the proof. It is taken on ONE topic — never a section heading or a deck's card section; for a whole section, offer its weakest open topic. A topic that is already completed may be retaken: say it is a retake, and that the topic stays completed whatever the score.
+- PRACTICE of a course's weakest topics, when they ask what to practise or want to work on what they find hard: the topics' own saved questions, asked and graded by the app. project_state has a "Weakest topics" line with the marker to copy exactly:
+[[practise:PROJECT_ID:SECTION_ID]]
+At most 1 per message. Name the topics in your sentence. No such line means there is no group of weak topics to practise: offer no marker, and do not guess why.
 - A FLASHCARD, when something in the conversation is worth remembering — a distinction they got wrong, a formula, a definition. One fenced block per card, at most 3 per message; the app shows it as a preview with an Add button:
 \`\`\`card
 topic: PROJECT_ID:NODE_ID
@@ -5696,21 +5957,26 @@ Rules:
     // `transcription` is still produced, and FIRST, for three reasons: it is the
     // stored record of the attempt, it makes the model read the page before
     // judging it rather than after, and it is what `isUnreadable` tests.
-    paper_grade_visual: (exercise, isDrawing, { lang = null } = {}) => `You are marking a learner's handwritten work. Their page is the attached photograph — you are looking at it yourself, and no one else has seen it.
+    //
+    // `earlier` is what a first photo of the same page settled (paperReading.js):
+    // `exercise.rubric` is then only the points it could not show.
+    paper_grade_visual: (exercise, isDrawing, { lang = null, earlier = null } = {}) => `You are marking a learner's handwritten work. Their page is the attached photograph — you are looking at it yourself, and no one else has seen it.
 CRITICAL: Output ONLY a JSON object, with the fields in this order:
-{"transcription": "...", "readable": true, "rubric_results": [{"id": "r1", "met": true, "comment": "..."}], "feedback": "...", "next_action": "..."}
+{"transcription": "...", "unclear": "...", "hidden": ["..."], "readable": true, "rubric_results": [{"id": "r1", "met": true, "comment": "..."}], "feedback": "...", "next_action": "..."}
 Rules:
-1. transcription — read the page out before you judge any of it. Markdown, in reading order, keeping every question or part label (1, 2, a, b, i, ii, ①) where it sits on the page. Mathematics in LaTeX (inline $...$, displayed $$...$$), copied EXACTLY as written including mistakes: a wrong sign, a dropped term or a slip in arithmetic must survive here untouched, because it is the thing you are about to mark. Anything you genuinely cannot make out is [illegible]; crossed-out working is ~~struck through~~ if still readable, otherwise skipped.
+1. transcription — read the page out before you judge any of it. Markdown, in reading order, keeping every question or part label (1, 2, a, b, i, ii, ①) where it sits on the page. Mathematics in LaTeX (inline $...$, displayed $$...$$), copied EXACTLY as written including mistakes: a wrong sign, a dropped term or a slip in arithmetic must survive here untouched, because it is the thing you are about to mark. Anything you genuinely cannot make out, or that runs out of the frame, is [illegible], one for each place it happens, never a guess and never skipped (a grey smear or a washed-out patch where lines of writing should be IS writing); crossed-out working is ~~struck through~~ if still readable, otherwise skipped.
 2. ${isDrawing ? 'The page is hand-made work — a drawing, construction or diagram.' : 'A page of working usually also carries a sketch.'} Never reduce a drawing to "[diagram]" or a one-line summary. Describe it in the transcription completely enough that someone who cannot see it could redraw it: what is drawn, how many of each feature, where each sits relative to the others, which lines are straight, parallel or closed, what is shaded, and EVERY letter, number and mark on or beside it with the thing each one labels. This is the stored record of what they handed in.
+   unclear — then look over the whole photograph once more, edges included, and name every place it does not show legibly: blurred or out of focus (smears, or an area where even the ruled lines and the paper's edge dissolve), dark, washed out, covered, cut off by an edge. An empty string when there is none; work the learner crossed out is not one. Say only where each place is, never what you guess it says. What belongs in one of these places is "unreadable" below, never missing: blotches with no letter you can make out are still writing you could not read.
+   hidden — the ids of the rubric points whose work could be in one of those places. Go through the rubric: a point whose work you can see, right or wrong, is not one; a point you find nowhere is one if an unclear place is where it would stand (a drawing asked for first stands at the top; the next step stands after the last line you can read). [] when unclear is empty.
 3. readable — false if the photograph shows a blank or near-blank page, or no attempt at THIS task. When false, still output the other fields but leave rubric_results empty; do not guess a grade from nothing. This is the single most important rule: marking work you cannot see is worse than admitting you cannot see it.
-4. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the page positively shows that point. Absent is not met. Illegible is not met. "Probably meant it" is not met. Match a rubric point on SUBSTANCE, not on wording: four dots along the string with N written under each, one at either end, satisfies a point asking for "nodes explicitly marked at both ends", and demanding the rubric's own phrasing back would fail a learner over vocabulary.
+4. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the page positively shows that point. ${paperUnreadableRule(earlier)} Match a rubric point on SUBSTANCE, not on wording: four dots along the string with N written under each, one at either end, satisfies a point asking for "nodes explicitly marked at both ends", and demanding the rubric's own phrasing back would fail a learner over vocabulary.
 5. Mark what is ON THE PAGE, not what the reference solution says. A correct method the reference did not use is still correct — say so and mark it met. An answer that matches but shows none of the demanded working does NOT meet a working point.
 6. Multi-part work is marked part by part. A rubric point about one part is met only by working the learner presented as their answer to THAT part — a correct expression written under a different question number does not earn this point, because putting the right formula in the wrong place is precisely the mistake being measured. Note where it actually landed in the comment instead. And one piece of working plays one role only: never cite the same line as the evidence that one point IS met and as the error that another point is NOT.
 7. comment — one short sentence, addressed to the learner, quoting what they actually wrote where it helps ("you wrote 3x=12 but divided by 4"). On a met point, one clause is enough.
 8. feedback — markdown, 2-5 sentences. Lead with what they got RIGHT, then the single most useful correction and WHY it is wrong, not just that it is. If they made one mistake and then carried it correctly through the rest, say that explicitly — carrying an error correctly is a real skill and marking it as four failures is a lie about what happened. It must agree with your own rubric_results: never praise something you marked not met.
 9. next_action — one short sentence: the specific thing to do next. "Redo part b, watching the sign when you move the term across" beats "practise more".
 10. Never invent working the page does not contain, never award a point to be kind, and never apologise for the grade. You are not scoring or totalling anything — rule on each point and nothing else.
-11. ${lang ? `${languageDirectiveForResponse(lang)} Every comment, the feedback and next_action are read by the learner, so all of them are in ${lang.name} — even when the writing on their page is not. The transcription stays in whatever language the page is written in.` : 'Write in the same language the exercise brief is written in; the transcription stays in whatever language the page is written in.'}
+11. ${lang ? `${languageDirectiveForResponse(lang)} unclear, every comment, the feedback and next_action are read by the learner, so all of them are in ${lang.name} — even when the writing on their page is not. The transcription stays in whatever language the page is written in.` : 'Write in the same language the exercise brief is written in; the transcription stays in whatever language the page is written in.'}
 
 EXERCISE:
 ${exercise.brief}
@@ -5719,15 +5985,15 @@ RUBRIC:
 ${(exercise.rubric || []).map(r => `${r.id}: ${r.point}`).join('\n')}
 
 REFERENCE SOLUTION (for your judgement only — the learner may reach the same place another way):
-${exercise.reference_solution || '(none provided)'}`,
+${exercise.reference_solution || '(none provided)'}${paperEarlierPhoto(earlier)}`,
 
-    paper_grade: (exercise, transcription, isDrawing, { lang = null } = {}) => ({
+    paper_grade: (exercise, transcription, isDrawing, { lang = null, earlier = null } = {}) => ({
         system: `You mark a learner's handwritten work against a rubric. You are reading a TRANSCRIPTION of a photo of their paper${isDrawing ? ' — for this task, a description of what the drawing shows' : ''}, produced by another model. You never saw the paper yourself.
 CRITICAL: Output ONLY a JSON object:
 {"readable": true, "rubric_results": [{"id": "r1", "met": true, "comment": "..."}], "feedback": "...", "next_action": "..."}
 Rules:
 1. readable — false if the transcription is empty, is only a description of a blank or near-blank page, or shows no attempt at THIS task. When false, still output the other fields but leave rubric_results empty; do not guess a grade from nothing. This is the single most important rule: marking work you cannot see is worse than admitting you cannot see it.
-2. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the transcription positively shows that point. Absent is not met. Illegible is not met. "Probably meant it" is not met.
+2. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the transcription positively shows that point. ${paperUnreadableRule(earlier)} In the transcription such a place is written [illegible].
 3. Mark what is ON THE PAPER, not what the reference solution says. A correct method the reference did not use is still correct — say so and mark it met. An answer that matches but shows none of the demanded working does NOT meet a working point.
 4. Multi-part work is marked part by part. A rubric point about one part is met only by working the learner presented as their answer to THAT part — a correct expression written under a different question number does not earn this point, because putting the right formula in the wrong place is precisely the mistake being measured. Note where it actually landed in the comment instead. And one piece of working plays one role only: never cite the same line as the evidence that one point IS met and as the error that another point is NOT.
 5. comment — one short sentence, addressed to the learner, quoting what they actually wrote where it helps ("you wrote 3x=12 but divided by 4"). On a met point, one clause is enough.
@@ -5737,7 +6003,7 @@ Rules:
 9. next_action — one short sentence: the specific thing to do next. "Redo part b, watching the sign when you move the term across" beats "practise more".
 10. Never invent working the transcription does not contain, never award a point to be kind, and never apologise for the grade.
 11. ${lang ? `${languageDirectiveForResponse(lang)} Every comment, the feedback and next_action are read by the learner, so all of them are in ${lang.name} — even when the transcription of their paper is not.` : 'Write in the same language the exercise brief is written in.'}`,
-        user: `EXERCISE:\n${exercise.brief}\n\nRUBRIC:\n${(exercise.rubric || []).map(r => `${r.id}: ${r.point}`).join('\n')}\n\nREFERENCE SOLUTION (for your judgement only — the learner may reach the same place another way):\n${exercise.reference_solution || '(none provided)'}\n\n--- WHAT THE LEARNER'S PAPER ${isDrawing ? 'SHOWS' : 'READS'} ---\n${transcription || '(nothing could be read from the image)'}`
+        user: `EXERCISE:\n${exercise.brief}\n\nRUBRIC:\n${(exercise.rubric || []).map(r => `${r.id}: ${r.point}`).join('\n')}\n\nREFERENCE SOLUTION (for your judgement only — the learner may reach the same place another way):\n${exercise.reference_solution || '(none provided)'}\n\n--- WHAT THE LEARNER'S PAPER ${isDrawing ? 'SHOWS' : 'READS'} ---\n${transcription || '(nothing could be read from the image)'}${paperEarlierPhoto(earlier, true)}`
     }),
 
     // `sources` (server/sourceMaterial.js) is the learner's files, when the
@@ -5881,7 +6147,7 @@ ${timeRule(time, { fewest: SHORT_TOPICS[0], phases: false })}${DESCRIPTION_PROMI
     // routes/createProject.js falls back to the per-element prompt for any topic this call
     // comes back empty for, so a model that fumbles the wider schema degrades to
     // the old behaviour instead of leaving a topic childless.
-    generate_sub_elements_batch: (projectName, projectSummary, projectDescription, categoryTitle, categoryDescription, elements, { lang = null, sources = null, size = null, earlier = null } = {}) => ({
+    generate_sub_elements_batch: (projectName, projectSummary, projectDescription, categoryTitle, categoryDescription, elements, { lang = null, sources = null, size = null, earlier = null, written = [] } = {}) => ({
         system: `Create detailed sub-elements (leaf topics) for EVERY topic in one learning phase.
 
 CRITICAL RULES:
@@ -5895,7 +6161,7 @@ CRITICAL RULES:
         user: `FULL PROJECT CONTEXT:
   Project: ${projectName} — ${projectSummary}
   Description: ${projectDescription}
-  Learning Phase: ${categoryTitle} — ${categoryDescription}${earlierSectionsBlock(earlier)}
+  Learning Phase: ${categoryTitle} — ${categoryDescription}${writtenTopicsBlock(written)}${earlierSectionsBlock(earlier)}
 
 TOPICS TO EXPAND (copy each title exactly):
 ${elements.map((e, i) => `${i + 1}. ${e.title}${e.description ? ` — ${e.description}` : ''}`).join('\n')}${sources?.user || ''}`
@@ -5904,7 +6170,7 @@ ${elements.map((e, i) => `${i + 1}. ${e.title}${e.description ? ` — ${e.descri
     // section around it, what the topic covers, and who reads it. A curator
     // shown only a topic title cannot tell "Articles" in Dutch grammar from
     // articles in a newspaper.
-    find_resources: (subElementTitle, candidateList, { course = '', phase = '', section = '', description = '', lang = null } = {}) => ({
+    find_resources: (subElementTitle, candidateList, { course = '', phase = '', section = '', description = '', goal = '', lang = null } = {}) => ({
         system: `You choose study links for one topic of a course. The candidates are real pages found by web search; you pick the ones a learner should open while studying THIS topic.
 
 A good pick:
@@ -5922,6 +6188,7 @@ Rules:
 5. Output ONLY a JSON array, no markdown, no explanation: [{ "title": "...", "url": "https://...", "type": "..." }]`,
         user: [
             course && `Course: "${course}"`,
+            goal && `What the learner wants from the course: """${goal}""" Prefer pages at that level and for that use; it never widens the topic.`,
             phase && `Phase: "${phase}"`,
             section && `Section: "${section}"`,
             `Topic: "${subElementTitle}"`,

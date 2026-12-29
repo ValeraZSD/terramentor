@@ -293,7 +293,16 @@ for (const [name, go] of [
     const saved = new Database(backup);
     saved.exec('CREATE TABLE media_files (hash TEXT)');
     saved.prepare('INSERT INTO media_files VALUES (?)').run(sha(named));
+    // A deleted document's file, on the same terms.
+    const { default: vault } = await import('../server/vaultStorage.js');
+    const { freeVaultBlobs } = await import('../server/vaultBlobs.js');
+    const [paper, loose] = [randomBytes(300), randomBytes(300)];
+    for (const b of [paper, loose]) vault.put(b);
+    saved.exec('CREATE TABLE chat_attachments (file_hash TEXT)');
+    saved.prepare('INSERT INTO chat_attachments VALUES (?)').run(sha(paper));
     saved.close();
+    freeVaultBlobs([sha(paper), sha(loose)]);
+    ok('a document deleted here leaves the file a library saved before a sync names, and takes one it does not', vault.exists(sha(paper)) && !vault.exists(sha(loose)));
     releaseStaged(await inspect([named, own]));
     await pause();
     ok('a preview that ends leaves a picture the library saved before a sync names, and takes its own', mediaStorage.exists(sha(named)) && !mediaStorage.exists(sha(own)));
@@ -302,6 +311,8 @@ for (const [name, go] of [
     await pause();
     ok('…and takes nothing while that library cannot be read', mediaStorage.exists(sha(own)));
     rmSync(backup);
+    freeVaultBlobs([sha(paper)]);
+    ok('…and takes that file too once the saved library is gone', !vault.exists(sha(paper)));
 
     // A clean-up between a file's put and its row waits, for one that was here already too.
     mediaStorage.rowLater.clear();
@@ -534,7 +545,7 @@ section('7. every write into a store goes through storageRoom.js');
     const screen = (f) => readFileSync(join(ROOT, 'src', f), 'utf8');
     ok('the screens a course file or material comes in by put the refusal on the notice itself',
         ['hooks/useCourseFileImport.ts', 'components/settings/LibrarySettings.tsx'].every(f => /addToast\('error', \.\.\.fileNotice\(/.test(screen(f)) && /if \(noRoom\) addToast\('error', \.\.\.noRoom\)/.test(screen(f)))
-        && screen('components/VaultPanel.tsx').replace(/\s+/g, ' ').includes("const [message, names] = noRoomNotice(noRoom) ?? [tr(\"Upload failed\")]; addToast('error', message, names && "));
+        && screen('components/VaultPanel.tsx').replace(/\s+/g, ' ').includes("const [message, names] = noRoomNotice(noRoom) ?? [tr(\"The upload didn't finish\")]; addToast('error', message, names && "));
     ok('…and the import request hands them its reason to go by', /throw Object\.assign\(new Error\(msg\), \{ data \}\)/.test(screen('api.ts').split('/import/bundle`')[1]?.slice(0, 700) ?? ''));
     const { fileNotice, noRoomNotice } = await import('../src/utils/serverText.ts');
     ok('…and any other failure keeps its title, its reason behind the press', fileNotice('Import failed', Object.assign(new Error('Full.'), { data: { reason: 'no_room' } })).join('|') === 'Full.'

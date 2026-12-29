@@ -34,6 +34,8 @@ import { onRetake, onUnverifiedHeldBack, bankOf, bankPartLookup, neverAsked, own
 import { getGateConfig } from './settingsStore.js';
 import { holdReask, pendingReask, sameWords, storeReask } from './reask.js';
 import * as tasks from './tasks.js';
+import { keyOf } from './clientError.js';
+import { withAccountMark } from './spendLimit.js';
 import { httpStatusOf, rejected } from './failureFacts.js';
 import { parseJsonText } from './jsonRepair.js';
 
@@ -298,6 +300,8 @@ let backoffUntil = 0;
 // Why the last burst stopped and on which topic, for the page waiting on a
 // lesson it was writing: the facts `plainCause` reads on the client.
 let lastFailure = null;
+// The message as the page reads it.
+const failureLine = (err) => withAccountMark(err?.message || err, err?.responseBody, 200);
 // One pending kick for when the backoff ends, while a topic page waits on its
 // lesson. Armed from every burst that finds the backoff running, not only the
 // failing one: otherwise a topic opened inside the backoff waits with no writer
@@ -335,10 +339,16 @@ export function newVersionState(nodeId) {
 export function lessonWriteState(nodeId) {
     if (!(requested.get(nodeId) >= Date.now()) || !firstLessonMissing(nodeId)) return null;
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
-        const { nodeId: _, message, ...facts } = lastFailure;
-        return { nodeId, state: 'failed', reason: message, ...facts };
+        return failedWrite(nodeId);
     }
     return { nodeId, state: 'writing' };
+}
+
+/** The last burst's failure on this topic, as a page is told it; null when it was another's. */
+export function failedWrite(nodeId) {
+    if (lastFailure?.nodeId !== nodeId) return null;
+    const { nodeId: _, message, ...facts } = lastFailure;
+    return { nodeId, state: 'failed', reason: message, ...facts };
 }
 
 /**
@@ -935,7 +945,7 @@ function pendingWidget(nodeId) {
         const spec = extractWidgetSpecs(lesson.content)[0]; // one widget per topic
         if (!spec) continue;
         const specHash = specHashOf(spec);
-        if (getCachedBuild(specHash)) continue; // already built (possibly by chat)
+        if (getCachedBuild(spec)) continue; // already built (possibly by chat)
         return { lessonId: lesson.id, spec, specHash, meta };
     }
     return null;
@@ -2412,8 +2422,8 @@ async function runBurst() {
             if (!handle) {
                 handle = tasks.registerExternal({
                     kind: 'feed',
-                    label: 'Preparing feed lessons',
-                    labelKey: 'Preparing feed lessons',
+                    label: 'Your next lessons',
+                    labelKey: 'Your next lessons',
                     // Nobody pressed anything: the app is writing ahead of the
                     // reader. The topic it is on is added at each step below.
                     origin: { surface: 'app', job: 'feed' },
@@ -2450,8 +2460,8 @@ async function runBurst() {
                 ...(buffer.total ? {
                     percent: Math.min(99, Math.round((buffer.ready / buffer.total) * 100)),
                     message: `${buffer.ready}/${buffer.total} lessons ready · ${target.title} — ${detail}`,
-                    messageKey: '{{ready}} of {{total}} lessons ready. Now: “{{title}}”',
-                    params: { ready: buffer.ready, total: buffer.total, title: target.title },
+                    messageKey: '{{ready}} of {{count}} lessons ready. Now: “{{title}}”',
+                    params: { ready: buffer.ready, count: buffer.total, title: target.title },
                 } : { percent: 0, message: `${target.title} — ${detail}` }),
             });
 
@@ -2486,17 +2496,23 @@ async function runBurst() {
         backOffLessons(Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (consecutiveFailures - 1)));
         lastFailure = {
             nodeId: onTopic,
-            message: String(err?.message || err).slice(0, 200),
+            message: failureLine(err),
             // The Ollama client says it as `status_code` (as server/ai.js reads it).
             httpStatus: err?.httpStatus ?? err?.status_code ?? null,
             model: err?.model ?? null,
-            // The rest of what `plainCause` and `retryMayHelp` read, as a
+            // Who refused, or which address did not answer at all: the page
+            // names the provider and links its credits page.
+            endpoint: err?.endpoint ?? null,
+            // The rest of what `plainCause` and `failureFix` read, as a
             // task's failure record carries it (server/tasks.js).
             attempts: err?.attempts ?? null,
             looped: err?.looped === true ? true : null,
             emptyReply: err?.emptyReply === true ? true : null,
+            finishReason: err?.finishReason || null,
             reasoningTokens: err?.reasoningTokens ?? null,
             thinkingChars: err?.thinkingChars ?? null,
+            // The app's own sentence (a sign-in that ended, a connection removed).
+            ...keyOf(err),
             ...tasks.finalSentence(err),
         };
         // A topic page still waits on its lesson: retry when the backoff ends,

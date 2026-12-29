@@ -5,6 +5,7 @@ import { api, MasteryModelStatus, BktFitResult } from '../../api';
 import { Button } from '../ui/Button';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { TuningBlock, Fact, FactStrip } from './tuningParts';
+import { percent } from '../../utils/percent';
 
 /**
  * The learner's own BKT rates (how much one attempt teaches, how often a known
@@ -54,7 +55,7 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
     };
     const enough = !!status && status.attempts >= status.minAttempts;
     const fitted = !!status?.params;
-    const pct = (n: number) => `${Math.round(n * 100)}%`;
+    const pct = (n: number) => percent(n * 100);
     const fmt = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? '—' : num(n, { decimals: 3 }));
 
     return (
@@ -73,7 +74,7 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
                 {status
                     ? enough
                         ? tr("{{attempts}} attempts available to fit on.", { count: status.attempts, attempts: num(status.attempts) })
-                        : tr("Needs {{minAttempts}} recorded attempts — you have {{attempts}}. Keep answering.", { minAttempts: status.minAttempts, attempts: num(status.attempts) })
+                        : tr("Needs {{minAttempts}} recorded attempts — you have {{attempts}}. Keep answering.", { count: status.minAttempts, minAttempts: status.minAttempts, attempts: num(status.attempts) })
                     : ''}
             </span>}
             quietResult={wasReset ? tr("Back to the default rates") : undefined}
@@ -81,7 +82,7 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
                 <p data-testid="bkt-last-result">
                     {last.accepted
                         ? tr("Accepted: held-out loss {{fmt}} → {{fmt2}} over {{valAttempts}} attempts.", { count: last.stats.valAttempts, fmt: fmt(last.stats.valDefault), fmt2: fmt(last.stats.valFitted), valAttempts: last.stats.valAttempts })
-                        : tr("Not applied: {{reason}} (held-out loss {{fmt}} vs {{fmt2}}).", { reason: last.reason, fmt: fmt(last.stats.valDefault), fmt2: fmt(last.stats.valFitted) })}
+                        : tr("Your current settings already fit best, so nothing changed.")}
                 </p>
             )}
         >
@@ -92,7 +93,7 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
                 <Fact
                     label={tr("Attempts recorded")}
                     testId="bkt-attempts"
-                    value={status ? tr("{{attempts}} on {{topics}} topics", { attempts: num(status.attempts), topics: num(status.topics) }) : '…'}
+                    value={status ? tr("{{attempts}} on {{topics}} topics", { count: status.topics, attempts: num(status.attempts), topics: num(status.topics) }) : '…'}
                 />
                 {/* "learn 10% per attempt, slip 10%" names the two BKT rates
                     and says nothing about what they DO. Spelled out, they are

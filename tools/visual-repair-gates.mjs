@@ -4,7 +4,7 @@
 // Run:  node tools/visual-repair-gates.mjs
 //
 // Why this exists: in every built app since Vite 8 the graph renderer itself
-// threw ("Couldn't render this graph: u is not a function"; fixed in #151).
+// threw ("Couldn't draw this: u is not a function"; fixed in #151).
 // VisualBlock sent that error to the model as "fix this spec", so one lesson
 // graph cost a paid repair on every page load, for every learner. The model
 // changed `pow(x,2)` to `(x^2)`, the repair task said "done", the changed spec
@@ -27,7 +27,7 @@
 //   - a repair of a source that has since changed lands nowhere;
 // and on the server half, that `tasks.resultUnusable` turns a finished visual
 // repair into a failed one, logs it as `unusable` (never a second error of
-// one run), and refuses anything else, a "Fix this" rebuild included.
+// one run), and refuses anything else, a "Fix" rebuild included.
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -176,7 +176,7 @@ console.log('\n--- the renderer itself is broken (every spec throws) ---');
     await settle();
     check('no model repair is started for it', globalThis.__repair.calls.length === 0, JSON.stringify(globalThis.__repair.calls));
     check('the known-good spec was tried before deciding', globalThis.__plot.seen.length >= 2 && globalThis.__plot.seen.some(s => s !== BAD), JSON.stringify(globalThis.__plot.seen));
-    check('the card says the fault is the app\'s, not the graph\'s', /fault in the app/i.test(text()), text());
+    check('the card asks for a reload, not for a fix', /This couldn't be drawn\. Reload the page/.test(text()), text());
     check('…with the renderer\'s own words kept for a bug report', /u is not a function/.test(text()), text());
     check('Fix with AI is not offered (a model cannot fix our code)', !button(/Fix with AI/), text());
     check('nothing was written back', written.length === 0);
@@ -189,7 +189,7 @@ console.log('\n--- the renderer\'s module never loaded ---');
     const m = globalThis.__mount(host, { kind: 'smiles', language: 'smiles', code: 'CCO', live: false, autoRepair: true, surface: 'lesson' });
     await settle();
     check('no model repair is started for a chunk that did not arrive', globalThis.__repair.calls.length === 0, JSON.stringify(globalThis.__repair.calls));
-    check('the card says the fault is the app\'s', /fault in the app/i.test(text()), text());
+    check('the card asks for a reload', /This couldn't be drawn\. Reload the page/.test(text()), text());
     check('Fix with AI is not offered', !button(/Fix with AI/), text());
     m.unmount();
 }
@@ -205,13 +205,15 @@ console.log('\n--- a fault in the spec, and a repair that does not draw either -
     check('the spec fault is sent for repair, once', globalThis.__repair.calls.length === 1 && globalThis.__repair.calls[0].code === BAD, JSON.stringify(globalThis.__repair.calls));
     check('the answer that does not draw is NOT written back', written.length === 0, JSON.stringify(written));
     check('the server is told the answer did not draw (the chip then reads failed)', globalThis.__repair.unusable.length === 1 && globalThis.__repair.unusable[0] === 'task-1', JSON.stringify(globalThis.__repair.unusable));
-    check('the card is the error card again', /Couldn't render this graph/.test(text()), text());
+    check('the card is the error card again', !!button(/Fix with AI/) && !drawn(), text());
     check('…and says the AI\'s fix did not draw either', /fix did not draw either/i.test(text()), text());
     check('no second repair was started by itself', globalThis.__repair.calls.length === 1, JSON.stringify(globalThis.__repair.calls));
     check('Fix with AI is still on offer to try again by hand', !!button(/Fix with AI/));
-    const src = button(/^Code$/);
-    if (src) await act(async () => { src.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
-    check('Code still shows the original spec', !!src && host.textContent.includes('pow(x,2)') && !host.textContent.includes('(x^2"'), text());
+    const press = (el) => act(async () => { el?.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+    await press(host.querySelector('button[aria-label="More"]'));
+    const listed = [...window.document.querySelectorAll('[role="menuitem"]')].map(b => b.textContent.trim()).join(', ');
+    check('the menu offers no Code: the error shows it', listed === 'Copy code', listed);
+    check('…and it is still the original spec', host.textContent.includes('pow(x,2)') && !host.textContent.includes('(x^2"'), text());
     m.unmount();
 }
 
@@ -238,7 +240,7 @@ console.log('\n--- a fault in the spec, and a repair that draws ---');
     check('the spec fault is sent for repair, once', globalThis.__repair.calls.length === 1, JSON.stringify(globalThis.__repair.calls));
     check('the fix is written back against the original', written.length === 1 && written[0][0] === BAD && written[0][1] === FIXED, JSON.stringify(written));
     check('the fix is what is drawn', drawn() === FIXED, String(drawn()));
-    check('no error card', !/Couldn't render/.test(text()), text());
+    check('no error card', !/couldn't be drawn/.test(text()), text());
     check('the server is told nothing (the task really is done)', globalThis.__repair.unusable.length === 0, JSON.stringify(globalThis.__repair.unusable));
     m.unmount();
 }
@@ -257,7 +259,7 @@ console.log('\n--- a broken verdict is not kept: the renderer recovers, a spec f
     const m = globalThis.__mount(host, { ...lesson, code: BAD });
     await settle(900);
     check('the spec fault is repaired (one broken verdict did not switch repair off)', globalThis.__repair.calls.length === 1, JSON.stringify(globalThis.__repair.calls));
-    check('…and the card no longer blames the app', !/fault in the app/i.test(text()), text());
+    check('…and the card no longer asks for a reload', !/Reload the page/.test(text()), text());
     m.unmount();
 }
 
@@ -279,7 +281,7 @@ console.log('\n--- the source changes while a repair of the old one is running -
     await settle(500);
     await settle(1200);
     check('the new source is what is drawn', drawn() === NEW_GOOD, String(drawn()));
-    check('the old repair\'s failure does not land on it (no error card)', !/Couldn't render|fix did not draw/i.test(text()), text());
+    check('the old repair\'s failure does not land on it (no error card)', !/couldn't be drawn|fix did not draw/i.test(text()), text());
     check('…and the server is not told about a repair nobody is looking at', globalThis.__repair.unusable.length === 0, JSON.stringify(globalThis.__repair.unusable));
     check('nothing was written back', written.length === 0, JSON.stringify(written));
     m.unmount();
@@ -311,7 +313,7 @@ console.log('\n--- tasks.resultUnusable ---');
     const other = await finished('widget:abc', 'feed', 'Writing a lesson');
     check('a task that is not a visual repair is refused', tasks.resultUnusable(other).ok === false && tasks.listTasks().find(t => t.id === other)?.status === 'done');
     const rebuild = await finished('visual-repair:f', 'visual', 'Rebuilding a visual');
-    check('a "Fix this" rebuild is refused (it shares the endpoint, not the trial draw)', tasks.resultUnusable(rebuild).ok === false);
+    check('a "Fix" rebuild is refused (it shares the endpoint, not the trial draw)', tasks.resultUnusable(rebuild).ok === false);
     tasks.setTaskObserver(null);
 
     const { task: running } = tasks.createTask({ kind: 'visual', label: 'Repairing plot', dedupeKey: 'visual-repair:run', run: () => new Promise(() => { }) });

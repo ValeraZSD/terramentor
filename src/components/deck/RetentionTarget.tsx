@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Target } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { percent } from '../../utils/percent';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import type { RetentionForecast } from '../../types';
 import { REQUEST_RETENTION, RETENTION_CHOICES } from '../../utils/srs';
+import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import Radio from '../ui/Radio';
 import { fmt } from './deckPalette';
 
-const pct = (r: number) => `${Math.round(r * 100)}%`;
+const pct = (r: number) => percent(r * 100);
 /** Reviews a day as said: whole numbers, except under one, where a whole number
  *  reads "about 0" for a course that will still ask for something. */
 const perDayShown = (n: number) => (n > 0 && n < 1 ? Math.round(n * 10) / 10 : Math.round(n));
@@ -84,7 +86,7 @@ export function RetentionEditor({ projectId, value, onDone }: {
             void loadProjects({ silent: true });
             onDone(true);
         } catch (e: any) {
-            addToast('error', t("Could not save"), e.message);
+            addToast('error', t("That wasn't saved"), e.message);
             setSaving(false);
         }
     };
@@ -133,14 +135,14 @@ export function RetentionEditor({ projectId, value, onDone }: {
                         {t("Could not count the reviews. The target can still be saved.")}
                     </p>
                 )}
-                <div className="mt-3 flex justify-end gap-2">
+                <ActionLine end className="mt-3">
                     <Button variant="quiet" onClick={() => onDone(false)} disabled={saving}>
                         {t("Cancel")}
                     </Button>
                     <Button variant="primary" onClick={() => void save()} disabled={saving}>
                         {t("Save")}
                     </Button>
-                </div>
+                </ActionLine>
             </div>
         </fieldset>
     );

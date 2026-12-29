@@ -1,9 +1,9 @@
 /**
- * The screen of ONE creation run: the course as islands that rise while it is
- * written (`CreationScene`), over whatever page the reader is on. Opened from
- * the New course form, the task dock, a project card or the header; closing it
- * never stops the run (the dock keeps showing it), and a second run has a
- * screen of its own.
+ * The screen of ONE creation run: the course as lights that come on, on the
+ * learner's own globe, while it is written (`CreationGlobe`), over whatever page
+ * the reader is on. Opened from the New course form, the task dock, a project card
+ * or the header; closing it never stops the run (the dock keeps showing it), and a
+ * second run has a screen of its own.
  *
  * The picture fills the window. Over it stand only:
  *
@@ -11,23 +11,26 @@
  *    Stop, which asks first, and the ✕, which stops nothing;
  *  - the block at the bottom: the course's name, what is being written now, one
  *    bar, the count with the time left, and the way on (`runFoot`). It keeps
- *    one height, so the sea above it never has to be laid out again.
+ *    one height, so the planet above it never has to be laid out again.
  *
- * One count: the block says how many topics the islands SHOW as written
+ * One count: the block says how many topics the globe SHOWS as written
  * (`landed`), not what the run reported, so the two change in the same frame.
  * The word "ready" waits for the last topics to land (`said`) the same way.
  *
  * The picture says nothing to a screen reader: the phases stand beside it as a
- * list, which is also what everyone sees where no picture can be drawn.
+ * list. Everyone sees that list where there is no map to show: a connection that
+ * gives topics no places, a globe that cannot be drawn, a window without room.
  *
- * Leaving for the course, the words go at the press, the course's page is made
- * ready behind the sea, and the tide then runs out over it. Every other way out
- * is a short fade.
+ * The screen comes in whole over the form it was started from: ground, words and
+ * buttons in one fade. Leaving for the course, the words go at the press, the
+ * course's page is made ready behind the planet, which then comes a little nearer
+ * and lets it through. Every other way out is a short fade.
  */
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, lazy, type ReactNode, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, CheckCircle2, Circle, CircleDashed, ListTree, Loader2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Circle, CircleDashed, CirclePause, ExternalLink, ListTree, Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { api } from '../../api';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useAccentVars } from '../../hooks/useAccentVars';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
@@ -37,42 +40,73 @@ import { BASE_ROOT_PX, useRootFontSize } from '../../hooks/useRootFontSize';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { isDarkTheme, useStore } from '../../store';
 import { motionReduced } from '../../utils/accessibility';
-import { isRtl } from '../../utils/direction';
-import { plainCause, retryMayHelp } from '../../utils/failureCause';
-import { storedError } from '../../utils/serverText';
-import { Button, IconButton } from '../ui/Button';
+import { isolate, isRtl } from '../../utils/direction';
+import { addCreditUrl, failureFix, settingsKey, tooLong, failureIsCalm } from '../../utils/failureCause';
+import { checkFreshness } from '../../utils/freshness';
+import { confirmUnreachable } from '../../utils/serverReach';
+import { ErrorBoundary } from '../ErrorBoundary';
+import { isChunkLoadError } from '../RouteChunk';
+import { Button, ButtonLink, IconButton } from '../ui/Button';
 import OwnLine from '../ui/OwnLine';
 import ProgressBar from '../ui/ProgressBar';
 import { cx } from '../ui/vocabulary';
-import CreationScene, { type SceneFrame } from './CreationScene';
-import { useRunProgress } from './CreationProgress';
+import type { GlobeLook } from './CreationGlobe';
+import { ChangeParts, useLeftOut } from './LeftOutParts';
+import { stoppedWords, useRunProgress } from './CreationProgress';
+import PartsQuestion, { untilTime } from './PartsQuestion';
 import RunDetails from './RunDetails';
-import { type IslandsEnv, type IslandWords, seaInk } from './islands/islandsScene.js';
-import { foldScene, openingOf, type PhaseStand, phaseStands, type SceneMemory } from './sceneState';
-import { useFirstLessonWritten } from './useFirstLesson';
+import { globeInk } from './globe/globeInk';
+import { foldScene, type PhaseStand, phaseStands, type SceneFrame, type SceneMemory } from './sceneState';
+import { useFirstLesson } from './useFirstLesson';
 import {
     type CreationRun, canRetry, cancelCreationRun, closeCreationView, continueCreationRun,
-    footOffersStudy, isRunLive, reopenFormFrom, retryCreationRun, runFoot, takeOpening, useCreationRuns,
+    footOffersStudy, isRunLive, leaveToSetUp, reopenFormFrom, retryCreationRun, runFoot, takeOpening, useCreationRuns,
 } from './creationRuns';
 
+/** The library's globe is a good deal of code: it comes on its own, and the page is watched on without it. */
+const loadGlobe = () => import('./CreationGlobe');
+const CreationGlobe = lazy(loadGlobe);
+
+/** Whether this computer is set up to give topics their places by meaning, as it last said. */
+let setUp: boolean | null = null;
+/** Whether the model for it answered when it was last asked: one that does not would have the globe come only to go again. */
+let answered = true;
+/** Courses the globe has shown. One failed answer, while the model is busy, does not take it from them. */
+const shown = new Set<number>();
+const givesPlaces = (course: number | null) => setUp && (answered || (course !== null && shown.has(course)));
+let asking: Promise<void> | null = null;
+const readSetUp = (): Promise<void> => api.getEmbeddingStatus({ probe: false }).then(s => { setUp = s.config.enabled && s.config.vecAvailable && !s.refused; }, () => { });
+/** With `probe` the model itself is asked, by one request at a time, and never while places are switched off. */
+const askForPlaces = (probe: boolean): Promise<void> => {
+    if (!probe) return readSetUp();
+    return asking ??= readSetUp().then(() => {
+        if (setUp) return api.getEmbeddingStatus({ probe }).then(s => { answered = s.probe?.ok !== false; }, () => { answered = false; });
+    }).finally(() => { asking = null; });
+};
+/** Asked, and the globe's code fetched, while the form that opens this screen is on show. */
+export const prepareRunView = () => askForPlaces(false).then(() => {
+    if (!setUp) return;
+    void loadGlobe().catch(() => { });
+    void askForPlaces(true);
+});
+
 /** `pressed`: the words have begun to go and the page under it is still the old
- *  one. From `waiting` on it is no dialog any more: the next page is opened. */
-type Going = 'open' | 'pressed' | 'waiting' | 'ebbing' | 'fading';
+ *  one. From `waiting` on it is no dialog any more: the next page is opened.
+ *  `passing`: the planet lets that page through. `fading`: closed. */
+type Going = 'open' | 'pressed' | 'waiting' | 'passing' | 'fading';
 
 const FADE_MS = 220;
-/** The tide has run out by then, or never will. */
-const EBB_MOST_MS = 2500;
-/** How long the sea is held for the next page. */
+/** The planet comes nearer, and lets the course's page through, in this long. */
+const PASS_MS = 380;
+/** How long the planet is held for the next page. */
 const READY_MS = 1800;
 /** The words are seen to go before the next page is made: making it can hold the browser up. */
 const PRESS_MS = 110;
-/** A picture that takes longer to come is not waited for: the words come first, on plain water. */
-const LATE_MS = 400;
-/** The plain water stands after 0.2 s; a browser that never says so is not waited for. */
-const FLOOD_MS = 400;
-/** Less open water than this holds no islands with their names: the list is shown. */
-const LEAST_SEA = 130;
-/** A window lower than this and at least this wide has the words beside the sea, not under it. */
+/** The screen has come in after 0.2 s; a browser that never says so is not waited for. */
+const COVER_MS = 400;
+/** Less room than this above the words holds no planet: the list is shown. */
+const LEAST_ROOM = 130;
+/** A window lower than this and at least this wide has the words beside the planet, not under it. */
 const LOW = 480;
 const WIDE = 640;
 /** In widths of the standard text size. */
@@ -116,6 +150,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     const openProject = useStore(s => s.openProject);
     const studyProject = useStore(s => s.studyProject);
     const showConfirm = useStore(s => s.showConfirm);
+    const addToast = useStore(s => s.addToast);
     const dark = isDarkTheme(useStore(s => s.theme));
     // A run met on another device, or after a reload, came without its colour.
     const ofCourse = useStore(s => s.projects.find(p => p.id === run.projectId)?.color);
@@ -127,72 +162,100 @@ function RunScreen({ run }: { run: CreationRun }) {
     const { fmt } = progress;
     const live = isRunLive(run);
     // Asked only where a foot can offer Study: a course, live or finished.
-    const firstLesson = useFirstLessonWritten(run?.projectId ?? null, footOffersStudy(run));
+    const firstLesson = useFirstLesson(run?.projectId ?? null, footOffersStudy(run));
 
     // ---- the scene's memory of this run: when each thing came
     const openedAt = useRef(performance.now());
     const memory = useRef<SceneMemory | null>(null);
     const folded = useRef<CreationRun | null>(null);
-    const [frame, setFrame] = useState<SceneFrame>({ landed: 0, said: false, begun: false, covers: false });
+    const [frame, setFrame] = useState<SceneFrame>({ landed: 0, said: false, begun: false });
     if (folded.current !== run) {
         // Second 0 is the first picture: what comes while it is being made is there with it.
         const seconds = frame.begun ? Math.max(0, (performance.now() - openedAt.current) / 1000) : 0;
-        memory.current = foldScene(memory.current, run, seconds, memory.current?.open ?? openingOf(run, Date.now()));
+        memory.current = foldScene(memory.current, run, seconds);
         folded.current = run;
     }
     const m = memory.current!;
 
-    const [drawable, setDrawable] = useState(true);
+    // ---- the learner's own globe, or the plain list
+    const pageTint = useStore(s => s.pageTint);
+    /** Whether the course can be shown on it. Null while it is being asked. */
+    const [mapped, setMapped] = useState(() => givesPlaces(run.projectId));
+    /** A globe is drawn, and not the list. */
+    const onGlobe = useRef(false);
+    /** A part of this course has its place on it: a planet without one has not shown the course. */
+    const placed = useRef(false);
+    /** The globe said there is no map after all. */
+    const unmapped = useRef(false);
+    // Asked once, as the screen opens.
+    useEffect(() => {
+        let gone = false;
+        // A globe that stands is told so by the server itself, and gives way to the list as it comes.
+        const course = run.projectId;
+        void askForPlaces(course === null || !shown.has(course)).then(() => {
+            // The course may have got its number, and its places, since the question went out.
+            const gives = givesPlaces(folded.current?.projectId ?? course) ?? false;
+            if (!gone && !unmapped.current && (gives || !placed.current)) setMapped(gives);
+        });
+        return () => { gone = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     const root = useRef<HTMLDivElement>(null);
     const width = useElementWidth(root);
     const height = useElementHeight(root);
-    /** Large letters on a small screen: names no longer fit under islands, and one button gives up its word. */
+    /** Large letters on a small screen: names no longer fit on the land, and one button gives up its word. */
     const narrow = width > 0 && width / em < NARROW;
     const beside = height > 0 && height / em < LOW && width / em >= WIDE;
     const tight = height > 0 && height < 700;
-    // A long failure needs more room than the block keeps: the sea gives it in
+    // A long failure needs more room than the block keeps: the planet gives it in
     // steps, so a word more or less changes nothing.
     const [{ extra }, setExtra] = useState({ extra: 0, for: '' });
     const sized = useSettledSize(width, height);
     const shape = [sized, phone, tight, beside, em, i18n.language].join('|');
-    const envKey = [shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
+    const envKey = [pageTint, shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
+    const accentRgb = useMemo(() => {
+        const own = String(accent?.['--accent-rgb' as keyof CSSProperties] ?? '').trim();
+        const v = (own || getComputedStyle(document.documentElement).getPropertyValue('--accent-rgb')).trim().split(/[\s,]+/).map(Number);
+        return [v[0] / 255, v[1] / 255, v[2] / 255] as [number, number, number];
+    }, [accent]);
+    // The page's tint is in the globe's colours, which are read off the document.
+    const ink = useMemo(() => globeInk(dark), [dark, pageTint]); // eslint-disable-line react-hooks/exhaustive-deps
     /** The layout that had no room for a picture; another one is asked again. */
     const [noRoom, setNoRoom] = useState<string | null>(null);
-    const pictured = drawable && !narrow && noRoom !== envKey;
-    /** The plain water of a late picture has come in: before, the page shows through it. */
-    const [flooded, setFlooded] = useState(false);
+    const pictured = mapped !== false && !narrow && noRoom !== envKey;
+    /** The window and the buttons in it whose words together are wider than it: the Outline's goes, as on a narrow one. */
+    const [crowded, setCrowded] = useState('');
+    const head = useRef<HTMLDivElement>(null);
+    const buttons = [width, em, i18n.language, phone, run.status].join('|');
+    useLayoutEffect(() => {
+        const row = head.current;
+        if (row && row.scrollWidth > row.clientWidth) setCrowded(buttons);
+    }, [buttons]);
+    const wordless = narrow || crowded === buttons;
+    /** The list stood here: a picture that comes later takes up where the run is, and nothing arrives a second time. */
     const listed = useRef(false);
     useEffect(() => {
         if (pictured) return;
-        // A picture that comes later takes up here: nothing arrives a second time.
         listed.current = true;
-        // The list hides the page already: the water behind that picture does not fade in from it.
-        setFlooded(true);
-        setFrame({ landed: m.done, said: m.end === 'complete', begun: true, covers: true });
+        onGlobe.current = placed.current = false;
+        setFrame({ landed: m.done, said: m.end === 'complete', begun: true });
     }, [pictured, m.done, m.end]);
     // Until the first picture is drawn the words say what the run says.
-    const drawn = pictured && frame.begun;
+    const drawn = pictured && onGlobe.current && frame.begun;
     const landed = drawn ? frame.landed : m.done;
     const said = drawn ? frame.said : m.end === 'complete';
     /** Written to the end, and the last topics still on their way to their places. */
     const landing = run.status === 'complete' && !said;
 
-    // ---- opening: the words come once the sea is there, and the form this
-    // screen grew out of goes when it is covered
+    // ---- opening: the form this screen was started from goes when it is covered
     const opening = useRef(takeOpening(run.key));
-    const [late, setLate] = useState(false);
-    const covered = !pictured || (late ? flooded : frame.covers);
+    const [covered, setCovered] = useState(false);
     useEffect(() => {
-        if (late || covered || frame.begun) return;
-        const id = window.setTimeout(() => setLate(true), LATE_MS);
+        if (covered) { opening.current?.covered?.(); return; }
+        const id = window.setTimeout(() => setCovered(true), COVER_MS);
         return () => window.clearTimeout(id);
-    }, [late, covered, frame.begun]);
-    useEffect(() => {
-        if (!late || flooded) return;
-        const id = window.setTimeout(() => setFlooded(true), FLOOD_MS);
-        return () => window.clearTimeout(id);
-    }, [late, flooded]);
-    useEffect(() => { if (covered) opening.current?.covered?.(); }, [covered]);
+    }, [covered]);
     const gone = useRef(false);
     useEffect(() => {
         gone.current = false;
@@ -206,8 +269,11 @@ function RunScreen({ run }: { run: CreationRun }) {
 
     // ---- leaving
     const [going, setGoing] = useState<Going>('open');
-    /** The Outline over the sea: open, or open at one phase. */
-    const [details, setDetails] = useState<boolean | string>(false);
+    const [details, setDetails] = useState(false);
+    /** The parts the run asks about, open: by itself once the screen stands there, and from its button. */
+    const [choosing, setChoosing] = useState(true);
+    const { question } = run;
+    useEffect(() => { if (question?.id) setChoosing(true); }, [question?.id]);
     const open = going === 'open';
     const held = open || going === 'pressed';
     const ahead = useRef<{ go: () => void; ready: () => boolean } | null>(null);
@@ -218,14 +284,9 @@ function RunScreen({ run }: { run: CreationRun }) {
     useDialogFocus(held, root, { onEscape: close, onBack: close });
     // Watching a course being written is not studying it.
     useStudyClock(null, { enabled: held, layer: 'dialog' });
-    // Only a picture that stands there can run out; before it, the page fades.
-    const standing = useRef(false);
-    if (!pictured) standing.current = false;
     useEffect(() => {
-        if (going === 'fading' || going === 'ebbing') {
-            // The tide says when it is out. One that never does (the window has no
-            // size any more) must not leave the screen over the page for good.
-            const id = window.setTimeout(closeCreationView, going === 'ebbing' && pictured ? EBB_MOST_MS : FADE_MS);
+        if (going === 'fading' || going === 'passing') {
+            const id = window.setTimeout(closeCreationView, going === 'passing' ? PASS_MS : FADE_MS);
             return () => window.clearTimeout(id);
         }
         if (going !== 'pressed' && going !== 'waiting') return;
@@ -236,7 +297,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             if (going === 'pressed' && performance.now() - from >= PRESS_MS) {
                 setGoing('waiting');
                 ahead.current?.go();
-            } else if (going === 'waiting' && (ahead.current?.ready() || performance.now() - from > READY_MS)) setGoing(standing.current ? 'ebbing' : 'fading');
+            } else if (going === 'waiting' && (ahead.current?.ready() || performance.now() - from > READY_MS)) setGoing(pictured ? 'passing' : 'fading');
             else id = requestAnimationFrame(look);
         });
         return () => cancelAnimationFrame(id);
@@ -253,7 +314,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     const goToProject = (id: number) => goInto(id, () => void openProject(id), s => s.dashboardLoading);
     // Leaving never stops a live run: the course is studied while it is written.
     const startStudying = (id: number) => goInto(id, () => studyProject(id), s => s.feedLoading || s.feedScope?.id !== id);
-    const setUpAI = () => { closeCreationView(); navigate('/settings#ai'); };
+    const setUpAI = () => { leaveToSetUp(run.key); navigate('/settings#ai'); };
     /** A button that went when it was pressed leaves the keyboard on this screen. */
     const keepFocus = () => { if ((document.activeElement ?? document.body) === document.body) root.current?.focus({ preventScroll: true }); };
     const stop = async () => {
@@ -271,7 +332,7 @@ function RunScreen({ run }: { run: CreationRun }) {
         window.setTimeout(keepFocus);
     };
 
-    // ---- what the scene has to know of the page
+    // ---- what the globe has to know of the page
     const words = useRef<HTMLDivElement>(null);
     const starts = useRef<HTMLDivElement>(null);
     const ends = useRef<HTMLDivElement>(null);
@@ -281,22 +342,35 @@ function RunScreen({ run }: { run: CreationRun }) {
         const keeps = parseFloat(getComputedStyle(el).minHeight) || 0;
         const needs = Math.max(0, Math.ceil((el.offsetHeight - keeps - 16) / 48));
         // Room once given stays while the run stands where it does: a line that
-        // wraps now and then would have the sea made again each time.
+        // wraps now and then would have the planet laid out again each time.
         const now = [shape, run.status].join('|');
         setExtra(was => was.for !== now || needs > was.extra ? { extra: needs, for: now } : was);
     });
 
-    const accentRgb = useMemo(() => {
-        const own = String(accent?.['--accent-rgb' as keyof CSSProperties] ?? '').trim();
-        const v = (own || getComputedStyle(document.documentElement).getPropertyValue('--accent-rgb')).trim().split(/[\s,]+/).map(Number);
-        return [v[0] / 255, v[1] / 255, v[2] / 255] as [number, number, number];
-    }, [accent]);
-    const next = useMemo(() => seaInk(accentRgb, dark), [accentRgb, dark]);
-    // The words change colour with the picture they stand on, not before it.
-    const [drawnInk, setDrawnInk] = useState(next);
-    const sea = pictured ? drawnInk : next;
+    /** A globe has stood on this screen. */
+    const stood = useRef(false);
+    /** What was once shown as written stays written, and a course once ready is ready: the globe and the
+     *  list count a topic at moments of their own. */
+    const follow = (now: SceneFrame, stands: boolean) => {
+        stood.current = onGlobe.current = true;
+        placed.current = stands;
+        if (stands && run.projectId !== null) shown.add(run.projectId);
+        const { done, end } = memory.current!;
+        setFrame(was => ({ begun: true, landed: Math.max(now.landed, Math.min(was.landed, done)), said: now.said || (was.said && end === 'complete') }));
+    };
+    // The planet can stand before the course has its number.
+    useEffect(() => {
+        if (run.projectId !== null && placed.current) shown.add(run.projectId);
+    }, [run.projectId]);
+    const noGlobe = () => {
+        unmapped.current = true;
+        if (run.projectId !== null) shown.delete(run.projectId);
+        setMapped(false);
+        // One that never came is not missed: the list is the screen then.
+        if (pictured && stood.current) addToast('info', t("The globe cannot be drawn right now."));
+    };
 
-    const look = (): Omit<IslandsEnv, 'gl' | 'dpr'> | null => {
+    const look = (): GlobeLook | null => {
         const el = root.current, text = words.current, a = starts.current?.getBoundingClientRect(), b = ends.current?.getBoundingClientRect();
         if (!el || !text || !a || !b || !el.clientWidth || !el.clientHeight) return null;
         const w = el.clientWidth, h = el.clientHeight;
@@ -305,35 +379,31 @@ function RunScreen({ run }: { run: CreationRun }) {
         const fieldTop = phone || beside ? Math.max(a.bottom, b.bottom) + 8 : 24;
         const [left, right] = a.left <= b.left ? [a, b] : [b, a];
         const room = beside ? h - 10 - fieldTop : top - (tight ? 16 : 24) - fieldTop;
+        if (room < LEAST_ROOM) return null;
         const rtl = isRtl();
-        if (room < LEAST_SEA) return null;
-        const from = opening.current;
         return {
-            w, h, dark, phone, em, rtl, still: motionReduced(),
-            font: getComputedStyle(el).fontFamily,
+            w, h, dark, phone, em, still: motionReduced(),
             accent: accentRgb,
             beside,
             quiet: beside ? box(at) : { x: phone ? 0 : w / 2 - 260 * em, y: top - 12, w: phone ? w : 520 * em, h: h - top + 12 },
             field: !beside ? { x: 0, y: fieldTop, w, h: room }
                 : { x: rtl ? at.right : 0, y: fieldTop, w: rtl ? w - at.right : at.left, h: room },
             edge: [left.width ? left.right : 0, right.width ? w - right.left : 0],
-            origin: from?.at ?? { x: w / 2, y: h - 60, w: 120, h: 40, r: 10, fill: null },
-            seed: run.seed,
-            words: phrases(),
+            buttons: Math.max(a.bottom, b.bottom) + 8,
         };
     };
-    const phrases = (): IslandWords => ({
+    const phrases = (): PhaseWords => ({
         none: t("Not written yet"),
         planning: t("Planning"),
         writing: t("Writing"),
         stopped: t("Stopped here"),
         stoppedAt: (n, total) => t("Stopped at {{n}} of {{total}}", { n: fmt(n), total: fmt(total) }),
         some: (n, total) => total ? t("{{n}} of {{total}} written", { n: fmt(n), total: fmt(total) }) : t("{{n}} topics written", { count: n, n: fmt(n) }),
-        of: (n, total) => t("{{n}} of {{total}}", { n: fmt(n), total: fmt(total) }),
         all: n => t("{{n}} topics written", { count: n, n: fmt(n) }),
     });
 
     // ---- the words
+    const leftOut = useLeftOut(run);
     const stands = phaseStands(m);
     const inWork = stands.find(p => p.current && p.state !== 'done');
     const { current, label, timeLeft, why, short, buildCount } = progress;
@@ -356,6 +426,9 @@ function RunScreen({ run }: { run: CreationRun }) {
     if (run.status === 'complete') {
         now = short ? t("Short course ready") : t("Course fully created!");
         meta = [landed > 0 ? written : null, progress.took].filter(Boolean).join(' · ');
+    } else if (live && question) {
+        now = t("Which parts should it teach?");
+        meta = t("Goes on with the ticked parts at {{time}}", { time: untilTime(question) });
     } else if (live) {
         const building = m.tree.length > 0 && current === 'build';
         now = !building ? (current === 'queued' ? t("Waiting for another course to be written") : label(current, false))
@@ -368,13 +441,11 @@ function RunScreen({ run }: { run: CreationRun }) {
         bar = building ? progress.track?.share ?? null : null;
         busy = bar === null && current !== 'queued';
     } else {
-        // A failure in words, from the server's record of it (CreationProgress
-        // says why an error made here must not pass for the model's own). The
-        // raw message is in the Outline, for anyone who has to report it.
-        const cause = run.status === 'error' && run.failure ? plainCause(run.failure) : null;
-        now = run.status === 'cancelled' ? t("Creation stopped")
-            : run.failure?.noModel ? t("No AI model connected") : t("An error occurred");
-        const wrong = run.status === 'error' && run.error && !run.failure?.noModel ? (cause ? t(cause.messageKey, cause.params) : storedError(run)) : null;
+        // What did not happen, and why in one sentence; the raw message is in
+        // the task bar's technical details, for anyone who has to report it.
+        const stopped = run.status === 'error' ? stoppedWords(run, t) : null;
+        now = stopped ? stopped.title : t("Creation stopped");
+        const wrong = stopped?.why ?? null;
         const saved = (n: number) => run.projectId == null || !m.tree.length ? null : n > 0
             ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: n, n: fmt(n) })
             : t("What was written before it stopped is saved.");
@@ -391,17 +462,64 @@ function RunScreen({ run }: { run: CreationRun }) {
         bar = Math.max(kept.current.bar ?? 0, m.total ? landed / m.total.n : 1);
     } else kept.current = { now, bar };
 
-    const foot = runFoot(run, firstLesson);
+    const foot = runFoot(run, firstLesson === true);
     const retry = canRetry(run);
-    const retryFirst = retryMayHelp(run.failure);
-    // Stop, Continue and Try again go when they are pressed. Under the Outline the keyboard is the Outline's.
-    useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot]);
-    // Its key keeps it the same button when Go to Course comes up beside it.
-    const study = <Button key="study" variant="primary" size="lg" className={ACTION} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
-    // The chips wear the sea's colours, so the pointer shows on them as light, not as another fill.
+    // Stop, Continue, Try again and the buttons for the parts of the files go when they are pressed, or while they have the keyboard.
+    // Under the Outline the keyboard is the Outline's.
+    useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot, pictured, narrow, question?.id, !leftOut.length]);
+    // The chips wear the picture's colours, so the pointer shows on them as light, not as another fill.
     const hover = dark ? 'can-hover:hover:brightness-150 active:brightness-200' : 'can-hover:hover:brightness-90 active:brightness-75';
-    const plain = { size: 'lg', className: cx(ACTION, hover), style: { background: sea.chip, color: sea.ink } } as const;
-    const chip = { variant: 'neutral', size: 'lg', className: hover, style: { background: sea.chip, color: sea.ink } } as const;
+    const plain = { size: 'lg', className: cx(ACTION, hover), style: { background: ink.chip, color: ink.ink } } as const;
+    // A failed run's one button that helps (`failureFix`). None while AI is
+    // paused: sending it again changes nothing.
+    const fix = run.failure ? failureFix(run.failure) : 'again';
+    const creditUrl = fix === 'credit' ? addCreditUrl(run.failure) : null;
+    // The way on has two places, one under the other, kept from the start: a button that is there never
+    // moves for the one that comes. Start Studying is the upper one, and what may be said or opened
+    // instead is under it. Only a course known to have no lesson when it ended has Go to Course on top, for good:
+    // so Go to Course waits for that answer, and one that does not come leaves it the lower place.
+    const offersStudy = foot === 'live-study' || foot === 'finished-study';
+    const atEnd = (foot === 'finished' || foot === 'finished-study') && !landing;
+    const [noAnswer, setNoAnswer] = useState(false);
+    useEffect(() => {
+        if (!atEnd || firstLesson !== null) return;
+        const timer = window.setTimeout(() => setNoAnswer(true), 1500);
+        return () => window.clearTimeout(timer);
+    }, [atEnd, firstLesson]);
+    const offersCourse = atEnd && (firstLesson !== null || noAnswer);
+    const upper = useRef<'study' | 'course' | null>(null);
+    if (!upper.current && (offersStudy || offersCourse)) upper.current = offersStudy || firstLesson === null ? 'study' : 'course';
+    const courseFirst = upper.current === 'course';
+    const place = (top: boolean) => {
+        const at = cx('col-start-1 w-60 self-start max-w-full animate-fade-in', top ? 'row-start-1' : 'row-start-2');
+        return top ? { variant: 'primary', size: 'lg', className: at } as const : { ...plain, className: cx(at, hover) };
+    };
+    const studyButton = offersStudy && <Button key="study" {...place(!courseFirst)} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
+    const courseButton = offersCourse && <Button key="course" {...place(courseFirst)} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>;
+    // Asked before there is a plan: the button that opens the question stands where Start Studying comes later.
+    const asked = place(true);
+    const askButton = live && question && <Button {...asked} className={cx(asked.className, choosing && 'invisible')} onClick={() => setChoosing(true)}>{t("Choose parts")}</Button>;
+    /** Failed with not one part written: there is no half course to open. */
+    const nothingMade = run.status === 'error' && !m.tree.length;
+    const again = (how: 'primary' | 'plain') => {
+        const look = how === 'primary' ? { variant: 'primary', size: 'lg', className: ACTION } as const : plain;
+        return foot === 'continue' ? (
+            <Button {...look} onClick={() => continueCreationRun(run.key)}>{nothingMade ? t("Try again") : t("Continue creating")}</Button>
+        ) : retry ? (
+            <Button {...look} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
+        ) : null;
+    };
+    const helps = creditUrl ? (
+        <ButtonLink variant="primary" size="lg" className={ACTION} href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Add credits")}</ButtonLink>
+    ) : fix === 'settings' && run.failure ? (
+        <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t(settingsKey(run.failure))}</Button>
+    ) : fix === 'wait' ? null : again('primary');
+    // Paid, the reader comes back to this screen; set up, to the task bar or the form (`leaveToSetUp`).
+    // With nothing made yet, no model at all or too much material goes Back to
+    // the form instead, still holding what was typed and the files to thin out.
+    const toForm = foot === 'setup' && !!run.failure && (!!run.failure.noModel || tooLong(run.failure));
+    const thenAgain = creditUrl || (fix === 'settings' && !toForm) ? again('plain') : null;
+    const chip = { variant: 'neutral', size: 'lg', className: hover, style: { background: ink.chip, color: ink.ink } } as const;
 
     const press = open && 'pointer-events-auto';
 
@@ -414,52 +532,56 @@ function RunScreen({ run }: { run: CreationRun }) {
             aria-labelledby={titleId}
             data-creation-screen={going}
             className={cx(
-                'fixed inset-0 z-50 overflow-hidden outline-none transition-opacity duration-200',
-                // Until the next page is ready, a second press lands on the sea.
-                (going === 'fading' || going === 'ebbing') && 'pointer-events-none',
-                (going === 'fading' || (going === 'ebbing' && !pictured)) && 'opacity-0',
+                'fixed inset-0 z-50 overflow-hidden outline-none transition-opacity',
+                going === 'passing' ? 'duration-[380ms] ease-in' : 'duration-200',
+                !covered && 'animate-fade-in',
+                // Until the next page is ready, a second press lands on the picture.
+                (going === 'fading' || going === 'passing') && 'pointer-events-none opacity-0',
                 !pictured && 'bg-canvas',
             )}
-            style={accent}
+            style={pictured ? { ...accent, background: ink.water } : accent}
+            onAnimationEnd={e => { if (e.target === e.currentTarget) setCovered(true); }}
         >
-            {pictured && (late || frame.covers) && going !== 'ebbing' && <div data-plain-water className={cx('absolute -inset-1', !flooded && 'animate-fade-in')} style={{ background: sea.water }} onAnimationEnd={() => setFlooded(true)} />}
             {pictured && (
-                <CreationScene
-                    memory={memory}
-                    openedAt={openedAt}
-                    look={look}
-                    envKey={envKey}
-                    width={width}
-                    height={height}
-                    late={late}
-                    resumed={listed.current}
-                    leaving={going === 'ebbing'}
-                    onPhase={id => { if (open && covered) setDetails(id); }}
-                    onDrawn={() => { standing.current = true; setDrawnInk(next); }}
-                    onFrame={setFrame}
-                    onLeft={closeCreationView}
-                    onNone={() => setDrawable(false)}
-                    onNoRoom={() => setNoRoom(envKey)}
-                />
+                <div className={cx('absolute inset-0 isolate transition-transform duration-[380ms] ease-in', going === 'passing' && 'scale-[1.06]')}>
+                    {/* Its code may not come (the app was updated under this page), and the run is watched on without it. */}
+                    <ErrorBoundary
+                        componentName="CreationGlobe"
+                        fallback={() => null}
+                        onError={error => {
+                            if (isChunkLoadError(error)) { void confirmUnreachable(); void checkFreshness(true); }
+                            noGlobe();
+                        }}
+                    >
+                        <Suspense fallback={null}>
+                            <CreationGlobe
+                                memory={memory} openedAt={openedAt} look={look} envKey={envKey} width={width} height={height}
+                                projectId={run.projectId ?? null} color={run.color || ofCourse || null}
+                                resumed={listed.current} leaving={going === 'passing'}
+                                onFrame={follow} onNone={noGlobe} onNoRoom={() => setNoRoom(envKey)}
+                            />
+                        </Suspense>
+                    </ErrorBoundary>
+                </div>
             )}
 
             <div
                 // Out of the keyboard's reach too: a second Enter must not start over.
                 inert={!open}
-                className={cx('absolute inset-0 flex flex-col safe-px-3 safe-pt-3 transition-opacity duration-200', tight ? 'safe-pb-2.5' : 'safe-pb-6', (!open || !covered) && 'opacity-0',
+                className={cx('absolute inset-0 flex flex-col safe-px-3 safe-pt-3 transition-opacity duration-200', tight ? 'safe-pb-2.5' : 'safe-pb-6', !open && 'opacity-0',
                     // A press between the words is one on the picture.
                     (pictured || !open) && 'pointer-events-none')}
-                style={pictured ? { color: sea.ink } : undefined}
+                style={pictured ? { color: ink.ink } : undefined}
             >
                 {/* There before its words are: a status that arrives with them is often not read out. */}
                 <p role="status" className="sr-only">{ended ? told : run.status === 'complete' && !landing ? now : null}</p>
-                <div className="flex shrink-0 items-start justify-between gap-2">
-                    <div ref={starts} className={cx('flex', press)}>
-                        {narrow
+                <div ref={head} className={cx('flex shrink-0 items-start justify-between', wordless ? 'gap-1.5' : 'gap-2')}>
+                    <div ref={starts} className={cx('flex shrink-0', wordless ? 'gap-1.5' : 'gap-2', press)}>
+                        {wordless
                             ? <IconButton {...chip} label={t("Outline")} icon={<ListTree className="h-5 w-5" />} onClick={() => setDetails(true)} />
                             : <Button {...chip} icon={<ListTree className="h-5 w-5" aria-hidden="true" />} onClick={() => setDetails(true)}>{t("Outline")}</Button>}
                     </div>
-                    <div ref={ends} className={cx('flex gap-2', press)}>
+                    <div ref={ends} className={cx('flex shrink-0', wordless ? 'gap-1.5' : 'gap-2', press)}>
                         {live && !landing && (
                             <Button {...chip} aria-label={t("Stop creating")} onClick={stop}>{phone ? t("Stop") : t("Stop creating")}</Button>
                         )}
@@ -468,15 +590,17 @@ function RunScreen({ run }: { run: CreationRun }) {
                 </div>
 
                 <div className={cx('flex min-h-0 flex-1', beside ? 'gap-4' : 'flex-col', (beside || !pictured) && 'overflow-y-auto')}>
-                    <Phases stands={stands} words={phrases} shown={!pictured} />
+                    <Phases stands={stands} words={phrases} shown={!pictured} comes={live} beside={beside} />
 
-                    <div className={cx('flex shrink-0 justify-center px-1', beside ? 'my-auto ms-auto w-[44%]' : 'mt-auto')}>
-                        <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[11.5rem]' : 'min-h-[12.25rem]')}>
+                    <div className={cx('flex shrink-0 justify-center px-1', beside ? 'my-auto ms-auto w-[44%]' : pictured ? 'mt-auto' : 'mb-auto')}>
+                        <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[13.25rem]' : 'min-h-[13.625rem]')}>
                             <CourseName id={titleId} name={run.name} />
                             {ended ? (
                                 <div className="mt-1 flex w-full flex-1 flex-col">
                                     <p className="flex items-center justify-center gap-1.5 text-body font-semibold">
-                                        {run.status === 'error' && <AlertCircle className="h-5 w-5 shrink-0 text-danger" aria-hidden="true" />}
+                                        {run.status === 'error' && (run.failure && failureIsCalm(run.failure)
+                                            ? <CirclePause className="h-5 w-5 shrink-0" aria-hidden="true" />
+                                            : <AlertCircle className="h-5 w-5 shrink-0 text-warning" aria-hidden="true" />)}
                                         {now}
                                     </p>
                                     {ended.map(s => <p key={s} className="text-balance break-words text-body">{s}</p>)}
@@ -495,62 +619,66 @@ function RunScreen({ run }: { run: CreationRun }) {
                                         {bar != null && <ProgressBar value={Math.round(bar * 100)} minVisible={2} label={t("Topics written")} size="sm" className="w-60 max-w-full" />}
                                     </div>
                                     <p className={cx('min-h-6 text-body font-semibold tabular-nums', tight ? 'mt-1.5' : 'mt-2')}>{meta}</p>
+                                    {leftOut.length > 0 && (
+                                        // Named here, since the way on goes past the Outline, which lists them all. From the
+                                        // plan on: a line that came with the end would push the button away.
+                                        <>
+                                            <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: leftOut.map(isolate).join('\u00a0· ') })}</p>
+                                            {/* Its room is kept while the course is made: it comes when nothing may move any more. */}
+                                            <div className="mt-2 flex min-h-8 justify-center touch:min-h-11">
+                                                {atEnd && run.projectId != null && <ChangeParts projectId={run.projectId} look={{ style: chip.style, className: hover }} />}
+                                            </div>
+                                        </>
+                                    )}
                                 </>
                             )}
-                            <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
-                                {landing ? foot === 'finished-study' && study : foot === 'live-study' ? (
-                                    // The first lesson is written: studying is the way
-                                    // on, and leaving for it stops nothing.
-                                    study
+                            {ended ? <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
+                                {creditUrl || thenAgain ? (
+                                    <>
+                                        {thenAgain}
+                                        {helps}
+                                    </>
                                 ) : foot === 'continue' ? (
                                     // Stopped with a course half written: finishing it is
                                     // the way on, and what is there can be opened as it is.
                                     <>
-                                        <Button {...plain} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Course")}</Button>
-                                        <Button variant="primary" size="lg" className={ACTION} onClick={() => continueCreationRun(run.key)}>{t("Continue creating")}</Button>
-                                    </>
-                                ) : foot === 'finished' ? (
-                                    <Button key="course" variant="primary" size="lg" className={ACTION} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
-                                ) : foot === 'finished-study' ? (
-                                    // Each button is the one it was: a key pressed on it still lands, and none takes the other's colour.
-                                    <>
-                                        <Button key="course" {...plain} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
-                                        {study}
+                                        {!nothingMade && <Button {...plain} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Course")}</Button>}
+                                        {helps}
                                     </>
                                 ) : foot === 'setup' ? (
-                                    // A run that stopped before it made a project: send it
-                                    // again, fix what stopped it, or go back to the form,
-                                    // still holding what was typed. Whichever the failure
-                                    // points at goes last (`retryMayHelp`).
+                                    // A run that stopped before it made a project: the one
+                                    // thing that helps, or back to the form, still holding
+                                    // what was typed.
                                     <>
                                         <Button {...plain} onClick={() => { reopenFormFrom(run.key); navigate('/projects', { state: { create: true } }); }}>{t("Back")}</Button>
-                                        {retry && retryFirst ? (
-                                            <>
-                                                <Button {...plain} onClick={setUpAI}>{t("Set up AI")}</Button>
-                                                <Button variant="primary" size="lg" className={ACTION} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
-                                            </>
-                                        ) : (
-                                            <>
-                                                {retry && <Button {...plain} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>}
-                                                <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t("Set up AI")}</Button>
-                                            </>
-                                        )}
+                                        {helps}
                                     </>
                                 ) : null}
-                            </div>
-                            {live && <p className={cx('text-balance text-body', foot === 'live-study' && (tight ? 'mt-1' : 'mt-2'))}>{t("You can close this. The creation carries on.")}</p>}
+                            </div> : (
+                                <div className={cx('grid w-full grid-rows-[repeat(2,minmax(2.75rem,auto))] justify-items-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
+                                    {askButton || (courseFirst ? [courseButton, studyButton] : [studyButton, courseButton])}
+                                    <Note shown={live && !offersStudy && !question}>{t("You can close this. The creation carries on.")}</Note>
+                                    <Note shown={live && offersStudy && !question}>{t("You can start or close this. The creation carries on.")}</Note>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>
             </div>
 
-            {details && <RunDetails run={run} at={typeof details === 'string' ? Number(details.slice(1)) : null} onClose={() => setDetails(false)} />}
+            {details && <RunDetails run={run} onClose={() => setDetails(false)} />}
+            {question && <PartsQuestion key={question.id} runKey={run.key} question={question} isOpen={choosing && open && covered} onClose={() => setChoosing(false)} />}
         </div>
     ), document.body);
 }
 
-/** Buttons on the water share one line; where they need two, each fills its own. */
+/** Buttons on the picture share one line; where they need two, each fills its own. */
 const ACTION = 'min-w-0 grow';
+
+/** One wording of the line under the button. Each keeps its room while the other is read, and after. */
+function Note({ shown, children }: { shown: boolean; children: ReactNode }) {
+    return <p aria-hidden={!shown || undefined} className={cx('col-start-1 row-start-2 text-balance text-body transition-opacity duration-200', !shown && 'pointer-events-none select-none opacity-0')}>{children}</p>;
+}
 
 /** "Writing: NAME": the name runs in its own direction and is cut at its own end. */
 function Named({ phrase, name }: { phrase: string; name: string }) {
@@ -591,20 +719,33 @@ const STAND_ICON: Record<PhaseStand['state'], ReactNode> = {
     none: <CircleDashed className="h-5 w-5 shrink-0 text-faint" aria-hidden="true" />,
 };
 
-/** The islands in words: for a screen reader, and for everyone where there is no picture. */
-function Phases({ stands, words, shown }: { stands: PhaseStand[]; words: () => IslandWords; shown: boolean }) {
+/** What a phase says of itself. */
+interface PhaseWords {
+    none: string;
+    planning: string;
+    writing: string;
+    stopped: string;
+    stoppedAt: (n: number, total: number) => string;
+    /** `total` is 0 while the phase has no exact number yet. */
+    some: (n: number, total: number) => string;
+    all: (n: number) => string;
+}
+
+/** The course in words: for a screen reader, and for everyone where there is no picture. There it stands right
+ *  over the page's words, the two of them in the middle, and its room is kept until it comes. */
+function Phases({ stands, words, shown, comes, beside }: { stands: PhaseStand[]; words: () => PhaseWords; shown: boolean; comes: boolean; beside: boolean }) {
     const { t } = useTranslation();
     const w = words();
     const says = (p: PhaseStand) => p.state === 'done' ? w.all(p.of)
         : p.state === 'stopped' ? (p.n && p.n < p.of ? w.stoppedAt(p.n, p.of) : w.stopped)
             : p.state === 'some' ? w.some(p.n, p.of)
                 : p.state === 'writing' ? w.writing : p.state === 'planning' ? w.planning : w.none;
-    if (!stands.length) return null;
+    if (!stands.length) return shown && !beside ? <div className={cx('mt-auto shrink', comes && 'h-[16.75rem]')} /> : null;
     return (
         <ol
             aria-label={t("Phases")}
             className={shown
-                ? 'list-scroll mx-auto mb-3 mt-2 min-h-24 w-full self-stretch max-w-xl flex-1 divide-y divide-hairline overflow-y-auto px-1'
+                ? cx('list-scroll mx-auto min-h-24 w-full self-stretch max-w-xl divide-y divide-line overflow-y-auto px-1', beside ? 'mb-3 mt-2 flex-1' : 'mb-6 mt-auto')
                 : 'sr-only'}
         >
             {stands.map(p => (

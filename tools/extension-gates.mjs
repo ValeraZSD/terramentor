@@ -292,11 +292,12 @@ export default {
         return null;
     },
     serverControls: false,
-    modelChain(chain, job) {
+    modelChain(chain, job, operation) {
+        globalThis.__chainAsked?.push(job + ':' + operation);
         if (globalThis.__chainBroken) throw new TypeError('chain hook broke');
         if (globalThis.__chainAnswer !== undefined) return globalThis.__chainAnswer;
         if (globalThis.__passThrough) return chain;
-        if ((job === 'conversation' && globalThis.__chainFinal) || globalThis.__chainFinal === job) {
+        if ((job === 'conversation' && globalThis.__chainFinal) || globalThis.__chainFinal === job || globalThis.__chainFinal === 'all') {
             throw Object.assign(new Error('Paused until June'), { final: true, messageKey: 'Paused until {{when}}', params: { when: 'June' } });
         }
         if (job === 'vision') throw Object.assign(new Error('no vision now'), { unavailable: true });
@@ -446,11 +447,11 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('the model status says the library chooses its own model when the module allows it', free.status === 200 && free.json?.modelFixed === false, JSON.stringify(free.json?.modelFixed));
     const freeList = await call('/api/ai/connections');
     ok('...and so does the connections list Settings draws', freeList.status === 200 && freeList.json?.modelFixed === false && Array.isArray(freeList.json?.connections), JSON.stringify(freeList.json?.modelFixed));
-    // The two Labs rows, as the search box finds them and as the assistant reads them.
-    const LABS_ROWS = ['labs-screen-teacher', 'labs-screen-teacher-record'];
+    // The screen teacher's Labs rows, as the search box finds them and as the assistant reads them.
+    const LABS_ROWS = ['labs-screen-teacher', 'labs-screen-teacher-record', 'labs-screen-teacher-limit'];
     const { readSettings } = await import('../server/settingsTools.js');
     const labsFound = async () => {
-        const answers = await Promise.all(['screen teacher', 'keep a record of each session'].map((q) => call(`/api/search?q=${encodeURIComponent(q)}`)));
+        const answers = await Promise.all(['screen teacher', 'keep a record of each session', 'spending limit for one session'].map((q) => call(`/api/search?q=${encodeURIComponent(q)}`)));
         const ids = answers.flatMap((a) => (a.json?.settings ?? []).map((s) => s.id));
         return LABS_ROWS.filter((id) => ids.includes(id)).length;
     };
@@ -495,9 +496,9 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         labsFree.json?.switchRefused === false && labsWithFixed.json?.switchRefused === false && labsRefused.json?.switchRefused === true && labsThrew.status === 200 && labsThrew.json?.switchRefused === false,
         JSON.stringify([labsFree, labsWithFixed, labsRefused, labsThrew].map((r) => [r.status, r.json?.switchRefused])));
     ok('...and the record switch is asked about on its own', labsFree.json?.recordRefused === false && labsRefused.json?.recordRefused === false && recordRefused.json?.recordRefused === true && recordRefused.json?.switchRefused === false, JSON.stringify([labsFree, labsRefused, recordRefused].map((r) => r.json?.recordRefused)));
-    ok('...the search box and the assistant offer both Labs rows, and neither where the switch is refused',
-        foundFree === 2 && readFree === 2 && foundRefused === 0 && readRefused === 0, JSON.stringify({ foundFree, readFree, foundRefused, readRefused }));
-    ok('...and only the Labs switch where the record switch alone is refused', foundNoRecord === 1 && readNoRecord === 1, JSON.stringify({ foundNoRecord, readNoRecord }));
+    ok('...the search box and the assistant offer the screen teacher\'s Labs rows, and neither where the switch is refused',
+        foundFree === 3 && readFree === 3 && foundRefused === 0 && readRefused === 0, JSON.stringify({ foundFree, readFree, foundRefused, readRefused }));
+    ok('...and all but the record row where the record switch alone is refused', foundNoRecord === 2 && readNoRecord === 2, JSON.stringify({ foundNoRecord, readNoRecord }));
 
     // The status names the assistant's model, which asks the chain hook.
     globalThis.__chainBroken = true;
@@ -581,6 +582,20 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     try { passedOn = aiJobs.chainFor('courses'); } catch (e) { passedOn = e; }
     globalThis.__passThrough = false;
     ok('...a chain handed back as it came, with nothing connected, is refused as "no model"', passedOn?.noModel === true && passedOn?.final === true, String(passedOn?.message ?? JSON.stringify(passedOn)));
+    // One job holds a course's outline and its lessons: the operation tells them apart.
+    globalThis.__chainAsked = [];
+    globalThis.__finalMode = true;
+    const { generateResponse, streamResponse, streamProjectThinking } = await import(B + 'ai.js');
+    for (const operation of ['structure', 'authoring']) await generateResponse('x', '', [], { operation }).catch(() => { });
+    try { for await (const _ of streamResponse('x', '', [], { job: 'courses', operation: 'instruments' })); } catch { /* the fetch hook refuses it */ }
+    try { for await (const _ of streamResponse('x', '', [], { job: 'courses' })); } catch { /* the same */ }
+    // The planning notes an outline is written from say so themselves.
+    try { for await (const _ of streamProjectThinking('x', '')); } catch { /* the same */ }
+    aiJobs.firstChoice('courses');
+    globalThis.__finalMode = false;
+    ok('...told the operation a call names, whole or streamed, and none where none is named',
+        globalThis.__chainAsked.join() === 'courses:structure,courses:authoring,courses:instruments,courses:undefined,courses:planning_notes,courses:undefined', globalThis.__chainAsked.join());
+    globalThis.__chainAsked = undefined;
     let thrown = null;
     try { aiJobs.chainFor('vision'); } catch (e) { thrown = e; }
     ok('...it may refuse a job', thrown?.unavailable === true);
@@ -636,6 +651,16 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     globalThis.__finalMode = false;
     const sent = globalThis.__extensionSeen.length - before;
     ok('a final refusal from the module\'s fetch, through a real model call: sent once, never retried', sent === 1 && called?.final === true, `sent ${sent}, ${called?.message}`);
+
+    // Every model held back: the status is "paused" before a job is started.
+    globalThis.__chainFinal = 'all';
+    let heldStatus;
+    try { heldStatus = (await call('/api/ai/status')).json; } finally { globalThis.__chainFinal = false; }
+    ok('with every model held back the status is paused, in the refusal\'s own words', heldStatus?.paused === true && heldStatus.available === false && heldStatus.messageKey === 'Paused until {{when}}' && heldStatus.params?.when === 'June', JSON.stringify(heldStatus));
+    globalThis.__chainFinal = 'conversation';
+    let oneHeld;
+    try { oneHeld = (await call('/api/ai/status')).json; } finally { globalThis.__chainFinal = false; }
+    ok('...and not while one of them still goes out', !oneHeld?.paused, JSON.stringify(oneHeld));
 
     // A final refusal of the short course refuses the course: it is not
     // built in phases instead, which the same refusal would meet call by call.

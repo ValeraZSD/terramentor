@@ -158,6 +158,7 @@ const setUp = [];
         await said(consume(a, 'lesson', a.parts[0], { read: true }, 9 * DAY));
         for (const [i, ask] of a.asks.entries()) await said(consume(a, 'question', ask, { correct: i !== 1, answer: i !== 1 ? 'de' : 'het', gradedBy: 'local' }, 9 * DAY - i * MIN));
         await said(consume(b, 'lesson', b.parts[0], { read: true }, 3 * DAY));
+        await said(onServer('PUT', `/api/feed/lessons/${db.prepare('SELECT id FROM lessons WHERE node_id = ? AND part_index = 2').pluck().get(b.id)}/rating`, { rating: 'not_good' }));
         await said(consume(b, 'question', b.asks[0], { correct: true, answer: 'de', gradedBy: 'local' }, 3 * DAY));
         for (const [i, card] of a.cards.entries()) {
             await said(rate(card, [3, 1, 4, 2][i], 8 * DAY - i * MIN));
@@ -263,6 +264,8 @@ function differences(a, b, at = '', out = []) {
     if (typeof a === 'string' && typeof b === 'string' && a[0] === '{' && b[0] === '{') return differences(JSON.parse(a), JSON.parse(b), at, out);
     if (typeof a === 'number' && typeof b === 'number' && !(Number.isInteger(a) && Number.isInteger(b)) && Math.abs(a - b) <= 1e-3 * Math.max(1, Math.abs(a))) return out;
     if (typeof a === 'string' && typeof b === 'string' && TIME.test(a) && TIME.test(b) && a.length === b.length && Math.abs(msOf(a) - msOf(b)) < 20_000) return out;
+    // The forecast is simulated from the moment it is asked, then rounded to a tenth.
+    if (/\.choices\.\d+\.perDay$/.test(at) && Math.abs(a - b) < 0.11) return out;
     if (a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)) {
         if (Array.isArray(a) && a.length !== b.length) out.push(`${at}: ${a.length} entries, the phone ${b.length}`);
         for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!(Array.isArray(a) && (k >= a.length || k >= b.length))) differences(a[k], b[k], `${at}.${k}`, out);
@@ -296,7 +299,7 @@ const download = async (id, headers) => onServer('GET', `/api/projects/${id}/off
     // The fixture must put something in each, or a table nobody filled would pass everything below.
     const rows = new Set([sampleId, studied.id, other.id].map(String));
     const filled = Object.keys((await download(studied.id)).body?.tables ?? {});
-    const EMPTY_HERE = new Set(['lessons', 'placement_probes', 'schedule_events', 'question_log']);
+    const EMPTY_HERE = new Set(['placement_probes', 'schedule_events', 'question_log']);
     check('the studied course has rows in every table that goes along', Object.keys(COPIED).every(t => filled.includes(t) || EMPTY_HERE.has(t)) && rows.size === 3,
         Object.keys(COPIED).filter(t => !filled.includes(t)).join(', '));
 }
@@ -307,13 +310,24 @@ const copies = new Map();
 {
     const there = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all());
     const tablesThere = Object.keys(SYNC_TABLES).filter(t => there.has(t) && SYNC_TABLES[t].class !== 'index');
-    const everything = () => JSON.stringify(tablesThere.map(t => db.prepare(`SELECT * FROM "${t}"`).all()));
-    const before = everything();
+    // But the line that the indexing of topics writes when it ends: the imports above asked for it, and it may end at any moment.
+    const everything = () => JSON.stringify(tablesThere.map(t => db.prepare(`SELECT * FROM "${t}"${t === 'activity_log' ? " WHERE detail IS NOT 'embed · from index_topics'" : ''}`).all())), before = everything();
     for (const id of [sampleId, studied.id, other.id, shelved.id]) copies.set(id, await download(id));
     check('each course downloads', [...copies.values()].every(c => c.status === 200), [...copies.values()].map(c => `${c.status} ${c.text.slice(0, 120)}`).join(' | '));
     check('a download changes no row', everything() === before);
     const mine = copies.get(studied.id);
     check('nothing of another course, no chat, no key, no half-typed question', !mine.text.includes(PRIVATE), mine.text.slice(Math.max(0, mine.text.indexOf(PRIVATE) - 160), mine.text.indexOf(PRIVATE) + 20));
+    check('...and every row of a topic is of its own course', Object.values(mine.body.tables).every(({ columns, rows: held }) => !columns.includes('node_id') || held.every(r => mine.body.tables.nodes.rows.some(n => n[mine.body.tables.nodes.columns.indexOf('id')] === r[columns.indexOf('node_id')]))));
+    // Words that wait for a model stay on the computer; that they wait goes along (`list_waiting`).
+    const wordList = `word_list_pending_${db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(other.id)}`;
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(wordList, JSON.stringify({ items: [{ word: 'zqwaits' }] }));
+    const [listed, beside] = [await download(other.id), await download(studied.id)];
+    const waits = await phoneWith([listed.text, beside.text]);
+    const waiting = (await waits.ask('GET', '/api/projects')).body.map(p => [p.id, p.list_waiting]).sort((a, b) => a[0] - b[0]);
+    const shown = (await waits.ask('GET', '/api/settings')).body;
+    await waits.close();
+    db.prepare('DELETE FROM settings WHERE key = ?').run(wordList);
+    check('a word list that waits is known to wait, without its words', JSON.stringify(waiting) === JSON.stringify([[studied.id, 0], [other.id, 1]].sort((a, b) => a[0] - b[0])) && !listed.text.includes('zqwaits') && !beside.text.includes(wordList) && !(wordList in shown), JSON.stringify(waiting));
     check('...though the other course holds that word, and the library its keys', copies.get(other.id).text.includes(PRIVATE) && !!db.prepare("SELECT 1 FROM settings WHERE value LIKE '%' || ? || '%'").get(PRIVATE));
     check('it names the courses being studied and all there are, so the phone knows whether it has them all', JSON.stringify(mine.body.courses) === JSON.stringify([sampleId, studied.id, other.id].sort((a, b) => a - b))
         && JSON.stringify(mine.body.library) === JSON.stringify([sampleId, studied.id, other.id, shelved.id].sort((a, b) => a - b)), JSON.stringify([mine.body.courses, mine.body.library]));

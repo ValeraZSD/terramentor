@@ -65,6 +65,8 @@ const ALLOWLIST = {
     postcss: 'the engine Tailwind and Vite run through; named by neither, required by both',
     'axe-core': 'read as a file, not imported: tools/axe-gates.mjs resolves `axe-core/axe.min.js` and '
         + 'injects its source into each page the browser opens',
+    'world-atlas': 'read as a file, not imported: tools/lib/stageLibs.mjs resolves `world-atlas/countries-50m.json`',
+    'matter-js': 'bundled, not imported: tools/lib/stageLibs.mjs hands esbuild an entry that imports it',
     typescript: 'invoked as the `tsc` binary by `npm run check` and by the editor, never imported',
     '@types/node': 'the types of the `node:` built-ins, named in tsconfig.server.json `types` for the '
         + 'server files `npm run check` type-checks; built-ins are never a package import',
@@ -287,6 +289,7 @@ for (const name of ['@napi-rs/canvas', 'pdfjs-dist']) {
 // fail at run time. Each package that has one is listed with why it runs without.
 const RUNS_WITHOUT_ITS_SCRIPT = {
     esbuild: 'its binary comes as an optional package per platform; the script only shortens the start',
+    protobufjs: 'comes with onnxruntime-web; the script only warns about a version named the wrong way',
     fsevents: 'ships its compiled macOS module in the package',
     'tesseract.js': 'the script prints a funding notice',
 };

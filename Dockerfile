@@ -25,6 +25,9 @@ WORKDIR /app
 # packages ship binaries for amd64 and arm64, the two platforms this image is for.
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev
+# The label finder's engine ships 130 MB of browser builds beside the 15 MB Node loads.
+COPY tools/lib/packageStrip.mjs ./
+RUN node packageStrip.mjs --engine node_modules
 
 # ---- build: the SPA ----------------------------------------------------------
 # A separate stage because `vite build` needs devDependencies that must not end
@@ -86,7 +89,7 @@ COPY --chown=node:node mcp ./mcp
 # What server/ imports from src/ (the card scheduler), and the translations the
 # MCP views read. tools/lib/runtimeSources.mjs finds the imports, and
 # tools/desktop-gates.mjs fails if a line here does not copy one of them.
-COPY --chown=node:node src/utils/srs.ts src/utils/clamp.ts src/utils/cardText.ts src/utils/questionHash.ts src/utils/wordList.ts src/utils/details.ts src/utils/blockTags.ts src/utils/timeline.ts src/utils/mathText.ts src/utils/inSentence.ts src/utils/spokenWords.ts ./src/utils/
+COPY --chown=node:node src/utils/srs.ts src/utils/clamp.ts src/utils/cardText.ts src/utils/questionHash.ts src/utils/wordList.ts src/utils/details.ts src/utils/blockTags.ts src/utils/timeline.ts src/utils/mathText.ts src/utils/spokenWords.ts ./src/utils/
 COPY --chown=node:node src/components/visuals/palette.ts src/components/visuals/registry.ts ./src/components/visuals/
 COPY --chown=node:node src/i18n/key.ts ./src/i18n/
 COPY --chown=node:node src/locales ./src/locales

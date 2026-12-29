@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
-import { AlertTriangle, Check, Code2, Copy, Download, Loader2, MessageSquareWarning, MoreHorizontal, Brush, PenLine, Wrench, X } from 'lucide-react';
-import { isQuestionSurface, kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
+import { AlertTriangle, Check, Code2, Copy, Download, Loader2, Maximize2, MessageSquareWarning, Minimize2, MoreHorizontal, Brush, Hourglass, PenLine, Wrench, X } from 'lucide-react';
+import { isQuestionSurface, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
 import { isVisualBrief, isUndrawnError, type UndrawnReason, isConnectionFailure } from './resolveBrief';
 import { buildSignal, buildWatchChange, NOTHING_WATCHED, type BuildWatched } from './buildWatch';
@@ -14,16 +14,22 @@ import { api } from '../../api';
 import { copyText } from '../../utils/clipboard';
 import { repairPercent, type RepairProgress } from './repairProgress';
 import { useTranslation } from 'react-i18next';
+import { k } from '../../i18n';
 import { Button, IconButton } from '../ui/Button';
+import { Explain } from '../ui/Disclosure';
+import { aiFailure } from '../../utils/failureText';
 import { TextArea } from '../ui/Field';
-import { FOCUS_RING } from '../ui/vocabulary';
+import { cx, FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
-import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { useWordsFit } from '../../hooks/useWordsFit';
+import { announce } from '../../utils/a11y';
 import { motionReduced } from '../../utils/accessibility';
 import { scrolledFromStart } from '../../utils/direction';
 import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
 import ScrollMeter from './ScrollMeter';
+import { percent } from '../../utils/percent';
 
 /** Kinds rendered inside a sandboxed iframe, whose pixels the page cannot read. */
 const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'scene3d', 'widget']);
@@ -104,59 +110,15 @@ const settleWidth = (w: number, prev: number): number => {
     return w >= prev + WIDTH_BUCKET ? w : prev;
 };
 
-/** Two labels in one cell: as wide as the wider, whichever is shown. */
-function widest(a: string, b: string) {
-    return (
-        <span className="grid">
-            <span className="col-start-1 row-start-1">{a}</span>
-            <span className="col-start-1 row-start-1">{b}</span>
-        </span>
-    );
-}
-
 /**
- * The width an element laid out but never shown takes at its natural size:
- * re-read after every render (a label or a button changed) and whenever its
- * own size changes (the interface scale or the language did).
- *
- * The block re-renders on every frame of a streaming reply, so the width is
- * compared with the last one BEFORE setState: under React 19 a setState that
- * changes nothing still schedules a render, and one per frame is error #185.
- *
- * Fractional, like the block's own width it is compared with (the observer's
- * `contentRect`): `offsetWidth` rounds, and a row 0.4px too wide wraps while
- * the rounded number says it fits.
- */
-function useNaturalWidth(ref: RefObject<HTMLElement | null>): number {
-    const [width, setWidth] = useState(0);
-    const last = useRef(0);
-    const read = useCallback(() => {
-        const w = ref.current?.getBoundingClientRect().width ?? 0;
-        if (w === last.current) return;
-        last.current = w;
-        setWidth(w);
-    }, [ref]);
-    useLayoutEffect(read);
-    useLayoutEffect(() => {
-        const el = ref.current;
-        if (!el || typeof ResizeObserver === 'undefined') return;
-        const ro = new ResizeObserver(read);
-        ro.observe(el);
-        return () => ro.disconnect();
-    }, [ref, read]);
-    return width;
-}
-
-/**
- * One line of a scene brief to show while it is not yet drawn: the `Shows:`
- * line if the author wrote one, else the first sentence. Long enough to say
+ * One line of a brief to show while it is not yet drawn: what a widget makes
+ * clear (`Objective:`), what a scene shows (`Shows:`), else the first sentence. Long enough to say
  * what the picture will be about, short enough to stay one line on a phone.
  */
 export function briefSummary(code: string, max = 160): string {
     const lines = code.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    // A scene brief says what it shows on `Shows:`; a widget spec says what it
-    // teaches on `Objective:` (its `Title:` is a label, not a sentence).
-    const lead = lines.find(l => /^shows\s*:/i.test(l)) || lines.find(l => /^objective\s*:/i.test(l));
+    // A widget's request has both, and its `Shows:` is written for the builder.
+    const lead = lines.find(l => /^objective\s*:/i.test(l)) || lines.find(l => /^shows\s*:/i.test(l));
     const text = (lead ? lead.replace(/^(?:shows|objective)\s*:\s*/i, '') : (lines[0] || '').replace(/^title\s*:\s*/i, '')).replace(/\s+/g, ' ');
     if (text.length <= max) return text;
     const cut = text.slice(0, max);
@@ -247,25 +209,28 @@ function useDebounced(value: string, delayMs: number): string {
  */
 let blockSeq = 0;
 
+const STILL_FIXING = k("Still being fixed. It appears here when you are back online.");
+const STILL_DRAWING = k("Still being drawn. It appears here when you are back online.");
+
+/** What the renderer or the builder said, for a bug report: closed. */
+function ErrorWords({ text }: { text: string }) {
+    const { t } = useTranslation();
+    return (
+        <Explain summary={t("Technical details")} className="mt-1 max-w-prose text-start">
+            <p className="break-words text-xs text-muted">{text}</p>
+        </Explain>
+    );
+}
+
 const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = false, autoBuild = autoRepair, onRepaired, surface, nodeId, messageId }: VisualBlockProps) => {
-    const { t: tr, i18n } = useTranslation();
+    const { t: tr } = useTranslation();
     const containerRef = useRef<HTMLDivElement>(null);
     const wrapperRef = useRef<HTMLDivElement>(null);
-    // The toolbar folds Save, Code and Copy under "…" when its whole row does
-    // not fit on one line (a phone), measured on the block's own width, never
-    // a breakpoint. Where it fits (a PC) it stays as it was.
-    const toolbarRowRef = useRef<HTMLDivElement>(null);
+    // Code and Copy stand under "…", on a phone and on a wide card alike.
     const moreRef = useRef<HTMLButtonElement>(null);
     const [moreOpen, setMoreOpen] = useState(false);
-    const blockWidth = useElementWidth(wrapperRef);
-    const rowWidth = useNaturalWidth(toolbarRowRef);
-    const folded = blockWidth > 0 && rowWidth > blockWidth;
-    // A menu left open when the row unfolded (a phone turned sideways) must not
-    // spring open again, and take focus, when it folds back.
-    useEffect(() => { if (!folded) setMoreOpen(false); }, [folded]);
     // A row of the menu is gone the moment it is chosen: focus goes back to
-    // "…" first, so it is not dropped on the page, and the Save dialog takes
-    // "…" as the control to return to when it closes.
+    // "…" first, so it is not dropped on the page.
     const fromMenu = (act: () => void) => () => {
         setMoreOpen(false);
         moreRef.current?.focus();
@@ -275,6 +240,23 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // already carries a module counter for the same job in renderMermaid.
     const blockId = useRef(++blockSeq).current;
     const hasRenderedRef = useRef(false);
+    /**
+     * Full screen, for a widget: the height the block had in the page, kept
+     * free there so nothing under it moves, or null when it is in the page.
+     */
+    const [fullFrom, setFullFrom] = useState<number | null>(null);
+    const full = fullFrom !== null;
+    // The browser's top layer, in place. A portal would move the frame, and a
+    // frame that is moved starts again from nothing; a plain `fixed` is trapped
+    // by any ancestor with a transform or an opacity (overlay-gates.mjs).
+    useLayoutEffect(() => {
+        const el = wrapperRef.current;
+        if (!full || !el?.showPopover) return;
+        el.popover = 'manual';
+        el.showPopover();
+        return () => { el.popover = null; };
+    }, [full]);
+    useDialogFocus(full, wrapperRef, { onEscape: (e) => { e.preventDefault(); setFullFrom(null); }, onCovered: () => setFullFrom(null) });
     // Renderers bake the palette into the SVG/canvas they produce, so the theme
     // has to be a real dependency of the render — reading the `dark` class once
     // at render time meant a visual drawn before the theme resolved (every page
@@ -368,6 +350,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const originRef = useRef(origin);
     originRef.current = origin;
     const [error, setError] = useState('');
+    // The connection dropped and the work goes on elsewhere: a wait, not a fault.
+    const waiting = error === tr(STILL_FIXING) || error === tr(STILL_DRAWING);
     const errorRef = useRef(error);
     errorRef.current = error;
     /**
@@ -406,8 +390,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // Whether the model call running now is a rebuild from their note (true)
     // or a repair of a spec that failed to draw (false): the footer names it.
     const [feedbackSent, setFeedbackSent] = useState(false);
-    // The Fix this button in the toolbar row (not its copy in the hidden
-    // measure): focus goes back to it when the panel it opened closes.
+    // The Fix button: focus goes back to it when the panel it opened closes.
     const fixButtonRef = useRef<HTMLButtonElement | null>(null);
     // What the block showed before a rebuild started, put back when the
     // rebuild is cancelled or brings nothing new: a drawing that was fine
@@ -655,7 +638,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     // The rebuild is a background task and runs on; the same
                     // request re-POSTed joins it (dedupe) and replays.
                     resumeRef.current = () => runRepair(badCode, message);
-                    setError(tr("The connection dropped while this was being repaired. The repair carries on on the server and is picked up when you come back."));
+                    setError(tr(STILL_FIXING));
                     return;
                 }
                 setError(message);
@@ -832,7 +815,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     // A brief-backed visual whose WORDS did not change but whose
                     // cached drawing did (the reader's note went to the drawer).
                     // The block's source is identical, so the render effect has
-                    // to be told to run again.
+                    // to be told to run again. The note asked for this
+                    // drawing, so one that fails may be built again, or put back.
+                    drawRequestedRef.current = true;
                     repairTriedRef.current = false;
                     setStatus('pending');
                     setRenderNonce(n => n + 1);
@@ -1144,7 +1129,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         setRenderNonce(n => n + 1);
                     };
                     setStatus('error');
-                    setError(tr("The connection dropped while this was being drawn. The drawing carries on on the server and is picked up when you come back."));
+                    setError(tr(STILL_DRAWING));
                     return;
                 }
                 // Auto-repair once, but only for a block that (a) has settled
@@ -1201,6 +1186,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const handleCopy = async () => {
         if (!await copyText(code)) return;
         setCopied(true);
+        announce(tr("Copied!"));
         setTimeout(() => setCopied(false), 2000);
     };
     const handleCopyDrawn = async () => {
@@ -1219,133 +1205,140 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 : tr("Drawing (SVG)");
 
     const label = tr(VISUAL_KIND_LABELS[kind] ?? kind);
-    // `?.`: the suites' stand-in `useTranslation` returns `t` alone.
-    const labelInSentence = kindInSentence(label, i18n?.resolvedLanguage ?? i18n?.language);
     const twin = useMemo(() => textTwinFor(kind, activeCode), [kind, activeCode]);
     const twinId = `visual-twin-${blockId}`;
     const sourceVisible = showSource || status === 'error';
-    const undrawnNoun = kind === 'p5' ? tr("simulation") : tr("animation");
 
-    // The toolbar's parts, drawn in the row and again in its hidden measure.
-    const kindLabel = (
-        <span className="flex items-center gap-1.5 min-w-0">
-            {label}
-            {status === 'pending' && <Loader2 size={12} className="animate-spin" />}
-        </span>
-    );
-    // SAME BUTTON, SAME PLACE, EVERY VISUAL, folded or not.
-    //
-    // A drawing that renders and is wrong is the one failure nothing in this
-    // app can detect — so the report has to be one click from wherever the
-    // learner noticed it, and it has to be in a position they can learn. It
-    // leads the control group for that reason: Save, Code and Copy are about
-    // the spec, this is about the picture. Only the row's copy carries the
-    // ref; the hidden measure's copy is never focused.
-    const fixButton = (ref?: RefObject<HTMLButtonElement | null>) => (
-        <Button
-            ref={ref}
-            {...TOOL}
-            onClick={() => { setFeedbackOpen(v => !v); setReviseNote(null); }}
-            aria-expanded={feedbackOpen}
-            title={tr("Tell the AI what is wrong with this and rebuild it")}
-            icon={<MessageSquareWarning size={14} aria-hidden="true" />}
-        >
-            {tr("Fix this")}
-        </Button>
-    );
     // Save: a GIF of an animation, a PNG of anything still, bare or on a
     // captioned card. Only once something has rendered — there is nothing to
     // save before that, and nothing to save from an iframe (p5, widget), whose
     // pixels the parent cannot read.
     const canSave = status === 'ok' && !IFRAME_KINDS.has(kind);
-    const saveButton = canSave && (
-        <Button
-            {...TOOL}
-            onClick={() => setExportOpen(true)}
-            title={kind === 'animation' ? tr("Save as a GIF, with or without a caption") : tr("Save as an image, with or without a caption")}
-            icon={<Download size={14} aria-hidden="true" />}
-        >
-            {tr("Save")}
-        </Button>
-    );
-    const codeButton = (
-        <Button
-            {...TOOL}
-            onClick={() => setShowSource(v => !v)}
-            aria-expanded={showSource}
-            // "Code", not "Source": an answer's own Sources line (the
-            // documents it read) sits right under this block.
-            title={showSource ? tr("Hide code") : tr("Show the {{language}} code", { language })}
-            icon={<Code2 size={14} aria-hidden="true" />}
-        >
-            {showSource ? tr("Hide code") : tr("Code")}
-        </Button>
-    );
-    const copyButton = (
-        <Button
-            {...TOOL}
-            onClick={handleCopy}
-            icon={copied ? <Check size={14} className="text-green-500" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-        >
-            {copied ? tr("Copied!") : tr("Copy")}
-        </Button>
+    // In place, but off, while a picture is being drawn: Fix does not move
+    // under the finger when it is ready.
+    const showSave = canSave || (status === 'pending' && !IFRAME_KINDS.has(kind));
+    const showFull = full || (kind === 'widget' && (status === 'ok' || status === 'pending'));
+
+    // What a narrow card draws of the row: all of it; else the buttons with
+    // their words, without the drawing's name; else the icons alone.
+    const toolWords = showSave ? [tr("Fix"), tr("Save")] : [tr("Fix")];
+    const rowGhostRef = useRef<HTMLDivElement>(null);
+    const toolsGhostRef = useRef<HTMLDivElement>(null);
+    const rowFits = useWordsFit(rowGhostRef, `${label}|${tr("Copied!")}|${toolWords.join('|')}|${showFull}`);
+    const toolsFit = useWordsFit(toolsGhostRef, `${toolWords.join('|')}|${showFull}`);
+    const nameShown = rowFits;
+    const ghost = (ref: RefObject<HTMLDivElement | null>, name: string) => (
+        <div ref={ref} aria-hidden="true" className="absolute inset-x-0 top-0 px-4 text-xs overflow-hidden invisible pointer-events-none">
+            <div data-word="" className="flex whitespace-nowrap">
+                {/* The gap before the buttons stays when the name is not drawn;
+                    a copied code is said in the name's place, so both have room. */}
+                <span className="shrink-0 pe-3">{name && <><span className="block">{name}</span><span className="block ps-5">{tr("Copied!")}</span></>}</span>
+                {/* Room for the spinner or the "Copied!" tick, taken or not: the row keeps its form when either goes. */}
+                <span className={cx('shrink-0', name && 'ms-1.5')} style={{ width: 16 }} />
+                {toolWords.map(word => <span key={word} className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="shrink-0" style={{ width: 14 }} />{word}</span>)}
+                {showFull && <span className="w-8 touch:min-w-11 shrink-0" />}
+                {/* "…", less the end margin the row takes back. */}
+                <span className="-ms-2.5 w-8 touch:min-w-11 larger-ui:min-w-[var(--target-floor)] shrink-0" />
+            </div>
+        </div>
     );
 
-    return (
-        // `relative`: the text twin is `sr-only` (absolute) and must be placed
-        // against this card, which clips it; otherwise it lands at the foot of
-        // whatever scrolls the card and makes the page taller than the window.
-        <div ref={wrapperRef} className="visual-block relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
+    return (<>
+        {full && <div aria-hidden="true" className="my-4" style={{ height: fullFrom }} />}
+        {/* `relative`: the text twin is `sr-only` (absolute) and must be placed
+            against this card, which clips it; otherwise it lands at the foot of
+            whatever scrolls the card and makes the page taller than the window. */}
+        <div
+            ref={wrapperRef}
+            className={`visual-block ${full ? 'visual-block-full outline-none' : 'relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700'}`}
+            {...(full ? { role: 'dialog', tabIndex: -1, 'aria-modal': true, 'aria-label': twin.title || label } : {})}
+        >
+            {ghost(rowGhostRef, label)}
+            {ghost(toolsGhostRef, '')}
             {/* Still wraps, as a last resort: the card clips (`overflow-hidden`,
                 so the stage below can round its corners), and at 160% UI scale
-                on a phone even the folded row can be wider than the card. */}
-            <div className="relative flex flex-wrap items-center justify-between gap-x-3 px-4 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs font-mono border-b border-slate-200 dark:border-slate-700">
-                {kindLabel}
+                on a phone even the icons can be wider than the card. */}
+            <div className="flex flex-wrap items-center justify-between gap-x-3 px-4 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs border-b border-slate-200 dark:border-slate-700">
+                <span className="flex items-center gap-1.5 min-w-0">
+                    {/* Copied from the menu, which has shut: said here for a
+                        moment, in the drawing's name's place, so nothing moves. */}
+                    {copied
+                        ? <><Check size={14} className="text-success" aria-hidden="true" /><span className={cx(!nameShown && 'sr-only')}>{tr("Copied!")}</span></>
+                        : <span className={cx(!nameShown && 'sr-only')}>{label}</span>}
+                    {status === 'pending' && !copied && <Loader2 size={12} className="animate-spin" />}
+                </span>
                 <div className="flex items-center shrink-0 -me-2.5">
-                    {fixButton(fixButtonRef)}
-                    {folded ? (
-                        // Copied from the menu: the tick shows where the finger is.
-                        <IconButton
-                            ref={moreRef}
+                    {/* SAME BUTTON, FIRST IN THE ROW, EVERY VISUAL.
+
+                        A drawing that renders and is wrong is the one failure
+                        nothing in this app can detect — so the report has to be
+                        one click from wherever the learner noticed it, and it
+                        has to be in a position they can learn. Save is about
+                        the picture too, so both stay in the row; Code and Copy
+                        are about the spec and stand under "…". */}
+                    <Button
+                        ref={fixButtonRef}
+                        {...TOOL}
+                        onClick={() => { setFeedbackOpen(v => !v); setReviseNote(null); }}
+                        aria-expanded={feedbackOpen}
+                        title={tr("Tell the AI what is wrong with this and rebuild it")}
+                        icon={<MessageSquareWarning size={14} aria-hidden="true" />}
+                        // The row is one button tall and the card clips: a ring outside it is cut.
+                        className="focus-visible:ring-inset touch:min-w-11"
+                    >
+                        <span className={cx(!toolsFit && 'sr-only')}>{tr("Fix")}</span>
+                    </Button>
+                    {showSave && (
+                        <Button
                             {...TOOL}
-                            onClick={() => setMoreOpen(o => !o)}
-                            onKeyDown={menuTriggerKeys(() => setMoreOpen(true))}
-                            aria-haspopup="menu"
-                            aria-expanded={moreOpen}
-                            label={tr("More")}
-                            icon={copied ? <Check size={14} className="text-green-500" aria-hidden="true" /> : <MoreHorizontal size={14} aria-hidden="true" />}
-                        />
-                    ) : (
-                        <>{saveButton}{codeButton}{copyButton}</>
+                            // Safari does not focus a pressed button, and the dialog
+                            // gives focus back to whatever had it.
+                            onClick={e => { e.currentTarget.focus(); setExportOpen(true); }}
+                            disabled={!canSave}
+                            title={kind === 'animation' ? tr("Save as GIF") : tr("Save as image")}
+                            icon={<Download size={14} aria-hidden="true" />}
+                            className="focus-visible:ring-inset touch:min-w-11"
+                        >
+                            <span className={cx(!toolsFit && 'sr-only')}>{tr("Save")}</span>
+                        </Button>
                     )}
-                </div>
-                {/* The whole row at its natural width, laid out and never
-                    shown: what `folded` is decided on. Code and Copy carry both
-                    of their labels laid over each other, so the measure is the
-                    wider one and pressing either cannot fold the row it is in. */}
-                <div className="absolute start-0 top-0 max-w-0 overflow-hidden invisible pointer-events-none" aria-hidden="true" inert>
-                    <div ref={toolbarRowRef} data-toolbar-measure className="flex w-max items-center gap-x-3 px-4">
-                        {kindLabel}
-                        <div className="flex items-center shrink-0 -me-2.5">
-                            {fixButton()}{saveButton}
-                            <Button {...TOOL} icon={<Code2 size={14} aria-hidden="true" />}>{widest(tr("Code"), tr("Hide code"))}</Button>
-                            <Button {...TOOL} icon={<Copy size={14} aria-hidden="true" />}>{widest(tr("Copy"), tr("Copied!"))}</Button>
-                        </div>
-                    </div>
+                    {showFull && (
+                        <IconButton
+                            {...TOOL}
+                            onClick={() => setFullFrom(full ? null : wrapperRef.current?.offsetHeight ?? 0)}
+                            disabled={!full && status !== 'ok'}
+                            label={full ? tr("Leave full screen") : tr("Full screen")}
+                            icon={full ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
+                            className="focus-visible:ring-inset"
+                        />
+                    )}
+                    {/* Its menu opens on the page, under a block in full screen. */}
+                    {!full && <IconButton
+                        ref={moreRef}
+                        {...TOOL}
+                        onClick={() => setMoreOpen(o => !o)}
+                        onKeyDown={menuTriggerKeys(() => setMoreOpen(true))}
+                        aria-haspopup="menu"
+                        aria-expanded={moreOpen}
+                        label={tr("More")}
+                        icon={<MoreHorizontal size={14} aria-hidden="true" />}
+                        className="focus-visible:ring-inset"
+                    />}
                 </div>
             </div>
 
-            <MenuPopover open={folded && moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} label={tr("More")} align="end">
-                {canSave && (
-                    <MenuItem icon={<Download className="w-4 h-4" />} onSelect={fromMenu(() => setExportOpen(true))}>
-                        {tr("Save")}
+            <MenuPopover open={moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} label={tr("More")} align="end">
+                {/* "Code", not "Source": an answer's own Sources line (the
+                    documents it read) sits right under this block. An error
+                    shows the code itself, and there is no hiding it then. */}
+                {status !== 'error' && (
+                    <MenuItem icon={<Code2 className="w-4 h-4" />} onSelect={fromMenu(() => setShowSource(v => !v))}>
+                        {showSource ? tr("Hide code") : tr("Code")}
                     </MenuItem>
                 )}
-                <MenuItem icon={<Code2 className="w-4 h-4" />} onSelect={fromMenu(() => setShowSource(v => !v))}>
-                    {showSource ? tr("Hide code") : tr("Code")}
-                </MenuItem>
                 <MenuItem icon={<Copy className="w-4 h-4" />} onSelect={fromMenu(() => { void handleCopy(); })}>
-                    {tr("Copy")}
+                    {/* A brief is words, and so may a widget's source be: that is no code. */}
+                    {sourceIsBrief || kind === 'widget' ? tr("Copy") : tr("Copy code")}
                 </MenuItem>
             </MenuPopover>
 
@@ -1359,49 +1352,52 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 nodeId={nodeId}
             />
 
-            {status === 'error' && (
-                <div className="flex items-start gap-2 px-4 py-2 text-sm text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200/60 dark:border-amber-800/40">
-                    <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
-                    {noWebgl ? (
-                        // Not the app's fault and not the drawing's: a reload
-                        // would not help, the browser's own settings might.
+            {status === 'error' && waiting && (
+                <p role="status" className="flex items-center gap-2 px-4 py-2 text-sm text-secondary bg-inset border-b border-hairline">
+                    <Hourglass size={14} className="shrink-0" aria-hidden="true" />
+                    {error}
+                </p>
+            )}
+            {status === 'error' && !waiting && (
+                <div className="px-4 py-2 text-sm text-warning bg-warning-soft border-b border-warning-line">
+                    <div className="flex items-start gap-2">
+                        <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
                         <span className="break-words flex-1">
-                            {tr("This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.")}
+                            {noWebgl
+                                // Not the app's fault and not the drawing's: a reload
+                                // would not help, the browser's own settings might.
+                                ? tr("This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.")
+                                : appFault
+                                    ? tr("This couldn't be drawn. Reload the page to try again.")
+                                    : fixFailed
+                                        ? tr("The AI's fix did not draw either, so the original is kept.")
+                                        : aiFailure(error) ?? tr("This couldn't be drawn. Press Fix with AI to redraw it.")}
                         </span>
-                    ) : appFault ? (
-                        // The renderer's words stay on screen: they are what a
-                        // bug report needs, and the only clue to WHICH fault.
-                        <span className="break-words flex-1">
-                            {tr("This {{label}} couldn't be drawn because of a fault in the app, not in the {{label}} itself, so the AI can't fix it. Reloading the page may help.", { label: labelInSentence })}
-                            <span className="block mt-0.5 opacity-80">{error}</span>
-                        </span>
-                    ) : (
-                        <span className="break-words flex-1">
-                            {tr("Couldn't render this {{label}}: {{error}}", { label: labelInSentence, error })}
-                            {/* Its own line: after a long parse error it read as part of it. */}
-                            {fixFailed && <span className="block mt-1">{tr("The AI's fix did not draw either, so the original is kept.")}</span>}
-                        </span>
-                    )}
-                    {!appFault && (
-                        <Button
-                            size="sm"
-                            variant="quiet"
-                            onClick={() => { repairTriedRef.current = false; runRepair(activeCode, error || 'render failed'); }}
-                            disabled={repairing}
-                            className="shrink-0 -my-1.5"
-                            title={tr("Ask the AI to fix this spec")}
-                            icon={<Wrench size={14} aria-hidden="true" />}
-                        >
-                            {tr("Fix with AI")}
-                        </Button>
-                    )}
+                        {appFault && !noWebgl ? (
+                            <Button size="sm" variant="quiet" onClick={() => window.location.reload()} className="shrink-0 -my-1.5">{tr("Reload")}</Button>
+                        ) : !appFault && (
+                            <Button
+                                size="sm"
+                                variant="quiet"
+                                onClick={() => { repairTriedRef.current = false; runRepair(activeCode, error || 'render failed'); }}
+                                disabled={repairing}
+                                className="shrink-0 -my-1.5"
+                                title={tr("Ask the AI to fix this spec")}
+                                icon={<Wrench size={14} aria-hidden="true" />}
+                            >
+                                {tr("Fix with AI")}
+                            </Button>
+                        )}
+                    </div>
+                    {/* The renderer's own words, for a bug report: closed. */}
+                    {!noWebgl && error && <ErrorWords text={error} />}
                 </div>
             )}
 
             {feedbackOpen && (
                 <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-700">
                     <label htmlFor={`vf-${blockId}`} className="block text-sm font-medium text-slate-600 dark:text-slate-300">
-                        {tr("What is wrong with this {{label}}?", { label: labelInSentence })}
+                        {tr("What is wrong here?")}
                     </label>
                     <TextArea
                         id={`vf-${blockId}`}
@@ -1556,7 +1552,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                             <Loader2 size={12} className="animate-spin" />
                             {kind === 'widget'
                                 ? tr("Widget described — it is built once the reply finishes.")
-                                : tr("Scene described — the {{noun}} is drawn once the reply finishes.", { noun: undrawnNoun })}
+                                : tr("Scene described — it is drawn once the reply finishes.")}
                         </p>
                     ) : (
                         <>
@@ -1566,7 +1562,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                                 failed — which a press may or may not fix, so
                                 the learner is shown how it failed first. */}
                             <p className="max-w-prose text-sm text-slate-500 dark:text-slate-400" data-undrawn-reason={undrawn.reason}>
-                                {undrawn.reason === 'failed' ? tr("Its last build failed: {{error}}", { error: undrawn.lastError || tr("no reason was recorded") })
+                                {undrawn.reason === 'failed' ? tr("This didn't work last time. Press Try again to build it once more.")
                                     : undrawn.reason === 'broken' ? tr("The saved build for this widget is broken — rebuild it?")
                                         : undrawn.reason === 'off' ? tr("Not built on its own: this kind of visual is switched off in Settings → AI & Models.")
                                             : undrawn.reason === 'tier' ? tr("Not built on its own: your model is not set to build these (Settings → AI & Models).")
@@ -1575,16 +1571,14 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                                                 : kind === 'widget' ? tr("Ready to build this interactive widget.")
                                                     : tr("Ready to draw from this description.")}
                             </p>
-                            {undrawn.reason === 'broken' && undrawn.lastError && (
-                                <p className="max-w-prose text-xs text-slate-500 dark:text-slate-400 break-words">{undrawn.lastError}</p>
-                            )}
+                            {(undrawn.reason === 'broken' || undrawn.reason === 'failed') && undrawn.lastError && <ErrorWords text={undrawn.lastError} />}
                             <Button
                                 variant="primary"
                                 onClick={requestDraw}
                                 className="mt-1"
                                 title={kind === 'widget'
                                     ? tr("Your model builds this widget from its description")
-                                    : tr("Your model draws the {{noun}} from this description", { noun: undrawnNoun })}
+                                    : tr("Your model draws it from this description")}
                                 icon={<Brush size={14} aria-hidden="true" />}
                             >
                                 {undrawn.reason === 'failed' ? tr("Try again")
@@ -1608,14 +1602,14 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     <Loader2 size={14} className="animate-spin" />
                     {repairing
                         ? <>
-                            {feedbackSent ? tr("Rebuilding") : tr("Repairing")} {labelInSentence}…
-                            {repairProgress && <span className="tabular-nums text-slate-500 dark:text-slate-300"> {repairPercent(repairProgress)}%</span>}
+                            {feedbackSent ? tr("Rebuilding…") : tr("Repairing…")}
+                            {repairProgress && <span className="tabular-nums text-slate-500 dark:text-slate-300"> {percent(repairPercent(repairProgress))}</span>}
                         </>
                         : progressMsg
                             ? <span className="tabular-nums">{progressMsg}</span>
                             : live
-                                ? tr("Generating {{label}}…", { label: labelInSentence })
-                                : tr("Rendering {{label}}…", { label: labelInSentence })}
+                                ? tr("Generating…")
+                                : tr("Drawing…")}
                     {repairing && (
                         <Button size="sm" variant="quiet" onClick={cancelRepair} title={tr("Stop the AI fix")}>
                             {tr("Cancel")}
@@ -1624,7 +1618,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 </div>
             )}
         </div>
-    );
+    </>);
 });
 
 VisualBlock.displayName = 'VisualBlock';

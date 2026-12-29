@@ -58,7 +58,7 @@ export default function FeedHeader({ header, resting = false }: Props) {
     const { stats, deadline } = header;
     const done = stats?.itemsDoneToday ?? 0;
     const time = studiedToday ? duration(studiedToday) : null;
-    const doneText = t("{{itemsDoneToday}} done", { itemsDoneToday: done });
+    const doneText = t("{{itemsDoneToday}} done", { count: done, itemsDoneToday: done });
     // Time alone says what it is: "2 min" by itself was read as the last item's length.
     const day = done > 0
         ? (time ? `${doneText} · ${time}` : doneText)
@@ -77,7 +77,7 @@ export default function FeedHeader({ header, resting = false }: Props) {
         // hid a band of the page pattern until it scrolled off. Its rule is
         // the column's width, like the course header's under it.
         <>
-        <div className="max-w-2xl mx-auto px-3 sm:px-4">
+        <div className="max-w-2xl mx-auto px-4">
             <div className="pt-3 pb-2 border-b border-line">
                 {/* The date, then the chips on their own line. */}
                 <div className="flex flex-col gap-y-1">

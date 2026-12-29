@@ -12,6 +12,7 @@ import {
 } from '../src/utils/srs.ts';
 import { cardState, MATURE_DAYS } from './deckStructure.js';
 import { IN_DAY, dayBounds, studyDay } from './studyDay.js';
+import { LEAF_NODE } from './today.js';
 
 /** Anki's default for new cards per day. */
 export const DEFAULT_NEW_PER_DAY = 20;
@@ -352,7 +353,7 @@ export function deckStages(projectId, { now = new Date() } = {}) {
     const gate = gateOf(projectId, { now });
     const nodes = db.prepare(`
         SELECT n.id, n.title, n.description, n.position, n.status, n.parent_id,
-               p.title AS parent_title
+               p.title AS parent_title, (${LEAF_NODE}) AS leaf
         FROM live_nodes n
         LEFT JOIN live_nodes p ON p.id = n.parent_id
         WHERE n.project_id = ? AND n.is_note = 0
@@ -385,6 +386,8 @@ export function deckStages(projectId, { now = new Date() } = {}) {
         out.push({
             nodeId: n.id,
             title: n.title,
+            // A deck above others keeps its own cards but takes no new ones (`cardTopic`).
+            leaf: !!n.leaf,
             description: n.description || '',
             parentTitle: n.parent_id ? n.parent_title : null,
             status: n.status,
@@ -433,9 +436,10 @@ export function buildDeckData(projectId, { forecastDays = 14, now = new Date() }
  * screen, cross-project session, home feed card pool).
  */
 // `photoCards: false` leaves out the cards that ask with a picture (a topic's
-// photos, server/photoCards.js; a covered part, server/coverCards.js) BEFORE
-// the new-card allowance is taken, for a surface that shows no pictures and
-// names each card's topic beside it.
+// photos, server/photoCards.js; a covered part, server/coverCards.js) and any
+// other with a side that is only a picture or a sound, BEFORE the new-card
+// allowance is taken: for a surface that shows only words and names each card's
+// topic beside it.
 export function studyQueue(projectId, { now = new Date(), newLimit = null, stageId = null, aheadDays = 0, photoCards = true } = {}) {
     const nowIso = now.toISOString();
     const counts = deckCounts(projectId, { now });
@@ -478,7 +482,7 @@ export function studyQueue(projectId, { now = new Date(), newLimit = null, stage
     const reviews = [];
     const fresh = [];
     for (const r of rows) {
-        if (!isAskable(r) || (!photoCards && (r.photo_uuid || r.covers))) continue;
+        if (!isAskable(r) || (!photoCards && (r.photo_uuid || r.covers || !String(r.front).trim() || !String(r.back).trim()))) continue;
         if (cardState(r) === 'new') fresh.push(r);
         else if (isDueNow(r, horizonIso, gate)) reviews.push(r);
     }

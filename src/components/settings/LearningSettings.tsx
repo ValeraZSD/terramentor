@@ -56,6 +56,8 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
 
     const profileFocusedRef = useRef(false);
     profileFocusedRef.current = profileFocused;
+    const profileRef = useRef('');
+    profileRef.current = userProfile;
 
     // The number being typed, and what its field held when the typing began. The
     // settings are read again whenever the assistant changes one, and what that
@@ -75,13 +77,14 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         const mode = settings.mastery_gate_mode;
         setGateMode(['off', 'advisory', 'enforced'].includes(mode) ? mode as 'off' | 'advisory' | 'enforced' : 'enforced');
         const at = typing.current;
-        const arrive = (name: string, next: string) => (shown: string) => (at?.field === name && shown !== at.from ? shown : next);
+        const arrive = (name: string, next: string) => (shown: string) =>
+            ((at?.field === name && shown !== at.from) || unsaved.current.has(name) ? shown : next);
         setMasteryThreshold(arrive('mastery_threshold', String(Math.round(parseFloat(settings.mastery_threshold || '0.85') * 100))));
         setCheckPass(arrive('mastery_check_pass', String(Math.round(parseFloat(settings.mastery_check_pass || '0.8') * 100))));
         setCheckSize(arrive('mastery_check_size', String(parseInt(settings.mastery_check_size || '10', 10))));
         setDecayDays(arrive('decay_days', String(parseInt(settings.decay_days || '14', 10))));
-        // Never over words being typed.
-        if (settings.user_profile !== undefined && !profileFocusedRef.current) {
+        // Never over words being typed, or typed and not saved yet.
+        if (settings.user_profile !== undefined && !profileFocusedRef.current && profileRef.current === savedProfileRef.current) {
             setUserProfile(settings.user_profile);
             savedProfileRef.current = settings.user_profile;
         }
@@ -98,7 +101,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             savedProfileRef.current = userProfile;
             noteAboutYou(userProfile);
         } catch (e: any) {
-            addToast('error', tr("Failed to save learner profile"), e?.message);
+            addToast('error', tr("That wasn't saved"), e?.message);
         }
     };
 
@@ -109,7 +112,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             useAboutYou.setState({ offers: on });
         } catch (e: any) {
             setOffersLines(!on);
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -118,7 +121,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         try {
             await gateSaver(mode, gateMode, setGateMode, () => api.setSetting('mastery_gate_mode', mode));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -126,7 +129,8 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
     // writes nothing, or the number on this screen would go back over one
     // changed on another computer since the screen opened.
     const enteredWith = useRef<string | null>(null);
-    const unsaved = useRef(new Set<string>());
+    // Numbers whose last write has not come back, or came back refused, by that write.
+    const unsaved = useRef(new Map<string, object>());
 
     const saveGateNumber = async (key: 'mastery_threshold' | 'mastery_check_pass' | 'mastery_check_size' | 'decay_days', raw: string) => {
         if (raw === enteredWith.current && !unsaved.current.has(key)) return;
@@ -158,13 +162,16 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             show = String(pct);
             setField = key === 'mastery_threshold' ? setMasteryThreshold : setCheckPass;
         }
+        const write = {};
+        unsaved.current.set(key, write);
         try {
             await api.setSetting(key, value);
+            // A later number is on its way, or was refused: the field is its.
+            if (unsaved.current.get(key) !== write) return;
             unsaved.current.delete(key);
             setField(show);
         } catch (e: any) {
-            unsaved.current.add(key);
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -263,7 +270,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                         {!profileFocused && userProfile && (
                             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                                 <span className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface/85 text-xs font-medium text-secondary shadow-sm">
-                                    <Lock className="w-3 h-3" /> {tr("Private — click to view or edit")}
+                                    <Lock className="w-3 h-3" /> {tr("Private — press to view or edit")}
                                 </span>
                             </div>
                         )}
@@ -279,10 +286,10 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                 </div>
                 <SettingRow
                     id={settingTargetId('remember-offers')}
-                    label={tr("Let the assistant suggest lines")}
+                    label={tr("Let the assistant suggest additions")}
                     htmlFor="remember-offers-switch"
                     hint={tr("When you tell the assistant something about yourself, it can offer to add that sentence here. Nothing is added until you press Add.")}
-                    control={<Switch id="remember-offers-switch" label={tr("Let the assistant suggest lines")} checked={offersLines} disabled={!snapshot?.ok} onChange={(on) => void saveOffersLines(on)} />}
+                    control={<Switch id="remember-offers-switch" label={tr("Let the assistant suggest additions")} checked={offersLines} disabled={!snapshot?.ok} onChange={(on) => void saveOffersLines(on)} />}
                 />
                 </ListSection>
                 {/* How an answer you give is marked. Spelling is off by default:

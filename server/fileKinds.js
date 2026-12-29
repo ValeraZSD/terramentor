@@ -32,7 +32,8 @@ export function sniffMediaType(buf) {
     if (startsWith(buf, [0x42, 0x4d])) return { kind: 'image', mime: 'image/bmp', ext: 'bmp' };
     // AVIF / HEIC share the ISO-BMFF `ftyp` box; the brand distinguishes them.
     if (ascii(buf, 4, 'ftyp')) {
-        const brand = buf.slice(8, 12).toString('latin1');
+        // Spelt from the bytes: the page reads a chosen file here too, and has no Buffer.
+        const brand = String.fromCharCode(...buf.subarray(8, 12));
         if (brand === 'avif' || brand === 'avis') return { kind: 'image', mime: 'image/avif', ext: 'avif' };
         if (brand.startsWith('hei') || brand.startsWith('mif')) return { kind: 'image', mime: 'image/heic', ext: 'heic' };
         // The same box starts MP4/M4A audio.

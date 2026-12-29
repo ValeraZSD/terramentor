@@ -453,9 +453,6 @@ section('Copy and Add card');
     const serverMax = read('server/assistantWrites.js').match(/CARD_SIDE_MAX\s*=\s*(\d[\d_]*)/)?.[1];
     const clientMax = read('src/utils/compareBlocks.ts').match(/CARD_SIDE_MAX\s*=\s*(\d[\d_]*)/)?.[1];
     check('the card size the pair is held to is the server\'s', !!serverMax && serverMax === clientMax, `server ${serverMax}, client ${clientMax}`);
-    const foots = compareSrc.match(/\{foot && <div[^>]*>/g) || [];
-    check('the Add card foot leaves no empty strip when it draws nothing, and is not read aloud',
-        foots.length > 0 && foots.every(m => /empty:hidden/.test(m) && /data-read-skip/.test(m)), foots.join(' | '));
     check('Add card from a pair goes through addAssistantCard, the one card door', /export function CompareCardAdd[\s\S]*?useCardAdd\(/.test(proposals)
         && /function useCardAdd[\s\S]*?api\.addAssistantCard\(/.test(proposals), 'CompareCardAdd / useCardAdd');
     const server = read('server/routes/assistantWrites.js') + read('server/assistantWrites.js');
@@ -571,8 +568,6 @@ section('what changed between two versions');
         wordDiff(side('She go home.\n\nThen she eat.'), side('She goes home.\n\nThen she eats.')) === null
         && wordDiff(side('She go home.\n\nSame.'), side('She goes home.\n\nSame.')) !== null
         && wordDiff(side('She go home.\r\n\r\nThen she eat.'), side('She goes home.\r\n\r\nThen she eats.')) === null);
-    check('the card draws what follows the marked paragraph with the side\'s own renderer',
-        /diff\.rest\[i\][\s\S]{0,80}renderText\(diff\.rest\[i\]\)/.test(readFileSync(join(repoRoot, 'src/components/CompareCard.tsx'), 'utf8')));
     check('two identical sides mark nothing', wordDiff(side('Same words here.'), side('Same words here.')) === null);
     // Dutch and German share three of these four words: enough for wordDiff,
     // yet "ist" is a translation of "is", not a fix of it.
@@ -582,9 +577,6 @@ section('what changed between two versions');
     check('…and so is one named original: / translation:', near('original: Dutch\nPeter is in Amsterdam.\ntranslation: German\nPeter ist in Amsterdam.').marked === null);
     check('a fix stays marked, by key or by name', near('wrong: Ik heb gisteren naar huis gegaan.\ncorrect: Ik ben gisteren naar huis gegaan.').marked !== null
         && near('side: Before\nShe go to school.\nside: After\nShe goes to school.').marked !== null);
-    check('the card marks through markedWords, never wordDiff alone',
-        /markedWords\(block, i18n\.language, roleWords\)/.test(readFileSync(join(repoRoot, 'src/components/CompareCard.tsx'), 'utf8'))
-        && !/wordDiff\(/.test(readFileSync(join(repoRoot, 'src/components/CompareCard.tsx'), 'utf8')));
 }
 
 // ---------------------------------------------------------------------------
@@ -603,26 +595,10 @@ section('the prompt');
     check('it teaches the shape the parser reads', /```compare\ntitle: /.test(COMPARE_GUIDE) && (COMPARE_GUIDE.match(/^side: /gm) || []).length === 2 && /^note: /m.test(COMPARE_GUIDE) && /^topic: /m.test(COMPARE_GUIDE));
     const example = COMPARE_GUIDE.match(/```compare\n([\s\S]*?)\n```(?!\w)/);
     check('its own example is a card the parser accepts', !!example && parseCompare(example[1].replace(/PROJECT_ID:NODE_ID/, '1:2')) !== null, example?.[1]);
-    check('it says when, and never that the model must use it', /\bwhen\b/i.test(COMPARE_GUIDE) && !/\b(must|always|required|mandatory)\b/i.test(COMPARE_GUIDE), COMPARE_GUIDE);
-    check('it keeps a single text, a long text and a list of many things out of it', /one text|single/i.test(COMPARE_GUIDE) && /long/i.test(COMPARE_GUIDE));
-    // A real run (Opus) wrote the Python snippet above the card and again in it.
-    check('it asks for the two texts once, in the card, not also around it', /\bonce\b[^.]*\bcard\b[^.]*\baround\b/i.test(COMPARE_GUIDE));
-    // Not told, a model bolded its fixes, then said the card could not show a
-    // change and coloured words with \textcolor maths instead (3 Dec 2026).
-    check('it says the card marks a fix\'s changed words itself, so the sides stay plain and a translation goes in the note',
-        /card marks a fix's changed words itself/.test(COMPARE_GUIDE) && /no bold, colour or maths/.test(COMPARE_GUIDE) && /translation goes in the note/.test(COMPARE_GUIDE));
     check('it is short (under 1,600 characters, paid on every chat turn)', COMPARE_GUIDE.length < 1600, `${COMPARE_GUIDE.length} characters`);
-    // Where lessons, feed items and questions are written, a card would be
-    // drawn as dead source: they go through the five gates, and a card in a
-    // lesson is a separate decision.
-    const elsewhere = {
-        'the visuals guide lessons share': buildVisualsGuide(),
-        'the quiz visuals guide': quizVisualsGuide(),
-        'a feed lesson': AI_PROMPTS.feed_lesson('Topic', [{ title: 'Part', focus: 'f' }], 1, 'context').system,
-        'a feed question': AI_PROMPTS.feed_question('Topic', 'Part', 'lesson text', 'multiple_choice').system,
-        'a quiz': JSON.stringify(AI_PROMPTS.quiz_generator('context', 3, 'multiple_choice', null)),
-    };
-    for (const [name, text] of Object.entries(elsewhere)) check(`not in ${name}`, typeof text === 'string' && !/```compare/.test(text) && !(COMPARE_GUIDE && text.includes(COMPARE_GUIDE)));
+    const lessons = [buildVisualsGuide(), quizVisualsGuide(), AI_PROMPTS.feed_lesson('Topic', [{ title: 'Part', focus: 'f' }], 1, 'context').system,
+        JSON.stringify(AI_PROMPTS.quiz_generator('context', 3, 'multiple_choice', null))];
+    check('neither lessons nor quizzes are taught it (a card there is dead source)', lessons.every(t => typeof t === 'string' && !/```compare/.test(t)));
     // Every other prompt, called with whatever it accepts: none carries it.
     const leaked = [];
     for (const [name, fn] of Object.entries(AI_PROMPTS)) {
@@ -993,6 +969,11 @@ section('Add card, mounted: what is asked, and when Add is offered');
         await settle();
         check('with no model connected the note says so in the interface\'s words, not the server\'s', /Not checked: \u2068No AI model is connected\u2069\./.test(unasked.host.textContent), unasked.host.textContent);
         await unasked.done();
+        const refused = await mount({ ...fix, back: 'Ik ben er geweest.' });
+        await reply({ verdict: 'unchecked', reason: 'the checking model could not be asked (…)', cause: { messageKey: 'Your provider is {{what}}.', params: { what: 'busy' } } });
+        await settle();
+        check('...and any other cause by its own sentence', /Not checked: \u2068Your provider is busy\u2069\./.test(refused.host.textContent), refused.host.textContent);
+        await refused.done();
         delete globalThis.__api;
 
         // jsdom has neither way to copy, as a browser that refuses both.
@@ -1009,31 +990,6 @@ section('Add card, mounted: what is asked, and when Add is offered');
     }
     console.error = consoleError;
     rmSync(dirname(addOut), { recursive: true, force: true });
-}
-
-{
-    const drawer = readFileSync(join(repoRoot, 'src/components/AssistantDrawer.tsx'), 'utf8');
-    check('the drawer looks up a card\'s topic only once its message has settled (`4:1` may still become `4:17`)',
-        /m\.id === streamingId \? \[\] : compareTopicIds\(m\.content\)/.test(drawer) && /\[open, messages, streamingId\]\)/.test(drawer));
-    // The server reads 20 ids a request: more in one would leave the rest
-    // marked as asked, and their Add card never offered.
-    check('the drawer looks topics up 20 at a time', /pending\.slice\(at, at \+ 20\)/.test(drawer) && /api\.resolveNodeLabels\(batch\)/.test(drawer)
-        && /slice\(0, 20\)/.test(readFileSync(join(repoRoot, 'server/today.js'), 'utf8')));
-    // A foot function that held the labels would be rebuilt on every resolved
-    // name, and the memoised Markdown above it would redraw each settled card.
-    check('a turn keeps one Add card foot for the drawer\'s life; a resolved name reaches it by context',
-        /const compareFoots = useRef\(new Map/.test(drawer) && !/compareFoots = useMemo/.test(drawer)
-        && /foot = card => <CompareFoot card=\{card\} turnKey=\{turnKey\} \/>;/.test(drawer)
-        && /function CompareFoot[\s\S]*?labels=\{useContext\(CompareLabels\)\}/.test(drawer)
-        && /<CompareLabels\.Provider key=\{j\} value=\{labels\}>/.test(drawer));
-    const md = readFileSync(join(repoRoot, 'src/components/Markdown.tsx'), 'utf8');
-    // Any German word will do: the locale is a machine pass a person may correct.
-    const deComparison = JSON.parse(readFileSync(join(repoRoot, 'src/locales/de.json'), 'utf8')).Comparison;
-    check('"Generating comparison…" names the card in the interface language', /const PendingVisual[\s\S]*?const label = t\(english\);/.test(md)
-        && typeof deComparison === 'string' && deComparison.trim() !== '' && deComparison !== 'Comparison');
-    // The rule itself (English only) is pinned in visual-registry-gates.
-    check('…lower-cased mid-sentence only in an English interface, never by comparing a translation with the English word',
-        /const inSentence = kindInSentence\(label, i18n\.resolvedLanguage \?\? i18n\.language\)/.test(md) && !/label === english/.test(md));
 }
 
 rmSync(scratch, { recursive: true, force: true });

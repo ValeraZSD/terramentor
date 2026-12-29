@@ -15,6 +15,7 @@ import { getAISettings } from '../ai.js';
 import { EXPLANATION_MAX, markExplanation, markingAlreadyGiven, recordPreQuestions } from '../lessonPrompts.js';
 import { answerIs } from '../answerTime.js';
 import { lessonSummary } from '../savedLessons.js';
+import { LESSON_RATINGS, rateLesson } from '../lessonRatings.js';
 
 const app = routeTable('feed');
 
@@ -64,6 +65,11 @@ app.get('/api/feed', (req, res) => {
         const rounds = parseInt(req.query.rounds, 10);
         const practice = scopedNode && Number.isInteger(practiceNode) && practiceNode > 0 && Number.isInteger(rounds) && rounds > 0
             ? { nodeId: practiceNode, rounds: Math.min(rounds, 1000) } : null;
+        // ?projectId=<course>&weakest=<section, 0: the whole course>&rounds=<n>:
+        // practice from the course's weakest topics.
+        const section = parseInt(req.query.weakest, 10);
+        const weakest = scopedProject && Number.isInteger(section) && section >= 0
+            ? { section: section || null, rounds: Math.min(Math.max(rounds || 1, 1), 1000) } : null;
         // ?courses= is the course blocks the client holds, in order: the LAST is
         // the current one, so the cap keeps the list's end.
         const courses = String(req.query.courses || '').split(',').filter(s => /^\d{1,9}$/.test(s))
@@ -72,7 +78,7 @@ app.get('/api/feed', (req, res) => {
         // `lessonWrites`; the next part of a course whose lessons ran out as
         // `courseNext`. ?updates=1 asks for new teaching only (composeFeed's
         // `updates`).
-        const { items, exhausted, topics, transfers, placements, lessonWrite, lessonWrites, courseNext, capacity, topicCards } = composeFeed({
+        const { items, exhausted, topics, transfers, placements, lessonWrite, lessonWrites, courseNext, capacity, topicCards, weakest: practised } = composeFeed({
             limit, excludeKeys, gate, nodeId: scopedNode, projectId: scopedProject,
             lessonWrite: scopedNode ? feedGen.lessonWriteState(scopedNode) : null,
             lessonWriteOf: scopedNode ? null : feedGen.streamLessonWriter(),
@@ -80,20 +86,24 @@ app.get('/api/feed', (req, res) => {
             updates: req.query.updates === '1',
             courses,
             practice,
+            weakest,
             newVersionOf: feedGen.newVersionState,
         });
         const header = buildFeedHeader({ capacity });
+        // A new version that could not be written: why, for the card that asked for it.
+        for (const item of items) if (item.kind === 'revisit' && item.failed) item.write = feedGen.failedWrite(item.nodeId);
         res.json({
             date: header.date, header, items, exhausted, topics, transfers, placements, lessonWrite, lessonWrites, courseNext, topicCards,
+            ...(practised ? { weakest: practised } : {}),
             nodeId: scopedNode, projectId: scopedProject,
         });
         // Tops up the teaching buffer without blocking the response; a course
         // asks for what its stream teaches next.
-        if (scopedProject) {
+        if (scopedProject && !weakest) {
             for (const id of items.map(i => i.nodeId).filter(Boolean).slice(0, 3)) feedGen.requestNode(id);
             feedGen.ensureBuffer();
         }
-        else if (!scopedNode) feedGen.ensureBuffer();
+        else if (!scopedNode && !weakest) feedGen.ensureBuffer();
         // Refresh head starts here: the feed displays them. Debounced and
         // model-free, so cheap on rapid scroll.
         scheduleTransferSweep({ threshold: gate.threshold, decayDays: gate.decayDays });
@@ -121,7 +131,7 @@ app.get('/api/feed/nodes/:id/lesson', (req, res) => {
     try {
         const nodeId = parseInt(req.params.id, 10);
         if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('id must be a positive integer'));
-        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
+        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
         res.json(lessonSummary(nodeId));
     } catch (err) {
         res.status(500).json(errorBody(err));
@@ -137,7 +147,7 @@ app.post('/api/feed/nodes/:id/lesson/write', (req, res) => {
     try {
         const nodeId = parseInt(req.params.id, 10);
         if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('id must be a positive integer'));
-        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
+        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
         if (!topicClosed(nodeId)) return res.status(409).json(apiError('only a finished or skipped topic is written again from here'));
         const ai = getAISettings();
         if (!ai.enabled || !ai.model) return res.status(409).json(keyed('AI is off, so a new one cannot be written now.'));
@@ -193,10 +203,30 @@ app.post('/api/feed/nodes/:nodeId/pre-questions', (req, res) => {
         if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('nodeId required'));
         const out = recordPreQuestions(nodeId, { outcome: req.body?.outcome, items: req.body?.items });
         if (out.error) return res.status(400).json(errorFields(out));
-        if (out.missing) return res.status(404).json(keyed('Node not found'));
+        if (out.missing) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
         res.json({ ok: true, ...(out.duplicate ? { duplicate: true } : {}) });
     } catch (err) {
         if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
+        res.status(500).json(errorBody(err));
+    }
+});
+
+// Was this lesson text explained well: `good`, `not_good`, or null to take it
+// back (server/lessonRatings.js). By the text's own record, so a tap on a text
+// written again meanwhile still rates the one that was read. No model, no
+// evidence, nothing the lesson waits on.
+app.put('/api/feed/lessons/:lessonId/rating', (req, res) => {
+    try {
+        const lessonId = Number(req.params.lessonId);
+        const rating = req.body?.rating;
+        if (!Number.isInteger(lessonId) || lessonId <= 0) return res.status(400).json(apiError('lessonId required'));
+        if (rating !== null && !LESSON_RATINGS.includes(rating)) {
+            return res.status(400).json(apiError(`rating must be null or one of: ${LESSON_RATINGS.join(', ')}`));
+        }
+        const out = rateLesson(lessonId, rating);
+        if (!out) return res.status(404).json(keyed('Lesson not found'));
+        res.json(out);
+    } catch (err) {
         res.status(500).json(errorBody(err));
     }
 });
@@ -258,7 +288,7 @@ app.get('/api/feed/nodes/:nodeId/checkpoint', (req, res) => {
     try {
         const nodeId = Number(req.params.nodeId);
         if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('nodeId required'));
-        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
+        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
         res.json(checkpointFacts(nodeId, getGateConfig()));
     } catch (err) {
         res.status(500).json(errorBody(err));

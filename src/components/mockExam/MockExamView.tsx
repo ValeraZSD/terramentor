@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronRight, FileText, Plus, Timer, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useStore } from '../../store';
+import ActionLine from '../ui/ActionLine';
 import { Button, ButtonLink, IconButton } from '../ui/Button';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Select } from '../ui/Select';
@@ -12,10 +13,13 @@ import AddPaperDialog from './AddPaperDialog';
 import MockSittingScreen from './MockSittingScreen';
 import { CourseStartPanel } from './CourseMock';
 import { Panel } from './Panel';
+import { NTermDialog, useDutchExams } from './NTerm';
+import { NO_N_TERM, usesNoNTerm, wholeNTerm } from './nTermText';
 import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
 import type { CourseListSitting, MockExamList, MockListSitting } from './mockExamTypes';
 import { mockClockSeconds, useDuration } from './mockFormat';
 import { runningSittings } from './courseMockState';
+import { failureText } from '../../utils/failureText';
 
 /**
  * Mock exam: a real past paper, written by hand with the app as the clock,
@@ -124,7 +128,7 @@ export default function MockExamView({ projectId }: { projectId: number }) {
 
                 {data && from === 'paper' && data.papers.length > 0 && (
                     // Keyed on the paper count: a paper just added becomes the one picked.
-                    <StartPanel key={data.papers.length} data={data} onStarted={setOpen} onError={(m) => addToast('error', m)} />
+                    <StartPanel key={data.papers.length} data={data} onStarted={setOpen} onChanged={load} onError={(m) => addToast('error', m)} />
                 )}
 
                 {data && <EarlierMocks data={data} onOpen={setOpen} onChanged={load} />}
@@ -143,9 +147,10 @@ export default function MockExamView({ projectId }: { projectId: number }) {
     );
 }
 
-function StartPanel({ data, onStarted, onError }: {
+function StartPanel({ data, onStarted, onChanged, onError }: {
     data: MockExamList;
     onStarted: (id: number) => void;
+    onChanged: () => void;
     onError: (message: string) => void;
 }) {
     const { t } = useTranslation();
@@ -156,6 +161,12 @@ function StartPanel({ data, onStarted, onError }: {
     const [length, setLength] = useState<'paper' | 'question'>('paper');
     const [question, setQuestion] = useState(questions[0]);
     const [busy, setBusy] = useState(false);
+    // The N-term is asked for where Dutch is in use, on the scale it is made
+    // for; a paper that has one shows it to everybody.
+    const fmt = useNumberFormat();
+    const dutch = useDutchExams(paper.projectId);
+    const [editingNTerm, setEditingNTerm] = useState(false);
+    const asksNTerm = paper.nTerm != null || (dutch && paper.gradeMin === 1 && paper.gradeMax === 10);
     // Back to the first question only when another paper is picked, never on a
     // reload of the same paper (which replaces every object in `data`).
     useEffect(() => { setQuestion(questions[0]); }, [paper.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -168,7 +179,7 @@ function StartPanel({ data, onStarted, onError }: {
         setBusy(true);
         api.startMock(paper.id, length === 'question' ? question : null)
             .then(r => onStarted(r.sitting.id))
-            .catch(e => onError(e.message))
+            .catch(e => onError(failureText(e, t("The mock exam didn't start. Try again."))))
             .finally(() => setBusy(false));
     };
 
@@ -176,9 +187,9 @@ function StartPanel({ data, onStarted, onError }: {
         <Panel>
             <h3 className="text-base font-semibold text-slate-900 dark:text-white">{t("This mock exam")}</h3>
             <div className="mt-2 divide-y divide-slate-200 dark:divide-slate-700">
-                <Row label={t("Paper")}>
+                <Row label={t("The paper")}>
                     {data.papers.length > 1 ? (
-                        <Select value={String(paper.id)} onChange={v => setPaperId(Number(v))} aria-label={t("Paper")}>
+                        <Select wrap value={String(paper.id)} onChange={v => setPaperId(Number(v))} aria-label={t("The paper")}>
                             {data.papers.map(p => <option key={p.id} value={String(p.id)}>{p.title}</option>)}
                         </Select>
                     ) : <span className="text-sm text-slate-900 dark:text-white">{paper.title}</span>}
@@ -201,6 +212,19 @@ function StartPanel({ data, onStarted, onError }: {
                         </Select>
                     </Row>
                 )}
+                {asksNTerm && (
+                    <Row label={t("N-term")}>
+                        <span className="flex items-center gap-3">
+                            {paper.nTerm != null
+                                ? <span className="text-sm tabular-nums text-strong">{fmt(paper.nTerm, { decimals: 1 })}</span>
+                                : <span className="text-sm text-secondary">{t("Counts as {{one}}", { one: fmt(NO_N_TERM, { decimals: 1 }) })}</span>}
+                            <Button size="sm" onClick={() => setEditingNTerm(true)}
+                                aria-label={`${t("N-term")}: ${paper.nTerm == null ? t("Add") : t("Change")}`}>
+                                {paper.nTerm == null ? t("Add") : t("Change")}
+                            </Button>
+                        </span>
+                    </Row>
+                )}
                 <Row label={t("Exam clock")}>
                     <span className="text-sm tabular-nums text-slate-900 dark:text-white">
                         {timeScale === 'off'
@@ -212,7 +236,7 @@ function StartPanel({ data, onStarted, onError }: {
             <p className="mt-4 rounded-xl bg-slate-100 dark:bg-slate-900/60 px-4 py-3 text-sm text-slate-700 dark:text-slate-300">
                 {t("Print the paper or open it on a second screen, and write on paper as you will on the day. The app keeps the clock. Afterwards you grade it against the worked solution.")}
             </p>
-            <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <ActionLine end className="mt-4">
                 {paper.paperDocumentId != null && (
                     <ButtonLink href={api.documentOriginalUrl(paper.paperDocumentId)} target="_blank" rel="noopener" icon={<FileText className="w-4 h-4" aria-hidden="true" />}>
                         {t("Open the paper")}
@@ -221,7 +245,11 @@ function StartPanel({ data, onStarted, onError }: {
                 <Button variant="primary" busy={busy} icon={<Timer className="w-4 h-4" aria-hidden="true" />} onClick={start}>
                     {seconds > 0 ? t("Start the clock") : t("Start")}
                 </Button>
-            </div>
+            </ActionLine>
+            {editingNTerm && (
+                <NTermDialog paper={paper} onClose={() => setEditingNTerm(false)}
+                    onSaved={() => { setEditingNTerm(false); onChanged(); }} />
+            )}
         </Panel>
     );
 }
@@ -230,7 +258,7 @@ export function Row({ label, children }: { label: string; children: React.ReactN
     return (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 min-h-[3.5rem]">
             <span className="text-sm font-medium text-slate-700 dark:text-slate-200">{label}</span>
-            <div>{children}</div>
+            <div className="min-w-0 max-w-full">{children}</div>
         </div>
     );
 }
@@ -240,10 +268,11 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
     const fmt = useNumberFormat();
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
+    const dutch = useDutchExams(data.papers[0]?.projectId ?? 0);
     const rows = useMemo(() => [
-        ...data.papers.flatMap(p => p.sittings.map(s => ({ s: s as MockListSitting | CourseListSitting, title: p.title }))),
-        ...data.courseSittings.map(s => ({ s: s as MockListSitting | CourseListSitting, title: s.lookBack ? t("Look back") : t("From this course") })),
-    ].sort((a, b) => b.s.startedAt.localeCompare(a.s.startedAt)), [data, t]);
+        ...data.papers.flatMap(p => p.sittings.map(s => ({ s: s as MockListSitting | CourseListSitting, title: p.title, noNTerm: s.status === 'done' && s.grade != null && usesNoNTerm(p, dutch) }))),
+        ...data.courseSittings.map(s => ({ s: s as MockListSitting | CourseListSitting, title: s.lookBack ? t("Look back") : t("From this course"), noNTerm: false })),
+    ].sort((a, b) => b.s.startedAt.localeCompare(a.s.startedAt)), [data, t, dutch]);
     const dateFmt = useMemo(() => new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short' }), []);
     if (rows.length === 0) return null;
 
@@ -251,7 +280,7 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
         if (s.status !== 'done') return t("Not finished");
         if ('source' in s) return t("{{right}} of {{total}} right", { right: fmt(s.right ?? 0), total: fmt(s.total) });
         if (s.grade != null) return t("grade {{grade}}", { grade: fmt(s.grade, { decimals: 1 }) });
-        return t("{{earned}} of {{total}} points", { earned: fmt(s.earned), total: fmt(s.total) });
+        return t("{{earned}} of {{total}} points", { count: s.total, earned: fmt(s.earned), total: fmt(s.total) });
     };
     const discard = async (s: MockListSitting | CourseListSitting) => {
         const id = s.id;
@@ -264,7 +293,7 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
             variant: 'danger',
         });
         if (!ok) return;
-        api.discardMock(id).then(onChanged).catch(e => addToast('error', e.message));
+        api.discardMock(id).then(onChanged).catch(e => addToast('error', failureText(e, t("It wasn't discarded. Try again."))));
     };
     const pending = (s: MockListSitting | CourseListSitting) => {
         if (s.status === 'marking') return t("Grade it");
@@ -276,7 +305,7 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
         <Panel>
             <h3 className="text-base font-semibold text-slate-900 dark:text-white">{t("Earlier mock exams")}</h3>
             <ul className="mt-2 divide-y divide-slate-200 dark:divide-slate-700">
-                {rows.map(({ s, title }) => (
+                {rows.map(({ s, title, noNTerm }) => (
                     <li key={s.id} className="flex items-center gap-2">
                         <button
                             type="button"
@@ -286,7 +315,7 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
                         >
                             <span className="flex-1 min-w-0 text-sm text-slate-900 dark:text-white">
                                 {dateFmt.format(new Date(s.startedAt))}
-                                <span className="text-slate-500 dark:text-slate-400"> · {title}{s.question ? ` · ${t("Question {{q}}", { q: s.question })}` : ''}</span>
+                                <span className="text-slate-500 dark:text-slate-400"> · {title}{s.question ? ` · ${t("Question {{q}}", { q: s.question })}` : ''}{noNTerm && ` · ${wholeNTerm(t("no N-term entered"))}`}</span>
                             </span>
                             <span className="shrink-0 text-sm tabular-nums text-slate-700 dark:text-slate-200">
                                 {s.status === 'done' ? outcome(s) : pending(s)}

@@ -1,4 +1,4 @@
-import { ReactNode, useId, useRef } from 'react';
+import { type ReactNode, type RefObject, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTapGuard } from '../hooks/useTapGuard';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -47,9 +47,11 @@ interface Props {
      *  step. In the head, not a row of its own in the body: one small button
      *  took a whole line there. */
     onBack?: () => void;
+    /** Where the keyboard starts, when that is not the first text field. */
+    initialFocus?: RefObject<HTMLElement | null>;
 }
 
-export default function Modal({ isOpen, onClose, title, icon, note, children, maxWidth = 'max-w-3xl', className = '', fill = false, footer, closable = true, layer = 'z-50', onBack }: Props) {
+export default function Modal({ isOpen, onClose, title, icon, note, children, maxWidth = 'max-w-3xl', className = '', fill = false, footer, closable = true, layer = 'z-50', onBack, initialFocus }: Props) {
     const { t } = useTranslation();
     // The dialog's name, focus, Tab containment, Escape (topmost only), the
     // counted scroll lock and the focus hand-back: `useDialogFocus`, shared with
@@ -61,6 +63,7 @@ export default function Modal({ isOpen, onClose, title, icon, note, children, ma
     useDialogFocus(isOpen, dialogRef, {
         onEscape: () => { if (closable) onClose(); },
         onBack: () => { if (onBack) onBack(); else if (closable) onClose(); },
+        initialFocus,
     });
 
     // Dismiss on a backdrop TAP, not on any click that happens to land there —
@@ -75,7 +78,7 @@ export default function Modal({ isOpen, onClose, title, icon, note, children, ma
     // `position: fixed` child, so the dialog stops being a full-screen overlay
     // and starts being part of whatever it was written inside. The archived and
     // completed project grids dim themselves with `opacity-70`: every dialog
-    // opened from a card there — Edit Project, Export, Add material — was drawn
+    // opened from a card there — Edit Project, Export — was drawn
     // at 70% alpha with the cards behind bleeding through it.
     // The portal leaves the subtree the workspace themes with the project's
     // colour (`Layout` sets these two vars on a descendant of <html>), so read

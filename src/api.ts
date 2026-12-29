@@ -18,18 +18,18 @@ import { noteSource } from './offline/fromDevice';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, serverDown, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
-import type { Cover, NewPicture } from './utils/covers';
+import type { Cover, FoundLabel, NewPicture } from './utils/covers';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
+import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonRating, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasArrivals, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep, CourseParts, CoursePartsPlan, PartsQuestion } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
 import type { LearnerPage } from './utils/learnerPage';
 import type { ExplainKind } from './utils/lessonSelection';
-import type { Citation, OpenedPassage } from './types';
+import type { Citation, FileScan, OpenedPassage } from './types';
 
 const BASE = '/api';
 
@@ -263,6 +263,8 @@ export interface StudyTimeFlushResult {
 export interface AnkiExportStats {
     project: string;
     notes: number;
+    /** More than `notes` when a picture asks for several of its parts. */
+    cards: number;
     skipped: number;
     decks: number;
     mediaFiles: number;
@@ -594,6 +596,12 @@ export interface AIProjectProgress {
 
     // Delta event fields
     categories?: Array<{ index: number; title: string; description: string }>;
+    /** Comes with `categories` or `topics`: parts of the files the goal did not ask for. */
+    leftOut?: string[];
+    /** On `choosing_parts`: the run waits for the learner to say which parts to teach. */
+    question?: PartsQuestion;
+    /** On `parts_chosen`: false when no answer came in time. */
+    answered?: boolean;
     elementIndex?: number;
     // Coordinates of the leaf a `resources_saved` event refers to. The live
     // tree is keyed by these, not by title — two phases may name a topic
@@ -658,6 +666,8 @@ export interface CreationTrack {
     /** The part of the topics written, for the bar; never goes back. */
     share: number | null;
     activeMs: number;
+    /** The run waits for the learner's answer: its clocks stand still. */
+    paused?: boolean;
     /** The run finishes a course an earlier one began, so `activeMs` is only its own part. */
     carriedOn?: boolean;
     at: number;
@@ -872,6 +882,9 @@ async function* streamChatSse(
     }
 }
 
+/** What a course wears: an icon's stored name and a `#rrggbb`. */
+export interface CourseLook { icon: string; color: string }
+
 /**
  * One AI project creation over SSE, fresh (`/ai/create-project`) or carried on
  * (`/ai/continue-creation`): both send the same frames. A failure before or
@@ -975,6 +988,13 @@ export interface CoverSet extends CoverSetEdit {
 }
 
 /** A picture an archive has for a learner's words, held by the server for an hour (server/pictureSources.js). */
+export interface FoundPictures {
+    pictures: FoundPicture[];
+    /** What the archive was asked. */
+    searches: string[];
+    /** True when a connected model wrote those searches for the learner's words. */
+    written: boolean;
+}
 export interface FoundPicture {
     id: string;
     name: string;
@@ -1014,6 +1034,8 @@ export const api = {
     getCreationStatus: () => request<{
         generations: Array<{
             projectId: number | null;
+            /** The run writes parts added to a finished course, not a new one. */
+            changes: boolean;
             name: string;
             startedAt: number;
             resourceCounts: Record<string, number>;
@@ -1049,8 +1071,13 @@ export const api = {
             sizeChoice?: SizeChoice | null;
             /** How many topics a short course's write made. */
             topicsWritten?: number | null;
+            /** The parts of the files the goal leaves out, once planned. */
+            leftOut?: string[] | null;
+            question?: PartsQuestion | null;
         }>;
     }>('/ai/creation-status'),
+    answerCreationParts: (runId: string, questionId: string, picked: string[], draft = false) =>
+        request<{ success: boolean }>('/ai/creation-parts', { method: 'POST', body: JSON.stringify({ runId, questionId, picked, draft }) }),
     getProject: (id: number) => request<Project>(`/projects/${id}`),
     createProject: (projectData: Partial<Project>) => request<Project>('/projects', { method: 'POST', body: JSON.stringify(projectData) }),
     updateProject: (id: number, updates: ProjectUpdate) => request<Project>(`/projects/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
@@ -1064,7 +1091,7 @@ export const api = {
     purgeDeleted: (table: DeletedItem['table'], id: number) => request<{ removed: boolean }>(`/deleted/${table}/${id}`, { method: 'DELETE' }),
 
     // Nodes
-    getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`)
+    getNodes: (projectId: number, timeout?: number) => request<Node[]>(`/projects/${projectId}/nodes`, timeout ? { timeout } : undefined)
         .then((nodes) => { for (const n of nodes) noteTopic(n.id, n.uuid); return nodes; }),
     /** The rows by name only, for the creation screen's tree. */
     getNodeTitles: (projectId: number) => request<NodeTitle[]>(`/projects/${projectId}/nodes?shape=titles`),
@@ -1376,8 +1403,8 @@ export const api = {
      * in the format the rest of the world reads. Mastery, placement and the
      * curriculum's prose do not travel this way — `exportBundle` is for those.
      */
-    exportAnki: async (projectId: number): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
-        const res = await apiFetch(`${BASE}/export/${projectId}/anki`);
+    exportAnki: async (projectId: number, { includeProgress = true } = {}): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
+        const res = await apiFetch(`${BASE}/export/${projectId}/anki${includeProgress ? '' : '?progress=0'}`);
         if (!res.ok) {
             let msg = `Export failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* binary */ }
@@ -1801,7 +1828,7 @@ export const api = {
                 throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
             if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null, inTaskBar: true });
             }
             if (json.done) return { id: json.id, questions: json.questions };
         }
@@ -1882,6 +1909,23 @@ export const api = {
     /** `false` brings the checklist back (the Undo on its dismissal). */
     dismissOnboarding: (dismissed = true) =>
         request<{ success: boolean }>('/onboarding/dismiss', { method: 'POST', body: JSON.stringify({ dismissed }) }),
+
+    /**
+     * A card the learner wrote, with its files, in one request. `existed`: the
+     * topic had this very card already. Rejects with `same`, the card that is
+     * there, when only the answer differs; `again` adds it all the same.
+     */
+    addCard: async (nodeId: number, card: { front: string; back: string; again?: boolean }, files: { side: 'front' | 'back'; kind: 'image' | 'audio'; file: Blob; name: string }[], signal?: AbortSignal): Promise<{ card: Flashcard; existed: boolean }> => {
+        const form = new FormData();
+        form.append('data', JSON.stringify(card));
+        for (const f of files) form.append(`${f.side}_${f.kind}`, f.file, f.name);
+        const res = await apiFetch(`${BASE}/nodes/${nodeId}/flashcards`, { method: 'POST', body: form, signal });
+        if (!answeredByServer(res)) throw unreachedError(`Upload failed: ${res.status}`);
+        if (res.ok) return res.json();
+        const said = await res.json().catch(() => null);
+        if (res.status === 401 && said?.authRequired) authRequired(said);
+        throw Object.assign(new Error(serverText(said) ?? `Upload failed: ${res.status}`), { status: res.status, same: said?.same });
+    },
 
     /** A card the assistant proposed, added on the learner's press. `existed`:
      *  that topic already had a card with this front, and nothing was added. */
@@ -1975,6 +2019,17 @@ export const api = {
     rewriteItemReport: (id: number) =>
         request<{ report: ItemReport; taskId?: string }>(`/item-reports/${id}/rewrite`, { method: 'POST' }),
 
+    /** Whether a course has parts of files to change (cheap: no file is read). */
+    hasCourseParts: (projectId: number) =>
+        request<{ files: boolean }>(`/projects/${projectId}/has-parts`),
+    /** The files' parts, which of them the course teaches, and why it cannot change now. */
+    getCourseParts: (projectId: number) =>
+        request<CourseParts>(`/projects/${projectId}/parts`),
+    previewCourseParts: (projectId: number, picked: string[]) =>
+        request<CoursePartsPlan>(`/projects/${projectId}/parts/preview`, { method: 'POST', body: JSON.stringify({ picked }) }),
+    applyCourseParts: (projectId: number, picked: string[], stamp: string) =>
+        request<{ id: number; writes: 'outline' | 'topics' | null }>(`/projects/${projectId}/parts/apply`, { method: 'POST', body: JSON.stringify({ picked, stamp }) }),
+
     undoAssistantEdit: (id: number) =>
         request<{ restored?: string[]; kept?: string[]; alreadyUndone?: boolean; gone?: boolean; current?: Record<string, string | number> }>(
             `/assistant/edits/${id}/undo`, { method: 'POST' }),
@@ -1999,6 +2054,16 @@ export const api = {
     /** The change applied from one block of a stored message, for a preview drawn again. */
     getAssistantEdit: (source: string) =>
         request<{ edit: AssistantEditRecord | null }>(`/assistant/edits?source=${encodeURIComponent(source)}`),
+
+    /** Make the deck of a word list the assistant proposed; its task chooses the words. */
+    makeAssistantWordList: (body: {
+        name: string; about: string; count: number; translateTo: string; color: string; source: string;
+        /** A word list names its language; a deck on another subject its photos. */
+        wordLanguage?: string; subject?: true; pictures?: 'front' | 'back' | null; besides?: number | null;
+    }) => request<{ projectId: number; taskId: string | null; existed: boolean }>('/assistant/word-lists', {
+        method: 'POST',
+        body: JSON.stringify(body),
+    }),
 
     /** Save a file from the chat into the library, with the description the assistant wrote. */
     saveAssistantAttachment: (attachmentId: number, body: {
@@ -2145,7 +2210,9 @@ export const api = {
     // may sit "queued" for a while; `onEvent` receives lifecycle updates the
     // block UI shows live. A cached build resolves immediately. On a repair
     // pass, `error` (+ optional `previousHtml`) bypasses the cache and asks the
-    // builder to fix the broken build. `cacheOnly` never starts a build: a
+    // builder to fix the broken build. `improve` asks for a better version of
+    // `previousHtml` (`picture`: a data: URL of it, for a model that sees).
+    // `cacheOnly` never starts a build: a
     // miss resolves with empty html (history blocks use it so re-rendering old
     // chats can't silently enqueue expensive LLM work).
     // `auto` marks a build nobody pressed for (a finished reply's widget): the
@@ -2154,10 +2221,10 @@ export const api = {
     // block is read, recorded on the task (ids only).
     compileWidget: async (
         spec: string,
-        opts: { error?: string; previousHtml?: string; force?: boolean; cacheOnly?: boolean; auto?: boolean; origin?: import('./types').AITaskOrigin } = {},
+        opts: { error?: string; previousHtml?: string; improve?: boolean; picture?: string; force?: boolean; cacheOnly?: boolean; auto?: boolean; origin?: import('./types').AITaskOrigin } = {},
         onEvent?: (evt: { status?: string; queuePosition?: number | null; thinking?: number; progress?: number; buildKey?: string }) => void,
         signal?: AbortSignal,
-    ): Promise<{ html: string; cached: boolean; declined?: string; lastError?: string }> => {
+    ): Promise<{ html: string; cached: boolean; before?: string; declined?: string; lastError?: string }> => {
         const response = await apiFetch(`${SSE_BASE}/ai/widget/compile`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -2198,11 +2265,16 @@ export const api = {
             }
             if (json.done) {
                 if (!json.html) throw new Error('the build produced no HTML.');
-                return { html: json.html as string, cached: !!json.cached };
+                return { html: json.html as string, cached: !!json.cached, before: typeof json.before === 'string' ? json.before : '' };
             }
         }
         throw new Error('the widget build stream ended without a result.');
     },
+
+    // Keep this build as the spec's, over a newer one that did not run or that
+    // the learner went back from. `over`: only if that one is still the stored one.
+    keepWidgetBuild: (spec: string, html: string, over?: string) =>
+        request<{ kept: boolean }>('/ai/widget/build', { method: 'PUT', body: JSON.stringify({ spec, html, over }) }),
 
     // The specialist authoring pass for ```animation and ```p5 (server/
     // visualAuthor.js). Same protocol as compileWidget above, deliberately —
@@ -2326,7 +2398,7 @@ export const api = {
                 throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
             if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null, inTaskBar: true });
             }
             if (json.done) return { count: json.count, ids: json.ids };
         }
@@ -2372,13 +2444,25 @@ export const api = {
         return res.json();
     },
     findPictures: (nodeId: number, words: string, signal?: AbortSignal) =>
-        request<{ pictures: FoundPicture[] }>('/covered-pictures/find', { method: 'POST', body: JSON.stringify({ nodeId, words }), signal, timeout: 90_000 }),
+        request<FoundPictures>('/covered-pictures/find', { method: 'POST', body: JSON.stringify({ nodeId, words }), signal, timeout: 90_000 }),
     foundPictureUrl: (id: string) => `${BASE}/covered-pictures/found/${id}`,
     foundPicture: async (id: string): Promise<Blob> => {
         const res = await apiFetch(`${BASE}/covered-pictures/found/${id}`);
         if (!res.ok) throw new Error(serverText(await res.json().catch(() => null)) ?? `Loading failed: ${res.status}`);
         return res.blob();
     },
+    /** The labels of a found picture; the same as `findLabels`, without sending it back. */
+    foundLabels: (id: string, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/found/${id}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
+    /** The labels of a picture, found on this machine (server/labelFinder.js). */
+    findLabels: async (picture: Pick<NewPicture, 'blob' | 'name'>, signal?: AbortSignal): Promise<FoundLabel[]> => {
+        const form = new FormData();
+        form.append('picture', picture.blob, picture.name);
+        const res = await apiFetch(`${BASE}/covered-pictures/labels`, { method: 'POST', body: form, signal });
+        if (!res.ok) throw new Error(`Finding labels failed: ${res.status}`);
+        return (await res.json()).labels;
+    },
+    /** The same for a picture that has its cards already, named by one of them. */
+    savedLabels: (cardId: number, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/${cardId}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
     getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
     updateCoverSet: (cardId: number, data: CoverSetEdit) =>
         request<CoverSet & { rows: Flashcard[]; added: number; removed: number; removedIds?: number[] }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),
@@ -2438,6 +2522,15 @@ export const api = {
             body: JSON.stringify({ projectId, ids }),
         }),
 
+    getStagedDocument: (id: string) => request<StagedDocument>(`/documents/staged/${encodeURIComponent(id)}`),
+
+    /** The scanned pages of a stored PDF; reading them starts only with `readScan`. */
+    getScan: (hash: string) => request<FileScan>(`/scans/${hash}`),
+    /** `again`: also the pages that could not be read before. */
+    readScan: (hash: string, again: boolean) =>
+        request<FileScan>(`/scans/${hash}/read`, { method: 'POST', body: JSON.stringify({ again }) }),
+    stopScan: (hash: string) => request<FileScan>(`/scans/${hash}/stop`, { method: 'POST' }),
+
     discardStagedDocument: (id: string) =>
         request<{ removed: boolean }>(`/documents/staged/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
@@ -2464,7 +2557,7 @@ export const api = {
 
     // Full extracted text of one document, for the "view extracted text" preview.
     getDocumentText: (id: number) =>
-        request<{ title: string; status?: string; error?: string | null; char_count: number; content: string }>(
+        request<{ title: string; status?: string; error?: string | null; original?: boolean; char_count: number; content: string }>(
             `/documents/${id}/text`
         ),
 
@@ -2475,6 +2568,9 @@ export const api = {
     getMockExams: (projectId: number) => request<MockExamList>(`/projects/${projectId}/mock-exams`),
     addExamPaper: (projectId: number, paper: ExamPaperInput) =>
         request<{ paper: ExamPaper }>(`/projects/${projectId}/mock-exams`, { method: 'POST', body: JSON.stringify(paper) }),
+    /** A Dutch central exam's N-term, or null to take it away; finished mocks follow it. */
+    setNTerm: (paperId: number, nTerm: number | null) =>
+        request<{ paper: ExamPaper }>(`/mock-exams/papers/${paperId}/n-term`, { method: 'PUT', body: JSON.stringify({ nTerm }) }),
     deleteExamPaper: (paperId: number) => request<{ ok: true }>(`/mock-exams/papers/${paperId}`, { method: 'DELETE' }),
     startMock: (paperId: number, question: string | null) =>
         request<{ sitting: MockSitting }>(`/mock-exams/papers/${paperId}/sittings`, { method: 'POST', body: JSON.stringify({ question }) }),
@@ -2622,6 +2718,11 @@ export const api = {
     ): AsyncGenerator<AIProjectProgress> =>
         streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds, size, deadline: deadline || null }, signal),
 
+    /** The icon and colour that suit a new course's title; `look: null` when the model has none to offer.
+     *  Waits a little longer than the server does (`COURSE_LOOK.limitMs`). */
+    courseLook: (name: string, signal?: AbortSignal) =>
+        request<{ look: CourseLook | null }>('/ai/course-look', { method: 'POST', body: JSON.stringify({ name }), signal, timeout: 50000 }),
+
     /** Carry on a creation that stopped: the server writes only what is missing
      *  from the project (a phase's sections, a section's topics, a topic's link
      *  pass) and streams the same frames a fresh run does. */
@@ -2658,9 +2759,10 @@ export const api = {
     },
 
     // Unified Search
-    search: (query: string, options?: { projectId?: number; limit?: number; lang?: string }) => {
+    search: (query: string, options?: { near?: number; limit?: number; lang?: string }) => {
         const params = new URLSearchParams({ q: query });
-        if (options?.projectId) params.set('projectId', String(options.projectId));
+        // The open course: the whole library is searched, its results come first.
+        if (options?.near) params.set('near', String(options.near));
         if (options?.limit) params.set('limit', String(options.limit));
         // The UI language: settings are matched by their names in it and in English.
         if (options?.lang) params.set('lang', options.lang);
@@ -2699,14 +2801,19 @@ export const api = {
 
     // ATLAS — the library as one space (server/atlas.js). Never rejects on a
     // missing topic space: `available:false` + `reason` is the answer.
-    getAtlas: (opts: { refresh?: boolean; archived?: boolean } = {}) => {
+    getAtlas: (opts: { refresh?: boolean; archived?: boolean; names?: boolean } = {}) => {
         const params = new URLSearchParams();
         if (opts.refresh) params.set('refresh', 'true');
         if (opts.archived) params.set('archived', 'true');
+        // false: no model is asked to name what has no name yet.
+        if (opts.names === false) params.set('names', 'false');
         const qs = params.toString();
         // Many new topics are seated first, which takes longer than an ordinary answer.
         return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
+    /** Vectors and places for what a course being written has so far. A library's first vectors take a while. */
+    mapArrivals: (projectId: number) =>
+        request<AtlasArrivals>('/atlas/arrivals', { method: 'POST', body: JSON.stringify({ projectId }), timeout: 120000 }),
     /** Lays the whole map out again: every place may move. Answers with the new map. `press` names
      *  the press: asked again with the same name, one that took too long is not drawn twice. */
     redrawAtlas: (press: string) => request<AtlasData>('/atlas/redraw', { method: 'POST', body: JSON.stringify({ press }), timeout: 120_000 }),
@@ -2736,10 +2843,15 @@ export const api = {
         // Today's course blocks already on screen, in order: the block the
         // reader is in continues before the next course opens.
         if (!scope && courses && courses.length) params.set('courses', courses.join(','));
-        // Three scopes, one endpoint: nothing (the whole library), one course,
-        // or one topic/section. See `composeFeed` in server/feed.js.
+        // Four scopes, one endpoint: nothing (the whole library), one course,
+        // one topic/section, or practice of a course's weakest topics. See `composeFeed` in server/feed.js.
         if (scope?.kind === 'node') params.set('nodeId', String(scope.id));
         else if (scope?.kind === 'project') params.set('projectId', String(scope.id));
+        else if (scope?.kind === 'practice') {
+            params.set('projectId', String(scope.id));
+            params.set('weakest', String(scope.section ?? 0));
+            params.set('rounds', String(practice?.rounds ?? 1));
+        }
         // Practice presses on a finished topic's page: how many rounds of its
         // own questions it holds so far (on a section's page, a topic under it).
         if (scope?.kind === 'node' && practice && practice.rounds > 0) {
@@ -2796,6 +2908,10 @@ export const api = {
     // Try again on a topic whose first lesson could not be written.
     retryLessonWrite: (nodeId: number) =>
         request<{ lessonWrite: LessonWrite | null }>(`/feed/nodes/${nodeId}/lesson/retry`, { method: 'POST' }),
+
+    // By the record of the text on screen; `null` takes the rating back.
+    rateLesson: (lessonId: number, rating: LessonRating | null) =>
+        request<{ rating: LessonRating | null }>(`/feed/lessons/${lessonId}/rating`, { method: 'PUT', body: JSON.stringify({ rating }) }),
 
     // The learner's own account of a lesson part, marked against the part; with
     // `reply`, an answer to the question a marking asked back (`dontKnow`:

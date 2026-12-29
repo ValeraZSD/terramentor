@@ -45,7 +45,7 @@ const FC = {
     stability: 3, difficulty: 5, state: 2, lapses: 0, media: null,
 };
 const FCARD = { key: 'flashcard:9', kind: 'flashcard', isNew: false, card: FC };
-const ticked = (host) => !!host.querySelector('[aria-label="Done"]');
+const ticked = (host) => !!host.querySelector('[aria-label="Completed"]');
 const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')];
 {
     const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC) } });
@@ -147,7 +147,7 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.wait();
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(300);
-    check('one refused before does not make the next answer, which is stored, unsaved', p.toasts().some(m => /failed to save/i.test(m)) && MAY_CLOSE.test(c.host.textContent) && !KEEP_OPEN.test(c.host.textContent), `${p.toasts().join(' | ')}; ${c.host.textContent.slice(-160)}`);
+    check('one refused before does not make the next answer, which is stored, unsaved', p.toasts().some(m => /^Your progress wasn't saved$/.test(m)) && MAY_CLOSE.test(c.host.textContent) && !KEEP_OPEN.test(c.host.textContent), `${p.toasts().join(' | ')}; ${c.host.textContent.slice(-160)}`);
     check('...nor keeps a new build of the app from loading', p.g.canReloadNow());
     p.close();
 }
@@ -176,7 +176,7 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
         says = 404;
         await p.comeBack();
         if (away) { c = card(); await p.wait(); }
-        check('a rating refused in the end is said, once', p.toasts().filter(m => /failed to save/i.test(m)).length === 1, p.toasts().join(' | '));
+        check('a rating refused in the end is said, once', p.toasts().filter(m => /^Your progress wasn't saved$/.test(m)).length === 1, p.toasts().join(' | '));
         check('...and its card has no tick', !ticked(c.host) && !p.g.useStore.getState().feedDone[FCARD.key]);
         check(`...and it is ${away ? 'still one to practise again, for the time before' : 'not one to practise again'}`, missed() === before.join(), missed());
         if (!away) {
@@ -287,9 +287,9 @@ for (const [asks, ask] of [['the stream read again', s => s.loadFeed(s.feedScope
     check('refused by way of another tab: the card has no tick and can be rated again', !ticked(c.host) && !/next review/i.test(c.host.textContent) && p.buttons(c.host, 'Undo').length === 0
         && ratingButtons(c.host).length === 4 && ratingButtons(c.host).every(b => !b.disabled), c.host.textContent.slice(-200));
     check('...the question can be sent again', !p.g.useStore.getState().feedDone[QCARD.key] && p.buttons(q.host, 'Continue').length === 1, q.host.textContent.slice(-200));
-    const said = p.toasts().filter(m => /failed to save/i.test(m)).length;
+    const said = p.toasts().filter(m => /^Your progress wasn't saved$/.test(m)).length;
     await p.comeBack();
-    check('...this tab says so too, and does not ask the server again', said >= 1 && p.toasts().filter(m => /failed to save/i.test(m)).length === said && p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.sent(CONSUME).length === 0,
+    check('...this tab says so too, and does not ask the server again', said >= 1 && p.toasts().filter(m => /^Your progress wasn't saved$/.test(m)).length === said && p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.sent(CONSUME).length === 0,
         `${said} said; ${p.toasts().join(' | ')}`);
     p.close();
 }
@@ -443,7 +443,7 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
         if (refused) says.set(9, true);
         await p.comeBack(600);
         if (refused) {
-            check('...the computer refuses one: the review does not call the ratings saved', p.toasts().some(m => /failed to save/i.test(m)) && !KEPT.test(words()) && !SAVED.test(words()), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
+            check('...the computer refuses one: the review does not call the ratings saved', p.toasts().some(m => /^Your progress wasn't saved$/.test(m)) && !KEPT.test(words()) && !SAVED.test(words()), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
             p.close();
             continue;
         }
@@ -499,7 +499,7 @@ for (const [view, surface, whole] of [['full-screen', 'GlobalFlashcardReview', '
     for (let i = 0; i < 2; i++) { await p.click(p.buttons(body, 'Reveal answer')[0]); await p.wait(); await p.click(ratingButtons(body)[2]); await p.wait(200); }
     check(`fixture: ${view} review, both cards rated and both ratings wait`, p.kept().length === 2 && /Session complete/.test(words()) && !words().includes(whole), `${p.kept().length} kept; ${words().slice(-200)}`);
     await p.comeBack(600);
-    check('...one is refused, of a card that is reported: it is not among the reviewed', p.toasts().some(m => /failed to save/i.test(m)) && words().includes(whole), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
+    check('...one is refused, of a card that is reported: it is not among the reviewed', p.toasts().some(m => /^Your progress wasn't saved$/.test(m)) && words().includes(whole), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
     p.close();
 }
 for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic', 'FlashcardView']]) {
@@ -521,7 +521,7 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     // On from the learning step too, where the rating leaves one.
     if (p.buttons(body, 'Reveal answer')[0]) await rate(2);
     await p.comeBack(600);
-    check('...which is refused: the card is still among the reviewed, for its first', p.toasts().some(m => /failed to save/i.test(m)) && /Session complete/.test(words()) && /You reviewed (all )?2 flashcards/.test(words()), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
+    check('...which is refused: the card is still among the reviewed, for its first', p.toasts().some(m => /^Your progress wasn't saved$/.test(m)) && /Session complete/.test(words()) && /You reviewed (all )?2 flashcards/.test(words()), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
     p.close();
 }
 {
@@ -538,7 +538,7 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     await p.wait(200);
     await press(0);
     await p.comeBack(600);
-    const refused = p.toasts().some(t => /failed to save/i.test(t));
+    const refused = p.toasts().some(t => /^Your progress wasn't saved$/.test(t));
     p.net.routes['/api/ai/flashcards/9'] = () => json(early);
     await p.click(m.host.querySelector('button[aria-label="Undo the last rating"]') ?? p.buttons(m.host, 'Undo the last rating')[0]);
     await p.wait(300);
@@ -563,7 +563,7 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     await press();
     check('fixture: a card reviewed, studied again, and its second rating waits', first && p.kept().length === 1 && /You reviewed 1 flashcard/.test(m.host.textContent), `${first} ${p.kept().length} kept; ${m.host.textContent.slice(-200)}`);
     await p.comeBack(600);
-    check('...which is refused: this round has reviewed no card', p.toasts().some(t => /failed to save/i.test(t)) && /Session complete/.test(m.host.textContent) && !/You reviewed/.test(m.host.textContent), `${p.toasts().join(' | ')}; ${m.host.textContent.slice(-200)}`);
+    check('...which is refused: this round has reviewed no card', p.toasts().some(t => /^Your progress wasn't saved$/.test(t)) && /Session complete/.test(m.host.textContent) && !/You reviewed/.test(m.host.textContent), `${p.toasts().join(' | ')}; ${m.host.textContent.slice(-200)}`);
     p.close();
 }
 {
@@ -582,7 +582,7 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     await p.wait();
     const alone = /1 of 1/.test(m.host.textContent) && p.kept().length > 1;
     await p.comeBack(600);
-    const refused = p.toasts().some(t => /failed to save/i.test(t));
+    const refused = p.toasts().some(t => /^Your progress wasn't saved$/.test(t));
     for (let i = 0; i < 4 && !/Session complete/.test(m.host.textContent); i++) await press(-1);
     check('a rating of the run before, refused in this one: this run still counts its own card', alone && refused && /You reviewed (all )?1 flashcard/.test(m.host.textContent), `${alone} ${refused}; ${m.host.textContent.slice(-200)}`);
     p.close();
@@ -592,9 +592,15 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     const covers = n => JSON.stringify({ ask: n, hide: 'all', w: 800, h: 600, shapes: [1, 2, 3].map(k => ({ n: k, kind: 'box', at: [k / 5, 0.1, k / 5 + 0.1, 0.2], name: `part ${k}` })) });
     const cards = [1, 2, 3].map(n => ({ ...FC, id: 20 + n, front: '', back: `part ${n}`, covers: covers(n), cover_set: 's', media: JSON.stringify({ front: [{ hash: 'a'.repeat(64), kind: 'image' }], back: [] }) }));
     const set = { cardId: 21, nodeId: 5, picture: { hash: 'a'.repeat(64), w: 800, h: 600 }, hide: 'all', heading: '', note: '', revision: 'r1', highest: 3, shapes: JSON.parse(covers(1)).shapes, cards: [1, 2, 3].map(n => ({ id: 20 + n, n, name: `part ${n}` })) };
+    // The list is read again a moment after a save, and has the saved cards then.
+    let now = cards;
     const p = page({ routes: {
-        '/api/ai/flashcards/5': () => json(cards), '/api/ai/quizzes/5': () => json([]),
-        '/api/covered-pictures/21': (_, body) => json(body ? { ...set, ...body, rows: cards.map(c => ({ ...c, front: body.heading })), added: 0, removed: 0 } : set),
+        '/api/ai/flashcards/5': () => json(now), '/api/ai/quizzes/5': () => json([]),
+        '/api/covered-pictures/21': (_, body) => {
+            if (!body) return json(set);
+            now = cards.map(c => ({ ...c, front: body.heading }));
+            return json({ ...set, ...body, rows: now, added: 0, removed: 0 });
+        },
     } });
     let counted = 0;
     p.g.act(() => p.g.useStore.setState({ currentProjectId: 1, dashboardData: {}, loadDashboard: async () => { counted++; } }));
@@ -605,7 +611,8 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     const dialog = p.w.document.querySelector('[role="dialog"]');
     p.typeInto(dialog.querySelector('input:not([type])') ?? dialog.querySelector('input'), 'The bicycle');
     await p.click(p.buttons(dialog, 'Save')[0]);
-    await p.wait(200);
+    for (let i = 0; i < 50 && !/The bicycle/.test(m.host.textContent); i++) await p.wait(100);
+    await p.wait(100);
     check('the three cards of a picture saved together count the course once', p.sent('/api/covered-pictures/21', 'PUT').length === 1 && /The bicycle/.test(m.host.textContent) && counted === 1, `${p.sent('/api/covered-pictures/21', 'PUT').length} saves, ${counted} counts; ${m.host.textContent.slice(0, 200)}`);
     p.close();
 

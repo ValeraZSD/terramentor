@@ -58,7 +58,7 @@ function Lead({ children }: { children: React.ReactNode }) {
  * boundary). The screen turns `follow` off the moment the reader scrolls, and
  * offers the way back, so reading phase 1 is never yanked to phase 3.
  */
-export function LiveStructureTree({ tree, activeNodeKey, follow, from = null, live }: { tree: LiveNode[]; activeNodeKey: string | null; follow: boolean; /** The phase it opens at. */ from?: string | null; live: boolean }) {
+export function LiveStructureTree({ tree, activeNodeKey, follow, live }: { tree: LiveNode[]; activeNodeKey: string | null; follow: boolean; live: boolean }) {
     const { t } = useTranslation();
     // The active row: a topic or section row, or a phase heading while the
     // model is still writing that phase's sections.
@@ -66,19 +66,10 @@ export function LiveStructureTree({ tree, activeNodeKey, follow, from = null, li
     const setActiveRow = (el: HTMLElement | null) => { activeNodeRef.current = el; };
 
     const folds = (cat: LiveNode) => isCategoryComplete(cat) && !isCategoryActive(cat);
-    // Opened at a phase, what folds is folded from the start: folding after the
-    // first drawing would carry that phase away from the top.
-    const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(() => new Set(from && tree.some(isCategoryActive)
-        ? tree.filter(cat => cat.key !== from && folds(cat)).map(cat => cat.key) : []));
-    const fromRef = useRef<HTMLLIElement | null>(null);
+    const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(new Set());
     // Phases folded automatically once. One the learner opens again stays
     // open: the next frame must not fold it back under their pointer.
-    const autoFolded = useRef<Set<string>>(new Set(from ? [from, ...collapsedKeys] : []));
-
-    useEffect(() => {
-        const el = fromRef.current;
-        scrollIntoViewWithin(el, { boundary: el?.closest<HTMLElement>(`[${RUN_BODY_ATTR}]`) ?? null, block: 'start' });
-    }, []);
+    const autoFolded = useRef<Set<string>>(new Set());
 
     // Following opens the phase the topic is in, if the reader folded it: the
     // way back otherwise led to a row that was not drawn, and nothing moved.
@@ -166,7 +157,7 @@ export function LiveStructureTree({ tree, activeNodeKey, follow, from = null, li
             const total = node.children.reduce((n, el) => n + el.children.length, 0);
             const Chevron = isCollapsed ? ChevronRight : ChevronDown;
             return (
-                <li key={node.key} ref={node.key === from ? fromRef : undefined} className="mt-2 first:mt-0">
+                <li key={node.key} className="mt-2 first:mt-0">
                     <button
                         type="button"
                         ref={isActive ? setActiveRow : undefined}
@@ -244,7 +235,7 @@ export function ActivityLog({ entries }: { entries: LogEntry[] }) {
                     <li key={entry.id} className="flex gap-2.5 items-start">
                         <div className="shrink-0 mt-0.5">
                             {isError ? (
-                                <AlertCircle className="w-4 h-4 text-red-500" />
+                                <AlertCircle className="w-4 h-4 text-warning" />
                             ) : isWarning ? (
                                 <AlertCircle className="w-4 h-4 text-amber-500" />
                             ) : isRunning ? (
@@ -255,7 +246,7 @@ export function ActivityLog({ entries }: { entries: LogEntry[] }) {
                         </div>
                         <div className="min-w-0">
                             <p className={`text-sm ${isError
-                                ? 'text-red-700 dark:text-red-300'
+                                ? 'text-strong'
                                 : isWarning
                                     ? 'text-amber-700 dark:text-amber-300'
                                     : isSuccess
@@ -265,7 +256,7 @@ export function ActivityLog({ entries }: { entries: LogEntry[] }) {
                                 {entry.message}
                             </p>
                             {isError && entry.error && (
-                                <p className="text-xs text-red-600 dark:text-red-400 mt-0.5 font-mono break-all">
+                                <p className="mt-0.5 break-words text-xs text-muted">
                                     {entry.error}
                                 </p>
                             )}

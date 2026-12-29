@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { IconButton, IconLink } from './ui/Button';
+import ScanReader, { scanOpen } from './ScanReader';
 import DocumentTextDialog, { TextDocument } from './DocumentTextDialog';
 import i18n, { k } from '../i18n';
 import { num } from '../utils/numberFormat';
@@ -212,7 +213,7 @@ export default function VaultPanel({
             if (d.recovery_status === 'recovered') {
                 addToast('success', tr("Math recovered"), tr("\"{{title}}\": {{count}} pages re-read via {{method}}.", { title: d.title, count: recovered, method: method === 'vision' ? tr("a vision model") : method === 'mixed' ? tr("a vision model and OCR") : 'OCR' }));
             } else if (d.recovery_status === 'failed') {
-                addToast('error', tr("Math recovery failed"), `"${d.title}": ${RECOVERY_FAIL_REASONS[reason] ? tr(RECOVERY_FAIL_REASONS[reason]) : tr("the pages could not be re-read.")}`);
+                addToast('error', tr("The maths in your PDF wasn't restored"), `"${d.title}": ${RECOVERY_FAIL_REASONS[reason] ? tr(RECOVERY_FAIL_REASONS[reason]) : tr("the pages could not be re-read.")}`);
             } else if (d.recovery_status === 'skipped') {
                 addToast('info', tr("No recovery needed"), tr("\"{{title}}\": the text layer looks clean — no dropped formulas detected.", { title: d.title }));
             }
@@ -232,7 +233,7 @@ export default function VaultPanel({
             setDocs(next);
             return true;
         } catch (e: any) {
-            if (!silent) addToast('error', tr("Failed to load vault"), e.message);
+            if (!silent) addToast('error', tr("Couldn't load your files"), e.message);
             return false;
         } finally {
             if (!silent) setLoading(false);
@@ -328,7 +329,7 @@ export default function VaultPanel({
             }
         } catch (e: any) {
             // The batches before the failed one were added.
-            addToast('error', tr("Upload failed"), e.message);
+            addToast('error', tr("The upload didn't finish"), e.message);
         }
         const read = await refresh(true);
         setUploading(false);
@@ -372,7 +373,7 @@ export default function VaultPanel({
         // the notice itself: which files, how full the library is and how to make room, not behind a press.
         const noRoom = failed.filter(f => f.reason === 'no_room');
         if (noRoom.length) {
-            const [message, names] = noRoomNotice(noRoom) ?? [tr("Upload failed")];
+            const [message, names] = noRoomNotice(noRoom) ?? [tr("The upload didn't finish")];
             addToast('error', message, names && `${tr("{{count}} files were not added", { count: noRoom.length })}\n${names}`);
         }
         failed.filter(f => f.reason !== 'no_room').forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
@@ -390,7 +391,7 @@ export default function VaultPanel({
             await api.deleteDocument(doc.id);
             setDocs(prev => prev.filter(d => d.id !== doc.id));
         } catch (e: any) {
-            addToast('error', tr("Failed to remove file"), e.message);
+            addToast('error', tr("The file wasn't removed"), e.message);
         }
     };
 
@@ -420,7 +421,7 @@ export default function VaultPanel({
                     ? <Loader2 className="w-5 h-5 text-accent-fg animate-spin" />
                     : <Download className="w-5 h-5 text-slate-400" />}
                 <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                    {uploading ? tr("Processing…") : tr("Drop files or click to upload")}
+                    {uploading ? tr("Processing…") : tr("Choose files, or drop them here")}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
                     {tr("PDF, Office & any text-based file (code, configs…) · used as AI context · up to {{mb}} MB each", { mb: Math.round(MAX_FILE_BYTES / 1024 / 1024) })}
@@ -454,25 +455,25 @@ export default function VaultPanel({
             {!staging && (
                 <div className="mt-3">
                     {loading ? (
-                        <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 px-1 py-2">
+                        <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 py-2">
                             <Loader2 className="w-4 h-4 animate-spin" /> {tr("Loading vault…")}
                         </div>
                     ) : docs.length === 0 ? (
-                        <p className="text-sm text-slate-500 dark:text-slate-400 px-1 py-2">{tr("No files yet.")}</p>
+                        <p className="text-sm text-slate-500 dark:text-slate-400 py-2">{tr("No files yet.")}</p>
                     ) : (
                         <ul ref={listRef} className="space-y-1.5">
                             {docs.map(doc => (
                                 <li
                                     key={doc.id}
                                     data-just-added={justAdded.includes(doc.id) || undefined}
-                                    className={`flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 ${doc.embedding_status === 'error' && doc.status !== 'failed' ? 'flex-wrap' : ''} ${marked && justAdded.includes(doc.id) ? 'ring-2 ring-accent/70' : ''}`}
+                                    className={`flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 ${(doc.embedding_status === 'error' && doc.status !== 'failed') || scanOpen(doc.scan) ? 'flex-wrap' : ''} ${marked && justAdded.includes(doc.id) ? 'ring-2 ring-accent/70' : ''}`}
                                 >
                                     {doc.status === 'failed'
                                         ? <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
                                         : <FileKindIcon type={displayKind(doc.file_type, doc.original_filename)} />}
-                                    {/* On a phone the buttons of a refused file go under its
-                                        name, so what is wrong with it is read whole. */}
-                                    <div className={`min-w-0 flex-1 ${doc.embedding_status === 'error' ? 'basis-40' : ''}`}>
+                                    {/* On a phone the buttons of a file with something to
+                                        settle go under its name, so both are read whole. */}
+                                    <div className={`min-w-0 flex-1 ${doc.embedding_status === 'error' || scanOpen(doc.scan) ? 'basis-40' : ''}`}>
                                         <div className="truncate text-sm text-slate-700 dark:text-slate-200"><OwnLine>{doc.title}</OwnLine></div>
                                         {/* What is wrong with a file wraps: it is the one line the reader
                                             must read whole, and a translated one runs longer. */}
@@ -547,6 +548,11 @@ export default function VaultPanel({
                                         )}
                                         <IconButton size="sm" onClick={() => handleDeleteDoc(doc)} label={tr("Remove")} icon={<Trash2 className="w-4 h-4" />} />
                                     </div>
+                                    {doc.scan && scanOpen(doc.scan) && (
+                                        <div className="basis-full -mt-3">
+                                            <ScanReader scan={doc.scan} onDone={() => { void refresh(true); }} />
+                                        </div>
+                                    )}
                                 </li>
                             ))}
                         </ul>

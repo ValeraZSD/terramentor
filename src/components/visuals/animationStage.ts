@@ -33,6 +33,27 @@ export const MAX_LABEL_PX = 20;
 export const MAX_OVERFLOW_WIDTH = 900;
 export const MAX_PAN = 2;
 
+/** A wide card's picture: this wide, and no taller than fits on a screen beside its words. */
+export const WIDE_STAGE = 640;
+export const TALL_STAGE = 520;
+
+/**
+ * How wide a scene is drawn, and by how much its words are drawn smaller than
+ * the picture round them (1: not at all).
+ *
+ * A frame made for a phone, drawn across a wide card, has words half again the
+ * size of the page's. The picture takes the room and the words stop at
+ * MAX_LABEL_PX, so a wide card shows more picture and not larger type. Words
+ * only ever shrink in the room they were given, so nothing new collides.
+ */
+export function sceneStage(frameWidth: number, frameHeight: number, smallestUnits: number | null, ctxWidth: number): { width: number; type: number } {
+    const plain = legibleStageWidth(frameWidth, smallestUnits, ctxWidth);
+    if (!(frameWidth > 0) || !(frameHeight > 0) || !smallestUnits) return { width: plain, type: 1 };
+    const wide = Math.round(Math.min(availableStageWidth(ctxWidth), WIDE_STAGE, TALL_STAGE * frameWidth / frameHeight));
+    if (wide <= plain) return { width: plain, type: 1 };
+    return { width: wide, type: Math.min(1, MAX_LABEL_PX * frameWidth / (smallestUnits * wide)) };
+}
+
 /** The width the stage starts from: the card's, within sensible bounds. */
 export function availableStageWidth(ctxWidth: number): number {
     return Math.max(260, Math.min(ctxWidth, 680));

@@ -5,7 +5,6 @@ import { useStore } from '../store';
 import { announce } from '../utils/a11y';
 import { copyText } from '../utils/clipboard';
 import { listFormat } from '../utils/locale';
-import { usePointerVerb } from '../utils/platform';
 import { TextInput, Select } from './ui/Field';
 import { Button } from './ui/Button';
 import { AuthoringPhase, MaterialMergeResult, OutlineBriefFields } from '../types';
@@ -147,7 +146,6 @@ function ReplyBox({
     const { t: tr } = useTranslation();
     const [text, setText] = useState(initialText ?? '');
     const [parseError, setParseError] = useState('');
-    const verb = usePointerVerb();
 
     const submit = () => {
         setParseError('');
@@ -198,7 +196,7 @@ function ReplyBox({
                 disabled={!text.trim()}
                 trailing={busy ? undefined : <ArrowRight className="w-4 h-4" />}
             >
-                {busy ? tr("Reading it…") : `${verb === 'Tap' ? tr("Tap") : tr("Click")} ${tr("to add it")}`}
+                {busy ? tr("Reading it…") : tr("Add this reply")}
             </Button>
         </div>
     );
@@ -302,7 +300,7 @@ export function OutlineBriefPanel({
             // The grid, the workspace header and the dashboard all read the
             // store's project list — every other creation path refreshes it
             // (`createProject`), and this one did not, so opening the new
-            // project landed on a titleless header over "No Data Available".
+            // project landed on a titleless header over an empty page.
             await useStore.getState().loadProjects();
             // The page below says the course is in the library. What did not come
             // through with it is said nowhere else.
@@ -320,7 +318,7 @@ export function OutlineBriefPanel({
     // the learner straight to the project hides the half that makes it a
     // course, so the second pass is offered here, where the chat that wrote
     // the outline is still open. Leaving is one button and costs nothing:
-    // every phase can be written later from the project's ⋮ menu.
+    // every phase can be written later from the course's Dashboard.
     if (created) {
         return (
             <div className="space-y-5">

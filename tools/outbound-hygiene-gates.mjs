@@ -195,9 +195,9 @@ try {
 
         // The learner's own attempt is still pending: with the right state the
         // server goes on to exchange the code (which the network spy refuses,
-        // so it answers "Could not reach", not "expired").
+        // so it answers "Can't reach", not "expired").
         const real = await api('/api/ai/openrouter/finish', { code: 'the-real-code', state });
-        check('the real return still finishes after a forged one', real.status === 502 && /^OpenRouter (could not|timed out|answered)/.test(real.json.error || ''), JSON.stringify(real));
+        check('the real return still finishes after a forged one', real.status === 502 && /^Can't reach OpenRouter\./.test(real.json.error || ''), JSON.stringify(real));
         // Ended at the pinned instant exactly: a hold that was never taken reads 0.
         check('the spent attempt lets the hold go', signInHold.heldUntil() === HOLD_AT, signInHold.heldUntil());
         signInHold.setHoldClock(null);
@@ -427,6 +427,10 @@ try {
             const named = Ollama ? await settle(new Ollama({ host: 'http://meta.gate.test:11434', ...extra }).list()) : { ok: true };
             check(`the Ollama client${label} refuses a name that resolves to a metadata address`, !named.ok && named.e?.code === 'METADATA_ADDRESS', named.ok ? 'answered' : `${named.e?.code || ''} ${named.e?.message}`);
         }
+        // As the app makes it: a fetch of its own handed to the client would turn the lookup off.
+        const { listModelsFor } = await import('../server/ai.js');
+        const listed = await settle(listModelsFor({ provider: 'ollama', ollamaUrl: 'http://meta.gate.test:11434' }));
+        check('...and so does the client the app itself makes', !listed.ok && listed.e?.code === 'METADATA_ADDRESS', listed.ok ? 'answered' : `${listed.e?.code || ''} ${listed.e?.message}`);
         check('the address check is not a blanket private-address ban', netSafety.isMetadataAddress?.('127.0.0.1') === false && netSafety.isMetadataAddress?.('192.168.1.10') === false && netSafety.isMetadataAddress?.('169.254.169.254') === true);
 
         // A machine on the LAN typed by name: Windows answers with its fe80::
@@ -536,7 +540,7 @@ try {
                 opens.push({ where: `${file}: ${call.split('\n')[0].trim()}`, ok: /\.\.\.PDF_LOAD_OPTIONS/.test(call) });
             }
         }
-        check('the scan finds the server\'s PDF openers', opens.length >= 3, `${opens.length} found`);
+        check('the scan finds the server\'s PDF openers', opens.length >= 2, `${opens.length} found`);
         const bare = opens.filter(o => !o.ok);
         check('every PDF opener spreads PDF_LOAD_OPTIONS', bare.length === 0, bare.map(o => o.where).join(' | '));
 

@@ -14,6 +14,7 @@ import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import { serverText } from '../../utils/serverText';
 import { announce } from '../../utils/a11y';
+import MarkedText, { marked } from '../ui/MarkedText';
 
 // The hosted search backends. Their keys are write-only — Settings types a
 // replacement and never reads the stored value back.
@@ -191,7 +192,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             // leaving a green-looking row that has never been asked anything.
             testSearchKey(p);
         } catch (e: any) {
-            addToast('error', tr("Failed to save search key"), e?.message);
+            addToast('error', tr("The key wasn't saved"), e?.message);
         }
     };
 
@@ -221,7 +222,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             announce(tr("Search key removed"));
             setSearchKeyStatus(s => ({ ...s, [p]: { state: 'none' } }));
         } catch (e: any) {
-            addToast('error', tr("Failed to remove search key"), e?.message);
+            addToast('error', tr("The key wasn't removed"), e?.message);
         }
     };
 
@@ -240,7 +241,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             await writeSearxng(sent);
         } catch (e) {
             console.error('Autosave searxng_url failed:', e);
-            addToast('error', tr("Failed to save SearXNG URL"), e instanceof Error ? e.message : undefined);
+            addToast('error', tr("The address wasn't saved"), e instanceof Error ? e.message : undefined);
         }
         // Typed on since (Ctrl+S gives the field back while the save is out),
         // or came back to the field: it stays as it is, and leaving it saves
@@ -265,8 +266,8 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             } else {
                 addToast('error', serverText(result) || tr("Cannot reach SearXNG"));
             }
-        } catch {
-            addToast('error', tr("Cannot reach SearXNG at this URL"));
+        } catch (e: any) {
+            addToast('error', tr("Cannot reach SearXNG at this URL"), e?.message);
         }
     };
 
@@ -278,7 +279,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             await writeSearxng(SEARXNG_DEFAULT_URL);
         } catch (e) {
             console.error('Failed to set default searxng_url:', e);
-            addToast('error', tr("Failed to set default SearXNG URL"), e instanceof Error ? e.message : undefined);
+            addToast('error', tr("The address wasn't saved"), e instanceof Error ? e.message : undefined);
         }
     };
 
@@ -296,7 +297,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             useStore.setState({ aiWebSearch: enabled });
         } catch (e: any) {
             setWebSearch(previous);
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -352,7 +353,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                 <Field
                                     label={<>{tr("Search engine")}{' '}<span className="font-normal text-muted">{tr("(optional)")}</span></>}
                                     help={tr("A self-hosted SearXNG instance. Its results are added on top of the built-in Wikipedia, DuckDuckGo and GitHub sources — both when the AI curates learning resources and when it answers with the web.")}
-                                    hint={<>{tr("Self-hosted meta-search engine. Run")}{' '}<code className="bg-fill px-1 rounded">docker run -d -p 8080:8080 searxng/searxng</code> {tr("to get started.")}</>}
+                                    hint={<MarkedText as="code" className="bg-fill px-1 rounded" text={tr("Self-hosted meta-search engine. To get started, run {{command}}.", { command: marked('docker run -d -p 8080:8080 searxng/searxng') })} />}
                                 >
                                     {id => (
                                         // The buttons beside the field while the ROW

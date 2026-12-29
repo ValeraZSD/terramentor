@@ -38,8 +38,6 @@ import { useRootFontSize } from '../hooks/useRootFontSize';
 import { motionReduced } from '../utils/accessibility';
 import { failureText } from '../utils/failureText';
 import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
-import { TalkLineOverPage } from './talk/TalkLine';
-import TalkWay from './talk/TalkWay';
 
 /**
  * The atlas: the whole library as one space instead of one tree per course.
@@ -936,9 +934,9 @@ export default function AtlasView() {
     const progress = (
         <div className="space-y-1.5">
             <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300 tabular-nums">
-                {([['completed', tr("{{proven}} proven", { proven: num(stats.proven) })],
+                {([['completed', tr("{{proven}} proven", { count: stats.proven, proven: num(stats.proven) })],
                     ['in_progress', tr("{{learning}} in progress", { learning: num(stats.learning) })],
-                    ['not_started', tr("{{untouched}} not started", { untouched: num(stats.untouched) })]] as const).map(([status, words]) => (
+                    ['not_started', tr("{{untouched}} not started", { count: stats.untouched, untouched: num(stats.untouched) })]] as const).map(([status, words]) => (
                     <span key={status} className="inline-flex items-center gap-1.5 whitespace-nowrap"><TopicMark status={status} />{words}</span>
                 ))}
             </p>
@@ -1065,9 +1063,9 @@ export default function AtlasView() {
     // Two snap points, folded and open, and the handle between them is both a
     // button and a grip: a tap (or Enter) toggles it, a drag moves the sheet
     // with the finger, and letting go settles on the snap point the finger was
-    // flung towards, or on the nearer one after a slow drag (`sheetGesture.ts`,
-    // pinned by `atlas-sheet-gates.mjs`). Pointer capture, so a finger that
-    // leaves the strip mid-drag still drives it; one finger only.
+    // flung towards, or on the nearer one after a slow drag (`sheetGesture.ts`).
+    // Pointer capture, so a finger that leaves the strip mid-drag still drives
+    // it; one finger only.
     const sheetPx = (px: number | null, animate = false) => {
         const el = sheetRef.current;
         if (!el) return;
@@ -1226,8 +1224,6 @@ export default function AtlasView() {
             onWheelCapture={() => { taken.current++; }}
             onKeyDownCapture={() => { taken.current++; }}
         >
-            {/* Full screen covers the header and its line. */}
-            {fullscreen && <TalkLineOverPage />}
             <div className="relative min-h-0 flex-1">
             {/* One renderer for both surfaces: the Map is the same planet
                 unrolled (`flat`). Keyed on the surface, so a switch opens the
@@ -1255,8 +1251,6 @@ export default function AtlasView() {
                 clearDock={fullscreen || !narrow}
                 controls={!sheetCovers(narrow)}
                 player={player(narrow)}
-                // Full screen covers the assistant's button too: a talk going on is shown here.
-                above={fullscreen ? <TalkWay size="lg" className="pointer-events-auto !bg-popover border border-popover shadow-lg" /> : null}
             >
                 {surfaceSwitch}
             </GlobeMap>

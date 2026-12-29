@@ -18,6 +18,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 
+import { signsStay } from '../server/signs.js';
+
 export const VIEW_MIME = 'text/html;profile=mcp-app';
 
 const DIR = new URL('./views/', import.meta.url);
@@ -82,7 +84,8 @@ function policy(scriptHash, styleHash) {
 }
 
 const hash = (s) => `'sha256-${createHash('sha256').update(s, 'utf8').digest('base64')}'`;
-const source = (file) => readFileSync(new URL(file, DIR), 'utf8');
+/** With LF line ends, as the browser reads a page before it checks a hash: a Windows checkout has CRLF. */
+const source = (file) => readFileSync(new URL(file, DIR), 'utf8').replaceAll('\r\n', '\n');
 
 /** Every shipped language's words for these keys: `{ ru: { key: text } }`; English keys with no entry fall back to themselves. */
 function strings(keys) {
@@ -96,7 +99,7 @@ function strings(keys) {
         const picked = {};
         for (const key of keys) {
             for (const k of [key, ...PLURAL_SUFFIXES.map(s => key + s)]) {
-                if (typeof table[k] === 'string' && table[k]) picked[k] = table[k];
+                if (typeof table[k] === 'string' && table[k]) picked[k] = signsStay(table[k], m[1]);
             }
         }
         out[m[1]] = picked;

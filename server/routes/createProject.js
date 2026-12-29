@@ -15,20 +15,24 @@ import { LOW_MS } from '../timeLeft.js';
 import { longestCreationSilenceMs } from '../creationCalls.js';
 import { createSlotGate } from '../creationSlots.js';
 import {
-    WORK, batchTopics, buildProjectDescription, cleanSummary, firstLessons, linkTopic, outlineGapsError, planPhases, projectSources,
-    rememberWritten, sendBatchDone, writePhases, writeSections, writeTopics,
+    WORK, batchTopics, buildProjectDescription, cleanSummary, firstLessons, learnerGoal, linkTopic, outlineGapsError, planPhases,
+    projectSources, rememberWritten, sendBatchDone, writePhases, writeSections, writeTopics,
 } from '../creationStages.js';
 import { readSizeChoice, sizeForPhaseCount, sizeFromChoice, SIZE_CHOICES } from '../courseSize.js';
+import { suggestCourseLook } from '../courseLook.js';
 import { courseTime, windowOf } from '../courseTime.js';
 import { decideCourseShape, shapeByChoice, shapeByDate } from '../courseShape.js';
-import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
+import { hasPhaseSql, isWrittenInPhases, partsAddedSql } from '../creationState.js';
+import {
+    dropCreationContext, readCreationContext, saveCreationContext, saveNotes, saveParts, savePicked, saveSize, textMark,
+} from '../creationContext.js';
 import { askFirstLessons } from '../feedGen.js';
 import { asSourceRows, sourceWords, writeShortCourseNow } from '../shortCourses.js';
 import { readAverageMs, recordAverageMs } from '../durationAverages.js';
 import { getLanguage, getProjectLanguage, getUiLanguage, isSupportedLanguage, withLearning } from '../language.js';
 import { findLearningLanguage } from '../learningLanguage.js';
 import {
-    addProvenanceFields, decideProjectIdentity, languagesFromAcceptHeader, resolveCreationLanguage, typedName,
+    addProvenanceFields, decideProjectIdentity, languagesFromAcceptHeader, resolveCreationLanguage, typedName, withLearnerWords, wordsAfterEdit,
 } from '../projectIdentity.js';
 import * as tasks from '../tasks.js';
 import { scheduleNodeSync } from '../nodeEmbeddings.js';
@@ -36,10 +40,11 @@ import { scheduleSearchWords } from '../searchWords.js';
 import { getSetting } from '../settingsStore.js';
 import { photosWanted, startPhotos } from '../topicPhotos.js';
 import { activeGenerations } from '../creationRuns.js';
+import { partsQuestion } from '../fileParts.js';
 import { keepAwake } from '../keepAwake.js';
 import { claimStaged, filesLanguage as filesLanguageOf, loadStaged, StagedClaimedError } from '../stagedDocuments.js';
 import {
-    briefBlock, creationSources, hasSources, languageCheckBlock, sourceRanges, sourcesSummary, thinkBlock,
+    briefBlock, creationSources, hasSources, hasText, languageCheckBlock, sourceRanges, sourcesSummary, taughtRefs, thinkBlock, withoutTitled,
 } from '../sourceMaterial.js';
 import { newCoursePace, newCourseTime } from '../pace.js';
 import { readStudyDays, scheduleWindowError } from '../scheduling.js';
@@ -47,25 +52,32 @@ import { studyToday } from '../studyDay.js';
 import { nextProjectPosition, projectFieldError } from './projectRows.js';
 import { routeTable } from './routeTable.js';
 import { apiError, keyed, KeyedError, publicBody } from '../clientError.js';
+import { withAccountMark } from '../spendLimit.js';
 
 const app = routeTable('createProject');
 
 // The copy of a failure record that rides on the error frame and status
-// snapshot: only the fields plainCause reads (src/utils/failureCause.ts). The
-// stack, endpoint, body and raw answer stay in the task's own record. A message
+// snapshot: only the fields plainCause and failureFix read
+// (src/utils/failureCause.ts). The stack, body and raw answer stay in the task's own record. A message
 // not from the model endpoint is the one publicBody shows (`said`), since raw
 // file or database errors name a path or table. Its key comes with it.
 function screenFailure(record, error, said) {
     if (!record) return null;
     const fromModel = error?.httpStatus != null || error?.emptyReply === true || error?.looped === true;
-    const { error: text, messageKey, params } = fromModel ? { error: record.message, messageKey: record.messageKey, params: record.params } : said;
+    // Nothing answered, or the answer was no JSON: `said` is then only a reference
+    // number, while the task bar names the cause. A fixed text it is read from.
+    const cause = error?.message === 'fetch failed' ? 'fetch failed' : error instanceof SyntaxError ? 'The answer was not JSON' : null;
+    const { error: text, messageKey, params } = cause && !fromModel ? { error: cause } : fromModel ? { error: record.message, messageKey: record.messageKey, params: record.params } : said;
     return {
-        message: text,
+        message: fromModel ? withAccountMark(text, record.responseBody) : text,
         ...(messageKey ? { messageKey, ...(params ? { params } : {}) } : {}),
         httpStatus: record.httpStatus, model: record.model, attempts: record.attempts,
-        looped: record.looped, emptyReply: record.emptyReply, reasoningTokens: record.reasoningTokens,
+        looped: record.looped, emptyReply: record.emptyReply, finishReason: record.finishReason, reasoningTokens: record.reasoningTokens,
         produced: record.produced,
-        final: record.final, noModel: record.noModel, messageKey: record.messageKey, params: record.params,
+        final: record.final, noModel: record.noModel,
+        // Who refused or did not answer, so the screen names the provider and
+        // links its credits page. The learner's own setting; no key is in it.
+        endpoint: record.endpoint,
     };
 }
 
@@ -76,12 +88,14 @@ function setGeneratingFlag(projectId, value) {
 
 // The note a stopped run leaves at the top of its project; a continuation
 // that completes (`continue-creation` below) removes it.
-const NOTICE_TITLE = 'AI generation failed';
+const NOTICE_TITLE = "This course isn't finished yet";
+// What it was called before: a course stopped by an older version still has one.
+const OLD_NOTICE_TITLE = 'AI generation failed';
 const savePendingStmt = db.prepare('UPDATE projects SET creation_pending_links = ? WHERE id = ?');
 const projectExistsStmt = db.prepare('SELECT id FROM live_projects projects WHERE id = ?');
 const refreshNoticeStmt = db.prepare(`
     UPDATE nodes
-    SET description = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+    SET title = ?, description = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ? AND COALESCE(notes, '') = COALESCE(description, '')
 `);
 const nextTopPositionStmt = db.prepare(`
@@ -93,11 +107,16 @@ const insertNoticeStmt = db.prepare(`
     INSERT INTO nodes (project_id, parent_id, title, description, notes, status, is_note, position)
     VALUES (?, NULL, ?, ?, ?, 'not_started', 1, ?)
 `);
-const markCreationFinished = db.prepare('UPDATE projects SET creation_finished = 1 WHERE id = ?');
+const setFinishedStmt = db.prepare('UPDATE projects SET creation_finished = 1 WHERE id = ?');
+/** The course is whole: nothing is left to continue, so nothing is kept for it. */
+const markCreationFinished = db.transaction((projectId) => {
+    setFinishedStmt.run(projectId);
+    dropCreationContext(projectId);
+});
 const clearGeneratingStmt = db.prepare(`UPDATE projects SET ai_generating = 0, updated_at = ${NOW_ISO} WHERE id = ? AND ai_generating = 1`);
 const findNotice = db.prepare(`
     SELECT id FROM live_nodes nodes
-    WHERE project_id = ? AND is_note = 1 AND parent_id IS NULL AND title = ?
+    WHERE project_id = ? AND is_note = 1 AND parent_id IS NULL AND title IN (?, ?)
     LIMIT 1
 `);
 
@@ -109,12 +128,12 @@ function upsertUnfinishedNotice(projectId, reason) {
         return;
     }
     const title = NOTICE_TITLE;
-    const body = `${reason}\n\nThis project was partially generated by AI and may be incomplete.\nYou can continue editing it manually.`;
-    const existing = findNotice.get(projectId, title);
+    const body = `${reason}\n\nWhat was written before that is saved. Press Continue creating to finish it.`;
+    const existing = findNotice.get(projectId, title, OLD_NOTICE_TITLE);
     if (existing) {
         // A notice the learner wrote in is theirs: a later failure does not
         // overwrite it (the same test removeUnfinishedNotice keeps it by).
-        refreshNoticeStmt.run(body, body, existing.id);
+        refreshNoticeStmt.run(title, body, body, existing.id);
         return;
     }
     const maxPos = nextTopPositionStmt.get(projectId);
@@ -131,11 +150,11 @@ function markProjectAsUnfinished(projectId, reason) {
 function removeUnfinishedNotice(projectId) {
     const notices = db.prepare(`
         SELECT id FROM live_nodes nodes
-        WHERE project_id = ? AND is_note = 1 AND parent_id IS NULL AND title = ?
+        WHERE project_id = ? AND is_note = 1 AND parent_id IS NULL AND title IN (?, ?)
           AND COALESCE(notes, '') = COALESCE(description, '')
           AND NOT EXISTS (SELECT 1 FROM live_nodes c WHERE c.parent_id = nodes.id)
           AND NOT EXISTS (SELECT 1 FROM documents /* with deleted */ d WHERE d.node_id = nodes.id)
-    `).pluck().all(projectId, NOTICE_TITLE);
+    `).pluck().all(projectId, NOTICE_TITLE, OLD_NOTICE_TITLE);
     for (const id of notices) softDelete('nodes', id, { by: BY_APP });
 }
 
@@ -148,7 +167,7 @@ const hasPhase = db.prepare(`SELECT ${hasPhaseSql('?')}`).pluck();
 for (const id of interruptedCreations) {
     try {
         if (!isWrittenInPhases(runState.get(id))) continue;
-        upsertUnfinishedNotice(id, 'The app was closed while this course was being created.');
+        upsertUnfinishedNotice(id, 'Terramentor was closed while this course was being written.');
     } catch (e) {
         console.error('[AI Creation] Could not mark an interrupted creation:', e.message);
     }
@@ -163,6 +182,9 @@ const RECENT_GENERATION_TTL_MS = 5 * 60 * 1000;
 // (server/creationSlots.js): on a one-slot local server the next waits and says
 // so; on a hosted API up to three run together.
 const creationSlots = createSlotGate(aiConcurrency);
+
+/** How long a run waits for the learner to say which parts to teach, before it goes on with its own choice. */
+const ANSWER_MS = Number(process.env.CREATION_ANSWER_MS) || 10 * 60_000;
 
 /** What earlier runs on this machine measured per kind of call — the seed of a live ETA. */
 function creationSeeds() {
@@ -278,6 +300,10 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             // How many topics a short course's write made: the tree a
             // reattached page rebuilds from the database may hold more since.
             topicsWritten: null,
+            // The parts of the files the goal leaves out, once planned.
+            leftOut: null,
+            // The parts put to the learner, while the run waits for the answer.
+            question: null,
         },
     };
     activeGenerations.set(pendingGenKey, cancelHandle);
@@ -300,7 +326,10 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         // carries land, so the snapshot never regresses to a default.
         const s = cancelHandle.status;
         if (data.projectId !== undefined && data.projectId !== null) cancelHandle.projectId = data.projectId;
-        if (typeof data.phase === 'string') s.phase = data.phase;
+        if (typeof data.phase === 'string') {
+            s.phase = data.phase;
+            s.question = data.question ?? null;
+        }
         if (typeof data.messageKey === 'string') s.messageKey = data.messageKey;
         s.params = data.params || null;
         if (typeof data.overallProgress === 'number') s.overallProgress = data.overallProgress;
@@ -316,6 +345,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         if (data.by === 'bounds' || data.by === 'model' || data.by === 'fallback' || data.by === 'learner' || data.by === 'date') s.shapeBy = data.by;
         if (data.phase === 'sized' && SIZE_CHOICES.includes(data.size)) s.sizeChoice = data.size;
         if (data.phase === 'topics_written' && Array.isArray(data.topics)) s.topicsWritten = data.topics.length;
+        if (Array.isArray(data.leftOut)) s.leftOut = data.leftOut;
         if (typeof data.currentCategory === 'string') s.currentCategory = data.currentCategory;
         if (typeof data.currentElement === 'string') s.currentElement = data.currentElement;
         if (typeof data.currentSubElement === 'string') s.currentSubElement = data.currentSubElement;
@@ -428,7 +458,9 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         try {
             if (finalData) mirrorTask.finish();
             else if (userCancelled) mirrorTask.cancelled();
-            else mirrorTask.fail(keyed('AI creation failed'));
+            else mirrorTask.fail(keyed("Your course wasn't created"));
+            // Deleted while it was being written: no failure to come back to.
+            if (projectId && !projectExistsStmt.get(projectId)) tasks.forgetFailedCreation(projectId);
         } catch (err) {
             console.error('[create] settling the creation task failed:', err?.message);
         }
@@ -451,24 +483,85 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     };
     if (knownProjectId != null) adopt(knownProjectId, name);
 
+    // Waits for a model slot. A queued run says its place in line, and a cancel
+    // while waiting rejects like any abort.
+    const takeSlot = async () => {
+        releaseSlot = await creationSlots.acquire(abortController.signal, (position) => send({
+            phase: 'queued',
+            message: 'Waiting for another course to be written',
+            messageKey: 'Waiting for another course to be written',
+            queuePosition: position,
+        }));
+    };
+
+    /** Shows the parts and waits, with no model slot held: the units ticked, or null when nothing was changed in time. */
+    const askParts = async ({ files, picked }) => {
+        const id = randomUUID();
+        const signal = abortController.signal;
+        let timer, stopped, draft = null;
+        try {
+            const answer = new Promise((resolve, reject) => {
+                cancelHandle.answer = (units, isDraft) => {
+                    if (!isDraft) return resolve(units);
+                    draft = units.length ? units : null;
+                    // A page opened from now on shows these ticks.
+                    cancelHandle.status.question = { ...cancelHandle.status.question, picked: units };
+                };
+                timer = setTimeout(() => resolve(draft), ANSWER_MS);
+                stopped = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
+                signal.addEventListener('abort', stopped, { once: true });
+            });
+            tracker.pause(Date.now());
+            send({
+                phase: 'choosing_parts',
+                message: 'Which parts should it teach?',
+                messageKey: 'Which parts should it teach?',
+                question: { id, files, picked, until: Date.now() + ANSWER_MS },
+            });
+            releaseSlot?.();
+            releaseSlot = null;
+            const units = await answer;
+            cancelHandle.answer = null;
+            await takeSlot();
+            tracker.resume(Date.now());
+            send({ phase: 'parts_chosen', answered: units != null });
+            return units;
+        } finally {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', stopped);
+            cancelHandle.answer = null;
+        }
+    };
+    let ticked; // the learner's answer, asked for once a course
+
     const run = {
-        send, finish, adopt, startCall, endCall, tracker, isCancelled, curate, pendingLinks, savePending,
+        send, finish, startCall, endCall, tracker, isCancelled, curate, pendingLinks, savePending,
+        adopt(id, projectName) {
+            adopt(id, projectName);
+            if (ticked) savePicked(id, ticked); // answered before the project was made
+        },
         signal: abortController.signal,
         // Whether a run that fails marks its project unfinished. A
         // continuation of a project with nothing missing must not.
         leavesNotice: true,
         get projectId() { return projectId; },
+        /**
+         * The parts of the files the learner wants taught, or null when the plan's
+         * own choice (`taught`) stands. They are asked when it is `unsure` of some;
+         * a course planned a second time in the run follows the first answer.
+         */
+        async choose(src, taught, unsure) {
+            const q = partsQuestion(src, taught, unsure);
+            if (ticked === undefined && unsure.length) ticked = await askParts(q);
+            if (ticked && projectId) savePicked(projectId, ticked);
+            return ticked && (ticked.length !== q.picked.length || ticked.some(u => !q.picked.includes(u))) ? q.leavesOf(ticked) : null;
+        },
+        /** The answer given to the run this one continues. */
+        answeredBefore(units) { ticked = units; },
         go(body) {
             (async () => {
                 try {
-                    // Wait for a model slot. A queued run says its place in
-                    // line, and a cancel while waiting rejects like any abort.
-                    releaseSlot = await creationSlots.acquire(abortController.signal, (position) => send({
-                        phase: 'queued',
-                        message: 'Waiting for another course to be written',
-                        messageKey: 'Waiting for another course to be written',
-                        queuePosition: position,
-                    }));
+                    await takeSlot();
                     if (completed) { releaseSlot(); releaseSlot = null; return; }
                     releaseAwake = keepAwake.hold({ quietMs: longestCreationSilenceMs() });
                     await body(run);
@@ -498,8 +591,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
                             if (run.leavesNotice) markProjectAsUnfinished(
                                 projectId,
                                 wasCancelled
-                                    ? 'AI creation was cancelled.'
-                                    : `AI creation failed: ${said.error}`
+                                    ? 'You stopped the writing.'
+                                    : `The writing stopped before the end. ${said.error}`
                             );
                         } catch (cleanupError) {
                             console.error('[Cleanup] Failed:', cleanupError);
@@ -562,12 +655,19 @@ async function checkModel(send) {
     }
     if (!healthCheck.available) {
         // The status rides along, so the failure record can tell a server
-        // still loading its model (503: try again) from a wrong address. The
+        // still loading its model (503: try again) from a refused key. Not a
+        // 404: here no model was asked for, so it is the address. The
         // check's own sentence is the cause, with its key when it has one.
         const cause = healthCheck.messageKey
             ? new KeyedError(healthCheck.messageKey, healthCheck.params)
             : new KeyedError('AI provider is not available: {{reason}}', { reason: healthCheck.error });
-        throw Object.assign(cause, healthCheck.httpStatus ? { httpStatus: healthCheck.httpStatus } : {});
+        // Paused, or nothing connected: said by the check, and the record's
+        // word for which button the screen offers.
+        throw Object.assign(cause,
+            healthCheck.httpStatus && healthCheck.httpStatus !== 404 ? { httpStatus: healthCheck.httpStatus } : {},
+            healthCheck.endpoint ? { endpoint: healthCheck.endpoint } : {},
+            healthCheck.paused || healthCheck.noModel ? { final: true } : {},
+            healthCheck.noModel ? { noModel: true } : {});
     }
 
     const availableModels = healthCheck.models.map(m => m.name);
@@ -596,8 +696,98 @@ async function checkModel(send) {
     });
 }
 
-/** The node_sources writer of one run: `ids` are § numbers of `src`. */
-function sourceRecorder(src, documentIdOf) {
+/** What the screen shows while the scope is worked out. */
+const announceThinking = (send) => send({
+    phase: 'thinking',
+    message: 'Analyzing course scope...',
+    messageKey: 'Analyzing course scope',
+});
+
+/**
+ * The planning notes the phase plan reads, streamed to the creation screen. A
+ * failed call loses the notes, not the run, unless it was a final refusal.
+ */
+async function writePlanningNotes({ send, signal, startCall, endCall, tracker }, { name, description, asked, lang, src, time }) {
+    try {
+        startCall('thinking');
+        // The panel shows the notes, never a trace in another language.
+        const notes = await readPlanningNotes(
+            streamProjectThinking(name, description, signal, { lang, sources: thinkBlock(src, { asked }), time }),
+            chunk => send({ phase: 'thinking', thinkingChunk: chunk }),
+        );
+        endCall('thinking');
+        send({ phase: 'thinking_done' });
+        return notes;
+    } catch (thinkingError) {
+        tracker.abandon();
+        console.log('[AI] Thinking phase failed:', thinkingError.message);
+        // A final refusal ends the run here; any other failure only loses the notes.
+        if (signal.aborted || thinkingError?.final === true) throw thinkingError;
+        return thinkingError?.partial || '';
+    }
+}
+
+/**
+ * The course's summary, written to its row; the name when the call failed.
+ * With no goal its first words become the description, unless the learner
+ * wrote one meanwhile: `stored` is what the row held when the call was made.
+ */
+async function writeSummary({ send, signal, startCall, endCall, tracker }, projectId, { name, description, lang, src, stored }) {
+    send({
+        phase: 'summary',
+        message: 'Writing the course summary…',
+        messageKey: 'Writing the course summary…',
+    });
+    try {
+        const { system, user } = AI_PROMPTS.summarizeProjectDescription(name, description, { lang, sources: briefBlock(src) });
+        startCall('summary');
+        const reply = await generateResponse(user, system, [], { signal, temperature: 0.2, top_p: 0.8, operation: 'summary', job: 'courses', callId: 'create.summary' });
+        endCall('summary');
+        const summary = cleanSummary(reply);
+        db.prepare('UPDATE projects SET summary = ? WHERE id = ?').run(summary, projectId);
+        const fields = ['summary'];
+        if (!description && db.prepare('UPDATE projects SET description = ? WHERE id = ? AND description = ?')
+            .run(buildProjectDescription(summary), projectId, stored).changes > 0) fields.push('description');
+        stampProvenance(projectId, fields);
+        send({ phase: 'summary', summary });
+        return summary;
+    } catch (summaryError) {
+        tracker.abandon();
+        if (signal.aborted || summaryError?.final === true) throw summaryError;
+        console.log('[AI] Summary failed:', summaryError.message);
+        return name;
+    }
+}
+
+/**
+ * Take away a summary written for another name or goal, so that a run stopped
+ * before the new one is written still finds it missing. With no goal the
+ * description was made from it, and is the name again until it is, unless the
+ * learner wrote one meanwhile.
+ */
+function dropSummary(project, goal) {
+    project.summary = '';
+    db.prepare('UPDATE projects SET summary = NULL WHERE id = ?').run(project.id);
+    if (goal) return;
+    db.prepare('UPDATE projects SET description = ? WHERE id = ? AND description IS ?').run(project.name, project.id, project.description);
+    project.description = project.name;
+}
+
+/** Name the model as the writer of these project fields. */
+function stampProvenance(projectId, fields) {
+    try {
+        const row = db.prepare('SELECT generated_by FROM live_projects projects WHERE id = ?').get(projectId);
+        const next = addProvenanceFields(row?.generated_by, fields);
+        if (next) db.prepare('UPDATE projects SET generated_by = ? WHERE id = ?').run(next, projectId);
+    } catch (e) { console.log('[AI] Project provenance stamp failed:', e.message); }
+}
+
+/**
+ * The node_sources writer of one run: `ids` are § numbers of `src`. With
+ * `keepFor` (a project id) they are kept as they are too, for a continuation
+ * that reads the same `src` (creationContext.js).
+ */
+function sourceRecorder(src, documentIdOf, keepFor = null) {
     const insertSource = db.prepare(`
         INSERT INTO node_sources (node_id, document_id, page_from, page_to, char_from, char_to)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -607,6 +797,7 @@ function sourceRecorder(src, documentIdOf) {
         for (const r of sourceRanges(src, ids, documentIdOf)) {
             insertSource.run(nodeId, r.documentId, r.pageFrom, r.pageTo, r.charFrom, r.charTo);
         }
+        if (keepFor) saveParts(keepFor, nodeId, ids);
     };
 }
 
@@ -711,9 +902,6 @@ app.post('/api/ai/create-project', (req, res) => {
     const signal = run.signal;
 
     run.go(async () => {
-        let projectSummary = '';
-        let thinkingText = '';
-
         // No model connected: the one sentence that says so, before the first
         // call.
         chainFor('courses');
@@ -736,6 +924,8 @@ app.post('/api/ai/create-project', (req, res) => {
         // (server/projectIdentity.js), made at most once: a short course asks
         // only with a language open, a course in phases always.
         let identity = null;
+        // Does the description hold words of the model's?
+        let rewritten = false;
         const settleIdentity = async () => {
             if (identity) return;
             identity = await decideProjectIdentity({
@@ -754,7 +944,10 @@ app.post('/api/ai/create-project', (req, res) => {
             // A course from files whose name the model could not write takes
             // the first file's own title.
             name = identity.name || learnerName.trim() || runName;
-            description = identity.description;
+            // A rewrite never replaces the learner's words, it goes before them.
+            const rewrite = identity.descriptionFromAI ? identity.description : '';
+            description = withLearnerWords({ rewrite, typed: learnerDescription, typedName: ownName, name });
+            rewritten = !!rewrite && description.startsWith(rewrite);
             if (identity.explainIn || identity.teachesLanguage) {
                 if (identity.explainIn) {
                     projectLanguage = identity.explainIn;
@@ -778,6 +971,9 @@ app.post('/api/ai/create-project', (req, res) => {
             name: learnerName, goal: learnerDescription, src, words, signal,
         });
         const shape = shapeByDate(sizeChoice, judged, time);
+        // Only the learner's own words can ask for part of the files: the
+        // description may be one the identity step wrote.
+        const asked = withLearnerWords({ typed: learnerDescription, typedName: ownName });
         send({ phase: 'sized', shape: shape.shape, by: shape.by, size: sizeChoice });
         if (shape.shape === 'short') {
             if (learningCandidates.length || explainCandidates.length) await settleIdentity();
@@ -789,6 +985,7 @@ app.post('/api/ai/create-project', (req, res) => {
                     // the short course then names itself from its first source.
                     name: ownName,
                     goal: learnerDescription,
+                    asked,
                     color: projectColor,
                     icon: projectIcon,
                     // Resolved above; one left open was settled by the identity call.
@@ -797,6 +994,11 @@ app.post('/api/ai/create-project', (req, res) => {
                     time,
                     fill: shape.fill === true,
                     signal,
+                    choose: async (...args) => {
+                        const chosen = await run.choose(...args);
+                        if (chosen) send({ phase: 'writing_topics', message: 'Writing the topics', messageKey: 'Writing the topics' });
+                        return chosen;
+                    },
                 });
             } catch (err) {
                 // Its files gone to another course: in phases they are gone too.
@@ -811,8 +1013,8 @@ app.post('/api/ai/create-project', (req, res) => {
             }
             if (made) {
                 run.adopt(made.projectId, made.name);
-                markCreationFinished.run(made.projectId);
-                send({ phase: 'topics_written', projectId: made.projectId, projectName: made.name, topics: made.topics });
+                markCreationFinished(made.projectId);
+                send({ phase: 'topics_written', projectId: made.projectId, projectName: made.name, topics: made.topics, leftOut: made.leftOut });
                 if (findPhotos) startPhotos(made.projectId);
                 // Its first lessons are written next, as a course in phases asks
                 // for its own (creationStages.js): the creation screen waits for one.
@@ -827,31 +1029,9 @@ app.post('/api/ai/create-project', (req, res) => {
             }
         }
 
-        send({
-            phase: 'thinking',
-            message: 'Analyzing course scope...',
-            messageKey: 'Analyzing course scope',
-        });
-
+        announceThinking(send);
         await settleIdentity();
-
-        try {
-            startCall('thinking');
-            // Outer scope, so the outline step can read it after this block.
-            // The panel shows the notes, never a trace in another language.
-            thinkingText = await readPlanningNotes(
-                streamProjectThinking(name, description, signal, { lang: creationLang, sources: thinkBlock(src), time }),
-                chunk => send({ phase: 'thinking', thinkingChunk: chunk }),
-            );
-            endCall('thinking');
-            send({ phase: 'thinking_done' });
-        } catch (thinkingError) {
-            thinkingText = thinkingError?.partial || '';
-            tracker.abandon();
-            console.log('[AI] Thinking phase failed:', thinkingError.message);
-            // A final refusal ends the run here; any other failure only loses the notes.
-            if (signal.aborted || thinkingError?.final === true) throw thinkingError;
-        }
+        const thinkingText = await writePlanningNotes(run, { name, description, asked, lang: creationLang, src, time });
 
         await checkModel(send);
 
@@ -873,33 +1053,26 @@ app.post('/api/ai/create-project', (req, res) => {
                 nextProjectPosition(),
                 projectLanguage,
                 learningLanguage,
-                addProvenanceFields(null, [identity.nameFromAI && 'name', identity.descriptionFromAI && 'description']),
+                addProvenanceFields(null, [identity.nameFromAI && 'name', rewritten && 'description']),
                 sizeChoice,
                 ...windowOf(time),
             ).lastInsertRowid;
-            return { projectId: id, claimedDocs: stagedRows.length ? claimStaged(stagedRows.map(row => row.id), id, afterClaim, { all: true }) : new Map() };
+            const claimedDocs = stagedRows.length ? claimStaged(stagedRows.map(row => row.id), id, afterClaim, { all: true }) : new Map();
+            // For the run that continues this one, should it stop.
+            saveCreationContext(id, {
+                name: name.substring(0, 500),
+                goal: learnerGoal({ name, description }),
+                asked,
+                notes: thinkingText,
+                files: asSourceRows(stagedRows).map(row => ({
+                    documentId: claimedDocs.get(row.id), kind: row.file_type, mark: hasText(row) ? textMark(row.content) : null, map: row.map,
+                })),
+            });
+            return { projectId: id, claimedDocs };
         })();
         run.adopt(projectId, name.substring(0, 500));
         for (const job of afterClaim) job();
         const documentIdOf = (n) => claimedDocs.get(src.docs[n - 1]?.stagedId) ?? null;
-        // The description stays unless there is none, in which case the summary
-        // fills it. Later writes are compare-and-set against what THIS run last
-        // wrote, so a learner's edit is never overwritten.
-        let writtenDescription = (description || name).substring(0, 5000);
-        const writeDescriptionIfUntouched = (text) => {
-            const r = db.prepare('UPDATE projects SET description = ? WHERE id = ? AND description = ?')
-                .run(text, projectId, writtenDescription);
-            if (r.changes > 0) writtenDescription = text;
-            return r.changes > 0;
-        };
-        const stampProvenance = (fields) => {
-            try {
-                const row = db.prepare('SELECT generated_by FROM live_projects projects WHERE id = ?').get(projectId);
-                const next = addProvenanceFields(row?.generated_by, fields);
-                if (next) db.prepare('UPDATE projects SET generated_by = ? WHERE id = ?').run(next, projectId);
-            } catch (e) { console.log('[AI] Project provenance stamp failed:', e.message); }
-        };
-
         send({
             phase: 'init',
             message: 'Creating course…',
@@ -910,44 +1083,18 @@ app.post('/api/ai/create-project', (req, res) => {
             projectName: name.substring(0, 500),
         });
 
-        send({
-            phase: 'summary',
-            message: 'Writing the course summary…',
-            messageKey: 'Writing the course summary…',
+        const projectSummary = await writeSummary(run, projectId, {
+            name, description, lang: creationLang, src, stored: (description || name).substring(0, 5000),
         });
-
-        try {
-            const { system: sumSys, user: sumUser } = AI_PROMPTS.summarizeProjectDescription(name, description, { lang: creationLang, sources: briefBlock(src) });
-            startCall('summary');
-            const summaryResult = await generateResponse(sumUser, sumSys, [], { signal, temperature: 0.2, top_p: 0.8, operation: 'summary', job: 'courses', callId: 'create.summary' });
-            endCall('summary');
-            projectSummary = cleanSummary(summaryResult);
-            db.prepare('UPDATE projects SET summary = ? WHERE id = ?')
-                .run(projectSummary, projectId);
-            const summaryFields = ['summary'];
-            if (!description && writeDescriptionIfUntouched(buildProjectDescription(projectSummary))) {
-                summaryFields.push('description');
-            }
-            stampProvenance(summaryFields);
-
-            send({
-                phase: 'summary',
-                summary: projectSummary,
-            });
-        } catch (summaryError) {
-            tracker.abandon();
-            if (summaryError?.final === true) throw summaryError;
-            console.log('[AI] Summary failed:', summaryError.message);
-            projectSummary = name;
-        }
 
         // What every stage reads and adds to. `counts` is what was really
         // written, kept apart from the `work.total` estimate that only sizes
         // the progress bar.
         const ctx = {
             send, signal, startCall, endCall, tracker, isCancelled: run.isCancelled, curate: curateResources,
-            pendingLinks: run.pendingLinks, savePending: run.savePending, projectId, name, description, projectSummary, lang: creationLang, src,
-            recordSources: sourceRecorder(src, documentIdOf),
+            pendingLinks: run.pendingLinks, savePending: run.savePending, projectId, name, description, asked, projectSummary, lang: creationLang, src,
+            recordSources: sourceRecorder(src, documentIdOf, projectId),
+            choose: run.choose,
             // The form's Size row (courseSize.js): Medium and Full hold the plan.
             sizeChoice,
             time,
@@ -959,6 +1106,7 @@ app.post('/api/ai/create-project', (req, res) => {
         };
 
         const categories = await planPhases(ctx, { thinkingText });
+        saveSize(projectId, ctx.size, categories.length);
         const totalCategories = categories.length;
         ctx.counts.categories = totalCategories;
         tracker.phasesPlanned(totalCategories);
@@ -980,6 +1128,7 @@ app.post('/api/ai/create-project', (req, res) => {
                 title: c.title,
                 description: c.description,
             })),
+            leftOut: ctx.leftOut,
             overallProgress: Math.round((ctx.work.done / ctx.work.total) * 100),
         });
 
@@ -1014,8 +1163,6 @@ app.post('/api/ai/create-project', (req, res) => {
         db.prepare(
             'UPDATE projects SET ai_generating = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
         ).run(projectId);
-        // Only a project with NO description of its own takes the summary's.
-        if (!description) writeDescriptionIfUntouched(buildProjectDescription(projectSummary));
 
         // A whole curriculum just landed; map it once the writes settle.
         scheduleNodeSync();
@@ -1025,7 +1172,7 @@ app.post('/api/ai/create-project', (req, res) => {
         // What was written is mapped and named like any finished course;
         // a part left empty still makes this run a failure, not `complete`.
         if (ctx.gaps.length) throw outlineGapsError(ctx.gaps);
-        markCreationFinished.run(projectId);
+        markCreationFinished(projectId);
         if (findPhotos) startPhotos(projectId);
 
         return run.finish({
@@ -1089,12 +1236,23 @@ function readOutline(projectId) {
     const kids = (id) => childrenOf.get(id) || [];
     const phases = kids(0);
     const topics = phases.flatMap(p => kids(p.id).flatMap(s => kids(s.id)));
-    return { kids, phases, topics };
+    // Parts added to a finished course: the run writes those. Any other item
+    // with nothing under it is the learner's own topic, and complete.
+    const added = new Set(db.prepare(partsAddedSql).pluck().all(projectId));
+    const parentOf = new Map(rows.map(r => [r.id, r.parent_id]));
+    const isAdded = (id) => { for (let at = id; at != null; at = parentOf.get(at)) if (added.has(at)) return true; return false; };
+    // What the learner made beside a run's outline carries no `generated_by`. A
+    // course from before `creation_finished` may hold levels a run wrote without one.
+    const marked = rows.some(r => r.generated_by != null) && db.prepare('SELECT creation_finished FROM live_projects projects WHERE id = ?').pluck().get(projectId) != null;
+    const own = new Set(rows.filter(r => marked && r.generated_by == null).map(r => r.id));
+    /** A phase or section still to be filled. */
+    const unwritten = (r) => !kids(r.id).length && !own.has(r.id) && (!added.size || isAdded(r.id));
+    return { kids, phases, topics, unwritten };
 }
 
-function outlineHasWork({ kids, phases, topics }, pending) {
+function outlineHasWork({ kids, phases, topics, unwritten }, pending) {
     return !phases.length
-        || phases.some(p => !kids(p.id).length || kids(p.id).some(s => !kids(s.id).length))
+        || phases.some(p => unwritten(p) || kids(p.id).some(unwritten))
         || topics.some(t => pending.has(t.id));
 }
 
@@ -1129,7 +1287,7 @@ function creationUnfinished(projectId, finished) {
     const emptyByModel = phases.some(p => byModel(p)
         && (!kids(p.id).length || kids(p.id).some(s => byModel(s) && !kids(s.id).length)));
     if (emptyByModel) return true;
-    return !!findNotice.get(projectId, NOTICE_TITLE) && outlineHasWork(outline, pending);
+    return !!findNotice.get(projectId, NOTICE_TITLE, OLD_NOTICE_TITLE) && outlineHasWork(outline, pending);
 }
 
 /** Whether the course page offers "Continue creating" (`running`: a run is writing it now). */
@@ -1150,8 +1308,9 @@ app.get('/api/ai/continue-creation/:projectId', (req, res) => {
  * Carry on a creation that stopped half-way: fill only what is missing, in a
  * fresh run's order, on the same stream.
  *
- *  - no phases: they are planned (without planning notes, which are never
- *    stored);
+ *  - no phases: they are planned, from the planning notes the stopped run left;
+ *    notes and summary are written first where it left none, or where the
+ *    learner has since changed the name or the goal they were written for;
  *  - a phase with no sections gets them;
  *  - a section with no topics gets them (one batched call per phase where it
  *    can), and each new topic its link pass;
@@ -1159,13 +1318,17 @@ app.get('/api/ai/continue-creation/:projectId', (req, res) => {
  *    A topic without links is not enough: its search may have found nothing and
  *    would run twice. With resource hunting off the pass searches nothing.
  *
+ * Every call reads what an unbroken run would have given it: the goal, the notes,
+ * the size, the files' parts (creationContext.js).
+ *
  * Nothing that exists is rewritten. On success the notice and record go, so a
  * second continuation writes nothing. Frame indices are the nodes' positions.
  */
 app.post('/api/ai/continue-creation', async (req, res) => {
     const projectId = requestedId(req.body?.projectId);
     if (!projectId) return res.status(400).json(apiError('projectId is required'));
-    const project = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished, start_date, deadline, study_days FROM live_projects projects WHERE id = ?').get(projectId);
+    const readProject = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished, start_date, deadline, study_days, generated_by, left_out FROM live_projects projects WHERE id = ?');
+    let project = readProject.get(projectId);
     if (!project) return res.status(404).json(keyed('Course not found'));
     if (project.kind === 'deck') return res.status(400).json(keyed('A course made of cards has no outline to continue'));
     // A course with no phases (written in one call, a failed one-call,
@@ -1206,7 +1369,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         // Read again once the slot is ours: the learner may have edited the
         // outline while the run waited. A deleted topic leaves the record.
         const outline = readOutline(projectId);
-        const { kids, topics } = outline;
+        const { kids, topics, unwritten } = outline;
         const topicIds = new Set(topics.map(t => t.id));
         for (const id of run.pendingLinks) if (!topicIds.has(id)) run.pendingLinks.delete(id);
         const needsLinks = (t) => run.pendingLinks.has(t.id);
@@ -1227,7 +1390,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             resuming();
             if (stored.size) db.prepare('UPDATE projects SET creation_pending_links = NULL WHERE id = ?').run(projectId);
             removeUnfinishedNotice(projectId);
-            markCreationFinished.run(projectId);
+            markCreationFinished(projectId);
             return run.finish({ phase: 'complete', projectId, message: 'Nothing left to create', stats: { categories: 0, elements: 0, subElements: 0, resources: 0 } });
         }
 
@@ -1235,11 +1398,24 @@ app.post('/api/ai/continue-creation', async (req, res) => {
 
         // The files read again only for a run that has something to write,
         // and only the ones the outline was built from.
-        const { src, documentIdOf, sectionsOf } = projectSources(projectId, { beforeOutline: !outline.phases.length });
+        const kept = readCreationContext(projectId);
+        // The course too: its name or goal may have been edited in the wait.
+        project = readProject.get(projectId) ?? project;
+        const { src, documentIdOf, sectionsOf, asBefore } = projectSources(projectId, { beforeOutline: !outline.phases.length, kept });
+        const goal = learnerGoal({ ...project, oldName: kept && !kept.goal ? kept.name : '', saved: kept?.goal });
+        // Without a record of what the learner typed, nothing is left out.
+        const asked = !kept ? '' : kept.goal === goal && kept.name === project.name ? kept.asked || ''
+            : wordsAfterEdit({
+                goal, name: project.name, wasName: kept.name, asked: kept.asked || '',
+                // With no goal the row's description was the summary's first words.
+                was: `${kept.goal}\n${project.summary ? buildProjectDescription(project.summary) : ''}`,
+            });
+        // For the same goal and files, the parts the learner chose stand.
+        if (asBefore && kept?.picked && kept.goal === goal && kept.name === project.name) run.answeredBefore(kept.picked);
         const ctx = {
             send, signal: run.signal, startCall: run.startCall, endCall: run.endCall, tracker,
             isCancelled: run.isCancelled, curate, pendingLinks: run.pendingLinks, savePending: run.savePending,
-            projectId, name: project.name, description: project.description || '',
+            projectId, name: project.name, description: goal, asked,
             projectSummary: project.summary || project.name, lang: getProjectLanguage(projectId), src,
             // The Size row the course was made with (NULL = Auto).
             sizeChoice: readSizeChoice(project.size_choice),
@@ -1249,7 +1425,8 @@ app.post('/api/ai/continue-creation', async (req, res) => {
                 ...newCoursePace({ from: project.start_date }), from: project.start_date, deadline: project.deadline,
                 studyDays: readStudyDays(project.study_days),
             }),
-            recordSources: sourceRecorder(src, documentIdOf),
+            recordSources: sourceRecorder(src, documentIdOf, asBefore ? projectId : null),
+            choose: run.choose,
             // The links of topics whose phases already exist; a stage that
             // writes nodes stamps them with the model that wrote them.
             provenance: aiProvenance({ job: 'courses' }),
@@ -1258,9 +1435,17 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             gaps: [],
             work: { done: 0, total: 1 },
         };
-        const asItem = (r) => ({ id: r.id, title: r.title, description: r.description || '', sections: sectionsOf(r.id) });
+        const asItem = (r) => ({ id: r.id, title: r.title, description: r.description || '', sections: taughtRefs(src, sectionsOf(r.id), ctx.taught) });
         const asTopic = (r) => ({ id: r.id, title: r.title, description: r.description || '', links: r.links });
         let phases = outline.phases.map(asItem);
+        // A course that leaves parts out goes on doing so.
+        if (project.left_out && hasSources(src)) {
+            const claims = phases.map(p => p.sections);
+            const held = asBefore ? claims : withoutTitled(src, claims, JSON.parse(project.left_out));
+            ctx.taught = held.flat();
+            // A phase with no part is written from the whole files.
+            phases.forEach((p, i) => { p.sections = held[i].length ? held[i] : ctx.taught; });
+        }
 
         resuming();
         setGeneratingFlag(projectId, true);
@@ -1278,11 +1463,11 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         for (const p of phases) {
             total += WORK.CAT; done += WORK.CAT;
             const sections = kids(p.id);
-            if (!sections.length) { total += EST_EL * (WORK.EL + perSection); continue; }
+            if (!sections.length) { if (unwritten(p)) total += EST_EL * (WORK.EL + perSection); continue; }
             for (const s of sections) {
                 total += WORK.EL; done += WORK.EL;
                 const ts = kids(s.id);
-                if (!ts.length) { total += perSection; continue; }
+                if (!ts.length) { if (unwritten(s)) total += perSection; continue; }
                 total += ts.length * WORK.SE; done += ts.length * WORK.SE;
                 total += ts.filter(needsLinks).length * EST_RES * WORK.RES;
             }
@@ -1290,24 +1475,44 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         ctx.work = { done, total: Math.max(1, total) };
 
         if (!phases.length) {
-            phases = await planPhases(ctx);
+            const about = { name: project.name, description: goal, asked, lang: ctx.lang, src, time: ctx.time };
+            // Notes and summary were written for the name and goal of then.
+            const changed = !!kept && (kept.name !== project.name || kept.goal !== goal);
+            let thinkingText = changed ? '' : kept?.notes || '';
+            if (!thinkingText.trim()) {
+                announceThinking(send);
+                thinkingText = await writePlanningNotes(run, about);
+                if (changed) dropSummary(project, goal);
+                saveNotes(projectId, { name: project.name, goal, asked, notes: thinkingText });
+            }
+            if (!project.summary) {
+                ctx.projectSummary = await writeSummary(run, projectId, { ...about, stored: project.description });
+            }
+            phases = await planPhases(ctx, { thinkingText });
+            saveSize(projectId, ctx.size, phases.length);
             ctx.work.done += phases.length * WORK.CAT;
             send({
                 phase: 'categories_generated',
                 categories: phases.map((c, i) => ({ index: i, title: c.title, description: c.description })),
+                leftOut: ctx.leftOut,
                 overallProgress: Math.round((ctx.work.done / ctx.work.total) * 100),
             });
             await writePhases(ctx, phases);
         }
         ctx.counts.categories = phases.length;
-        // The size the plan judged, read back from phases an earlier run wrote.
+        // The size the plan judged, while the phases it was judged for stand.
+        if (!ctx.size && kept?.phases === phases.length) ctx.size = kept.size;
+        if (!ctx.size) {
+            // Else read back from the phases there are. The learner's Size row
+            // holds as for the first run (Medium stays medium, Long never drops
+            // to small).
+            ctx.size = sizeFromChoice(ctx.sizeChoice, sizeForPhaseCount(phases.length));
+            // A size read back that way may expect fewer phases than there are,
+            // so a dated course shares its room between the phases it really has.
+            ctx.phasesMade = phases.length;
+        }
         // Later phases are shown the sections before them and must not repeat
-        // any section or topic. The learner's Size row holds as for the first
-        // run (Medium stays medium, Long never drops to small).
-        ctx.size ??= sizeFromChoice(ctx.sizeChoice, sizeForPhaseCount(phases.length));
-        // A size read back that way may expect fewer phases than there are, so a
-        // dated course shares its room between the phases it really has.
-        ctx.phasesMade = phases.length;
+        // any section or topic.
         ctx.plan ??= phases.map(p => ({ title: p.title }));
         phases.forEach((p, ci) => rememberWritten(ctx, ci, p, kids(p.id), s => kids(s.id)));
 
@@ -1332,13 +1537,15 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             if (run.isCancelled()) throw new Error('Cancelled');
             const category = phases[catIdx];
             const existing = kids(category.id);
+            if (!existing.length && outline.phases.length && !unwritten(category)) continue;
             tracker.phaseStarted(catIdx);
 
             const sections = existing.length ? existing.map(asItem) : await writeSections(ctx, catIdx, category);
             const topicsOf = sections.map(s => (existing.length ? kids(s.id).map(asTopic) : []));
-            const empty = sections.filter((_, i) => !topicsOf[i].length);
+            const empty = sections.filter((s, i) => !topicsOf[i].length && (!existing.length || unwritten(s)));
 
-            const batched = empty.length ? await batchTopics(ctx, catIdx, category, empty) : null;
+            const filled = sections.map((s, i) => ({ title: s.title, topics: topicsOf[i].map(t => t.title) })).filter(s => s.topics.length);
+            const batched = empty.length ? await batchTopics(ctx, catIdx, category, empty, filled) : null;
             const batchFor = new Map();
             if (batched) {
                 for (const [k, subs] of batched) {
@@ -1353,6 +1560,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
                 const element = sections[elIdx];
                 const at = { catIdx, elIdx, category, element };
                 if (!topicsOf[elIdx].length) {
+                    if (!empty.includes(element)) continue;
                     const written = await writeTopics(ctx, catIdx, elIdx, category, element, sections, batchFor.get(elIdx) || []);
                     const plan = { topics: written, queries: undefined };
                     for (let seIdx = 0; seIdx < written.length; seIdx++) {
@@ -1377,7 +1585,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         if (ctx.gaps.length) throw outlineGapsError(ctx.gaps);
         db.prepare('UPDATE projects SET creation_pending_links = NULL WHERE id = ?').run(projectId);
         removeUnfinishedNotice(projectId);
-        markCreationFinished.run(projectId);
+        markCreationFinished(projectId);
         // Topics written by this run get theirs; ones that have photos keep them.
         if (photosWanted()) startPhotos(projectId);
 
@@ -1425,6 +1633,31 @@ app.post('/api/ai/cancel-creation', (req, res) => {
     res.json({ success: true, projectId: null, message: 'All active generations cancelled' });
 });
 
+// An icon and a colour for the title typed in the New course form, `look: null`
+// when there is none to offer. A form that closes stops it.
+app.post('/api/ai/course-look', async (req, res) => {
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    try {
+        res.json({ look: await suggestCourseLook(req.body?.name, { signal: gone.signal }) });
+    } catch (err) {
+        if (!gone.signal.aborted) res.status(500).json(publicBody(err));
+    }
+});
+
+// The learner's answer to a run that asks which parts of the files to teach.
+app.post('/api/ai/creation-parts', (req, res) => {
+    // `draft`: ticks that are not sent yet, taken when the wait ends.
+    const { runId, questionId, picked, draft } = req.body || {};
+    const units = Array.isArray(picked) ? [...new Set(picked)] : [];
+    const run = [...activeGenerations.values()].find(h => h.runId === runId);
+    const known = new Set(run?.status.question?.files.flatMap(f => f.parts.flatMap(p => p.units)));
+    if (!known.size || run.status.question.id !== questionId) return res.status(409).json(keyed('The course is no longer waiting for this answer.'));
+    if (!draft && !units.some(u => known.has(u))) return res.status(400).json(keyed('Keep at least one part.'));
+    run.answer(units.filter(u => known.has(u)), draft === true);
+    res.json({ success: true });
+});
+
 // Live snapshot of every in-flight creation, for a reload to reattach: phase,
 // progress, model and thinking so far. Per-node link counts come from the DB
 // (one aggregate query per run), so the rebuilt tree paints the same resource
@@ -1436,6 +1669,8 @@ app.get('/api/ai/creation-status', (req, res) => {
         WHERE n.project_id = ?
         GROUP BY r.node_id
     `);
+    // Only a finished course can have its parts changed: a run on one that has is that change being written.
+    const partsChanged = db.prepare("SELECT 1 FROM assistant_edits WHERE kind = 'parts' AND target_id = ? AND undone_at IS NULL LIMIT 1");
     const generations = [];
     const now = Date.now();
     for (const handle of [...activeGenerations.values(), ...recentGenerations.values()]) {
@@ -1453,6 +1688,7 @@ app.get('/api/ai/creation-status', (req, res) => {
         }
         generations.push({
             projectId: handle.projectId,
+            changes: !!partsChanged.get(handle.projectId ?? 0),
             name: handle.name,
             startedAt: handle.startedAt,
             resourceCounts,

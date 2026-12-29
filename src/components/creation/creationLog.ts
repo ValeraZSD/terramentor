@@ -45,6 +45,7 @@ export const SERVER_CREATION_MESSAGE_KEYS = [
     k("Choosing the course size"),
     k("Writing the topics"),
     k("Waiting for another course to be written"),
+    k("Which parts should it teach?"),
 ];
 
 // ACTIVITY LOG
@@ -248,14 +249,27 @@ export function eventToLogEntry(event: any): LogEntry | null {
                 // This warning row is the only one that says the short try
                 // failed: the size row then reads "A course in phases",
                 // the same as a run that was phased from the start.
-                message = i18n.t("Could not create the short course");
-                status = 'warning';
+                message = i18n.t("Writing it in phases instead");
+                status = 'success';
             } else if (phase === 'topics_written') {
                 message = i18n.t("{{n}} topics written", { count: event.topics?.length || 0, n: event.topics?.length || 0 });
                 status = 'success';
             } else {
                 message = i18n.t("Writing the topics");
                 status = 'running';
+            }
+            break;
+
+        // The run waits for the learner, or went on without them.
+        case 'choosing_parts':
+        case 'parts_chosen':
+            id = 'parts';
+            if (phase === 'choosing_parts') {
+                message = i18n.t("Which parts should it teach?");
+                status = 'running';
+            } else {
+                message = event.answered ? i18n.t("You chose the parts") : i18n.t("No answer came, so the app chose the parts");
+                status = event.answered ? 'success' : 'warning';
             }
             break;
 

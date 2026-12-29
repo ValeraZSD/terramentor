@@ -38,6 +38,11 @@
  * axe's "incomplete" results (it could not decide, mostly contrast over an
  * image or a gradient) are counted and printed, not gated.
  *
+ * The same screens are measured for layout faults (tools/lib/layoutFaults.mjs):
+ * a button that stops short of its column, a wrapped row with no shared edge,
+ * an icon off the middle of its box. None is allowed, and that check too must
+ * first find a fault planted for it.
+ *
  * Windows only: a CI runner on another system skips the whole suite (the
  * counts are taken with Windows fonts). On Windows it needs Edge or Chrome:
  * without one it is SKIPPED locally and fails in CI.
@@ -83,6 +88,7 @@ if (process.env.CI && process.platform !== 'win32') {
 
 const { visit, findBrowser, removeScratch, STATES, byText } = await import(pathToFileURL(join(ROOT, 'tools', 'docs-shots.mjs')).href);
 const { readyFor, BROKEN, acceptAllowlist } = await import(pathToFileURL(join(ROOT, 'tools', 'lib', 'axeScreens.mjs')).href);
+const { layoutFaults } = await import(pathToFileURL(join(ROOT, 'tools', 'lib', 'layoutFaults.mjs')).href);
 
 let browserPath;
 try {
@@ -224,10 +230,28 @@ const SELF_TEST = `(async () => {
     } finally { b.remove(); }
 })()`;
 
+/** A phone card with a lone button under a full-width field: a hole, and none once the button fills its line. */
+const LAYOUT_SELF_TEST = `(() => {
+    const card = document.createElement('div');
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.style.cssText = 'position:fixed;top:0;left:0;width:320px;padding:16px;background:#fff;z-index:9999';
+    card.innerHTML = '<div style="height:40px;border:1px solid #888"></div><button style="display:block;margin-top:12px;width:120px;height:40px;background:#ccc">Save</button>';
+    document.body.appendChild(card);
+    try {
+        const check = ${layoutFaults};
+        const short = check({ phone: true });
+        card.lastChild.style.width = '100%';
+        return short.length === 1 && short[0].kind === 'hole' && check({ phone: true }).length === 0;
+    } finally { card.remove(); }
+})()`;
+
 const seen = {};
 const undecided = {};
+const crooked = {};
 const broken = [];
 let selfTested = false;
+let layoutTested = false;
 const scratch = mkdtempSync(join(tmpdir(), 'axe-gates-'));
 const t0 = Date.now();
 try {
@@ -240,7 +264,10 @@ try {
         const result = await page.evaluate(RUN_AXE);
         seen[state] = result.violations;
         undecided[state] = result.incomplete;
+        const phone = variant.endsWith('phone');
+        crooked[state] = await page.evaluate(`(${layoutFaults})({ phone: ${phone} })`);
         if (!selfTested) { selfTested = true; check('axe reports a button with no name (the scan really runs)', await page.evaluate(SELF_TEST)); }
+        if (phone && !layoutTested) { layoutTested = true; check('the layout check reports a button that stops short of its card', await page.evaluate(LAYOUT_SELF_TEST)); }
     }, prepare, states);
 } finally {
     removeScratch(scratch);
@@ -306,6 +333,8 @@ for (const state of Object.keys(seen).sort()) {
     check(`${state}: no failure beyond the allowlist`, !worse.length, detail);
     check(`${state}: the allowlist is no higher than the screen`, !better.length,
         better.map(([rule, n]) => `        ${rule}: ${now[rule] ?? 0} now, ${n} allowed; lower it (node tools/axe-gates.mjs --accept)`).join('\n'));
+    check(`${state}: nothing stops short of its column or sits off its middle`, !crooked[state].length,
+        crooked[state].map((f) => `        ${f.kind} at ${f.rect[0]},${f.rect[1]}: ${f.text}`).join('\n'));
 }
 check('no screen drew an error page in place of itself', !broken.length, broken.map((s) => `        ${s}`).join('\n'));
 if (!only) {

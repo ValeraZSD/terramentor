@@ -81,7 +81,7 @@ export type ProviderGroup = { id: ProviderInfo['group']; title: string; hint?: s
 export const PROVIDER_GROUPS: ProviderGroup[] = [
     { id: 'signin', title: k("Sign in with an account"), hint: k("Log in on their own page; no key to copy.") },
     { id: 'key', title: k("Paste an API key"), hint: k("Each needs a key made on that company's website.") },
-    { id: 'local', title: k("Run it yourself") },
+    { id: 'local', title: k("Run a model yourself") },
 ];
 
 export const providerOf = (kind: ConnectionKind) => PROVIDERS.find(p => p.kind === kind) ?? PROVIDERS[PROVIDERS.length - 1];
@@ -110,7 +110,7 @@ export const FAILURE_TEXT: Record<ConnectionFailure, string> = {
     plan_limit: k("Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage."),
     plan_not_eligible: k("This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it."),
     spend_limit: k("The key works, but a spending limit set at the provider is used up. Raise the limit on the provider's site, then test again."),
-    other: k("The provider answered with an error."),
+    other: k("The provider answered with an error. Check the address and the key, or try again in a minute."),
 };
 
 /**

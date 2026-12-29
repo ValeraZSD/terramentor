@@ -582,6 +582,32 @@ input[type="password"]::-ms-clear {
   animation: setting-flash 1.2s ease-in-out;
 }
 
+/* The New course form's icon tile when the app chose its icon and colour
+   (`AppearancePicker`): a ring and a glow in the colour it took swell round it
+   and ebb away, and the new icon lands in it. */
+@keyframes look-glow {
+  0% { box-shadow: 0 0 0 0 transparent, 0 0 0 0 transparent; }
+  30% { box-shadow: 0 0 0 3px var(--look-ring), 0 0 16px 7px var(--look-glow); }
+  100% { box-shadow: 0 0 0 6px transparent, 0 0 26px 12px transparent; }
+}
+@keyframes look-glow-still {
+  0%, 100% { box-shadow: 0 0 0 3px transparent, 0 0 16px 7px transparent; }
+  30% { box-shadow: 0 0 0 3px var(--look-ring), 0 0 16px 7px var(--look-glow); }
+}
+@keyframes look-pop {
+  0% { transform: scale(0.8); }
+  45% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+.look-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: look-glow 1.4s ease-out both;
+}
+.look-pop { animation: look-pop 0.5s ease-out; }
+
 /* A section of a topic's card on Today (`ChapterSection`) has no side
    padding of its own: the card's padding holds it, so a ring on its edge ran
    through the first letter of every line. Its ring is a layer drawn out in
@@ -715,6 +741,12 @@ html[data-motion="reduce"] .setting-flash,
 html[data-motion="reduce"] .chapter-section.setting-flash::after {
   animation-duration: 1.2s !important;
 }
+/* The glow on a tile the app changed by itself fades in place instead of
+   swelling: it is the only sign that the tile changed. */
+html[data-motion="reduce"] .look-glow {
+  animation-name: look-glow-still;
+  animation-duration: 1.4s !important;
+}
 
 /* Moving between screens (src/utils/screenSwap.ts): the old screen stays on
    view until the new one is whole, then the two cross-fade, quickly enough to
@@ -820,7 +852,7 @@ html[data-larger-ui] :is(
   input:not([type="hidden"], [type="checkbox"], [type="radio"]),
   [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"],
   [role="menuitemcheckbox"], [role="option"], [role="radio"], [role="checkbox"]
-):not(.sr-only, [role="switch"], [data-cite-number], .flex-1[data-segment], :is(p, blockquote, .prose) a:not(.not-prose *),
+):not(.sr-only, [role="switch"], [data-cite-number], .flex-1[data-segment], [data-action-line] > *, :is(p, blockquote, .prose) a:not(.not-prose *),
   .min-w-14, .min-w-64, [class*="min-w-[5.5rem]"], [class*="min-w-[6rem]"], [class*="min-w-[8rem]"], [class*="min-w-[9rem]"], [class*="min-w-[9.5rem]"], [class*="min-w-[10rem]"], [class*="min-w-[12rem]"],
   [class*="min-w-[13rem]"], [class*="min-w-[14rem]"], [class*="min-w-[140px]"]) {
   min-width: var(--target-floor);
@@ -1146,6 +1178,25 @@ html[data-larger-ui] [data-switch-spill] {
 .animate-talk-hint {
   /* Once the orb has flown to the button it speaks of. */
   animation: talk-hint 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.15) 0.42s both;
+}
+
+/* The talk's control and its hint go under an open menu, list, model picker or
+   panel (z 110) but for the control's own: they would lie on a row, and moving
+   them away would close it. */
+body:has([role='menu'], [data-select-list], [data-model-list], [data-panel-popover]:not(#talk-float-panel)) .under-lists {
+  z-index: 109;
+}
+
+/* In the browser's top layer, over a widget in full screen: without the box a
+   browser draws round a popover. */
+.under-lists[popover] {
+  inset: auto;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  overflow: visible;
+  color: inherit;
+  background: none;
 }
 
 @keyframes toast-blip {
@@ -1613,6 +1664,34 @@ pre:has(> .visual-block) {
   font-family: inherit;
 }
 
+/* A widget in full screen (VisualBlock), in the browser's top layer: every line
+   up to the scroll undoes what the browser gives a popover. The frame takes the
+   width at which a page of its proportions fills the height. */
+.visual-block-full {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  color: inherit;
+  background: rgb(var(--c-white));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 100; /* for a browser without the top layer */
+  --widget-max: max(1000px, 100dvh);
+}
+.dark .visual-block-full {
+  background: rgb(var(--c-slate-900));
+}
+.visual-block-full .visual-block-stage > * {
+  width: min(100%, max(760px, (100dvh - 7.5rem) / var(--widget-ratio, 1))) !important;
+  margin-inline: auto;
+}
+
 /* A stage whose own scroll bar is drawn by the app (visuals/ScrollMeter, on a
    phone or a Mac, where the browser's bar takes no room): the browser's overlay
    bar would flash over it on every swipe. Only the bar goes; it still scrolls. */
@@ -1941,6 +2020,17 @@ body > div[id^="dvisual-mermaid-"] {
      on: read, never competing with a curve. */
   opacity: 0.55;
 }
+/* The chart is laid out left to right; the words in it keep their own order. */
+.vb-chart svg text {
+  unicode-bidi: plaintext;
+}
+/* The library draws a curve one pixel wide, as a row of short upright strokes:
+   round ends thicken them evenly, on a slope and on the flat alike. */
+.visual-block-stage .function-plot .graph path.line {
+  stroke-width: 2.25px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .visual-block-stage .function-plot .origin {
   stroke: var(--vb-muted);
   opacity: 0.6;
@@ -2231,5 +2321,45 @@ body > div[id^="dvisual-mermaid-"] {
     background-color: transparent;
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+}
+
+/* The welcome's buttons (welcome/StepBar.tsx) cover the card's foot from edge to
+   edge: --pad is the card's own padding, p-5 sm:p-8 in WelcomeFlow. */
+.step-bar {
+  --pad: 1.25rem;
+}
+@media (min-width: 640px) {
+  .step-bar {
+    --pad: 2rem;
+  }
+}
+
+/* They hold to the bottom of the window: a field reached with Tab or typed in
+   stops above them, never under them. Any window over 30rem, where StepBar's
+   own max-height rules end. */
+@media (min-height: 30.01rem) {
+  .step-bar {
+    position: sticky;
+  }
+  html:has(.step-bar) {
+    scroll-padding-bottom: calc(12.5rem + var(--safe-bottom));
+  }
+  /* The row's own buttons are on screen already: focus on one scrolls nothing
+     (they stand above the home bar's inset, so it needs no part here). */
+  .step-bar * {
+    scroll-margin-bottom: -12.5rem;
+  }
+}
+
+/* The Getting started list on a card narrow for its text (OnboardingCard.tsx):
+   a step's button goes under its label instead of beside it. */
+@container (max-width: 20rem) {
+  .first-steps {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0.5rem;
+  }
+  .first-steps button {
+    grid-column-start: 2;
   }
 }

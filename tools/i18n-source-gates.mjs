@@ -196,7 +196,7 @@ check('every toast message is a translation key, not a bare literal', bareToasts
 // Judging the key TEXT does not work — "In progress", "Zoom in" and "Use" are
 // good labels — so this reads the shape: two t() calls in one run of JSX with
 // nothing between them but a space, a <code>, or a short expression.
-const CALL = String.raw`\{\s*t\(\s*"(?:[^"\\]|\\.)*"[\s\S]{0,200}?\}`;
+const CALL = String.raw`\{\s*tr?\(\s*"(?:[^"\\]|\\.)*"[\s\S]{0,200}?\}`;
 const GLUE = String.raw`(?:\s|\{' '\}|\{" "\}|<code[^>]*>[\s\S]{0,60}?</code>|<span[^>]*>[\s\S]{0,40}?</span>|\{[A-Za-z0-9_.?\[\]' ()-]{1,60}\}|<strong>|</strong>|<b>|</b>)*`;
 const GLUED = new RegExp(`${CALL}${GLUE}${CALL}`, 'g');
 
@@ -213,17 +213,9 @@ const ADJACENT_LABELS = new Set([
     'ProjectsGrid.tsx:Activity log',                 // a heading beside a status
     'AnkiImportModal.tsx:{{cards}} cards',           // "N cards" · "from M decks"
     'ProjectImportZone.tsx:{{count}} cards',         // a linked course: name · N cards · M questions
+    'AISettings.tsx:The model you connect here gets the text a lesson or a chat needs, including what you wrote in About you. A model on this computer keeps that text on it. Web searches send words from your topics and questions to search sites; you can turn them off. If you turn on sync, your library is also copied to the server you sync with.', // whole sentences in one paragraph
+    'AtlasCard.tsx:{{count}} topics',                // a row of facts
     'GlobalFlashcardReview.tsx:{{min}} of {{length}} cards', // a row of facts: position · skipped · deleted
-]);
-/**
- * Split sentences that are known and not yet rewritten. They
- * are listed one by one so a NEW one fails; shortening this list is the work.
- */
-const KNOWN_SPLIT = new Set([
-    'AnkiImportModal.tsx:new cards arrive a few a day rather than all at once',
-    'DeckForecast.tsx:reviews due in the next {{length}} days',
-    'EmojiPicker.tsx:Use',
-    'EmojiPicker.tsx:— use it as a custom icon above',
 ]);
 
 const split = [];
@@ -232,14 +224,24 @@ for (const file of files) {
     const src = readFileSync(file, 'utf8');
     const name = file.split(/[\\/]/).pop();
     for (const m of src.matchAll(GLUED)) {
-        const keys = [...m[0].matchAll(/t\(\s*"((?:[^"\\]|\\.)*)"/g)].map((x) => x[1]);
+        const keys = [...m[0].matchAll(/\btr?\(\s*"((?:[^"\\]|\\.)*)"/g)].map((x) => x[1]);
         if (keys.length < 2) continue;
         const id = `${name}:${keys[0]}`;
-        if (ADJACENT_LABELS.has(id) || KNOWN_SPLIT.has(id)) continue;
+        if (ADJACENT_LABELS.has(id)) continue;
         split.push(`${at(file, src, m.index)}  ${keys.map((k) => JSON.stringify(k.slice(0, 40))).join(' + ')}`);
     }
 }
 check('no sentence is built out of more than one key', split);
+
+// "{n}%" in JSX is English's order and spacing: German writes "45 %", Turkish
+// "%45". `percent()` (src/utils/percent.ts) asks the language.
+const gluedPercent = [];
+for (const file of files) {
+    if (!file.endsWith('.tsx')) continue;
+    const src = readFileSync(file, 'utf8');
+    for (const m of src.matchAll(/\}%(?=\s*(?:<|\{|\r?\n))/g)) gluedPercent.push(at(file, src, m.index));
+}
+check('no percent sign is typed after a number in the markup: percent() writes it', gluedPercent);
 
 // --- 5. a literal-label tuple is not translated ------------------------------
 // The Create-Project modal's tabs were `['ai', 'With AI']` — a table of bare
@@ -624,8 +626,16 @@ console.log('--- what a screen says when something failed ---');
             ['nothing at all', undefined, 'FALLBACK'],
             ['a thrown string', 'boom', 'FALLBACK'],
             ['a status line with its reason phrase', new Error('API error: 502 Bad Gateway'), 'FALLBACK'],
-            ["a server's reason after a status, kept", new Error('Course import failed (422): missing title'), 'Course import failed (422): missing title'],
+            ['a request line with its status, whatever follows it', new Error('Course import failed (422): missing title'), 'FALLBACK'],
+            ["a model refused for a cause the app knows: the cause, as the task bar says it", new Error('Chat request to https://openrouter.ai/api/v1 failed (402): {"error":{"message":"Insufficient credits"}}'), 'Your OpenRouter account is out of credit. Add credit there, then try again.'],
+            ["a model refused for a cause the app does not know", new Error('Chat request to https://openrouter.ai/api/v1 failed (418): {"error":{"message":"teapot"}}'), 'FALLBACK'],
+            ["the database's own words", new Error('SQLITE_BUSY: database is locked'), 'FALLBACK'],
+            ["the database's own words, without its code", new Error('database is locked'), 'FALLBACK'],
+            ['a system error code', new Error('connect ECONNREFUSED 127.0.0.1:11434'), 'FALLBACK'],
             ['a request that timed out (TimeoutError)', named('TimeoutError', 'The operation timed out.'), 'FALLBACK'],
+            ['a refusal of ours with its path removed, kept', new Error('The folder <path> could not be read.'), 'The folder <path> could not be read.'],
+            ['our own word on a pasted reply, kept', new Error('That is not valid JSON. Paste the whole reply.'), 'That is not valid JSON. Paste the whole reply.'],
+            ["the engine's word on a reply, replaced", new Error('"oops" is not valid JSON'), 'FALLBACK'],
             ["a server's reason, kept as it came", new Error('Incorrect password'), 'Incorrect password'],
             ["a server's reason with a number in it, kept", new Error('Too many attempts. Try again in 30s.'), 'Too many attempts. Try again in 30s.'],
         ];
@@ -673,14 +683,12 @@ console.log('\n--- plain words: what a learner reads while something is made ---
     // What a person may TYPE to find a setting (the `words` lists only): one of
     // these phrases is shown only under a result it was typed for.
     const typed = new Set(SETTINGS_INDEX.map((e) => e.words).filter(Boolean));
-    // A connection test's answer, shown in Settings under the address it tried.
-    const connectionTest = (key) => /^The endpoint (?:timed out|answered HTTP|could not (?:connect|be reached))/.test(key);
     const name = (f) => relative(root, f).replace(/\\/g, '/');
     const worded = [];
     let read = 0;
     for (const [key, { files: users }] of collectAppKeys(root)) {
         const seen = [...users].map(name).filter(f => !TECHNICAL.some(re => re.test(f)));
-        if (!seen.length || KEPT.has(key) || typed.has(key) || connectionTest(key)) continue;
+        if (!seen.length || KEPT.has(key) || typed.has(key)) continue;
         read++;
         const word = key.replace(/\{\{[^}]*\}\}/g, '').match(WORKINGS)?.[0];
         if (word) worded.push(`${seen[0]}  "${word}" in ${JSON.stringify(key.slice(0, 90))}`);

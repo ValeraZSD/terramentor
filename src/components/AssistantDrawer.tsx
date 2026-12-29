@@ -10,8 +10,8 @@ import { modelLine, modelMarks, sameModel, type ModelIdentity, type ModelMark } 
 import { inlineArrow, isRtl } from '../utils/direction';
 import { splitChecks, splitWriteBlocks, untypedOfSend } from '../utils/assistantWrites';
 import {
-    CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, OutlineProposals, ProjectChangeProposals,
-    RememberProposals, ReportProposals, SaveProposals, TopicChangeProposals, WrongProposals,
+    CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, OutlineProposals, PracticeButton, ProjectChangeProposals,
+    RememberProposals, ReportProposals, SaveProposals, TopicChangeProposals, WordListProposals, WrongProposals,
 } from './AssistantProposals';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import { CompareFootContext } from './CompareCard';
@@ -43,7 +43,7 @@ import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction,
 import AssistantHeader from './AssistantHeader';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
-import { isAIUsable, isAINotConnected } from '../utils/aiStatus';
+import { canStartWordList, isAIUsable, isAINotConnected } from '../utils/aiStatus';
 import ConnectAIActions from './ConnectAIActions';
 import CopyButton from './CopyButton';
 import ChatTurnError from './ChatTurnError';
@@ -82,8 +82,8 @@ import TalkLog from './talk/TalkLog';
 import TalkNotice from './talk/TalkNotice';
 import LostWords from './talk/LostWords';
 import { askInTalk, clearTalkNotice, forgetPreparedIn, preparedSeen, takeTalkDraft, useTalk } from './talk/talk';
-import { useAssistantCovered } from './talk/TalkLine';
-import { useTalkTopic } from './talk/TalkWay';
+import { useAssistantCovered } from './talk/useAssistantCovered';
+import { useTalkTopic } from './talk/useTalkWords';
 import { useServerDown } from '../hooks/useServerDown';
 import { isUnreached, serverDown } from '../utils/serverReach';
 
@@ -1535,6 +1535,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         settledPhotos = Array.isArray(evt.photos) ? evt.photos as ChatPhoto[] : null;
                         settledCitations = Array.isArray(evt.citations) ? evt.citations as Citation[] : null;
                     }
+                    // Stopped, and none of its text kept: the model had declined.
+                    else if (stopped) full = '';
                     settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                     if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
                     wroteIt = { answered_by: evt.answeredBy ?? null, settings_before: evt.settingsBefore ?? null };
@@ -1943,7 +1945,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 untyped: sentUntyped,
             }, {
                 signal: controller.signal,
-                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; settledPhotos = meta.photos ?? null; settledCitations = meta.citations ?? null; terminal = true; stopped = !!meta.cancelled; },
+                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; settledPhotos = meta.photos ?? null; settledCitations = meta.citations ?? null; terminal = true; stopped = !!meta.cancelled; if (stopped && !settled?.trim()) full = ''; },
                 onThinkingChunk: delta => { if (delta.trim()) reasoned = true; appendReasoning(assistantId, delta); },
                 onTask: id => { taskId = id; liveTaskRef.current = id; attachedRef.current.add(id); },
                 onNote: setNote,
@@ -1964,7 +1966,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // reasoned first is kept by the server; it stays on the follow-up
             // path, which reads it back and raises the card under it.
             // One that changed a setting is kept too (server/chatTurn.js `saveAssistant`).
+            // One the model declined keeps its question there, whatever it wrote;
+            // files sent without words stay on the card, to be sent again.
+            const refused = e?.failure?.finishReason === 'content_filter';
+            if (refused && !message) { full = ''; reasoned = false; }
             if (e?.turnEnded && !full.trim() && !reasoned && !changesOf(actionsRef.current).length) terminal = true;
+            if (refused && message) terminal = false;
             if (!controller.signal.aborted) {
                 // A send that never reached the computer: said at once, not
                 // after the probe raises the line (up to its eight seconds),
@@ -2373,7 +2380,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             .finally(() => setLoadingHistory(false));
     };
 
-    // Changes the tutor prepared in a talk: the line under the header speaks of each until its answer is in view
+    // Changes the tutor prepared in a talk: the talk's floating control speaks of each until its answer is in view
     // here, and its press brings the conversation up.
     const prepared = useTalk(s => s.prepared);
     const bringPrepared = useTalk(s => s.showPrepared);
@@ -2384,13 +2391,25 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // Those that came while the learner could not see them (the assistant closed or covered, on its list or another
     // conversation): more may have been said since, so the first of them is what opens.
     const missedRef = useRef(new Set<number>());
+    /** Those that were on this conversation with nothing over it: known here, read or not. */
+    const metRef = useRef(new Set<number>());
     /** The newest that was brought up as it came. */
     const followedRef = useRef(0);
     /** The answer to keep in sight (null for the log's end): its box grows after it is drawn (a card says what its
      *  check found), so the button at its foot stays until the reader touches the log. */
     const [boxShown, setBoxShown] = useState<{ in: number; row: number | null } | null>(null);
-    useEffect(() => {
-        for (const b of prepared) if (!inSight || (conversationId !== null && b.in !== conversationId)) missedRef.current.add(b.id);
+    /** One is to be brought up and the log has not moved yet: a frame drawn now shows where it was left, so nothing in it is seen. */
+    const movingRef = useRef(false);
+    // Before the next frame, which looks at what is in view: at the log's old place that may be the newest.
+    useLayoutEffect(() => {
+        const away = (b: { in: number }) => conversationId !== null && b.in !== conversationId;
+        // One that came in sight is not missed for a dialog over it since (a photo opened from the log).
+        if (!open || showList) metRef.current.clear();
+        for (const b of prepared) {
+            if (away(b) || (!inSight && !metRef.current.has(b.id))) missedRef.current.add(b.id);
+            else metRef.current.add(b.id);
+        }
+        for (const id of metRef.current) if (!prepared.some(b => b.id === id && !away(b))) metRef.current.delete(id);
         if (!open || covered || streaming || loadingHistory || !prepared.length) return;
         if (!preparedHere.length) {
             if (!bringPrepared || talking) return;
@@ -2403,7 +2422,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const missed = preparedHere.find(id => missedRef.current.has(id));
         const newest = preparedHere[preparedHere.length - 1];
         for (const id of preparedHere) missedRef.current.delete(id);
-        if (missed !== undefined) setBoxShown({ in: conversationId!, row: missed });
+        if (missed !== undefined) { movingRef.current = true; setBoxShown({ in: conversationId!, row: missed }); }
         // Scrolled up in what was said, the reader is left where they are.
         else if (newest > followedRef.current && followTalkRef.current) setBoxShown({ in: conversationId!, row: null });
         // The newest left may be an older one, once the last was seen.
@@ -2411,6 +2430,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     }, [open, covered, inSight, streaming, prepared, preparedHere, bringPrepared, conversationId, showList, loadingHistory, talking]);
     useEffect(() => {
         if (!boxShown) return;
+        movingRef.current = false;
         // Away from it, or on to the next question: it has been seen.
         if (!open || streaming || showList || boxShown.in !== conversationId) { setBoxShown(null); return; }
         return scroll.holdBottom(boxShown.row === null ? undefined : `[data-message-id="${boxShown.row}"]`, () => setBoxShown(null));
@@ -2428,6 +2448,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const content = scroll.contentRef.current;
         if (!inSight || loadingHistory || !preparedHere.length || !log || !content) return;
         const look = () => {
+            if (movingRef.current) return;
             const view = log.getBoundingClientRect();
             preparedSeen(preparedHere.filter(id => {
                 const row = content.querySelector(`[data-message-id="${id}"]`);
@@ -2795,7 +2816,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     const settings = m.role === 'assistant' ? splitSettingChanges(m.content).changes : [];
                     const prepared = choices.length + changesOf(m.actions).length + settings.length + writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length > 0;
+                        + writes.shorts.length + writes.wordLists.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
                     const savedId = dbIdRef.current.get(m.id) ?? m.id;
@@ -2954,6 +2975,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 (utils/assistantWrites.ts). Nothing
                                                 here happens until they press it. */}
                                             <CheckButtons checks={splitChecks(m.content).checks} labels={labels} />
+                                            <PracticeButton practice={splitChecks(m.content).practice} onOpen={() => { if (!docked) onClose(); }} />
                                             <CardProposals cards={writes.cards} labels={labels} turnKey={turnKey} />
                                             {/* An item on their screen it checked and
                                                 found wrong: Report sends the same
@@ -2994,6 +3016,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 attachments={conversationFiles}
                                                 turnKey={turnKey}
                                                 onOpen={() => { navigate('/projects'); if (!docked) onClose(); }}
+                                            />
+                                            {/* A list of words to learn: the press makes a
+                                                deck, and a task chooses its words. */}
+                                            <WordListProposals
+                                                lists={writes.wordLists}
+                                                turnKey={turnKey}
+                                                ready={canStartWordList(status)}
+                                                onOpen={(projectId) => { navigate(`/project/${projectId}`); if (!docked) onClose(); }}
                                             />
                                             {/* A sentence they wrote about themselves,
                                                 offered for About you: drawn only once
@@ -3097,6 +3127,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         action={noModelCard
                             ? <ConnectAIActions returnTo={window.location.pathname} onLeave={() => { if (!docked) onClose(); }} />
                             : undefined}
+                        onSetUpAI={() => { navigate('/settings#ai'); if (!docked) onClose(); }}
                     />
                 )}
 
@@ -3162,7 +3193,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     the conversation list hides that card, so the notice is
                     back while the list is open. Nor does it ask for a model
                     the chat job already has on its own list. */}
-                {status && !streaming && !isAIUsable(status) && !(noModelCard && !showList) && !(isAINotConnected(status) && status.chatReady === true) && (
+                {status && !streaming && !isAIUsable(status) && !(status.paused && turnError?.failure?.final && !showList) && !(noModelCard && !showList) && !(isAINotConnected(status) && status.chatReady === true) && (
                     <AIUnavailableNotice
                         status={status}
                         connectHeadline={tr("Connect an AI model so the assistant can answer")}

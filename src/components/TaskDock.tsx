@@ -1,9 +1,10 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useId } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useId } from 'react';
 import { api } from '../api';
 import { useStore } from '../store';
 import { AITaskSummary } from '../types';
-import { X, Check, AlertTriangle, BookOpen, ChevronUp, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
-import { TaskDetailModal, TaskFailureModal } from './overlays';
+import { X, Check, AlertTriangle, BookOpen, ChevronUp, CirclePause, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
+import TaskFailure from './TaskFailure';
+import { TaskDetailModal } from './overlays';
 import { useCreationRuns } from './creation/creationRuns';
 import { useTyping } from './PhoneNavBar';
 import { KIND_LABEL, taskPlace, taskStateKey, taskTitle } from '../utils/taskPlace';
@@ -17,7 +18,10 @@ import { useCourseReady } from '../hooks/useCourseReady';
 import { isBeingWritten, type CourseReady } from '../utils/courseReady';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
-import { failureMessage, progressLine, progressWord, storedError } from '../utils/serverText';
+import { percent } from '../utils/percent';
+import { progressLine, progressWord, storedError } from '../utils/serverText';
+import { failureIsCalm, failureReason, isPause, notDoneKey } from '../utils/failureCause';
+import { retryForTask } from './creation/creationRuns';
 import { announce } from '../utils/a11y';
 import { Button, IconButton } from './ui/Button';
 import OwnLine from './ui/OwnLine';
@@ -47,7 +51,9 @@ function useTaskAccent(projectColor: string | null | undefined) {
 /**
  * How long a FINISHED task stays before it clears itself. Every terminal state
  * clears, a FAILURE included; it just gets longer, because it is the one a
- * reader has to decide something about. Neither is a place things live: what
+ * reader has to decide something about. Two wait for their ✕ instead (the
+ * sweep below): a course that was not finished, and what the app's last run
+ * left unfinished. Neither is a place things live: what
  * ran, how long it took and what went wrong is in the activity log
  * (`ai.failed` / `ai.stream_failed` carry the message), so nothing is lost
  * when the row goes.
@@ -95,7 +101,7 @@ function progressText(task: AITaskSummary): string {
     if (task.status !== 'running') return i18n.t(taskStateKey(task));
     // running
     const p = task.progress;
-    if (p.percent != null) return `${p.percent}%`;
+    if (p.percent != null) return percent(p.percent);
     return progressWord(p);
 }
 
@@ -140,6 +146,18 @@ function sortTasks(tasks: AITaskSummary[]): AITaskSummary[] {
         return a.createdAt < b.createdAt ? -1 : 1;
     });
 }
+
+/** Said where it is read, so a row here would only repeat it: lessons the app
+ *  was writing ahead (nobody pressed anything, the writer tries again by
+ *  itself, and the page says it in the lesson's own place), and, while AI is
+ *  paused or no model is connected, the app's other work and a chat turn. A
+ *  question that failed is said under it while the assistant is open. */
+const saidElsewhere = (t: AITaskSummary, chatOpen: boolean): boolean => {
+    if (t.status !== 'error' || !t.failure) return false;
+    if (chatOpen && t.kind === 'today_chat') return true;
+    const app = t.origin?.surface === 'app';
+    return (app && t.kind === 'feed') || ((isPause(t.failure) || !!t.failure.noModel) && (app || t.origin?.surface === 'assistant'));
+};
 
 /** The one that is being worked on; a course being written before all else, it
  *  is what the learner is waiting for. */
@@ -222,14 +240,18 @@ function RowExit({ leaving, children }: { leaving: boolean; children: React.Reac
     );
 }
 
+/** It ended without a result, and nothing broke: the app was closed, or AI is paused. */
+const isCalm = (task: AITaskSummary) => !!task.failure && failureIsCalm(task.failure);
+
 /** The task's state as a shape: working, waiting, done, failed, or stopped. */
 function StateIcon({ task }: { task: AITaskSummary }) {
     const shape = 'h-5 w-5 shrink-0';
     if (task.status === 'running') return <Loader2 className={`${shape} animate-spin text-accent-fg`} aria-hidden="true" />;
     if (task.status === 'queued') return <Hourglass className={`${shape} text-secondary`} aria-hidden="true" />;
     if (task.status === 'done') return <Check className={`${shape} text-success`} aria-hidden="true" />;
-    if (task.status === 'error' && !task.failure?.interrupted) return <AlertTriangle className={`${shape} text-danger`} aria-hidden="true" />;
-    return <CircleStop className={`${shape} text-secondary`} aria-hidden="true" />;
+    if (task.status === 'error' && !isCalm(task)) return <AlertTriangle className={`${shape} text-warning`} aria-hidden="true" />;
+    const Ended = task.failure && isPause(task.failure) ? CirclePause : CircleStop;
+    return <Ended className={`${shape} text-secondary`} aria-hidden="true" />;
 }
 
 /** What a row's two lines say. `state` is never left out; `about` is where the
@@ -239,11 +261,13 @@ function useRowWords(task: AITaskSummary) {
     const kindLabel = tr(KIND_LABEL[task.kind] ?? k("AI task"));
     const title = taskTitle(task, tr);
     const said = (words: string) => title.toLowerCase().includes(words.toLowerCase());
-    const reason = task.status === 'error' ? failureMessage(task.failure) ?? storedError(task) : undefined;
+    const reason = task.status !== 'error' ? undefined : task.failure ? failureReason(task.failure, tr) : storedError(task);
     const state = startOfLine(progressText(task));
-    // Stopped with the app: the reason is the whole of it, and it is no fault.
-    if (task.failure?.interrupted && reason) return { kindLabel, title, state: reason, about: '', own: false };
-    if (reason) return { kindLabel, title, state, about: reason, own: false };
+    // Stopped with the app, or paused: the reason is the whole of it, and it is no fault.
+    if (isCalm(task) && reason) return { kindLabel, title, state: reason, about: '', own: false, reason };
+    // A topic's name does not say what of it failed; a course's own name does.
+    if (reason && task.failure && task.kind !== 'create_project') return { kindLabel, title, state: tr(notDoneKey(task.failure)), about: reason, own: false, reason };
+    if (reason) return { kindLabel, title, state, about: reason, own: false, reason };
     if (task.projectName && !said(task.projectName)) return { kindLabel, title, state, about: task.projectName, own: true };
     return { kindLabel, title, state, about: said(kindLabel) ? '' : kindLabel, own: false };
 }
@@ -278,7 +302,7 @@ function ReadyIcon({ ready }: { ready: CourseReady }) {
 function RowText({ phone, title, ownTitle, state, ownState = false, about, own, wraps = false, stateId }: {
     phone: boolean; title: string; ownTitle: boolean; state: string; ownState?: boolean; about: string; own: boolean;
     /** The second line is why it failed: what to do about it is at its end, so
-     *  it is read whole (up to three lines), never cut. */
+     *  it is read whole (up to four lines), never cut. */
     wraps?: boolean;
     /** The second line describes a button that has its own name. */
     stateId?: string;
@@ -289,7 +313,7 @@ function RowText({ phone, title, ownTitle, state, ownState = false, about, own, 
                 {ownTitle ? <OwnLine>{title}</OwnLine> : title}
             </span>
             {wraps ? (
-                <span className={cx('line-clamp-3 break-words text-secondary', phone ? 'text-help' : 'text-caption')}>{about ? `${state} · ${about}` : state}</span>
+                <span className={cx('line-clamp-4 break-words text-secondary', phone ? 'text-help' : 'text-caption')}>{about ? `${state} · ${about}` : state}</span>
             ) : <span id={stateId} className={cx('flex min-w-0 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')}>
                 {/* The state keeps its whole width; what gives is what follows it. */}
                 <span className={cx(about ? 'max-w-[85%] shrink-0 truncate' : 'min-w-0 truncate')}>{ownState ? <OwnLine>{state}</OwnLine> : state}</span>
@@ -362,7 +386,7 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onStudy = null, on
     // course read as something gone wrong.
     const accentVars = useTaskAccent(ready ? null : task.projectColor);
     const readyWords = useReadyWords(ready, { only: true, goes: !!onStudy });
-    const { kindLabel, title, state, about, own } = useRowWords(task);
+    const { kindLabel, title, state, about, own, reason } = useRowWords(task);
     const split = ready && readyWords && onStudy;
     const written = progressSize(task);
     const active = isActive(task);
@@ -383,7 +407,7 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onStudy = null, on
     const tooltip = `${kindLabel}: ${title}` +
         (task.projectName ? ` · ${task.projectName}` : '') +
         (active && progressLine(task.progress) ? `\n${progressLine(task.progress)}` : '') +
-        (task.error ? `\n${storedError(task)}` : '');
+        (reason ? `\n${reason}` : '');
 
     return (
         <div
@@ -410,8 +434,8 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onStudy = null, on
                 className={split ? ARROW : PRESS}
                 // Its two lines are its name while they say what the learner waits for.
                 aria-label={ready && !split ? undefined : diagnosed
-                    ? tr("Why the {{kindLabel}} \"{{label}}\" failed", { kindLabel: kindLabel.toLowerCase(), label: title })
-                    : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: interrupted ? state : progressText(task) })}
+                    ? tr("Why “{{label}}” was not finished", { label: title })
+                    : tr("Open task: {{label}} ({{kindLabel}}, {{detail}})", { label: title, kindLabel, detail: interrupted ? state : progressText(task) })}
             >
                 {split ? <span className={cx('mx-2 flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
                     <ChevronUp className="h-5 w-5 text-secondary" aria-hidden="true" />
@@ -493,12 +517,12 @@ function SummaryRow({ lead, running, ready, here, count, phone, expanded, onTogg
                     ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{list}</span>
                     : readyWords ? <RowText phone={phone} ownTitle={false} {...readyWords} />
                     : <RowText phone={phone} title={list} ownTitle={false}
-                        state={lead.failure?.interrupted ? tr(taskStateKey({ status: 'cancelled' })) : state} about={title} own={!lead.labelKey} />}
+                        state={isCalm(lead) ? tr(taskStateKey(lead)) : state} about={title} own={!lead.labelKey} />}
                 {!expanded && !ready && running && running !== lead && (
                     <span className={cx('flex shrink-0 items-center gap-1.5 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')} data-task-also="">
                         <Loader2 className="h-4 w-4 animate-spin text-accent-fg" aria-hidden="true" />
                         <span className="sr-only">{tr("Running")}</span>
-                        {running.progress.percent != null && <span>{running.progress.percent}%</span>}
+                        {running.progress.percent != null && <span>{percent(running.progress.percent)}</span>}
                     </span>
                 )}
                 </>}
@@ -513,7 +537,9 @@ function SummaryRow({ lead, running, ready, here, count, phone, expanded, onTogg
 
 export default function TaskDock() {
     const { t: tr } = useTranslation();
-    const aiTasks = useStore(s => s.aiTasks);
+    const allTasks = useStore(s => s.aiTasks);
+    const chatOpen = useStore(s => s.assistantOpen);
+    const aiTasks = useMemo(() => allTasks.filter(t => !saidElsewhere(t, chatOpen)), [allTasks, chatOpen]);
     const dismissAiTask = useStore(s => s.dismissAiTask);
     const cancelAiTask = useStore(s => s.cancelAiTask);
     const openAiTask = useStore(s => s.openAiTask);
@@ -644,6 +670,8 @@ export default function TaskDock() {
                 // its `finishedAt` is when the app stopped, so the countdown
                 // would take it away the second the bar is first seen.
                 if (task.failure?.interrupted) continue;
+                // So does a course that was not finished: no pop-up says it.
+                if (task.status === 'error' && task.kind === 'create_project') continue;
                 if (heldRef.current.has(task.id) || busyRef.current.includes(task.id) || askedRef.current.has(task.id)) continue;
                 const since = Date.parse(task.finishedAt);
                 if (Number.isFinite(since) && now - since >= autoDismissMs(task.status)) beginExit(task.id);
@@ -800,7 +828,8 @@ export default function TaskDock() {
         studyAsked.current = null;
         // The reader has gone somewhere else meanwhile.
         if (window.location.href !== from) return;
-        const left = useStore.getState().aiTasks;
+        const now = useStore.getState();
+        const left = now.aiTasks.filter(t => !saidElsewhere(t, now.assistantOpen));
         if (there) studyProject(id);
         else if (left.length > 1) setExpanded(true);
         else if (left.length) setReading({ id: left[0].id, what: 'record' });
@@ -814,11 +843,15 @@ export default function TaskDock() {
         setReading(null);
         setExpanded(false);
     };
+    const retryOf = (task: AITaskSummary) => {
+        const again = retryForTask(task);
+        return again && (() => { setReading(null); setExpanded(false); again(); });
+    };
     // Portalled to the body by their own files, so the card's transform (which
     // would be the containing block of anything `fixed` inside it) never
     // reaches them. See tools/dock-harness/run.mjs.
     const dialogs = readTask && (reading.what === 'failure' && readTask.failure
-        ? <TaskFailureModal failure={readTask.failure} onClose={() => setReading(null)} onOpenOrigin={() => goTo(readTask)} />
+        ? <TaskFailure failure={readTask.failure} onClose={() => setReading(null)} onOpenOrigin={() => goTo(readTask)} onRetry={retryOf(readTask)} />
         : <TaskDetailModal task={readTask} onClose={() => setReading(null)} onOpen={() => goTo(readTask)} onDismiss={beginExit} />);
 
     if (!shown) return <>{dialogs}</>;

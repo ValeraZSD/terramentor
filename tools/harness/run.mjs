@@ -28,6 +28,13 @@ if (!atlas.available) {
     await library.cleanup();
     process.exit(fatal ? 1 : 0);
 }
+// The checks below measure names, dots and drags at places on this map, so the fixture's
+// countries lie where they are put here: where a layout puts them is map-places-gates' subject.
+if (library.mode === 'fixture') {
+    const AT = [[0.62378, 0.76537, -0.15848], [-0.09685, 0.81702, 0.56842], [0.52421, -0.75958, 0.38503], [-0.42727, -0.04598, -0.90296], [-0.92616, -0.35632, 0.12352]];
+    if (atlas.regions.length !== AT.length) throw new Error(`the fixture has ${atlas.regions.length} countries, not ${AT.length}`);
+    for (const r of atlas.regions) r.u = AT[r.id];
+}
 console.log(`atlas built from the ${library.mode} library: ` +
     `${atlas.stats.mapped} topics, ${atlas.regions.length} regions`);
 
@@ -283,7 +290,7 @@ require('esbuild').buildSync({
     entryPoints: [join(here, 'entry.tsx')],
     outfile: join(here, 'bundle.cjs'),
     bundle: true, format: 'cjs', platform: 'browser', jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': '"development"' }, logLevel: 'error',
+    define: { 'process.env.NODE_ENV': '"development"', 'import.meta.url': '"file:///land/"' }, logLevel: 'error',
 });
 require('./bundle.cjs');
 
@@ -2522,6 +2529,33 @@ console.log('\n--- the planet draws what shows ---');
     check('a picked topic\'s city is outlined once, a fresh copy of the atlas or not', one === 1 && two === 1, `outlined ${one} times, then ${two}`);
     globalThis.__act(() => g.root.unmount());
     el4.remove();
+}
+
+// A page that writes a course has the planet behind its words: it says where to look, and is told when a hand takes it.
+console.log('\n--- the planet behind a page ---');
+{
+    const el7 = window.document.body.appendChild(window.document.createElement('div'));
+    let taken = 0, parts = [];
+    const stage = { inset: 0, drift: false, lights: () => [], covered: () => [], parts: () => parts, pins: new Map(), marks: () => [], settled: () => true, names: () => null, veiled: () => false, onPaint() { }, onTake() { taken++; } };
+    const g = globalThis.__mountGlobe(el7, { ...sheetProps, regions: atlas.regions, controls: false, stage, hues: courseHueMap }), map = g.ref.current;
+    const u = map.placeOf(atlas.regions[0].topics[0].id), land = el7.querySelector('canvas');
+    globalThis.__act(() => map.face(u.map(x => -x), 1.2, { instant: true }));
+    flush(4);
+    let frames = 0; const behind = map.view().spot(u).front < 0;
+    globalThis.__act(() => map.face(u, 1.9, { omega: 1.3 }));
+    while ((!map.atRest(1) || !frames) && frames < 3000) { flush(1); frames++; }
+    check('it turns to a topic and is at rest when it is there, not before', behind && frames > 10 && frames < 3000 && map.view().spot(u).front > 0.99, `${behind}, ${frames} frames`);
+    const at = (type, x) => globalThis.__act(() => land.dispatchEvent(new PointerEventPolyfill(type, { clientX: x, clientY: 300, bubbles: true, pointerId: 1 })));
+    at('pointerdown', 450); at('pointermove', 453); at('pointerup', 453); const pressed = taken;
+    at('pointerdown', 450); at('pointermove', 470); at('pointermove', 500); at('pointerup', 500);
+    check('a press does not take it in hand, a drag does, and the keyboard does not stop at it', pressed === 0 && taken === 1 && !land.hasAttribute('tabindex'), `${pressed} ${taken}`);
+    // The same name, now of other places, on a planet that stands: it goes, and nothing but itself asks for the frame it comes back on.
+    globalThis.__act(() => map.face(u, 1, { instant: true }));
+    const spots = atlas.regions.flatMap(r => r.topics.map(t => ({ at: [map.placeOf(t.id)], course: r.projects[0].id }))).filter(p => map.view().spot(p.at[0]).front > 0.8).sort((p, q) => map.view().spot(p.at[0]).x - map.view().spot(q.at[0]).x);
+    const where = p => { parts = [{ name: 'Zenith', ...p }]; map.redraw(); flush(200); reset(); map.redraw(); flush(1); return snapshot().texts.find(t => t.t === 'Zenith'); };
+    const [a, b] = [spots[0], spots.at(-1)].map(where);
+    check('a name whose places are elsewhere now goes there', a && b?.a === 1 && Math.hypot(a.x - b.x, a.y - b.y) > 30, JSON.stringify([spots.length, a, b]));
+    globalThis.__act(() => { g.root.unmount(); el7.remove(); });
 }
 
 // The cities are built beside the map and can fail; until they are there the

@@ -1,8 +1,9 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import ReadAloudButton from '../ui/ReadAloudButton';
 import ReadingLine from '../ui/ReadingLine';
 import { explainRegion } from '../../utils/lessonSelection';
 import { ExplainBack, PreQuestions } from './LessonPrompts';
+import LessonRating from './LessonRating';
 import { useStreamHeading } from './streamCourse';
 import { useStore } from '../../store';
 import { api, newAttemptId } from '../../api';
@@ -15,6 +16,7 @@ import { Explain } from '../ui/Disclosure';
 import { Button } from '../ui/Button';
 import ReportItem, { FLAG_FLOAT, FLAG_FLOAT_SM, ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
+import { flashElement } from '../../utils/flash';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { useReportOn, useSetAside } from '../../utils/itemReportStore';
 import { useKeptFeedAnswer } from '../../utils/keptAnswers';
@@ -204,6 +206,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     const label = card.partCount > 1
         ? t("Part {{n}} of {{total}}", { n: card.partIndex, total: card.partCount })
         : card.degraded ? t("Topic overview") : null;
+    const newVersion = card.newVersion ? t("New version") : null;
 
     // A save that fails opens the card again (the store takes `done` back), so
     // this same button is the retry, with the same attempt id. The stream moves
@@ -252,7 +255,6 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 inStream
                 // Taken off the feed: the stream moves on past it.
                 onReported={() => { if (!done) setAside(); onDone(card.key); }}
-                className="-me-1"
             />
         </span>
     );
@@ -265,10 +267,25 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     // A kept part of a finished topic is read again, never asked about first.
     const asking = !done && !card.saved && (card.preQuestions?.length ?? 0) > 0;
     const studyNode = useStore(s => s.studyNode);
-    const readOn = card.saved && card.readAt
+    // A new version stands as read since the old one was; that day was the old text's.
+    const readOn = card.saved && card.readAt && !card.newVersion
         ? new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(card.readAt))
         : null;
     const articleRef = useRef<HTMLElement>(null);
+    // A new version took the old one's place, maybe above or below what is
+    // being read: the ring waits until the part is well in view, and nothing
+    // scrolls to it.
+    useEffect(() => {
+        const part = card.newVersion ? articleRef.current?.closest<HTMLElement>('.chapter-section') : null;
+        if (!part) return;
+        const seen = new IntersectionObserver((entries) => {
+            if (!entries.some(e => e.isIntersecting)) return;
+            seen.disconnect();
+            flashElement(part);
+        }, { rootMargin: '-25% 0px' });
+        seen.observe(part);
+        return () => seen.disconnect();
+    }, [card.newVersion]);
     // To the top of this part inside whatever scrolls it (the page on a phone).
     const toTop = () => {
         const el = articleRef.current;
@@ -287,6 +304,13 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
         settlePreQuestions(card.key);
         requestAnimationFrame(reread);
     };
+
+    // Asked at the end of a part's own card, read or not (the earlier parts
+    // folded above a card have none); never of a part the learner reported,
+    // which is out of the lesson.
+    const rate = card.lessonId != null && !reported
+        ? <LessonRating lessonId={card.lessonId} rating={card.rating ?? null} />
+        : null;
 
     return (
         // One item: the line under a weak explain-back verdict opens this
@@ -310,19 +334,19 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 </Button>
             )}
             {offerEarlier && <EarlierParts card={card} />}
-            {(label || heading) && (
+            {(label || newVersion || heading) && (
                 // The flag floats in the corner: as a column, read aloud and
                 // the flag narrowed every line of a long heading.
                 <div className="mb-3 flow-root">
                     {/* Over a label, the flag takes the label's line alone, so the
                         heading below keeps the full width. */}
-                    {flag && <div className={label ? FLAG_FLOAT_SM : FLAG_FLOAT}>{flag}</div>}
+                    {flag && <div className={label || newVersion ? FLAG_FLOAT_SM : FLAG_FLOAT}>{flag}</div>}
                     <div>
                         {/* Body-adjacent size, not small print: at text-2xs a
                             learner read "Part 1 of 2" past and took the end of
                             part 1 for the end of the lesson. */}
-                        {label && (
-                            <p className="text-sm font-semibold text-accent-fg">{label}</p>
+                        {(label || newVersion) && (
+                            <p className="text-sm font-semibold text-accent-fg">{[label, newVersion].filter(Boolean).join(' · ')}</p>
                         )}
                         {heading && (
                             <Heading className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-white leading-snug">
@@ -339,7 +363,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             {/* With no heading row the flag floats in the text's top-right
                 corner, so it does not take a line of its own. */}
             <div className="flow-root">
-            {!(label || heading) && flag && <div className={FLAG_FLOAT}>{flag}</div>}
+            {!(label || newVersion || heading) && flag && <div className={FLAG_FLOAT}>{flag}</div>}
             {/* Said before the lesson, not after it: a learner who has already
                 copied a step down does not re-read it for a footnote. */}
             {card.checkFault && (
@@ -401,6 +425,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 <ExplainBack feedItemId={card.feedItemId} onVerdict={v => setWeakExplain(v === 'weak' || v === 'asking')} />
             )}
 
+            {rate && (read || card.saved) && <div className="mt-5 [container-type:inline-size]">{rate}</div>}
             {reported ? (
                 <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
             ) : card.saved ? (
@@ -424,21 +449,27 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                         : t("Read")}
                 </p>
             ) : (
-                <div className="mt-5 flex justify-end">
-                    {/* Under "Not there yet" a primary "Got it" read as the
-                        right answer to a wrong one: the way on stays, quietly,
-                        and says what it is. Two buttons rather than a variant
-                        prop, so each state's group is read whole by the
-                        button-group check. */}
-                    {weakExplain ? (
-                        <Button onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
-                            {t("Continue anyway")}
-                        </Button>
-                    ) : (
-                        <Button variant="primary" onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
-                            {t("Got it, continue")}
-                        </Button>
-                    )}
+                // One line on a wide card; a narrow one stacks them, each its
+                // full width, so every edge is shared.
+                <div className="mt-5 [container-type:inline-size]">
+                    <div className="flex flex-col gap-3 [@container_(min-width:30rem)]:flex-row [@container_(min-width:30rem)]:items-start [@container_(min-width:30rem)]:justify-end">
+                        {/* From the top: the line a thumb-down adds moves no button. */}
+                        {rate && <div className="min-w-0 [@container_(min-width:30rem)]:me-auto">{rate}</div>}
+                        {/* Under "Not there yet" a primary "Got it" read as the
+                            right answer to a wrong one: the way on stays, quietly,
+                            and says what it is. Two buttons rather than a variant
+                            prop, so each state's group is read whole by the
+                            button-group check. */}
+                        {weakExplain ? (
+                            <Button onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
+                                {t("Continue anyway")}
+                            </Button>
+                        ) : (
+                            <Button variant="primary" onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
+                                {t("Got it, continue")}
+                            </Button>
+                        )}
+                    </div>
                 </div>
             )}
             </>)}

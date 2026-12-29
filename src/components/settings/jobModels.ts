@@ -10,7 +10,7 @@ import { DEFAULT_OLLAMA_URL } from './aiDefaults';
  */
 
 /** Mirrors `AI_JOBS` in server/aiJobs.js; the gate holds the two equal. */
-export const JOB_IDS = ['conversation', 'courses', 'questions', 'checks', 'vision', 'small'] as const;
+export const JOB_IDS = ['conversation', 'courses', 'questions', 'checks', 'vision', 'files', 'small'] as const;
 
 /** What the client knows of a connection: its id and its saved model. */
 export interface ConnLike { id: number; model: string }
@@ -135,10 +135,11 @@ export function notesAfter<N>(
 }
 
 /** Why a job moved on, in the words the note on its row uses. */
-export type FallbackCause = 'busy' | 'down' | 'key' | 'credit' | 'limit' | 'notFound' | 'refused' | 'unreachable' | 'empty' | 'other';
+export type FallbackCause = 'busy' | 'down' | 'key' | 'credit' | 'limit' | 'notFound' | 'refused' | 'unreachable' | 'empty' | 'declined' | 'other';
 export function fallbackCause(note: Pick<AIFallbackNote, 'kind' | 'status'>): FallbackCause {
     if (note.kind === 'unreachable') return 'unreachable';
     if (note.kind === 'empty') return 'empty';
+    if (note.kind === 'declined') return 'declined';
     // The server read the body: a spending limit set at the provider is spent.
     if (note.kind === 'limit') return 'limit';
     // The server read the body: a 429 or 402 saying the balance is gone.

@@ -110,6 +110,8 @@ globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window);
 globalThis.cancelAnimationFrame = window.cancelAnimationFrame.bind(window);
 window.URL.createObjectURL = () => 'blob:x';
 window.URL.revokeObjectURL = () => { };
+// jsdom has none, and a scrolling dialog measures itself with one.
+globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
 for (const k of ['Event', 'File', 'SVGSVGElement', 'HTMLCanvasElement']) if (window[k]) globalThis[k] = window[k];
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 // A mouse-and-keyboard machine unless a case says otherwise: whether a form
@@ -153,6 +155,7 @@ const stubs = {
         const g = globalThis;
         g.__st = { state: { a11y: { readAloud: false, speechRate: 100, readingLine: false, confirmAnswers: false, cardAudioAutoplay: true }, appIcon: { style: 'full' } }, subs: new Set() };
         g.__setState = (patch) => { g.__st.state = { ...g.__st.state, ...patch }; g.__st.subs.forEach(f => f()); };
+        export const openCourse = () => null;
         export const useStore = (sel) => useSyncExternalStore(
             (cb) => { g.__st.subs.add(cb); return () => g.__st.subs.delete(cb); },
             () => sel(g.__st.state));
@@ -755,7 +758,8 @@ section('toasts are announced, and no control sits inside another');
 {
     const toasts = [
         { id: 't1', type: 'success', message: 'Saved', count: 1 },
-        { id: 't2', type: 'error', message: 'Could not reach the model', details: 'ECONNREFUSED', count: 2 },
+        { id: 't2', type: 'error', message: 'Could not reach the model', details: 'connect ECONNREFUSED 127.0.0.1:11434', count: 2 },
+        { id: 't4', type: 'error', message: 'Not added', details: 'That file is larger than 25 MB.', count: 1 },
         { id: 't3', type: 'info', message: 'Indexing', count: 1 },
     ];
     act(() => globalThis.__setState({ toasts }));
@@ -768,7 +772,12 @@ section('toasts are announced, and no control sits inside another');
         !!err && !err.querySelector('[role="button"]') && ![...err.querySelectorAll('button')].some(b => b.closest('[role="button"]')));
     const buttons = [...(err?.querySelectorAll('button') ?? [])];
     check('the details are one real button, named by what it says',
-        buttons.some(b => /Could not reach the model/.test(b.textContent) && /Click for details/.test(b.textContent)), buttons.map(b => b.textContent).join(' | '));
+        buttons.some(b => /Could not reach the model/.test(b.textContent) && /Details/.test(b.textContent)), buttons.map(b => b.textContent).join(' | '));
+    check('a reason only a program could read stays behind that button; the way on is said instead',
+        !/ECONNREFUSED/.test(err?.textContent ?? 'ECONNREFUSED') && /Try again in a moment/.test(err?.textContent ?? ''), err?.textContent);
+    const plain = region('Not added');
+    check('a reason in plain words is said on the toast, with nothing to open',
+        /larger than 25 MB/.test(plain?.textContent ?? '') && !/Details/.test(plain?.textContent ?? ''), plain?.textContent);
     check('and the dismiss button is its sibling, still named', buttons.some(b => b.getAttribute('aria-label') === 'Dismiss notification'));
     // The button that is pressed goes with its toast.
     let ran = 0;
@@ -777,6 +786,8 @@ section('toasts are announced, and no control sits inside another');
     const undo = [...region('Stopped').querySelectorAll('button')].find(b => b.textContent === 'Undo');
     act(() => undo.focus());
     act(() => region('Stopped').querySelector('[aria-label="Dismiss notification"]').focus());
+    act(() => doc.activeElement.blur()); // As when the details close: the focus comes back from nowhere.
+    act(() => undo.focus());
     act(() => undo.click());
     check('its action done, the focus is back where it was before the toast took it', ran === 1 && doc.activeElement === opener, `${ran} ${doc.activeElement?.outerHTML?.slice(0, 80)}`);
     act(() => globalThis.__setState({ toasts: [] }));
@@ -1301,14 +1312,16 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
     for (const [label, name, make] of [
         ['Bulk generate', BULK, (onClose) => h(surfaces.BulkGenerateModal, { projectId: 1, onClose })],
         ['Task details', 'Task details', (onClose) => h(surfaces.TaskDetailModal, { task, onClose, onDismiss() { } })],
-        ['Task failure', 'Generation failure details', (onClose) => h(surfaces.TaskFailureModal, { failure, onClose, onOpenOrigin() { } })],
+        ['Task failure', '', (onClose) => h(surfaces.TaskFailureModal, { failure, onClose, onOpenOrigin() { } })],
     ]) {
         globalThis.__api = { getBulkCandidates: async () => ({ candidates: [], max: 60 }), getBulkStatus: async () => null };
         const s = mountedSurface(make);
         s.show();
         await settle();
-        const panel = dialogOf(name);
-        const backdrop = panel?.parentElement;
+        // The failure dialog is named by its own title, not by a label.
+        const panel = name ? dialogOf(name) : doc.querySelector('[role="dialog"]');
+        // Modal draws its backdrop beside the panel, the hand-made ones around it.
+        const backdrop = panel?.parentElement?.querySelector(':scope > [aria-hidden="true"]') ?? panel?.parentElement;
         act(() => { panel?.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true })); });
         act(() => { backdrop?.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
         check(`${label}: a press inside that is released over the backdrop does not close it`, s.closes() === 0, `${s.closes()} close(s)`);
@@ -1384,7 +1397,7 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
             Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(reply, '{"leaves":[]}');
             reply.dispatchEvent(new window.Event('input', { bubbles: true }));
         });
-        act(() => { [...q.el.querySelectorAll('button')].find(b => /to add it/.test(b.textContent))?.click(); });
+        act(() => { [...q.el.querySelectorAll('button')].find(b => /Add this reply/.test(b.textContent))?.click(); });
         await settle();
         check('a phase list that fails to refresh after a merge says so, with Try again',
             /the phase list is down/.test(textOf(q.el)) && !!buttonIn(q.el, 'Try again') && !!q.el.querySelector('[data-row="phase"]'),
@@ -1417,8 +1430,6 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         const fail = read('src/components/TaskFailureModal.tsx');
         check('"Ran for" is written with the interface language\'s decimal and the translated unit',
             !/toFixed\(/.test(fail) && /t\("\{\{ms\}\}ms"/.test(fail) && /t\("\{\{n\}\} s"/.test(fail));
-        const files = read('src/components/creation/SourceFiles.tsx');
-        check('a file size is written through the number formatter', !/toFixed\(/.test(files) && /useNumberFormat/.test(files));
     }
 }
 

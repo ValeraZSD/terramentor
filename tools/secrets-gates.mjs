@@ -440,9 +440,9 @@ try {
     ok('the password still opens it: a failed move does not open the gate', r7.authOn === true && r7.passwordOk === true, JSON.stringify({ a: r7.authOn, p: r7.passwordOk }));
     ok('the key in use and every saved connection still work from the library', r7.apiKey === '1111' && byId(r7.list, 1).keyHint === '…1111'
         && byId(r7.list, 2).keyHint === '…2222' && byId(r7.list, 3).signedIn === true, JSON.stringify(r7.list));
-    ok('a change is refused, saying why, rather than half-made', /^threw:Saved keys cannot be changed/.test(String(r7.changed)), String(r7.changed));
+    ok('a change is refused, saying why, rather than half-made', /^threw:Keys can't be changed right now\. Restart/.test(String(r7.changed)), String(r7.changed));
     ok('…and so is changing or removing a connection, with nothing half-done',
-        /^threw:Saved keys/.test(String(r7.updated)) && /^threw:Saved keys/.test(String(r7.removed))
+        /^threw:Keys can't be changed/.test(String(r7.updated)) && /^threw:Keys can't be changed/.test(String(r7.removed))
         && byId(r7.after, 2).model === 'claude-x', JSON.stringify({ u: r7.updated, r: r7.removed, after: r7.after }));
     ok('…and nothing left the library', (() => {
         const d = new Database(join(C, 'terramentor.db'), { readonly: true });
@@ -475,7 +475,7 @@ try {
     const uncleared = await boot(G, 'tryset');
     ok('the start finishes and says the move failed', uncleared.code === 0 && /Could not move the credentials/.test(uncleared.log), uncleared.log.slice(-300));
     ok('the password and the key in use still work', uncleared.out?.passwordOk === true && uncleared.out?.apiKey === '1111');
-    ok('a change is refused, so nothing deleted now can come back later', /^threw:Saved keys cannot be changed/.test(String(uncleared.out?.changed)), String(uncleared.out?.changed));
+    ok('a change is refused, so nothing deleted now can come back later', /^threw:Keys can't be changed right now\. Restart/.test(String(uncleared.out?.changed)), String(uncleared.out?.changed));
     const gSnap = join(G, `terramentor.db.pre-${OLD_VERSION}.bak`);
     ok("that start's snapshot exists and is made without them", existsSync(gSnap) && leaks(gSnap).length === 0,
         existsSync(gSnap) ? leaks(gSnap).join(', ') : `no snapshot: ${readdirSync(G).join(',')}`);

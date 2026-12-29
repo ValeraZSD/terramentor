@@ -23,13 +23,12 @@ import { Button, IconButton } from './ui/Button';
 import { Select } from './ui/Select';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
-import { CREATION_NOTICE_TITLE, ContinueCreationNote } from './creation/ContinueCreationOffer';
+import { ContinueCreationNote, isCreationNotice } from './creation/ContinueCreationOffer';
 import OwnLine from './ui/OwnLine';
 import TalkButton, { useTalkOffered } from './talk/TalkButton';
-import { useTyping } from './PhoneNavBar';
-import TalkWay, { useTalkAway } from './talk/TalkWay';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { useNodeText } from '../utils/nodeText';
+import { percent } from '../utils/percent';
 import { fromDevice } from '../offline/fromDevice';
 
 type Tab = 'details' | 'questions';
@@ -68,10 +67,6 @@ export default function DetailPanel() {
     const closeFitsAsX = useIconOnlyClose(headerRow, isMobile && !phoneNav && largerUi, i18n.language);
     // The talk button's room on a phone comes from Close's word, not the title.
     const talkOffered = useTalkOffered();
-    // On a phone the bar under the topic has the assistant's place, and the talk's, until the keyboard
-    // takes it. A phone on its side has no such bar: the topic's own assistant button shows the talk.
-    const typing = useTyping();
-    const talkHere = useTalkAway() && isMobile && (!phoneNav || typing);
 
     const openAssistant = useStore(s => s.openAssistant);
 
@@ -129,6 +124,9 @@ export default function DetailPanel() {
         setTextFor(selectedNodeId);
     }, [selectedNodeId, text?.description, text?.notes]);
     const textShown = textFor != null && textFor === selectedNodeId;
+    // A link pressed in the search stands on this tab.
+    const linkWanted = useStore(s => s.searchTarget?.kind === 'resource' && s.searchTarget.nodeId === selectedNodeId ? s.searchTarget : null);
+    useEffect(() => { if (linkWanted) setActiveTab('details'); }, [linkWanted]);
     // Text from a downloaded course is to be read: saved over the computer's, an
     // edit of it would undo what was written there since.
     const textLocked = fromDevice(text);
@@ -356,7 +354,7 @@ export default function DetailPanel() {
                     page by itself — the same mark as the top bar's Assistant.
                     In the header, not the tab strip: on a phone the strip
                     scrolls and its last item sat past the edge. */}
-                {talkHere ? <TalkWay /> : !editingTitle && !phoneNav && (
+                {!editingTitle && !phoneNav && (
                     <IconButton
                         size="sm"
                         data-assistant=""
@@ -366,7 +364,7 @@ export default function DetailPanel() {
                     />
                 )}
                 {/* The same topic, spoken (Labs): a new conversation about it. */}
-                {!editingTitle && !node.is_note && !talkHere && <TalkButton about={{ nodeId: node.id }} iconClass={isMobile ? 'w-5 h-5' : 'w-4 h-4'} />}
+                {!editingTitle && !node.is_note && <TalkButton about={{ nodeId: node.id }} iconClass={isMobile ? 'w-5 h-5' : 'w-4 h-4'} />}
                 {/* Video explanations of this exact topic, one tap away — the
                     search people were doing by hand. */}
                 {!editingTitle && <ExternalSearchButton title={node.title} context={projectName} variant="icon" />}
@@ -429,7 +427,7 @@ export default function DetailPanel() {
 
                         {/* The note a stopped creation leaves says what went
                             wrong; this is how to carry on from it. */}
-                        {isNote && node.parent_id == null && node.title === CREATION_NOTICE_TITLE && currentProjectId != null && (
+                        {isNote && node.parent_id == null && isCreationNotice(node.title) && currentProjectId != null && (
                             <ContinueCreationNote projectId={currentProjectId} />
                         )}
 
@@ -500,7 +498,7 @@ export default function DetailPanel() {
                                 <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
                                     <span>{t("Progress:")}</span>
                                     <StatusBadge status={node.effectiveStatus || (node.progress?.percentage === 100 ? 'completed' : node.progress?.percentage ? 'in_progress' : 'not_started')} showLabel />
-                                    <span>{node.progress?.percentage || 0}%</span>
+                                    <span>{percent(node.progress?.percentage || 0)}</span>
                                 </div>
                             )}
 
@@ -623,7 +621,7 @@ export default function DetailPanel() {
 
                         {/* Resources */}
                         <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
-                            <ResourceList key={selectedNodeId} nodeId={selectedNodeId!} />
+                            <ResourceList key={selectedNodeId} nodeId={selectedNodeId!} settled={textShown || !!textError} />
                         </div>
                     </div>
                 )}

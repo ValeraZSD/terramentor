@@ -456,9 +456,11 @@ function scanDependencies(files, specifiers = new Set()) {
         // Real import shapes only — `from 'x';` closing a line, `import('x')`,
         // `require('x')` — and a specifier that is a legal package name, so
         // prose in a comment ("…from 'the page was blank'") cannot match.
+        // No quote or backtick on the way to `from` either: a prompt that shows
+        // a model an import is text (tools/dep-gates.mjs reads it the same way).
         // `import type` (in the .ts files from src/) is erased before the
         // module runs, so the package it names is not needed.
-        const re = /(?:^\s*(?:import(?!\s+type\b)|export)\b[^;]*?\bfrom\s*|^\s*import\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/gm;
+        const re = /(?:^\s*(?:import(?!\s+type\b)|export)\b[^;'"`]*?\bfrom\s*|^\s*import\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/gm;
         const PKG = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*(\/.*)?$/;
         let m;
         while ((m = re.exec(src))) {

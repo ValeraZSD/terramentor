@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SettingNote } from '../ui/SettingRow';
 import {
-    MessageSquare, BookOpen, ListChecks, ShieldCheck, Image as ImageIcon, Tag, Plus,
+    MessageSquare, BookOpen, FileText, ListChecks, ShieldCheck, Image as ImageIcon, Tag, Plus,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useStore } from '../../store';
@@ -40,9 +40,13 @@ const JOB_TEXT: Record<typeof JOB_IDS[number], { icon: LucideIcon; title: string
     courses: { icon: BookOpen, title: k("Creating courses"), desc: k("A new course's outline, name and search words, then its lessons, material and the diagrams inside them.") },
     questions: { icon: ListChecks, title: k("Questions and cards"), desc: k("Question banks, quizzes, flashcards, and placement checks.") },
     checks: { icon: ShieldCheck, title: k("Checking answers"), desc: k("A second, independent read of every answer key and lesson before you see it.") },
-    vision: { icon: ImageIcon, title: k("Reading pictures"), desc: k("PDF pages that lost their formulas, card pictures, photos of your written work.") },
+    vision: { icon: ImageIcon, title: k("Reading pictures"), desc: k("Card pictures, photos of your written work.") },
+    files: { icon: FileText, title: k("Reading files"), desc: k("Scanned pages, and PDF pages that lost their formulas.") },
     small: { icon: Tag, title: k("Small tasks"), desc: k("Names for regions on the atlas, and other short jobs.") },
 };
+
+/** The jobs that send pictures. */
+const SEES = new Set(['vision', 'files']);
 
 const connName = (c: SavedConnection) => (c.kind === 'custom' ? hostOf(c.baseUrl) : providerOf(c.kind).name);
 const factsKey = (id: number, model: string, pictures: boolean) => `${id}\u0000${model}\u0000${pictures ? 1 : 0}`;
@@ -229,7 +233,7 @@ export default function JobModelsSection({ active, onRetry }: {
     if (!opened && !anyChosen && conns.length < 2) {
         return (
             <section>
-                <SettingNote className="mb-stack px-1">
+                <SettingNote className="mb-stack">
                     {tr("Every job uses the main model.")}
                 </SettingNote>
                 <Panel>
@@ -314,9 +318,9 @@ export default function JobModelsSection({ active, onRetry }: {
                                 {c && <PlaceFacts
                                     connectionId={c.id}
                                     model={model}
-                                    facts={facts[factsKey(c.id, model, job === 'vision')]}
+                                    facts={facts[factsKey(c.id, model, SEES.has(job))]}
                                     ask={loadFacts}
-                                    pictures={job === 'vision'}
+                                    pictures={SEES.has(job)}
                                     value={e.effort}
                                     label={tr("Reasoning level for place {{n}} of {{job}}", at)}
                                     onChange={v => patch(i, { effort: v })}
@@ -382,7 +386,7 @@ export default function JobModelsSection({ active, onRetry }: {
     const backupList = drafts[backupsName] ?? [];
     return (
         <section>
-            <SettingNote className="mb-stack px-1">
+            <SettingNote className="mb-stack">
                 {tr("A job uses the main model unless you give it its own. Its own list is tried in order: the next model only when the one before it fails.")}
             </SettingNote>
             <Panel flush className="divide-y divide-line">
@@ -392,7 +396,10 @@ export default function JobModelsSection({ active, onRetry }: {
                     const list = drafts[id] ?? [];
                     const was = saved[id] ?? [];
                     const own = list.length > 0;
-                    const stopped = was.length > 0 && was.every(e => e.connectionId == null);
+                    // Reading files runs on the picture job's list until it has its own.
+                    const follows = id === 'files' && !!saved.vision?.length;
+                    const shown = was.length || !follows ? was : saved.vision;
+                    const stopped = shown.length > 0 && shown.every(e => e.connectionId == null);
                     const unsaved = !sameList(list, was);
                     return (
                         <ExpandableSection
@@ -405,7 +412,7 @@ export default function JobModelsSection({ active, onRetry }: {
                                 <span className="mt-1 block">
                                     {stopped
                                         ? <span className="text-danger">{tr("Stopped: its connection was removed. Choose another.")}</span>
-                                        : was.length ? chainText(was) : mainText}
+                                        : shown.length ? chainText(shown) : mainText}
                                     {unsaved && <span className="ms-1.5 text-warning">{tr("Changes not saved yet")}</span>}
                                 </span>
                                 {fallbacks[id] && <FallbackNoteText note={fallbacks[id]} />}
@@ -417,7 +424,7 @@ export default function JobModelsSection({ active, onRetry }: {
                                     block="narrow"
                                     value={own ? 'own' : 'main'}
                                     options={[
-                                        { value: 'main', label: tr("Main model") },
+                                        { value: 'main', label: follows ? tr("Same as “Reading pictures”") : tr("Main model") },
                                         { value: 'own', label: tr("Its own models") },
                                     ]}
                                     onChange={v => chooseMode(id, v === 'own')}
@@ -502,10 +509,11 @@ function FallbackNoteText({ note }: { note: AIFallbackNote }) {
         key: tr("{{when}}: {{model}} refused the key, so the next model was tried.", v),
         credit: tr("{{when}}: {{model}} was out of credit, so the next model was tried.", v),
         limit: tr("{{when}}: {{model}} reached a spending limit set at its provider, so the next model was tried.", v),
-        notFound: tr("{{when}}: {{model}} was not found (HTTP 404), so the next model was tried.", v),
-        refused: tr("{{when}}: {{model}} refused the request (HTTP {{status}}), so the next model was tried.", v),
+        notFound: tr("{{when}}: {{model}} was not found, so the next model was tried.", v),
+        refused: tr("{{when}}: {{model}} refused the request, so the next model was tried.", v),
         unreachable: tr("{{when}}: {{model}} could not be reached, so the next model was tried.", v),
         empty: tr("{{when}}: {{model}} sent an empty reply, so the next model was tried.", v),
+        declined: tr("{{when}}: {{model}} declined the request, so the next model was tried.", v),
         other: tr("{{when}}: {{model}} failed, so the next model was tried.", v),
     };
     return (

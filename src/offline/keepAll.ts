@@ -10,7 +10,8 @@ import { useSyncExternalStore } from 'react';
 import type { Project } from '../types';
 import { isHomeScreenApp } from '../utils/homeScreen';
 import { onServerReachChange, serverDown } from '../utils/serverReach';
-import { heldCourses, listKnown, onCoursesChange, signedIn, type NotKept } from './courses';
+import { isWrittenInPhases } from '../utils/tree';
+import { filledSize, heldCourses, listKnown, onCoursesChange, signedIn, type NotKept } from './courses';
 import { canDownload, downloadOf, isQuiet, startDownload, stopDownload } from './downloads';
 
 const RECORD = 'terramentor.keepAll';
@@ -27,6 +28,8 @@ const AFTER_OPENING_MS = 5_000;
 const AGAIN_MS = 10 * 60_000;
 /** A full device is left alone for this long: each try costs what the course weighs. */
 const FULL_MS = 24 * 3_600_000;
+/** What stays free for the answers given here. A course is about 1 MB, and its size is known only once it has come: with this much left, one of any usual size leaves room for them. */
+const HEADROOM = 50 * 1024 * 1024;
 
 /** What this page said last and had no room to write down. */
 let unwritten: Said | null = null;
@@ -88,7 +91,7 @@ export function tryAgain(): void {
 
 // ---- keeping them -------------------------------------------------------------------
 
-type Listed = Pick<Project, 'id' | 'uuid' | 'status' | 'ai_generating' | 'creation_state' | 'last_done_at'>;
+type Listed = Pick<Project, 'id' | 'uuid' | 'status' | 'ai_generating' | 'creation_state' | 'creation_finished' | 'topic_count' | 'last_done_at'>;
 const NOT_SAID: readonly Listed[] = [];
 let listed = NOT_SAID;
 /** Has the computer said on this page which courses there are? Until then the page knows those that are here, and the others by name. */
@@ -108,9 +111,12 @@ const missed = new Map<string, number>();
 let bringing: Listed | null = null;
 
 /** One to have on every device: being studied, and made. */
-export const isStudied = ({ status, creation_state }: { status?: string; creation_state?: Project['creation_state'] }): boolean => (status ?? 'active') === 'active' && !creation_state;
+export const isStudied = (c: { status?: string } & Partial<Pick<Project, 'creation_state' | 'creation_finished' | 'topic_count' | 'ai_generating'>>): boolean =>
+    (c.status ?? 'active') === 'active' && !c.creation_state && !stoppedEmpty(c);
+/** Written in phases, and stopped before its first topic: a course that could not be made (its card says so, ProjectCard). */
+const stoppedEmpty = (c: Parameters<typeof isStudied>[0]): boolean => isWrittenInPhases(c) && !c.topic_count && !c.ai_generating;
 /** One that would be on this device if there were room: not taken off it by hand, and written. */
-export const isWanted = (c: Pick<Project, 'uuid' | 'status' | 'ai_generating' | 'creation_state'>): boolean => isStudied(c) && !c.ai_generating && !said().not?.includes(c.uuid ?? '');
+export const isWanted = (c: Pick<Project, 'uuid' | 'status' | 'ai_generating' | 'creation_state' | 'creation_finished' | 'topic_count'>): boolean => isStudied(c) && !c.ai_generating && !said().not?.includes(c.uuid ?? '');
 /** Those that come by themselves as things are, in their turn. */
 function toCome(): Listed[] {
     if (automatic() !== 'on' || !signedIn() || serverDown()) return [];
@@ -126,13 +132,26 @@ export function useToCome(): number[] {
     return all ? all.split(',').map(Number) : [];
 }
 
+/** Is there room for one that nobody asked for? A browser that does not say finds out by writing. */
+async function roomLeft(): Promise<boolean> {
+    try {
+        const { quota, usage } = await navigator.storage.estimate();
+        return quota === undefined || usage === undefined || quota - usage >= HEADROOM
+            // It goes as soon as an answer or a course has no room.
+            || quota - usage + await filledSize() >= HEADROOM;
+    } catch { return true; }
+}
+
 async function keep(): Promise<void> {
     await new Promise<void>(ok => setTimeout(ok, AFTER_OPENING_MS - performance.now()));
     await listKnown();
-    for (let course = next(); course; course = next()) {
+    while (next()) {
+        const room = await roomLeft();
+        const course = next(); // As it is after that wait.
+        if (!course) return;
         missed.set(course.uuid!, Date.now() + AGAIN_MS);
         bringing = course;
-        const end = await startDownload(course.id, { quiet: true });
+        const end = room ? await startDownload(course.id, { quiet: true }) : { why: 'room' as const };
         bringing = null;
         if (!end || 'course' in end || end.why === 'lost') continue;
         if (end.why === 'room') {
@@ -156,9 +175,9 @@ function look(): void {
         .finally(() => { keeping = false; });
 }
 
-/** Something was said, here or in another window, that may be about the course on its way. */
+/** Something was said, here or in another window, that may be about the course on its way. Signed out, none comes. */
 function changed(): void {
-    if (bringing && isQuiet(bringing.id) && (automatic() !== 'on' || said().not?.includes(bringing.uuid!))) {
+    if (bringing && isQuiet(bringing.id) && (!signedIn() || automatic() !== 'on' || said().not?.includes(bringing.uuid!))) {
         missed.delete(bringing.uuid!);
         stopDownload(bringing.id);
     }
@@ -167,7 +186,7 @@ function changed(): void {
 }
 
 if (typeof window !== 'undefined') {
-    onCoursesChange(look);
+    onCoursesChange(changed);
     onServerReachChange(() => { missed.clear(); look(); });
     window.addEventListener('storage', (e) => { if (e.key === RECORD || e.key === null) { unwritten = null; missed.clear(); changed(); } });
     connection?.addEventListener('change', changed);

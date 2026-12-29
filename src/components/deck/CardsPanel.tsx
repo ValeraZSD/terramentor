@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-    Play, Loader2, CheckCircle2, Settings2, CalendarDays, FastForward, Layers, ListOrdered, BookOpen,
+    Play, Loader2, CheckCircle2, Settings2, CalendarDays, FastForward, Layers, ListOrdered, BookOpen, Plus,
 } from 'lucide-react';
 import { api } from '../../api';
 import { DashboardSection } from '../dashboard/DashboardSection';
@@ -10,6 +10,8 @@ import GlobalFlashcardReview from '../GlobalFlashcardReview';
 import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { TextInput } from '../ui/Field';
+import NewCard from '../flashcards/NewCard';
+import { ContentLang } from '../../utils/contentLang';
 import DeckBar from './DeckBar';
 import DeckForecast from './DeckForecast';
 import DeckStages from './DeckStages';
@@ -18,6 +20,7 @@ import { RetentionButton, RetentionEditor } from './RetentionTarget';
 import { fmt } from './deckPalette';
 import { sameSource } from '../../offline/fromDevice';
 import { useTranslation } from 'react-i18next';
+import MarkedText, { marked } from '../ui/MarkedText';
 
 /** How far a "study ahead" session reaches forward. Matches MAX_AHEAD_DAYS on
  *  the server, which clamps it — long enough to make an empty day studiable,
@@ -43,7 +46,7 @@ const AHEAD_DAYS = 14;
  */
 export default function CardsPanel({
     projectId, showStages = false, studyNow = false, stageNodeId = null, todayOnly = false, compact = false,
-    reloadKey, onSessionEnd,
+    reloadKey, onSessionEnd, onDeck,
 }: {
     projectId: number;
     /**
@@ -77,6 +80,8 @@ export default function CardsPanel({
     todayOnly?: boolean;
     /** A session closed: the counts behind pace and progress have moved. */
     onSessionEnd?: () => void;
+    /** The deck as just read, for a page that prints its counts too. */
+    onDeck?: (deck: DeckData) => void;
 }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
@@ -85,6 +90,9 @@ export default function CardsPanel({
     const [deck, setDeck] = useState<DeckData | null>(null);
     const [loading, setLoading] = useState(true);
     const [session, setSession] = useState<{ stage: DeckStage | null; ahead?: boolean } | null>(null);
+    /** Cards being written by hand, and whether any was. */
+    const [writing, setWriting] = useState(false);
+    const wrote = useRef(false);
     const [editingLimit, setEditingLimit] = useState(false);
     const [editingRetention, setEditingRetention] = useState(false);
     // Closed the target editor: focus goes back to its button, once. The flag
@@ -94,6 +102,9 @@ export default function CardsPanel({
     const [retentionReturn, setRetentionReturn] = useState(false);
     useEffect(() => { if (retentionReturn) setRetentionReturn(false); }, [retentionReturn]);
     const [limitDraft, setLimitDraft] = useState('20');
+    // A read that lands while the number is being typed leaves it alone.
+    const typingLimit = useRef(false);
+    typingLimit.current = editingLimit;
     const autoStarted = useRef(false);
     // Loads can overlap (a session ends while the page around it refreshes):
     // only the newest request may write, or an older count lands last.
@@ -107,15 +118,19 @@ export default function CardsPanel({
             const data = await api.getDeck(projectId);
             if (seq !== loadSeq.current) return;
             setDeck(data);
-            setLimitDraft(String(data.newPerDay));
+            onDeck?.(data);
+            if (!typingLimit.current) setLimitDraft(String(data.newPerDay));
         } catch (e: any) {
-            if (seq === loadSeq.current) addToast('error', t("Couldn't load these cards"), e.message);
+            // Read again in the background and the deck is gone: the page is
+            // leaving it (Workspace), and an error over it would be noise.
+            if (seq === loadSeq.current && !(opts.silent && e.status === 404)) addToast('error', t("Couldn't load these cards"), e.message);
         } finally {
             if (seq === loadSeq.current) setLoading(false);
         }
-    }, [projectId, addToast]);
+    }, [projectId, addToast, onDeck]);
 
-    useEffect(() => { void load(); }, [load]);
+    // Left, or turned to another deck: an answer still out belongs to neither.
+    useEffect(() => { void load(); return () => { loadSeq.current++; }; }, [load]);
     // The page around the panel saw the cards change (its own count of them
     // moved: a bulk generation, another device, the Refresh button finding
     // new work): recount quietly. The first value is the mount's own load.
@@ -127,10 +142,11 @@ export default function CardsPanel({
     }, [reloadKey, load]);
     // This deck's card tasks starting or ending (a word-list run, one a model
     // connection started): read the deck again, so its waiting line and Continue
-    // show once the run stops, and the line hides while one runs.
+    // show once the run stops, and the line hides while one runs. Its percent
+    // moves with each batch of cards written: a deck fills as it is read.
     const deckTasks = useStore(s => s.aiTasks
         .filter(task => task.kind === 'flashcards' && task.projectId === projectId)
-        .map(task => `${task.id}:${task.status === 'queued' || task.status === 'running' ? 'on' : 'off'}`)
+        .map(task => `${task.id}:${task.status === 'queued' || task.status === 'running' ? `on${task.progress?.percent ?? ''}` : 'off'}`)
         .join(','));
     const seenDeckTasks = useRef(deckTasks);
     useEffect(() => {
@@ -162,7 +178,7 @@ export default function CardsPanel({
             setEditingLimit(false);
             await load({ silent: true });
         } catch (e: any) {
-            addToast('error', t("Could not save"), e.message);
+            addToast('error', t("That wasn't saved"), e.message);
         }
     };
 
@@ -304,9 +320,50 @@ export default function CardsPanel({
         );
     }
 
+    // Not one card yet: "Done for today" and a forecast of nothing would be
+    // untrue. What the deck waits for is the page.
+    if (deck.totals.cards === 0) {
+        const running = !!deck.wordList?.running;
+        return (
+            <DashboardSection icon={Layers} title={running ? t("Making the deck…") : t("No cards yet")}>
+                {deck.wordList && (
+                    <WordListWaiting place="alone" projectId={projectId} status={deck.wordList} onStarted={() => void load({ silent: true })} />
+                )}
+            </DashboardSection>
+        );
+    }
+
     return (
         <>
             {sessionView}
+            {writing && (
+                <ContentLang projectId={projectId}>
+                    <NewCard
+                        places={deck.stages.filter(s => s.leaf).map((s, _, all) => ({
+                            id: s.nodeId,
+                            // Two units can each have a "Verbs": then the one it is in tells them apart.
+                            title: s.parentTitle && all.some(o => o !== s && o.title === s.title) ? `${s.parentTitle} / ${s.title}` : s.title,
+                        }))}
+                        startAt={deck.currentStageId}
+                        draftKey={`deck.${projectId}`}
+                        note={deck.project.name}
+                        onAdded={() => { wrote.current = true; }}
+                        onRemoved={() => { wrote.current = true; }}
+                        onClose={() => {
+                            setWriting(false);
+                            if (!wrote.current) return;
+                            wrote.current = false;
+                            void load({ silent: true });
+                            onSessionEnd?.();
+                        }}
+                    />
+                </ContentLang>
+            )}
+
+            {/* ---- words with no card yet: above the cards there are ---- */}
+            {!todayOnly && deck.wordList && deck.wordList.words > 0 && (
+                <WordListWaiting place="top" projectId={projectId} status={deck.wordList} cards={deck.totals.cards} onStarted={() => void load({ silent: true })} />
+            )}
 
             {/* ---- today: the one thing to do ------------------------ */}
             {/* The header IS the state ("Cards today", or "Done for today"
@@ -358,9 +415,15 @@ export default function CardsPanel({
             {/* ---- the state of the collection ---------------------- */}
             {/* Same shell as every section of a project's overview, which
                 this panel is part of (`DashboardSection`). */}
-            <DashboardSection icon={Layers} title={t("Your cards")}>
+            <DashboardSection
+                icon={Layers}
+                title={t("Your cards")}
+                action={deck.stages.some(s => s.leaf) && (
+                    <Button size="sm" onClick={() => setWriting(true)} icon={<Plus className="h-4 w-4" aria-hidden="true" />}>{t("New card")}</Button>
+                )}
+            >
                 <DeckBar totals={deck.totals} matureDays={deck.matureDays} />
-                {deck.wordList && (
+                {deck.wordList && deck.wordList.words === 0 && (
                     <WordListWaiting projectId={projectId} status={deck.wordList} onStarted={() => void load({ silent: true })} />
                 )}
                 {deck.reviewed > 0 && (
@@ -369,11 +432,10 @@ export default function CardsPanel({
                             reviews answered correctly and needs a review
                             log this app does not keep — so this says the
                             thing that IS known, with its denominator. */}
-                        {t("Of {{fmt}} cards you have studied,", { count: deck.reviewed, fmt: fmt(deck.reviewed) })}{' '}
-                        <span className="font-semibold text-slate-700 dark:text-slate-200">
-                            {fmt(deck.reviewed - deck.lapsed)}
-                        </span>{' '}
-                        {t("have never been forgotten.", { count: deck.reviewed - deck.lapsed })}
+                        <MarkedText
+                            text={t("Never forgotten: {{kept}} of the {{fmt}} cards you have studied.", { count: deck.reviewed, kept: marked(fmt(deck.reviewed - deck.lapsed)), fmt: fmt(deck.reviewed) })}
+                            className="font-semibold text-slate-700 dark:text-slate-200"
+                        />
                     </p>
                 )}
             </DashboardSection>
@@ -477,11 +539,11 @@ function NewLimit({ deck, editing, draft, onDraft, onEdit, onSave, onCancel, tra
                 onClick={onEdit}
                 icon={<Settings2 className="h-3.5 w-3.5" aria-hidden="true" />}
             >
-                {t("{{fmt}} new cards a day", { fmt: fmt(deck.newPerDay) })}
+                {t("{{fmt}} new cards a day", { count: deck.newPerDay, fmt: fmt(deck.newPerDay) })}
             </Button>
             {deck.introducedToday > 0 && (
                 <span className="text-sm text-slate-500 dark:text-slate-400">
-                    {t("· {{fmt}} met today", { fmt: fmt(deck.introducedToday) })}
+                    {t("· {{fmt}} met today", { count: deck.introducedToday, fmt: fmt(deck.introducedToday) })}
                 </span>
             )}
             {trailing}

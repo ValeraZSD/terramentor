@@ -7,7 +7,7 @@
 // be claiming a change: the model then gets one more pass with the facts, and if it
 // still claims one, the app's own row says "not changed" (server/chatTurn.js).
 
-import { generateResponse } from './ai.js';
+import { generateResponse, VISUAL_KIND_IDS } from './ai.js';
 import { parseObjectResponse } from './agentic.js';
 import { pageDraws } from './drawnBlocks.js';
 import { settingKeysIn } from './assistantSettings.js';
@@ -62,7 +62,7 @@ const namesSetting = (message, lang) => message.length <= REQUEST_MAX && longWor
 export const changedSomething = (calls, text) => calls.some(c => c.change) || settingKeysIn(text).length > 0;
 
 /** The opening line of a block the page draws as a box of its own with a press, and its end: read as src/utils/assistantWrites.ts reads them. */
-const BOX_OPENS = /(?:^|\n)([ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*)(?=\n|$)/gi;
+const BOX_OPENS = /(?:^|\n)([ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|words|deck|save|wrong|remember)[ \t]*)(?=\n|$)/gi;
 const BOX_CLOSES = /```[ \t]*(?=\n|$)/g;
 /**
  * Every such block in the answer, whole; one never closed runs to the end. `drawn`: the
@@ -111,12 +111,28 @@ export function withBoxesOf(first, second) {
 }
 
 /**
+ * The answer's own words, and which visuals it asked for. What stands in a visual's block
+ * speaks of the drawing: "Moving the slider changes the beam" read as a claim about the app.
+ * @param {string} text
+ */
+function wordsAround(text) {
+    /** @type {Set<string>} */
+    const visuals = new Set();
+    const words = String(text).replace(new RegExp(`(^|\\n)[ \\t]*(\`{3,})[ \\t]*(${VISUAL_KIND_IDS.join('|')})[ \\t]*\\n[\\s\\S]*?(?:\\n[ \\t]*\\2\`*[ \\t]*(?=\\n|$)|$)`, 'gi'), (_all, before, _fence, kind) => {
+        visuals.add(kind.toLowerCase());
+        return before;
+    });
+    return { words: words.trim(), visuals: [...visuals] };
+}
+
+/**
  * Is the answer worth reading for a claim? Most turns have nothing to do with the app's
  * settings, and none of those pays for a second call.
  * @param {{ text: string, message: string, calls: { tool: string }[], afterChange?: boolean, acceptLanguage?: string }} turn
  *   `afterChange`: the answer before this one changed something, and its sentence is easily copied
  */
-export function mayClaimChange({ text, message, calls, afterChange = false, acceptLanguage = '' }) {
+export function mayClaimChange({ text: answer, message, calls, afterChange = false, acceptLanguage = '' }) {
+    const text = wordsAround(answer).words;
     if (!text.trim()) return false;
     return afterChange || calls.some(c => SETTING_TOOLS.has(c.tool)) || NAMED_AS_TEXT.test(text) || SET_MARKER.test(text) || /\[\[\s*go\s*:\s*settings/i.test(text)
         || linksNamed(text).length > 0 || linksNamed(message).length > 0 || namesSetting(message, uiLanguage(acceptLanguage));
@@ -139,6 +155,11 @@ const BOXES_NOTE = `
 
 "boxes" names what the answer itself prepared in a box of its own, waiting for a press: a card, a change to a course's outline, a line to remember. Saying that this is prepared, ready or there to be pressed is true and is NOT a claim. Only a setting or a search link said to be changed, saved or prepared is one.`;
 
+/** Said only of an answer that holds a visual, whose own text the reader is not shown. */
+const VISUALS_NOTE = `
+
+"visuals" names what the answer draws for the lesson: a picture, or a simulation with controls of its own. Its text is left out here. A slider, a switch or a button the answer speaks of belongs to it, and saying that it is here, was made or can be moved is true and is NOT a claim. Only a setting of the app or a search link said to be changed, saved or prepared is one.`;
+
 /** Said only where the app marked parts on a photo in this answer. */
 const MARKED_NOTE = `
 
@@ -151,7 +172,9 @@ const MARKED_NOTE = `
  *   `marked`: parts marked on a photo this turn. `message`: what the learner sent. `typed`: the part of it they typed. `earlier`: changes made before, a line each
  * @returns {Promise<boolean>}
  */
-export async function claimsChange({ text, message = '', typed = '', earlier = [], marked = [], signal }) {
+export async function claimsChange({ text: answer, message = '', typed = '', earlier = [], marked = [], signal }) {
+    const { words: text, visuals } = wordsAround(answer);
+    if (!text) return false;
     // Only asked of a turn that changed nothing, so a marker here is one the app does not know.
     if (NAMED_AS_TEXT.test(text) || SET_MARKER.test(text)) return true;
     const held = boxesIn(text);
@@ -162,8 +185,8 @@ export async function claimsChange({ text, message = '', typed = '', earlier = [
     const boxes = [...new Set(held.map(b => b.kind))];
     try {
         const resp = await generateResponse(
-            JSON.stringify({ asked: message.slice(0, ASKED_SHOWN), links: links.map(p => p.name), before: earlier, ...(boxes.length && { boxes }), ...(marked.length && { marked }), answer: said }),
-            `${CLAIM_PROMPT}${boxes.length ? BOXES_NOTE : ''}${marked.length ? MARKED_NOTE : ''}`, [],
+            JSON.stringify({ asked: message.slice(0, ASKED_SHOWN), links: links.map(p => p.name), before: earlier, ...(boxes.length && { boxes }), ...(marked.length && { marked }), ...(visuals.length && { visuals }), answer: said }),
+            `${CLAIM_PROMPT}${boxes.length ? BOXES_NOTE : ''}${marked.length ? MARKED_NOTE : ''}${visuals.length ? VISUALS_NOTE : ''}`, [],
             // It reads the conversation: it goes where the conversation may go.
             { temperature: 0, think: false, signal, timeout: CLAIM_TIMEOUT_MS, job: 'conversation', operation: 'assistant_check', callId: 'settings.claimed' },
         );

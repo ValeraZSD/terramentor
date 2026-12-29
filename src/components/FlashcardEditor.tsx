@@ -75,11 +75,12 @@ function WordsEditor({ card, onClose, onSaved, onDeleted }: Props) {
     const dirty = front !== (card.front ?? '') || back !== (card.back ?? '') || extra !== (card.extra ?? '')
         || extraFront !== (card.extra_front ?? '');
 
-    // A picture can be the whole question (a photo card): its text may stay empty.
-    const frontPictures = parseCardMedia(card.media).front.filter(m => m.kind === 'image');
+    // A picture or a sound can be a whole side: its text may stay empty.
+    const media = parseCardMedia(card.media);
+    const frontPictures = media.front.filter(m => m.kind === 'image');
 
     const save = async () => {
-        if ((!front.trim() && !frontPictures.length) || !back.trim()) {
+        if ((!front.trim() && !media.front.length) || (!back.trim() && !media.back.length)) {
             addToast('error', t("A card needs both sides"), t("Question and answer cannot be empty."));
             return;
         }
@@ -157,7 +158,7 @@ function WordsEditor({ card, onClose, onSaved, onDeleted }: Props) {
                 {/* An empty question over a photo is not a missing one: the card
                     asks it in words of its own (CardFace), so say which. */}
                 {field('Question', front, setFront, 2,
-                    isPhotoPromptCard(front, parseCardMedia(card.media))
+                    isPhotoPromptCard(front, media)
                         ? t("Left empty, the card asks \"Which one is this?\" over the photo.")
                         : undefined)}
                 {/* What the card shows WITH the question — a phrasebook asks

@@ -24,7 +24,7 @@ import { sniffMediaType } from './fileKinds.js';
 import { keepFile } from './storageRoom.js';
 import { statementCache } from './statements.js';
 import { cardsOfSet, numbersOf, ownShapes, settleCoverSet } from './coverSets.js';
-import { COVER_PICTURE_SIDE, MAX_COVERS, ankiNumber, cleanCovers, coverMedia, coverName, coverNumbers, coveredAgain, coversColumn, nameOfCover, parseCovers, samePlace } from './pictureCovers.js';
+import { COVER_PICTURE_SIDE, MAX_COVERS, ankiNumber, cleanCovers, coverMedia, coverName, coverNumbers, coveredAgain, coversColumn, nameOfCover, neverAsked, parseCovers, samePlace } from './pictureCovers.js';
 
 const stmt = statementCache();
 
@@ -151,16 +151,20 @@ export function keepCoverPicture(projectId, buf, { filename = null, description 
     return { hash, w, h, name };
 }
 
-/** What the page sent, checked: throws a sentence the learner can act on. */
-function drawingOf(body) {
+/**
+ * What the page sent, checked: throws a sentence the learner can act on. `before`
+ * is the picture as saved: an import can bring a longer heading or note than the
+ * page lets anyone type, and a save about something else must not cut them.
+ */
+function drawingOf(body, before = null) {
     if (body?.shapes?.length > MAX_COVERS) throw statusError(400, 'A picture can have at most {{max}} covered parts.', { max: MAX_COVERS });
     const shapes = cleanCovers(body?.shapes);
     if (!shapes.length) throw statusError(400, 'Cover at least one part of the picture.');
     return {
         shapes,
         hide: body.hide === 'one' ? 'one' : 'all',
-        heading: line(body.heading, HEADING_MAX),
-        note: block(body.note, NOTE_MAX),
+        heading: before && body.heading === before.heading ? before.heading : line(body.heading, Math.max(HEADING_MAX, before?.heading.length ?? 0)),
+        note: before && body.note === before.note ? before.note : block(body.note, Math.max(NOTE_MAX, before?.note.length ?? 0)),
     };
 }
 
@@ -228,13 +232,16 @@ export function createCoverSet({ nodeId, keep, body, generatedBy = null, set = n
 export function updateCoverSet(cardId, body) {
     const before = readCoverSet(cardId);
     if (!before) throw statusError(404, 'Flashcard not found');
-    const { shapes: drawn, hide, heading, note } = drawingOf(body);
+    const { shapes: drawn, hide, heading, note } = drawingOf(body, before);
     if (body.revision !== undefined && body.revision !== before.revision) {
         // The save whose answer never came, sent again: it is all there.
         if (drawingText({ shapes: drawn, hide, heading, note }) === drawingText(before)) return { ...before, rows: rowsOf(before), added: 0, removed: 0 };
         throw statusError(409, 'These cards were changed in another window or on another device. Close this and open it again.');
     }
     const { set, projectId, nodeId, picture } = before;
+    // Covered on every card and asked by none, as before.
+    const unasked = new Set(neverAsked(drawn, before));
+    if (coverNumbers(drawn).every(n => unasked.has(n))) throw statusError(400, 'Cover at least one part of the picture.');
     let added = 0;
     const removedIds = [];
     db.transaction(() => {
@@ -242,7 +249,7 @@ export function updateCoverSet(cardId, body) {
         const byNumber = () => Map.groupBy(cardsOfSet(set, projectId), c => parseCovers(c.covers)?.ask);
         const kept = byNumber();
         const numbers = new Set(coverNumbers(drawn));
-        const fresh = [...numbers].filter(n => !kept.has(n));
+        const fresh = [...numbers].filter(n => !kept.has(n) && !unasked.has(n));
         // Parts this save takes off come first, then those in Recently deleted.
         const gone = !fresh.length ? [] : [...[...kept.values()].flat().filter(c => !numbers.has(parseCovers(c.covers)?.ask)), ...deletedOfSet(set, projectId)].flatMap((card) => {
             const own = parseCovers(card.covers);
@@ -270,6 +277,7 @@ export function updateCoverSet(cardId, body) {
         const places = (list, n) => JSON.stringify(list.filter(s => s.n === n).map(({ name: _, ...s }) => s));
         // In the page's order, so new cards are asked in the order their parts were covered.
         for (const drawnAs of coverNumbers(drawn)) {
+            if (unasked.has(drawnAs)) continue;
             const n = renumbered.get(drawnAs) ?? drawnAs;
             const covers = coversColumn({ ask: n, hide, w: picture.w, h: picture.h, shapes });
             if (!live.has(n)) {

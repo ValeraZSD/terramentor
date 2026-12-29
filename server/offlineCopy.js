@@ -36,6 +36,7 @@ export const COPIED = Object.freeze({
     flashcards: `${OF_TOPIC} AND ${LIVE}`,
     quizzes: `${OF_TOPIC} AND ${LIVE}`,
     lessons: OF_TOPIC,
+    lesson_ratings: OF_TOPIC,
     feed_items: OF_TOPIC,
     topic_comparisons: OF_TOPIC,
     node_photos: OF_TOPIC,
@@ -171,6 +172,9 @@ const collect = db.transaction((project) => {
     // Untouched, the switch is where this deployment has it (rememberOffers.js), which only the computer knows.
     if (!settings.some(([key]) => key === 'remember_offers')) settings.push(['remember_offers', String(offersRemembering())]);
     tables.settings = { columns: ['key', 'value'], rows: settings.filter(([key]) => copiesSetting(key, course.uuid)) };
+    // A deck whose words still wait has no card yet and is a deck all the same (projectSummary.js): that they wait goes along, the words do not.
+    const waiting = `word_list_pending_${course.uuid}`;
+    if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(waiting)) tables.settings.rows.push([waiting, '{}']);
     // Numbers over every course are only shown by a device that holds them all:
     // `courses` are those being studied, `library` those the learner's pace is read from.
     const courses = db.prepare("SELECT id FROM live_projects WHERE COALESCE(status, 'active') = 'active' ORDER BY id").pluck().all();

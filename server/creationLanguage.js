@@ -18,8 +18,10 @@
  */
 import { LANGUAGES } from './languageCatalog.js';
 import { findLearningLanguage } from './learningLanguage.js';
+import { interfaceCodeOf } from './interfaceCode.js';
 
-const BY_CODE = new Map(LANGUAGES.map(l => [l.code, l]));
+// Keyed in lower case: a code is read in any case ("zh-hant"), answered as the catalog writes it.
+const BY_CODE = new Map(LANGUAGES.map(l => [l.code.toLowerCase(), l]));
 
 /**
  * The catalog entry for a code, or null — what `language.js` getLanguage returns, without its database.
@@ -28,6 +30,11 @@ const BY_CODE = new Map(LANGUAGES.map(l => [l.code, l]));
 export function catalogLanguage(code) {
     return BY_CODE.get(String(code || '').toLowerCase()) || null;
 }
+
+/** Common characters each written form of Chinese has and the other does not
+ *  (这/這, 学/學 …), pair for pair: which ones a text uses says which form it is. */
+const SIMPLIFIED_ONLY = /[这们个为时学习题对开关设选项发现进还书课让说过会点击复录载显经总从动问间无应么来国语实务样边头长门见风气电车马鸟鱼东华级读写译历线数体网机论统计图词汉医药业产义资组结构积软讯识护营环乐练测试验]/gu;
+const TRADITIONAL_ONLY = /[這們個為時學習題對開關設選項發現進還書課讓說過會點擊復錄載顯經總從動問間無應麼來國語實務樣邊頭長門見風氣電車馬鳥魚東華級讀寫譯歷線數體網機論統計圖詞漢醫藥業產義資組結構積軟訊識護營環樂練測試驗]/gu;
 
 /** Function words and diacritics that separate the Latin-script catalog
  *  languages well enough for a sentence. Short lists on purpose: the aim is to
@@ -121,7 +128,15 @@ export function detectWrittenLanguage(text, hint = null) {
                 return h === 'uk' || h === 'bg' || h === 'sr' ? h : 'ru';
             }
             case 'kana': return 'ja';
-            case 'han': return n.kana > 0 || hint?.code === 'ja' ? 'ja' : 'zh';
+            case 'han': {
+                if (n.kana > 0 || hint?.code === 'ja') return 'ja';
+                // Simplified or Traditional by the characters only one writes;
+                // a text with neither ("中文") takes the hint, as Cyrillic does.
+                const simplified = count(s, SIMPLIFIED_ONLY);
+                const traditional = count(s, TRADITIONAL_ONLY);
+                if (simplified !== traditional) return traditional > simplified ? 'zh-Hant' : 'zh';
+                return hint?.code === 'zh-Hant' ? 'zh-Hant' : 'zh';
+            }
             case 'hangul': return 'ko';
             // Persian writes the Arabic script with letters of its own (پ چ ژ گ,
             // and its own forms of yeh and kaf), Arabic with ة ي ك ى. A text with
@@ -142,7 +157,12 @@ export function detectWrittenLanguage(text, hint = null) {
     const words = s.match(/\p{L}+/gu) || [];
     /** @type {[string, number][]} */
     const scores = [];
+    // Slovak shares Czech's function words ("je", "pre") but writes ô ĺ ľ ŕ,
+    // which Czech never does: such a text is not Czech, and Slovak is not in
+    // the catalog to claim it.
+    const slovak = /[ôĺľŕ]/u.test(s);
     for (const [code, set] of Object.entries(LATIN_SETS)) {
+        if (code === 'cs' && slovak) continue;
         let score = 0;
         for (const w of words) if (set.has(w)) score += 1;
         const re = LATIN_LETTERS[code];
@@ -171,7 +191,8 @@ export function languagesFromAcceptHeader(header) {
     /** @type {CatalogLanguage[]} */
     const out = [];
     for (const { tag } of parts) {
-        const base = tag.split('-')[0];
+        // zh-TW and zh-Hant read Traditional Chinese, iw Hebrew (`interfaceCode.js`).
+        const base = interfaceCodeOf(tag);
         const lang = catalogLanguage(base === 'no' ? 'nb' : base);
         if (lang && !out.includes(lang)) out.push(lang);
     }
@@ -282,7 +303,7 @@ export function resolveCreationLanguage({
         return { code: lang.code, lang, source, candidates, signals };
     };
 
-    if (explicit && BY_CODE.has(explicit)) return answer(explicit, 'explicit');
+    if (explicit && catalogLanguage(explicit)) return answer(explicit, 'explicit');
 
     /** @type {LanguageCandidate[]} */
     const ranked = [];
@@ -294,7 +315,7 @@ export function resolveCreationLanguage({
     /** @type {[LanguageSignal, string | null | undefined][]} */
     const heard = [['typed', typed], ['app', app?.code], ['browser', browserCode], ['profile', profileCode], ['files', filesNamed]];
     for (const [signal, code] of heard) {
-        const lang = code ? BY_CODE.get(code) : null;
+        const lang = code ? catalogLanguage(code) : null;
         if (!code || !lang) continue;
         const had = ranked.find(c => c.code === code);
         if (had) had.signals.push(signal);

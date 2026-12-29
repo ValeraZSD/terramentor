@@ -97,7 +97,8 @@ if (!OLD) {
         fields: Object.fromEntries(Object.entries({ ...e.fields, parent: e.parentUuid ?? null, ...(e.kind === 'node' ? { position: e.position } : {}) })
             .map(([f, v]) => [f, { hash: fieldHash(v), edited: (edited[e.uuid] || []).includes(f) }])),
     }]));
-    const planWhole = (upEntities, locEntities, edited) => planCourseUpdate({
+    const planWhole = (upEntities, locEntities, edited, uncarried) => planCourseUpdate({
+        uncarried,
         upstream: { exportedAt: '2026-02-01T00:00:00.000Z', project: { fields: {} }, entities: upEntities },
         local: { project: { fields: {} }, entities: locEntities },
         base: { exportedAt: '2026-01-01T00:00:00.000Z', project: { fields: {} }, entities: baseOf(locEntities, edited) },
@@ -117,6 +118,9 @@ if (!OLD) {
     local = [locNode('n1', 1, null, 0, topicFields('N')), card];
     p = planWhole([{ ...upNode('n1', null, 0, topicFields('N')), uuid: 'n1' }], local, { k1: ['back'] });
     check('a dropped card the learner edited is kept, never deleted', opsOf(p, 'insert', 'delete', 'keepRemoved'), ['keepRemoved:k1']);
+    // Named by the file, whose picture side it could not bring.
+    p = planWhole([{ ...upNode('n1', null, 0, topicFields('N')), uuid: 'n1' }], local, {}, new Set(['k1']));
+    check('a card the file names but cannot bring is left alone, and stays known', [opsOf(p, 'delete', 'keepRemoved'), p.newBase.some(b => b.uuid === 'k1')], [[], true]);
 
     // Only the order of two topics changed.
     local = [locNode('x', 1, null, 0, topicFields('X')), locNode('y', 2, null, 1, topicFields('Y'))];
@@ -700,7 +704,7 @@ if (!OLD) {
     const mediaZip = new JSZip();
     mediaZip.file('manifest.json', JSON.stringify(edition2(mtag2, (f) => {
         // One card gains a picture, and a card the update adds brings its own.
-        topic(f, 'Lidwoorden').flashcards[0].media = { front: [{ name: 'krant.png', kind: 'image' }] };
+        topic(f, 'Lidwoorden').flashcards[0].media = { front: [{ name: 'krant.png', kind: 'image', credit: { author: 'Ann Lee' } }] };
         unit1(f).push({ title: 'Werkwoorden', uuid: u(mtag2, 'C'), description: 'Overview C.',
             flashcards: [{ front: 'lopen', back: 'to walk', uuid: u(mtag2, 'C3'), media: { back: [{ name: 'lopen.png', kind: 'image', at: 'to walk' }] } }] });
     })));
@@ -716,6 +720,7 @@ if (!OLD) {
     const cardMedia = (front) => JSON.parse(db.prepare('SELECT f.media FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.front = ?').get(mpid2, front)?.media || 'null');
     check('commit: the cards name those same hashes',
         [cardMedia('de krant')?.front?.[0]?.hash, cardMedia('lopen')?.back?.[0]?.hash], [hashOf(pngOld), hashOf(pngNew)]);
+    check('commit: a card that gains a picture says who made it', cardMedia('de krant')?.front?.[0]?.credit?.author, 'Ann Lee');
     check('commit: a file that names the line an item belongs to keeps it, one that names none stores none',
         [cardMedia('lopen')?.back?.[0]?.at, (m => (m ? 'at' in m : 'no item'))(cardMedia('de krant')?.front?.[0])], ['to walk', false]);
     check('commit: the picture is served', (await call(`/api/media/${hashOf(pngOld)}`)).status, 200);

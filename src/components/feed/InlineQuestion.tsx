@@ -9,6 +9,7 @@ import SpellingNote from '../answer/SpellingNote';
 import SpellingOffer from '../answer/SpellingOffer';
 import { formatOf, answerHint, defaultAnswer, answerIsComplete, answerAsText, correctVerdict } from '../answer/formats';
 import { useStore } from '../../store';
+import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { gradeAnswer, GradedAnswer } from '../../utils/grading';
 import { holdReload } from '../../utils/freshness';
@@ -70,6 +71,8 @@ interface Props {
     reportedNote?: ReactNode;
     /** Who this question is on screen (its feed card's key): an Explain press on a question with no uuid is kept by it. */
     helpKey?: string;
+    /** What to read after a miss, above the help buttons. */
+    reading?: ReactNode;
     /** The learner changed the answer (the answer clock's `input`). */
     onDraft?: () => void;
 }
@@ -82,7 +85,7 @@ interface Props {
  * Both go through `gradeAnswer`, which knows which formats grade locally and
  * which through the checker, so this component knows no format by name.
  */
-export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, heading, reportedNote, helpKey, onDraft }: Props) {
+export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, heading, reportedNote, helpKey, reading, onDraft }: Props) {
     const { t } = useTranslation();
     const [draft, setDraft] = useState('');
     const [checking, setChecking] = useState(false);
@@ -301,14 +304,14 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                             <MathText content={tryHint} />
                         </p>
                         {(blocked || unreached) && <UncheckedNote why={blocked ? 'down' : unreached || 'lost'} className="mt-3" />}
-                        <div className="flex flex-wrap items-center justify-end gap-2 mt-3">
+                        <ActionLine end className="mt-3">
                             <Button size="md" disabled={checking} onClick={() => setRetry('shown')}>
                                 {t("Show the answer")}
                             </Button>
                             <Button variant="primary" size="md" busy={checking} disabled={!draft.trim() || blocked} onClick={() => void checkAgain()}>
                                 {unreached && !blocked ? t("Try again") : t("Check again")}
                             </Button>
-                        </div>
+                        </ActionLine>
                     </div>
                 )}
                 {final && !open && !reportedNote && look && (
@@ -349,6 +352,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                         {/* Marked wrong, the learner may know better than the key.
                             "Not marked" is no verdict, so it asks nothing. */}
                         {!final.correct && !final.unsure && <ReportLink className="mt-1.5" />}
+                        {!final.correct && reading}
                         {/* Same escape hatch as the mastery check review: learn the thing
                             you just missed without leaving to go and search for it. */}
                         {!final.correct && nodeId != null && nodeTitle && (

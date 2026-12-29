@@ -13,7 +13,7 @@ import SegmentedControl from '../ui/SegmentedControl';
 import ProgressBar from '../ui/ProgressBar';
 import Switch from '../ui/Switch';
 import Radio from '../ui/Radio';
-import { ExpandableSection } from '../ui/Disclosure';
+import { Explain, ExpandableSection } from '../ui/Disclosure';
 import ModelPicker from '../ModelPicker';
 import ImageDescriptionsDialog from './ImageDescriptionsDialog';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
@@ -25,6 +25,7 @@ import { settingTargetId } from '../../utils/settingTarget';
 import { switchSaver, valueSaver } from '../../utils/switchSaver';
 import { serverText } from '../../utils/serverText';
 import { announce } from '../../utils/a11y';
+import MarkedText, { marked } from '../ui/MarkedText';
 
 // How to recover math from PDFs whose text layer drops formulas. One UI control
 // over two backend settings (pdf_math_recovery + pdf_recovery_vision).
@@ -41,7 +42,7 @@ function recoveryModeOf(recovery: string | undefined, vision: string | undefined
  * One row of the Model-jobs panel: a background job that uses a model. It is
  * the shared `ExpandableSection` in its `row` variant and nothing else — the
  * open tint, the accent rule, the narrow-screen handling of the state line and
- * the indented body all live there now, because "Fit the engine to your
+ * the indented body all live there now, because "Fit the app to your
  * history", "Records & diagnostics" and "Background, sign-in and quitting"
  * were three hand-written copies of this same shape that each got one detail
  * different.
@@ -115,7 +116,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
     }, [embWaiting]);
     // A refused embedding setting is said. The switch and the provider are
     // drawn from the status, so they never moved; the model field is put back.
-    const embSaveFailed = (e: any) => { addToast('error', tr("Failed to save"), e?.message); };
+    const embSaveFailed = (e: any) => { addToast('error', tr("That wasn't saved"), e?.message); };
     const [embReindexing, setEmbReindexing] = useState(false);
     // What the endpoint serving embeddings lists as embedding models — asked
     // again whenever which endpoint that is could have changed.
@@ -161,7 +162,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
         try {
             await findResourcesSaver(enabled, setFindResources, () => api.setSetting('creation_find_resources', enabled ? 'true' : 'false'));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -170,7 +171,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
         try {
             await readLinksSaver(enabled, setReadLinks, () => api.setSetting('lesson_reads_links', enabled ? 'true' : 'false'));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -179,7 +180,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
         try {
             await findPhotosSaver(enabled, setFindPhotos, () => api.setSetting('creation_find_photos', enabled ? 'true' : 'false'));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -203,7 +204,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
             setRecoveryMode(recoveryModeOf(recoveryStored.current.recovery, recoveryStored.current.vision));
         }
         const refused = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-        if (refused) addToast('error', tr("Failed to save"), refused.reason?.message);
+        if (refused) addToast('error', tr("That wasn't saved"), refused.reason?.message);
     };
 
     const recoveryModelSaver = useRef(valueSaver<string>()).current;
@@ -212,7 +213,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
             await recoveryModelSaver(model, recoveryVisionModel, setRecoveryVisionModel,
                 () => api.setSetting('pdf_recovery_vision_model', model));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e?.message);
+            addToast('error', tr("That wasn't saved"), e?.message);
         }
     };
 
@@ -223,7 +224,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                 () => api.setSetting('atlas_naming_model', model));
             setNamingSaved(n => n + 1);
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e?.message);
+            addToast('error', tr("That wasn't saved"), e?.message);
         }
     };
 
@@ -265,7 +266,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                     {tr("Find resources for every topic during creation")}
                                 </label>
                                 <p className="text-sm text-muted">
-                                    {tr("Turn this off for large courses. Existing courses are unaffected, and you can always use “Find resources” on a topic to fetch links on demand.")}
+                                    {tr("Turn this off for large courses. Existing courses are unaffected, and you can always use “Find” on a topic to fetch links on demand.")}
                                 </p>
                             </div>
                             <Switch
@@ -434,14 +435,17 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                             <>
                                 <div className="flex items-baseline justify-between gap-3 flex-wrap">
                                     <p className="text-sm text-normal">
-                                        <span className="font-semibold text-strong">
-                                            {tr("{{described}} of {{images}}", { described: num(mediaStats.described), images: num(mediaStats.images) })}
-                                        </span>{' '}{tr("pictures described.")}
+                                        <MarkedText
+                                            text={tr("{{described}} of {{images}} pictures described.", { count: mediaStats.images, described: marked(num(mediaStats.described)), images: marked(num(mediaStats.images)) })}
+                                            className="font-semibold text-strong"
+                                        />
                                     </p>
                                     <p className="text-sm text-muted">
-                                        {tr("{{byAuthor}} by the deck author", { byAuthor: num(mediaStats.byAuthor) })}
-                                        {mediaStats.byVision > 0 && tr(", {{byVision}} by your model", { byVision: num(mediaStats.byVision) })}
-                                        {(mediaStats.byLearner ?? 0) > 0 && tr(", {{byLearner}} by you", { byLearner: num(mediaStats.byLearner ?? 0) })}
+                                        {[
+                                            tr("{{byAuthor}} by the deck author", { byAuthor: num(mediaStats.byAuthor) }),
+                                            mediaStats.byVision > 0 && tr("{{byVision}} by your model", { byVision: num(mediaStats.byVision) }),
+                                            (mediaStats.byLearner ?? 0) > 0 && tr("{{byLearner}} by you", { byLearner: num(mediaStats.byLearner ?? 0) }),
+                                        ].filter(Boolean).join(' · ')}
                                     </p>
                                 </div>
                                 <ProgressBar value={mediaStats.described} max={mediaStats.images} decorative />
@@ -501,7 +505,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     >
                         {embStatus && !embStatus.config.vecAvailable ? (
                             <p className="text-sm text-warning">
-                                {tr("The vector extension (sqlite-vec) isn’t available on this build, so semantic search is disabled. Keyword search still works.")}
+                                {tr("Searching by meaning isn’t available in this copy. Searching by words still works.")}
                             </p>
                         ) : (
                             <>
@@ -554,7 +558,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                         {embStatus?.probe?.ok && (
                                             <span className="text-sm text-success">
                                                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-success me-1 align-middle" />
-                                                {tr("connected")}{embStatus.probe.dim ? tr("({{dim}}-dim)", { dim: embStatus.probe.dim }) : ''}{tr(". Vault files will be indexed automatically.")}
+                                                {embStatus.probe.dim ? tr("Connected ({{dim}}-dim).", { dim: embStatus.probe.dim }) : tr("Connected.")} {tr("Vault files will be indexed automatically.")}
                                             </span>
                                         )}
                                     </div>
@@ -570,7 +574,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                         </p>
                                     ) : (
                                         <p className="text-sm text-muted mb-2">
-                                            {tr("Name of the embedding model on the embedding provider above (e.g.")}{' '}<code className="text-xs">nomic-embed-text</code>{tr("). For Ollama, pull it first:")}{' '}<code className="text-xs">ollama pull nomic-embed-text</code>.
+                                            <MarkedText as="code" className="text-xs whitespace-nowrap" text={tr("Name of the embedding model on the embedding provider above, for example {{model}}. For Ollama, pull it first: {{command}}.", { model: marked('nomic-embed-text'), command: marked('ollama pull nomic-embed-text') })} />
                                         </p>
                                     )}
                                     {/* The endpoint's own EMBEDDING list when it
@@ -614,10 +618,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                 {/* Connection / index status */}
                                 <div className="pt-4 border-t border-line space-y-2">
                                     {embStatus?.probe && !embStatus.probe.ok && (
-                                        <p className="text-sm text-warning">
-                                            {tr("No embedding model reachable — using keyword search only.")}
-                                            {embStatus.probe.reason ? <span className="block text-sm text-muted mt-0.5 break-words">{serverText(embStatus.probe) || embStatus.probe.reason}</span> : null}
-                                        </p>
+                                        <div className="text-sm">
+                                            <p className="text-warning">{tr("Searching by meaning isn't working with this model, so search uses words for now. Pick another model above.")}</p>
+                                            {embStatus.probe.reason ? <Explain summary={tr("Technical details")}><p className="break-words text-muted">{serverText(embStatus.probe) || embStatus.probe.reason}</p></Explain> : null}
+                                        </div>
                                     )}
                                     {/* `flex-wrap` below: the count is a sentence whose
                                         length is the language's business, and the button
@@ -631,7 +635,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                             <p className={`${ACTION_LINE_TEXT} text-sm text-secondary tabular-nums`}>
                                                 <span className="font-medium">{embStatus.stats.indexed}</span> {tr("/ {{total}} files indexed", { count: embStatus.stats.total, total: embStatus.stats.total })}
                                                 <span className="text-muted"> {tr("· {{vectors}} vectors", { count: embStatus.stats.vectors, vectors: num(embStatus.stats.vectors) })}</span>
-                                                {embStatus.stats.error > 0 && <span className="text-danger"> {tr("· {{error}} failed", { error: embStatus.stats.error })}</span>}
+                                                {embStatus.stats.error > 0 && <span className="text-danger"> {tr("· {{error}} failed", { count: embStatus.stats.error, error: num(embStatus.stats.error) })}</span>}
                                             </p>
                                             <ActionLine>
                                             <Button
@@ -646,10 +650,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                                         // With the model gone every file is skipped and none
                                                         // fails, so only asking it again says why nothing moves.
                                                         void loadEmbStatus({ force: true, only: 'probe' }).then(probe => {
-                                                            if (probe && !probe.ok) announce(tr("No embedding model reachable — using keyword search only."));
+                                                            if (probe && !probe.ok) announce(tr("Searching by meaning isn't working with this model, so search uses words for now. Pick another model above."));
                                                         });
                                                     } catch (e: any) {
-                                                        addToast('error', tr("Re-index failed"), e?.message);
+                                                        addToast('error', tr("Search wasn't updated"), e?.message);
                                                     } finally {
                                                         setEmbReindexing(false);
                                                     }

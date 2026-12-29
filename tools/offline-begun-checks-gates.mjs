@@ -30,6 +30,8 @@ console.log('--- a check begun, and not handed in when the computer went ---');
     const waiting = (disk) => disk.rows('terramentor-answers', 'answers');
     /** The check opened, nothing pressed. */
     const reopen = async (p, props = {}) => openCheck(p, { questions: [], ...props });
+    /** Waited for by what is seen, not for a set time: a busy machine reads its disk late. */
+    const until = async (p, seen) => { for (let i = 0; i < 100 && !seen(); i++) await p.wait(50); };
     let shut = 0;
     /** Three of five answered with the computer there, the second one wrong, the fourth once it has gone; then the page is closed. */
     const leave = async (disk) => {
@@ -135,17 +137,18 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         await p.click(p.buttons(c.body, 'Next')[0]);
         c.m.done();
         await gate(false);
-        await p.wait();
+        await until(p, () => FROM_BEFORE.test(mine.host.textContent));
         check('the check closed: the end of its topic says from when the answers are, and that of another topic does not', FROM_BEFORE.test(mine.host.textContent) && !FROM_BEFORE.test(other.host.textContent), JSON.stringify([mine, other].map(m => m.host.textContent)));
         const offers = (m) => ['Take the mastery check', 'Continue the mastery check'].map(l => p.buttons(m.host, l).length).join();
         check('...and its button goes on with it, where the other takes a new one', offers(mine) === '0,1' && offers(other) === '1,0', JSON.stringify([mine, other].map(offers)));
         await p.comeBack(100);
         await gate(true);
         const again = await reopen(p);
+        await until(p, () => p.buttons(again.body, '4')[0]);
         await p.click(p.buttons(again.body, '4')[0]);
         await again.submit();
         await gate(false);
-        await p.wait();
+        await until(p, () => !FROM_BEFORE.test(mine.host.textContent));
         check('...and no longer once it is handed in', p.sent(CHECK).length === 1 && !FROM_BEFORE.test(mine.host.textContent) && !/Continue the mastery/.test(mine.host.textContent), mine.host.textContent);
         p.close();
     }
@@ -351,7 +354,7 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         await p.click(p.buttons(c.body, 'Next')[0]);
         await p.click(p.buttons(c.body, '4')[0]);
         await c.submit();
-        check('one the computer will not take stays kept', /were not saved/.test(c.text()) && begun(disk).length === 1 && Object.keys(begun(disk)[0].answers).length === 5, c.text().slice(-300));
+        check('one the computer will not take stays kept', /weren't saved/.test(c.text()) && begun(disk).length === 1 && Object.keys(begun(disk)[0].answers).length === 5, c.text().slice(-300));
         p.net.routes[CHECK] = () => json(PASSED);
         await p.click(p.buttons(c.body, '3')[0]);
         await c.submit();

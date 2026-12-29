@@ -204,10 +204,12 @@ check('a language code is accepted',
     validateSettingChange('ui_language', 'nl')?.value === 'nl');
 check('a language named in its own script is accepted',
     validateSettingChange('ui_language', 'Русский')?.value === 'ru');
+check('Traditional Chinese is accepted by code and by name, "中文" stays Simplified',
+    ['zh-Hant', 'zh-hant', '繁體中文', 'Traditional Chinese', '中文'].map(v => validateSettingChange('ui_language', v)?.value).join() === 'zh-Hant,zh-Hant,zh-Hant,zh-Hant,zh');
 check('auto is a real value, not a missing one',
     validateSettingChange('ui_language', 'auto')?.value === 'auto');
 check('a language the app does not have is refused',
-    validateSettingChange('ui_language', 'sv') === null);
+    validateSettingChange('ui_language', 'eu') === null);
 check('a number style is accepted by its own example',
     validateSettingChange('number_format', '1.234,5')?.value === '1.234,5');
 check('a style whose space arrived as an ordinary one still matches',
@@ -391,6 +393,12 @@ check('a malformed check is stripped and offers nothing',
     splitChecks('Go. [[check:3:NONE]]').checks.length === 0 && !splitChecks('Go. [[check:3:NONE]]').body.includes('[['));
 check('at most two checks, one per topic',
     splitChecks('[[check:1:2]][[check:1:2]][[check:1:3]][[check:1:4]]').checks.length === 2);
+const practise = splitChecks('Work on these.\n\n[[practise:3:12]]');
+check('practice of the weakest topics names its course and section, and leaves the prose alone',
+    practise.practice?.projectId === 3 && practise.practice.section === 12 && practise.body === 'Work on these.' && splitChecks('[[practise:3]]').practice?.section === null);
+check('a malformed one is stripped and offers nothing', splitChecks('Go. [[practise:ID]]').practice === null && !splitChecks('Go. [[practise:ID]]').body.includes('[['));
+check('a section that is no id does not become the whole course', splitChecks('[[practise:3:NONE]][[practise:3:12]]').practice?.section === 12 && splitChecks('[[practise:3:0]]').practice === null && splitChecks('[[practise:3:]][[practise:3:12]]').practice?.section === 12);
+check('a half-streamed one with spaces does not flash', splitChecks('Work. [[practise:3: 1', true).body === 'Work.');
 check('a half-streamed check does not flash', !splitChecks('Ready [[che', true).body.includes('[['));
 
 const CARD = 'Worth keeping:\n\n```card\ntopic: 3:41\nfront: What shifts in the Doppler effect?\nback: The observed frequency —\nnot the emitted one.\n```\n\nNext, the formula.';
@@ -794,6 +802,7 @@ section('the server records only the changes the client applies');
     check('…nor an interface size of 900', settingKeysIn('[[set:ui_scale:900]]').length === 0);
     check('…and no value is recorded as replaced', settingsBefore('[[set:theme:purple]] [[set:ui_scale:900]]', () => null) === null);
     check('a value it applies is recorded', settingKeysIn('[[set:theme:dark]]').join(',') === 'theme');
+    check('every language code and its own name is recorded', LANGUAGES.every(l => [l.code, l.name].every(v => settingKeysIn(`[[set:ui_language:${v}]]`).join() === 'ui_language')));
     check('a fourth distinct key is dropped, as the client drops it',
         settingKeysIn('[[set:theme:dark]] [[set:ui_scale:120]] [[set:contrast:more]] [[set:motion:reduce]]').join(',') === 'theme,ui_scale,contrast');
     check('a refused marker does not take one of the three places',

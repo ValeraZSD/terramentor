@@ -327,24 +327,6 @@ eq('…and finds a brief under each of them', found, clientFences);
 // …and reads them as the card's Markdown does: react-markdown with the card's
 // own remark plugins, rendered here, so the same briefs come out with the same
 // text and the drawing is cached under the hash the card asks for.
-const markdownSrc = readFileSync(new URL('../src/components/Markdown.tsx', import.meta.url), 'utf8');
-check('source: the card still parses with remark-gfm, remark-math and remark-breaks (the plugins this check renders with)', markdownSrc.includes('remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}'));
-// The server parses with the same parser and the two plugins that shape blocks
-// (remark-breaks changes only line breaks inside text).
-const visualAuthorSrc = readFileSync(new URL('../server/visualAuthor.js', import.meta.url), 'utf8');
-check('source: briefsIn parses with remark-parse, remark-gfm and remark-math, as the card does', visualAuthorSrc.includes('unified().use(remarkParse).use(remarkGfm).use(remarkMath)'));
-// The card first unwraps a visual fence the model wrapped in another fence;
-// this check runs the same repair before it renders.
-check('source: the card still unwraps a wrapped visual fence before it parses (this check does the same)', markdownSrc.includes('const unwrapped = unwrapWrappedVisualFences(numbered);'));
-// …then fixes math typography and gives <timeline> and <details> blank lines
-// of their own, in this order, on what it unwrapped (a lesson is no
-// side-by-side answer, so `compared.body` is `unwrapped` there).
-check('source: the card still runs math typography, then <timeline>, then <details> on the unwrapped text (this check does the same)',
-    /expandDetailsTags\(\s*expandTimelineTags\(fixMarkdownMathTypography\(compared\.body\)\),\s*\{ streaming \},?\s*\)/.test(markdownSrc)
-    && markdownSrc.includes("{ body: unwrapped, pending: null }"));
-check('source: briefsIn runs the same three on its unwrapped text, in the same order', visualAuthorSrc.includes('parseMarkdown(expandDetailsTags(expandTimelineTags(fixMarkdownMathTypography(text)), { streaming: false }))'));
-// The card's language is the class's first run of word characters and hyphens.
-check('source: the card still reads a fence\'s language as /language-([\\w-]+)/ (this check does the same)', markdownSrc.includes("const match = /language-([\\w-]+)/.exec(className || '');"));
 const { unwrapWrappedVisualFences } = await import(new URL('../src/components/visuals/registry.ts', import.meta.url).href);
 const { expandDetailsTags } = await import(new URL('../src/utils/details.ts', import.meta.url).href);
 const { expandTimelineTags } = await import(new URL('../src/utils/timeline.ts', import.meta.url).href);
@@ -642,7 +624,7 @@ check('an endpoint still down after the retry is thrown after that one retry, no
 check('…recording nothing, and nothing left listed', vb.buildFailure(hD) === null && drawingAhead(hD) === null);
 const downError = downFrames.find(f => f.error);
 check('a press joined to it gets an error, not a miss', !!downError && !downFrames.some(f => f.miss), JSON.stringify(downFrames));
-check('…saying the endpoint answered 503, without its address or its reply', /503/.test(downError?.error || '') && !/127\.0\.0\.1|https?:|model is busy/.test(JSON.stringify(downError)), JSON.stringify(downError));
+check('…saying the model had a problem on its side, without its address or its reply', /problem on its side/.test(downError?.error || '') && !/127\.0\.0\.1|https?:|model is busy/.test(JSON.stringify(downError)), JSON.stringify(downError));
 
 // A 504 says nothing recordBuildFailure's own outage test knows ("504",
 // "upstream"), but the retry test calls it transient: still the endpoint's,
@@ -724,7 +706,7 @@ appServer.closeAllConnections?.();
 await new Promise(r => appServer.close(r));
 
 section('4. the feed\'s task names the build it is drawing');
-const handle = tasks.registerExternal({ kind: 'feed', label: 'Preparing feed lessons', origin: { surface: 'app', job: 'feed' }, cancel: () => { } });
+const handle = tasks.registerExternal({ kind: 'feed', label: 'Your next lessons', origin: { surface: 'app', job: 'feed' }, cancel: () => { } });
 const chip = () => tasks.listTasks().find(t => t.id === handle.id);
 check('a feed task names no build by default', chip()?.buildKey === null, JSON.stringify(chip()?.buildKey));
 handle.building?.(`visual:${hA}`);

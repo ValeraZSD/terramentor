@@ -5,7 +5,8 @@
  * a course's name, icon, colour, description, status or daily new cards
  * (```project), a topic's title (```topic), a page saved on a topic (```link),
  * and a course's outline (```outline, server/outlineEdits.js: its own plan,
- * undone through `undoAssistantEdit` like the rest).
+ * undone through `undoAssistantEdit` like the rest). A word list (```words) is
+ * made here too; its deck is deleted like any other, so it has no Undo.
  * The drawer shows it as before → after with an Apply button, and Apply is the
  * only thing that reaches this module. Nothing here runs on the model's say-so.
  *
@@ -45,7 +46,12 @@ import { persistDocument } from './stagedDocuments.js';
 import { documentChunkIds, freeDocumentAssets } from './documentAssets.js';
 import { KeyedError } from './clientError.js';
 import { undoOutline } from './outlineEdits.js';
+import { undoParts } from './courseParts.js';
 import { recordedFrom, undoSettingEdit } from './settingChanges.js';
+import { aiConfigured } from './ai.js';
+import { createAskedDeck, startWordListWork, wordListStatus } from './wordListDeck.js';
+import { scheduleSearchWords } from './searchWords.js';
+import { PICTURE_SIDES } from '../src/utils/wordList.ts';
 
 /** What a saved link's title is cut to. */
 export const LINK_TITLE_MAX = 200;
@@ -270,6 +276,7 @@ export function undoAssistantEdit(editId) {
     if (rec.kind === 'link') return undoLink(rec);
     if (rec.kind === 'attachment') return undoAttachment(rec);
     if (rec.kind === 'outline') return undoOutline(rec);
+    if (rec.kind === 'parts') return undoParts(rec);
     if (rec.kind === 'setting' || rec.kind === 'search_link') return undoSettingEdit(rec);
     const k = KINDS[rec.kind];
     const row = k?.read(rec.target_id);
@@ -332,6 +339,62 @@ export function saveAssistantLink({ projectId = null, nodeId, url, title = '', s
     return { id: editId, resourceId, url: checked.url, title: name };
 }
 
+/**
+ * What became of a word list's deck: whether it is still there, its cards, and
+ * what its run is doing (server/wordListDeck.js).
+ */
+function wordListNow(projectId) {
+    const cards = db.prepare('SELECT COUNT(*) FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ?').pluck().get(projectId);
+    const left = wordListStatus(projectId);
+    return {
+        live: !!db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId),
+        cards, words: left?.words ?? 0, running: !!left?.running, held: !!left?.held, choosing: !!left?.choosing,
+        ...(left?.subject ? { photos: left.photos ?? 0, unwritten: left.unwritten ?? 0 } : {}),
+    };
+}
+
+const lastFrom = (source, kind) => source && db.prepare('SELECT target_id FROM assistant_edits WHERE source = ? AND kind = ? ORDER BY id DESC LIMIT 1').pluck().get(source, kind);
+
+/**
+ * Make the deck of a proposed word list, on the learner's press, and start the
+ * task that chooses its words and writes its cards. The same proposal pressed
+ * again (twice, after a reload, on another screen) finds the deck it made for
+ * as long as that deck is there. The route has judged both languages. With no
+ * `wordLanguage` it is a deck on any subject, its cards in `translateTo`.
+ */
+export function makeAssistantWordList({ name, about, count, wordLanguage = null, translateTo, pictures = null, besides = null, color, source }, { origin } = {}) {
+    const title = projectName(String(name ?? '')) ?? (wordLanguage ? 'Word list' : 'New deck');
+    const from = typeof source === 'string' && source ? source.slice(0, 80) : null;
+    const made = db.transaction(() => {
+        const before = lastFrom(from, 'word_list');
+        if (before && wordListNow(before).live) return { projectId: before, existed: true };
+        if (!aiConfigured()) throw new EditError(409, 'Writing it needs an AI connection.');
+        const { projectId } = createAskedDeck({
+            name: title, about: String(about ?? '').replace(/\s+/g, ' ').trim(), count, wordLanguage, translateTo,
+            pictures: PICTURE_SIDES.includes(pictures) ? pictures : null, besides: Number.isInteger(besides) ? besides : null,
+            color: projectColour(String(color ?? '')) ?? undefined,
+        });
+        // The name is the model's, like the words.
+        const stamp = addProvenanceFields(null, ['name']);
+        if (stamp) db.prepare('UPDATE projects SET generated_by = ? WHERE id = ?').run(stamp, projectId);
+        db.prepare('INSERT INTO assistant_edits (kind, target_id, source, before, after, applied_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run('word_list', projectId, from, '{}', JSON.stringify({ name: title }), nowIso());
+        return { projectId, existed: false };
+    })();
+    if (made.existed) return { ...made, taskId: null };
+    // The deck is there: nothing after this may answer "try again".
+    let task = null;
+    try {
+        task = startWordListWork(made.projectId, { origin });
+        scheduleNodeSync();
+        scheduleSearchWords();
+        logActivity({ area: 'assistant', event: 'assistant.word_list.applied', projectId: made.projectId });
+    } catch (err) {
+        console.warn('[WordList] after an asked-for deck was made:', err?.message);
+    }
+    return { ...made, taskId: task?.id ?? null };
+}
+
 /** What a saved file's title and description are cut to. */
 export const SAVE_TITLE_MAX = 200;
 export const SAVE_DESCRIPTION_MAX = 8000;
@@ -375,7 +438,10 @@ export function saveAssistantAttachment({ attachmentId, conversationId = null, p
     const same = db.prepare('SELECT id FROM live_documents documents WHERE file_hash = ? AND project_id = ? AND node_id IS ?').get(att.file_hash, pid, nid);
     // Where it already is goes back with it, so the preview can still Open it.
     if (same) return { existed: true, documentId: same.id, projectId: pid, nodeId: nid };
-    const text = att.kind === 'image' ? words : (words ? `${words}\n\n${att.content}` : att.content);
+    // Before a PDF's first page the words would be part of that page, and go
+    // when its picture is read.
+    const text = att.kind === 'image' ? words : !words ? att.content
+        : att.file_type === 'pdf' ? `${att.content}\n\n${words}` : `${words}\n\n${att.content}`;
     // A model wrote the description; a document with none is the learner's own file.
     const { docId } = persistDocument({
         nodeId: nid, projectId: pid, title: name, text, kind: att.file_type,
@@ -441,6 +507,11 @@ export function editBySource(source) {
         before: publicSide(JSON.parse(rec.before)), after: publicSide(JSON.parse(rec.after)),
         undone: !!rec.undone_at,
     };
+    if (rec.kind === 'word_list') {
+        // `ended`: why the app took the empty deck away again (server/wordListDeck.js).
+        const { ended, ...after } = edit.after;
+        return { ...edit, after, list: { ...wordListNow(rec.target_id), ...(ended ? { ended } : {}) } };
+    }
     // A saved file whose Undo KEPT it (renamed or moved since) is still in the
     // library: the redrawn preview says so, not "Removed". Undo deletes the
     // row otherwise, and document ids are AUTOINCREMENT (never reused), so a

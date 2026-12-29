@@ -85,8 +85,8 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
 /** Waits until `fn()` is truthy, at most `ms`; returns its last value. */
 async function until(fn, ms = 3000, step = 25) {
     const end = Date.now() + ms;
-    let v = fn();
-    while (!v && Date.now() < end) { await wait(step); v = fn(); }
+    let v = await fn();
+    while (!v && Date.now() < end) { await wait(step); v = await fn(); }
     return v;
 }
 
@@ -152,6 +152,15 @@ section('1. the protocol: what may pass between the server and the helper');
     ok('the strip\'s words from the page are taken, the rest in English', labels?.live === 'Le professeur regarde' && labels.end === P.STRIP_LABELS.end, JSON.stringify(labels));
     ok('a word the strip does not show is refused', P.readStripLabels({ live: 'x', script: '<b>' }) === null);
     ok('a label past 80 characters is refused', P.readStripLabels({ live: 'x'.repeat(81) }) === null);
+    // The strip's words as the page sends them, in every language: one too long and no session starts there.
+    const page = readFileSync(new URL('../src/components/live/useLiveTeacher.ts', import.meta.url), 'utf8');
+    const words = [...(page.match(/function stripLabels[\s\S]*?\n}/)?.[0] ?? '').matchAll(/(\w+): t\("([^"]+)"\)/g)];
+    const locales = new URL('../src/locales/', import.meta.url);
+    const refused = readdirSync(locales).filter(f => f.endsWith('.json')).filter(f => {
+        const said = JSON.parse(readFileSync(new URL(f, locales), 'utf8'));
+        return P.readStripLabels(Object.fromEntries(words.map(([, k, en]) => [k, said[en] ?? en]))) === null;
+    });
+    ok('the strip takes its words in every language', words.length === Object.keys(P.STRIP_LABELS).length && !refused.length, JSON.stringify([words.length, refused]));
     ok('no words at all is English', JSON.stringify(P.readStripLabels(undefined)) === JSON.stringify(P.STRIP_LABELS));
     ok('the key hint keeps its place for the key', P.STRIP_LABELS.keyHint.includes('{key}'));
     const look = P.readLook({ theme: 'dark', accent: '#0369a1', dir: 'rtl' });
@@ -1059,7 +1068,11 @@ async function realHelper(exe, fixtureExe) {
         ok('it lists the test window by its handle, title and program', mine?.title === 'Live helper target' && mine.app.length > 0, JSON.stringify(r?.list?.slice(0, 3)));
         ok('it lists no window of its own', !r?.list?.some(w => /screen teacher/i.test(w.title)));
 
-        r = await link.request('watch', { id: String(Number(hwnd) + 2), epoch: 0, labels: P.STRIP_LABELS, look: P.readLook({}) }, 8000).catch(e => e);
+        // The next handle may be another program's real window: take the first the helper did not list.
+        const listed = new Set(r?.list?.map(w => w.id));
+        let unlisted = Number(hwnd) + 2;
+        while (listed.has(String(unlisted))) unlisted += 2;
+        r = await link.request('watch', { id: String(unlisted), epoch: 0, labels: P.STRIP_LABELS, look: P.readLook({}) }, 8000).catch(e => e);
         ok('a window it did not list is refused', r?.ok === false, JSON.stringify(r));
         r = await link.request('watch', { id: hwnd, epoch: 0, labels: P.STRIP_LABELS, look: P.readLook({ theme: 'light' }) }, 8000).catch(e => e);
         ok('it watches the window it listed', r?.ok === true && r.title === 'Live helper target', JSON.stringify(r));
@@ -1107,6 +1120,18 @@ async function realHelper(exe, fixtureExe) {
         ok('on the button, found by name and role', ringOn?.element?.role === 'button' && ringOn.element.name === 'Export', `${JSON.stringify(ringOn?.element)} / ${logs.join('|')}`);
         r = await link.request('mark', { mark: { kind: 'arrow', from: { x: 900, y: 900 }, to: { x: 600, y: 600 }, id: 'm2', seconds: 30, why: '' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         ok('an arrow is drawn where it was put, on no control', r?.shown === true && !r.element, JSON.stringify(r));
+        // A place found in the picture is kept.
+        const markHere = (mark) => link.request('mark', { mark: { seconds: 30, why: '', ...mark }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
+        const away = { left: 5, top: 900, right: 60, bottom: 960 };
+        r = await markHere({ kind: 'ring', box: away, id: 'x2', exact: true, element: { role: 'button', name: 'Export' } });
+        ok('a ring found elsewhere does not jump to a control of the name the teacher gave', r?.shown === true && r.element?.name !== 'Export', JSON.stringify(r));
+        link.send('clear', { id: null });
+        r = await markHere({ kind: 'sketch', strokes: [[300], 'x', [1, 'two', 3, 4]], id: 'x4', why: '' });
+        ok('a sketch with no line in it is not drawn', r?.shown === false && r.why?.length <= 40, JSON.stringify(r));
+        link.send('clear', { id: null });
+        // The two the checks below look at, again.
+        await markHere({ kind: 'ring', box: ringBox, id: 'm1', why: 'Export' });
+        await markHere({ kind: 'arrow', from: { x: 900, y: 900 }, to: { x: 600, y: 600 }, id: 'm2' });
 
         const geo = await until(() => { try { const g = JSON.parse(readFileSync(join(snaps, 'geometry.json'), 'utf8')); return g.marks?.length >= 2 ? g : null; } catch { return null; } }, 3000);
         ok('the marks window covers the watched window', geo && geo.overlay.x <= ext.l && geo.overlay.y <= ext.t && geo.overlay.x + geo.overlay.w >= ext.r && geo.overlay.y + geo.overlay.h >= ext.b, JSON.stringify(geo?.overlay));
@@ -1150,9 +1175,9 @@ async function realHelper(exe, fixtureExe) {
         ok('pictures stop at once: none follows the press, before the server answers', pressedAt >= 0 && late === 0, `${late} after the press`);
 
         link.send('state', { state: 'paused', epoch: 1, link: false, muted: false });
-        await wait(300);
-        const stripPaused = readdirSync(snaps).includes('strip.png') ? readFileSync(join(snaps, 'strip.png')) : null;
-        ok('the strip shows the pause', !!stripPaused && !!stripLive && !stripPaused.equals(stripLive));
+        // (A busy computer paints it later; a picture still being written is read again.)
+        const stripPaused = stripLive && await until(() => { try { const p = readFileSync(join(snaps, 'strip.png')); return p.length && !p.equals(stripLive); } catch { return false; } }, 5000);
+        ok('the strip shows the pause', !!stripPaused);
         // Marks hide while paused: one asked for now would be answered as shown with nothing to see.
         r = await link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm3', seconds: 30, why: 'Export' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         ok('a mark asked for while paused is not shown, and says why', r?.shown === false && /paused/.test(r.why ?? ''), JSON.stringify(r));

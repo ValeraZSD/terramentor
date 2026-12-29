@@ -16,6 +16,7 @@ import { api } from '../../api';
 import { isDarkTheme, useStore } from '../../store';
 import { fromPcm16Base64, pausedStateReleases, shareProblem, takesOver, toPcm16 } from '../../utils/liveCapture';
 import type { LiveEvent, LiveHelpLevel, LiveMark, LiveState, LiveStatus, LiveWindow } from './liveTypes';
+import { failureText } from '../../utils/failureText';
 
 export type LivePhase =
     | 'loading' | 'unreached' | 'off' | 'no-key'
@@ -52,6 +53,7 @@ function stripLabels(t: (k: string) => string): Record<string, string> {
         reconnecting: t("Reconnecting…"),
         live: t("Sharing {app} with the teacher"),
         paused: t("Paused: the teacher sees and hears nothing"),
+        limit: t("Paused at your spending limit. Resume allows more."),
         held: t("Hidden while you type a password"),
         muted: t("Your microphone is off"),
         keyHint: t("{key} pauses"),
@@ -551,7 +553,7 @@ export function useLiveTeacher() {
             // The list gives way to the failure, and the pick with it: Start would otherwise watch a
             // window the learner can no longer see picked.
             setChosen(null);
-            setWindowList(prev => ({ ...prev, state: 'failed', error: err instanceof Error ? err.message : '' }));
+            setWindowList(prev => ({ ...prev, state: 'failed', error: failureText(err, '') }));
         }
     }, []);
     const loadWindowsRef = useRef(loadWindows);
@@ -582,7 +584,9 @@ export function useLiveTeacher() {
     /** The microphone alone (a window session: the helper pictures the window). Null (with the problem shown) when refused. */
     const captureMic = useCallback(async (ctx: AudioContext): Promise<Omit<Media, 'worker' | 'micNode' | 'sends'> | null> => {
         try {
-            const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+            // 'all' takes the teacher's own voice out of the microphone too, as in a talk (talk.ts).
+            const echoCancellation = 'all' as unknown as boolean;
+            const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
             return { display: null, mic, ctx };
         } catch {
             setProblem({ kind: 'mic' });
@@ -818,6 +822,12 @@ export function useLiveTeacher() {
                 show('paused');
                 return;
             }
+            // Paused at the spending limit: sharing again, or going on after a reload, is not a yes to
+            // spending more. It waits for "Go on", which names the amount.
+            if (resuming && sessionRef.current?.why === 'limit') {
+                show('paused');
+                return;
+            }
             if (resuming) {
                 const s = await api.liveControl(id, 'resume', { after: newestPause() ?? `${pageMark.current}.0`, seen: lastState.current?.seq });
                 if (cancelled()) throw stopped;
@@ -857,7 +867,7 @@ export function useLiveTeacher() {
             const reason = (err as { data?: { reason?: string } } | null)?.data?.reason;
             // Another tab started one first: say so, as on opening the page.
             if (!resuming && reason === 'busy') { await refresh(); return; }
-            setProblem({ kind: 'server', text: err instanceof Error ? err.message : '', reason });
+            setProblem({ kind: 'server', text: failureText(err, ''), reason });
             // The window was closed while it was picked: the list without it.
             if (reason === 'window-gone') void loadWindowsRef.current();
             if (resuming) await refresh();
@@ -996,7 +1006,7 @@ export function useLiveTeacher() {
         } catch (err) {
             if (isGone(err)) { lost(id); return; }
             const reason = (err as { data?: { reason?: string } } | null)?.data?.reason;
-            setProblem({ kind: 'server', text: err instanceof Error ? err.message : '', reason });
+            setProblem({ kind: 'server', text: failureText(err, ''), reason });
             if (reason === 'window-gone') void loadWindows();
         } finally {
             setSwitching(false);

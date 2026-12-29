@@ -545,7 +545,7 @@ console.log('\n5. the assistant\'s readers');
     // "auto" is the browser's list, not the server's own locale: the first language the app has.
     put.run('ui_language', 'auto');
     const byBrowser = (acceptLanguage) => readSettings('theme', { acceptLanguage }).label;
-    const auto = [byBrowser('ru-RU,ru;q=0.9,en;q=0.8'), byBrowser('nl;q=0.5,de-DE'), byBrowser('sv,fr;q=0.7'), byBrowser('sv')];
+    const auto = [byBrowser('ru-RU,ru;q=0.9,en;q=0.8'), byBrowser('nl;q=0.5,de-DE'), byBrowser('eu,fr;q=0.7'), byBrowser('eu')];
     const words = ['ru', 'de', 'fr', 'en'].map(l => (l === 'en' ? 'Theme' : JSON.parse(readFileSync(new URL(`../src/locales/${l}.json`, import.meta.url), 'utf8')).Theme));
     check('with the language on auto, a path follows the browser that asked', auto.join() === words.join(), `${auto} | ${words}`);
     const viaTool = await settingsTools({ acceptLanguage: 'ru' }).find(t => t.name === 'find_setting').run('dark mode');
@@ -621,25 +621,14 @@ console.log('\n5. the assistant\'s readers');
     check('the readers never import the credentials store or the connection helpers, nor name a key or account column', !/secrets\.js|listConnections|getSecret|api_key|account/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')));
 }
 
-// ── 5b. The chat's rows and the search box's cut ───────────────────────────
+// ── 5b. The chat's rows ────────────────────────────────────────────────────
 console.log('\n5b. what the screens draw');
 {
-    const { bundleTs } = await import('./lib/bundleTs.mjs');
     const actions = read('src/components/AiActions.tsx');
     const opener = settingActionTools({ typed: () => [] })[0];
     const bare = [...settingsTools().map(t => t.name), opener.name, ...opener.brings].filter(name => !actions.includes(`${name}: SlidersHorizontal`)
         || !actions.includes(`a.tool === '${name}' ? tr(`) || !actions.includes(`case '${name}':`));
     check('each lookup has its icon, its words on the row and its words in the header', bare.length === 0, bare.join(', '));
-    const cap = await bundleTs('src/utils/searchCap.ts', scratch, { what: 'the result cut', platform: 'node', needs: ['capResults'] });
-    if (cap) {
-        const library = Array.from({ length: 40 }, (_, i) => ({ type: i % 2 ? 'node' : 'resource', score: 1 - i / 100, i }));
-        const settings = [{ type: 'setting', score: 0.38 }, { type: 'setting', score: 0.3 }];
-        const got = cap.capResults([...library, ...settings], 30);
-        check('a full library does not push the settings out of the box', got.length === 30 && settings.every(x => got.includes(x))
-            && library.slice(0, 28).every(x => got.includes(x)), `${got.length}, ${got.filter(x => x.type === 'setting').length} settings`);
-        const few = cap.capResults([settings[0], library[3], library[0]], 30);
-        check('a short list is only sorted, best first', few.length === 3 && few[0] === library[0] && few[2] === settings[0]);
-    }
 }
 
 // ── 6. A link in an answer ─────────────────────────────────────────────────

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { connectOpenRouter, takeOpenRouterReturnPath } from '../../utils/openRouterConnect';
 import { Button } from '../ui/Button';
+import { failureText } from '../../utils/failureText';
 
 /**
  * Where openrouter.ai sends the browser back to (`/connect/openrouter?code=…&state=…`).
@@ -34,7 +35,7 @@ export default function OpenRouterReturn() {
         // by openrouter.ai; the server refuses a code that comes without it.
         api.finishOpenRouterConnect(code, query.get('state') || '')
             .then(() => window.location.replace(returnTo))
-            .catch((e: any) => setError(e?.message || t("Could not connect OpenRouter")));
+            .catch((e: any) => setError(failureText(e, t("Could not connect OpenRouter"))));
     }, [returnTo, t]);
 
     return (
@@ -51,7 +52,7 @@ export default function OpenRouterReturn() {
                                 busy={retrying}
                                 onClick={() => {
                                     setRetrying(true);
-                                    connectOpenRouter(returnTo).catch((e: any) => { setRetrying(false); setError(e?.message || String(e)); });
+                                    connectOpenRouter(returnTo).catch((e: any) => { setRetrying(false); setError(failureText(e, t("Could not connect OpenRouter"))); });
                                 }}
                             >
                                 {t("Try again")}

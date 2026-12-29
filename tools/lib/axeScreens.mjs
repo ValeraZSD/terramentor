@@ -21,7 +21,7 @@ export const READY = {
     // in their sections only once both have been read (a spinner until then).
     'topic-questions': `document.querySelector('[data-tab="questions"].border-accent') && document.querySelector('[data-section="questions"]') && document.querySelector('[data-section="cards"]')`,
     lesson: `document.querySelector('main h1') && document.querySelector('main .prose :is(h2, h3, p)')`,
-    vault: `document.body.innerText.includes('Drop files or click to upload')`,
+    vault: `document.body.innerText.includes('Choose files, or drop them here')`,
     // A phone keeps the region list in a closed sheet: the count line is drawn
     // on both, and reads all zeros until the library has arrived.
     atlas: `document.querySelector('[role="application"]') && /[1-9]/.test((document.body.innerText.match(/\\d+ proven\\s+\\d+ in progress\\s+\\d+ not started/) || [''])[0])`,
@@ -38,7 +38,7 @@ export function readyFor(screen) {
 }
 
 /** Text an error boundary draws: a screen showing it is broken, not clean. */
-export const BROKEN = `/Something went wrong|An unexpected error occurred/.test(document.body.innerText)`;
+export const BROKEN = `/This screen stopped working/.test(document.body.innerText)`;
 
 /**
  * The allowlist --accept writes from what the screens show now (`counts`:

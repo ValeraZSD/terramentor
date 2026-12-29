@@ -314,7 +314,7 @@ const TO_PROVE = 'The mastery check is optional: a short test that shows if you 
 for (const [what, there, says_, done, facts, ends] of [
     ['not by the computer', says(THERE_NOT), NOT_AFTER_ALL, false, { nodeStatus: 'in_progress' }, TO_PROVE],
     ['and no check for the computer', says(NO_CHECK), /Too few of this topic's questions.*Word order/, false, { nodeStatus: 'in_progress' }, TO_PROVE],
-    ['and refused', () => json({ error: 'That topic no longer exists.' }, 404), /Failed to save your progress.*no longer exists/, false, null, 'This topic is closed.'],
+    ['and refused', () => json({ error: 'That topic no longer exists.' }, 404), /Your progress wasn't saved.*no longer exists/, false, null, 'This topic is closed.'],
     ['and by the computer', says(HERE), null, true, { nodeStatus: 'completed', eligible: true }, 'Topic completed: your answers prove you know it.'],
     ['not by the computer, of a topic that is completed there', says({ ...THERE_NOT, completed: true }), NOT_AFTER_ALL, true, { nodeStatus: 'completed', eligible: false }, 'Completed, but not proven yet: pass the mastery check to prove it.'],
 ]) {
@@ -436,7 +436,7 @@ for (const status of [503, 429]) {
     check('...and once it is closed the end of its topic says so too, that of another topic does not', covered === 'false,false' && coming() === 'true,false', `${covered} then ${coming()} :: ${ends[0].textContent}`);
     there = () => json({ error: 'That topic no longer exists.' }, 404);
     await c.p.comeBack(700);
-    check('...refused: the dialog says so and why, and the answers can be handed in again', coming() === 'false,false' && /Your answers were not saved \(That topic no longer exists\.\)/.test(c.text()) && !c.p.buttons(c.body, 'Submit mastery check')[0]?.disabled && c.said().length === 0, `${c.said().join(' | ')} :: ${c.text().slice(-400)}`);
+    check('...refused: the dialog says so and why, and the answers can be handed in again', coming() === 'false,false' && /That topic no longer exists\. Your answers weren't saved/.test(c.text()) && !c.p.buttons(c.body, 'Submit mastery check')[0]?.disabled && c.said().length === 0, `${c.said().join(' | ')} :: ${c.text().slice(-400)}`);
     there = says(HERE);
     const [first] = c.p.sent(CHECK);
     await c.submit();
@@ -498,6 +498,13 @@ for (const [what, before, after, whose] of [
     check(`...and what the reader has not seen is ${whose}`, (cards.at(-1).feedTotal === 9) === (whose !== 'its own'), JSON.stringify(cards.at(-1)));
     p.close();
 }
+{
+    const round = (...ids) => json({ items: ids.map(id => ({ ...COMMON, key: `q-${id}`, kind: 'question', mixed: true, feedItemId: id, question: {} })), header: { stats: null }, exhausted: true, lessonWrites: {}, courseNext: {} }), scope = { kind: 'practice', id: 1, section: 2 };
+    const p = page({ routes: { '/api/feed': () => round(23) } }), s = () => p.g.useStore.getState(); p.g.setDeviceReplies((url, init, network) => { if (p.net.mode !== 'gone' || !/\/api\/feed\?/.test(url)) return network(); const res = round(21, 22); res.headers.set('x-study-engine', '1'); return Promise.resolve(res); });
+    await p.goAway(); await p.g.act(async () => { await s().loadFeed(scope); p.g.useStore.setState({ feedDone: { 'q-21': true } }); }); await p.comeBack();
+    check('a practice round left in the middle is whole when the computer is back', ['q-21', 'q-22'].every(k => s().feedCards.some(c => c.key === k)) && s().feedDone['q-21'], JSON.stringify(s().feedCards.map(c => c.key)));
+    p.g.act(() => { p.g.useStore.setState({ view: 'settings', feedCards: s().feedCards.filter(c => c.key !== 'q-23') }); p.g.useItemReports.getState().setReport('fi:22', { id: 1 }); s().practiseWeakest(1, 2); });
+    check('...and one whose last open question was reported is over', s().feedCards.length === 0, JSON.stringify(s().feedCards.map(c => c.key))); p.close(); }
 for (const [what, verdict, theirs, left] of [
     // The computer has the topic finished only once it has the check that finished it here.
     ['passed there too', HERE, { ...COMMON, nodeId: 3, key: 'revisit-3', kind: 'revisit', saved: 1, practice: 0, canWrite: true, writing: false }, ['fi-12', 'revisit-3']],

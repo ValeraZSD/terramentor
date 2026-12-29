@@ -30,6 +30,7 @@ import { logActivity } from './activityLog.js';
 import { k } from './clientError.js';
 import { EditError } from './assistantEdits.js';
 import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
+import { relinkRatings } from './lessonRatings.js';
 import { statementCache } from './statements.js';
 
 /** The most steps one block may hold, and new topics among them. */
@@ -99,7 +100,8 @@ function readCourse(projectId) {
         if (!order.has(key)) order.set(key, []);
         order.get(key).push(n.id);
     }
-    const withState = topicsWithState(projectId);
+    // Where a topic came from in the files is the app's record, not the learner's work.
+    const withState = topicsWithState(projectId, ['node_sources']);
     // A card the learner has met is theirs too.
     for (const r of prep(`SELECT DISTINCT f.node_id AS id FROM live_flashcards f
         WHERE f.node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)
@@ -212,7 +214,7 @@ function simulate(projectId, rawOps) {
             if (newRefused) { refuse(base, k('The new section above it was not made, so this is not done either.')); continue; }
             const bad = parentRefusal(parent);
             if (bad) { refuse({ ...base, parent: parent != null && nodes.has(parent) ? label(parent) : null }, bad, { title: parent != null ? nodes.get(parent)?.title : '' }); continue; }
-            if (op.op === 'add' && adds >= OUTLINE_MAX_ADDS) { refuse(base, k('At most {{max}} new topics at a time.'), { max: OUTLINE_MAX_ADDS }); continue; }
+            if (op.op === 'add' && adds >= OUTLINE_MAX_ADDS) { refuse(base, k('At most {{count}} new topics at a time.'), { count: OUTLINE_MAX_ADDS }); continue; }
             const same = topicKids(parent).find(id => nodes.get(id).title.trim().toLowerCase() === title.toLowerCase());
             if (same) { refuse({ ...base, parent: label(parent) }, k('“{{title}}” is already there.'), { title }); continue; }
             const description = op.op === 'add' && op.description?.trim() ? topicDescription(op.description) : null;
@@ -402,7 +404,9 @@ export function applyOutline({ projectId, ops, stamp, source = null }) {
                 const row = prep('SELECT uuid, description, generated_by FROM live_nodes nodes WHERE id = ?').get(s.node);
                 // null: Apply left the lesson items alone, and Undo leaves them too.
                 const feed = sim.feedKept.has(s.node) ? null : prep(`SELECT * FROM feed_items WHERE node_id = ? AND ${WRITTEN_FROM_OLD_TEXT} ORDER BY id`).all(s.node);
-                before.described[s.node] = { description: row.description ?? '', generated_by: row.generated_by ?? null, feed };
+                // The names of the parts that go with them, for a rating given on one.
+                const parts = s.clears ? prep('SELECT part_index, uuid, content FROM lessons WHERE node_id = ? AND superseded_at IS NULL AND read_at IS NULL').all(s.node) : [];
+                before.described[s.node] = { description: row.description ?? '', generated_by: row.generated_by ?? null, feed, parts };
                 prep(`UPDATE nodes SET description = ?, generated_by = ?, updated_at = ${NOW_ISO} WHERE id = ?`).run(s.description, provenance ?? row.generated_by ?? null, s.node);
                 // A topic's lessons written from the old scope are stale: written again from the
                 // new one. A section's are not (the preview counted none): they stay. Nor
@@ -520,6 +524,12 @@ export function undoOutline(rec) {
                 const cols = Object.keys(f);
                 prep(`INSERT OR IGNORE INTO feed_items (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map(c => f[c]));
             }
+            // The same text is the same part: its record takes its name back, and its rating with it.
+            for (const p of was.parts ?? []) {
+                prep(`UPDATE lessons SET uuid = ? WHERE node_id = ? AND part_index = ? AND superseded_at IS NULL AND content = ?
+                    AND NOT EXISTS (SELECT 1 FROM lessons WHERE uuid = ?)`).run(p.uuid, id, p.part_index, p.content, p.uuid);
+            }
+            relinkRatings(id);
             restored++;
         }
         // Places: a row still where Apply put it goes back where it was, when

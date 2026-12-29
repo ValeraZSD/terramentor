@@ -139,7 +139,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             feedCardRated(card.key, rated.given.name, rating);
             onDone(card.key);
         } catch (e: any) {
-            addToast('error', t("Failed to save review"), e.message);
+            addToast('error', t("Your rating wasn't saved. Rate the card again."), e.message);
         } finally {
             writing.current = false;
             setSaving(false);
@@ -204,7 +204,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             // other controls stay outside the face it is about.
             subtitle={(
                 <>
-                    <span className={`${FLAG_FLOAT_XS} -me-1.5 flex items-center gap-2`}>
+                    <span className={`${FLAG_FLOAT_XS} flex items-center gap-2`}>
                         <ReadAloudButton key={String(flipped)} target={faceRef} />
                         <ReportItem itemRef={ref} surface="review" onReported={() => { if (!done) setAside(); onDone(card.key); }}
                             onEdit={() => setEditing(true)} hideKey={!flipped} inStream />

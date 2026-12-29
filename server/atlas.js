@@ -23,9 +23,10 @@ import { TRANSFER_MIN_SIMILARITY } from './masteryTransfer.js';
 import { cleanRegionLabel } from './curriculumLabel.js';
 import { TOPIC_NODE, projectTeaches } from './nodeRole.js';
 import { countsInCards } from './progress.js';
+import { writtenInPhasesSql } from './creationState.js';
 import { estimateProven, PROVING_EVIDENCE_SQL, PRACTICE_EVIDENCE_SQL } from './mastery.js';
 import { cachedNamesFor, scheduleRegionNaming, nameModelFor, USER_MODEL } from './regionNaming.js';
-import { capsFor, placeTopics, regionKeys, vectorSpace } from './mapPlaces.js';
+import { capsFor, gatherCourses, placeTopics, regionKeys, vectorSpace } from './mapPlaces.js';
 import {
     dot, normalizeInto, powerIteration, deflate, nearestNeighbours,
     INK_SHARE, LAYOUT_NEIGHBOURS, LAYOUT_ANCHOR as ANCHOR, LAYOUT_BUDGET,
@@ -110,6 +111,7 @@ async function loadTopics() {
                -- the same answer as "never finished" and is handled as such.
                strftime('%Y-%m-%dT%H:%M:%SZ', n.completed_at) AS completed_iso,
                p.name AS project_name, p.color AS project_color,
+               ${writtenInPhasesSql('p')} AS writing,
                -- When the COURSE began, which is not when its first topic was
                -- closed: the gap between the two is the run-up, and the paths
                -- panel draws it as the lead-in to the journey.
@@ -1151,9 +1153,10 @@ let cache = { key: null, value: null };
 let edition = 0;
 let drawnSignatures = null;
 
-function unavailable(reason) {
+/** `off`: this computer makes no vectors at all, so waiting for the map to fill is no use. */
+function unavailable(reason, off = false) {
     return {
-        available: false, reason,
+        available: false, reason, ...(off && { off }),
         stats: { topics: 0, mapped: 0, projects: 0, regions: 0, proven: 0, learning: 0, untouched: 0 },
         regions: [], bridges: [],
     };
@@ -1174,6 +1177,7 @@ async function layoutAfresh(topics, threshold) {
         r.off = new Map(r.members.map((m, k) => [m.id, [(packed[k].x - at.x) / radius, (packed[k].y - at.y) / radius]]));
         if (i % 8 === 7) await nextTick();
     }
+    await gatherCourses(regions);
     return { regions, threshold, seedCapped };
 }
 
@@ -1272,8 +1276,8 @@ async function buildAtlasNow({
     if (!db.prepare('SELECT 1 FROM live_nodes n JOIN live_projects p ON p.id = n.project_id WHERE n.is_note = 0 LIMIT 1').get()) {
         return { ...unavailable('There is nothing to map yet.'), empty: true };
     }
-    if (!vecAvailable) return unavailable('sqlite-vec is not loaded on this build, so topics are not mapped.');
-    if (!embeddingReady()) return unavailable('Semantic search is switched off, so topics are not mapped.');
+    if (!vecAvailable) return unavailable('sqlite-vec is not loaded on this build, so topics are not mapped.', true);
+    if (!embeddingReady()) return unavailable('Semantic search is switched off, so topics are not mapped.', true);
 
     const key = `${sig}|${regionSimilarity}|${includeArchived}`;
     if (!refresh && !redraw && cache.key === key && cache.value) return cache.value;

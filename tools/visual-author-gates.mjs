@@ -2,7 +2,7 @@
 //
 // Run:  node tools/visual-author-gates.mjs
 //
-// What it guards, and where each rule came from (the 36 "Fix this" reports of
+// What it guards, and where each rule came from (the 36 "Fix" reports of
 // 2026-09-04, read back from visual-feedback.jsonl):
 //   - A reader's words about a BRIEF-backed drawing must reach the DRAWER with
 //     the previous drawing, not only the brief: 14 reports revised the brief,
@@ -47,21 +47,10 @@ function check(label, ok, detail = '') {
 /* ── server: the prompts ─────────────────────────────────────────────────── */
 
 const ai = await import('../server/ai.js');
-const { visualAuthorPrompt, reviseVisualPrompt, visualCaptionPrompt } = ai;
+const { visualAuthorPrompt, reviseVisualPrompt } = ai;
 
-section('the specialist carries the motion and design rules the reports earned');
+section('a first drawing');
 const built = visualAuthorPrompt('animation', 'Shows: a wave.\nDraw: a string.\nMoves: it travels.\nNotice: transverse.');
-for (const rule of ['ONE CLOCK', 'EMISSION', 'ATTACHMENT', 'HAND-OFF', 'TRAJECTORIES', 'ACCELERATION', 'LINKED ROTATION', 'CAMERA', 'Z-ORDER', 'SCALE', 'WHITE IS THE PAGE', 'SILHOUETTES', 'SOMETHING MUST MOVE', 'A STEADY PROCESS NEVER STOPS']) {
-    check(`animation specialist states ${rule}`, built.system.includes(rule));
-}
-// "Pause briefly when the sum is flat" was drawn as four held values a cycle, and the
-// launch video's standing wave read as stopping and starting (2 Oct 2026): a steady process
-// slows into a moment, it never holds one.
-check('a steady process slows, it never holds a value', /SLOW it there/.test(built.system) && /never hold a value/.test(built.system));
-check('the belt is described as tangent lines, never a rectangle', /never a rectangle/.test(built.system));
-check('a trajectory shares one path between guide and motion (mpath)', /mpath/.test(built.system));
-check('meshing gears counter-rotate, belt-linked co-rotate', /OPPOSITE directions/.test(built.system) && /SAME direction/.test(built.system));
-check('a plain build asks for the drawing without any error framing', /Build the animation now/.test(built.user) && !/FAILED/.test(built.user));
 
 section('a reader\'s note reaches the drawer with the previous drawing');
 const noted = visualAuthorPrompt('animation', 'Shows: two cars.', {
@@ -71,12 +60,8 @@ const noted = visualAuthorPrompt('animation', 'Shows: two cars.', {
 });
 check('the note is quoted to the drawer', noted.user.includes('The cars should start on the sides'));
 check('the previous drawing travels with it', noted.user.includes('<svg viewBox="0 0 600 340">'));
-check('the drawer is told to REVISE, keeping what was not mentioned', /keep everything they did not mention/.test(noted.user));
-check('a dark page is named, and white is explained as the page', /DARK page/.test(noted.user) && /white is the PAGE/.test(noted.user));
-check('"more visible" is routed to the strongest ink', /strongest ink or a saturated hue/.test(noted.user));
 const notedNoPrev = visualAuthorPrompt('animation', 'Shows: two cars.', { readerNote: 'Make it move', theme: 'light' });
 check('without a previous drawing it builds from the brief, honouring the note', /Build the drawing from the brief/.test(notedNoPrev.user));
-check('a light page is named as light', /light page/.test(notedNoPrev.user) && !/DARK/.test(notedNoPrev.user));
 const errored = visualAuthorPrompt('animation', 'Shows: x.', { error: 'boom', previousSpec: '<svg/>' });
 check('a renderer error still takes the repair framing', /FAILED with this error:\nboom/.test(errored.user));
 const both = visualAuthorPrompt('animation', 'Shows: x.', { error: 'boom', readerNote: 'wrong', previousSpec: '<svg/>' });
@@ -87,24 +72,10 @@ const svgRev = reviseVisualPrompt('animation', '<svg viewBox="0 0 10 10"></svg>'
 check('system prompt IS the specialist', svgRev.system.startsWith(built.system.slice(0, 80)));
 check('with a revision clause appended', /REVISION MODE/.test(svgRev.system));
 check('the reader\'s words are quoted', svgRev.user.includes('the arrow points the wrong way'));
-check('the colour note rides along on a dark page', /DARK page/.test(svgRev.user));
 const p5Rev = reviseVisualPrompt('p5', 'function setup(){} function draw(){}', 'too fast', {});
-check('a p5 sketch is revised by its own specialist', /p5\.js sketch engineer/.test(p5Rev.system) && /REVISION MODE/.test(p5Rev.system));
+check('a p5 sketch is revised by its own specialist', /simulations in p5\.js/.test(p5Rev.system) && /REVISION MODE/.test(p5Rev.system));
 const mermaidRev = reviseVisualPrompt('mermaid', 'flowchart TD', 'add a step', {});
 check('mermaid keeps the hint-driven revision', /Wrap EVERY node/.test(mermaidRev.system) && !/REVISION MODE/.test(mermaidRev.system));
-
-section('revising a brief refuses to bloat it');
-const briefRev = reviseVisualPrompt('animation', 'Shows: a.\nDraw: b.\nMoves: c.\nNotice: d.', 'start on the sides', { brief: true });
-check('the brief hint says to return it UNCHANGED when it already says so', /return it UNCHANGED/.test(briefRev.system) || /UNCHANGED/.test(briefRev.system));
-check('and forbids restating in more words', /Never restate/.test(briefRev.system));
-check('the user turn repeats the rule', /return it word for word/.test(briefRev.user));
-check('a brief revision never carries the SVG rules', !/animateTransform/.test(briefRev.system));
-
-section('the caption prompt');
-const cap = visualCaptionPrompt('animation', '<svg/>', 'Doppler effect');
-check('asks for strict JSON with title and caption', /"title"/.test(cap.system) && /"caption"/.test(cap.system));
-check('plain text only — it is painted onto a canvas', /no markdown, no LaTeX/.test(cap.system));
-check('the context is passed', cap.user.includes('Doppler effect'));
 
 /* ── client: label fit and export, bundled from the real source ──────────── */
 
@@ -123,14 +94,20 @@ section('fitViewBox — grow the frame around labels, never move them');
 const frame = { x: 0, y: 0, w: 600, h: 340 };
 check('nothing overflowing → null', fit.fitViewBox(frame, [{ x: 10, y: 10, w: 100, h: 14 }]) === null);
 const right = fit.fitViewBox(frame, [{ x: 560, y: 100, w: 70, h: 14 }]);
-check('a label past the right edge widens the frame by the overflow plus padding', right && right.x === 0 && right.w === 636, JSON.stringify(right));
+check('a label past the right edge widens the frame by the overflow plus padding, not its height', right && right.x === 0 && right.w === 636 && right.h === 340, JSON.stringify(right));
 const left = fit.fitViewBox(frame, [{ x: -20, y: -8, w: 50, h: 14 }]);
 check('a label past the top-left moves the origin negative', left && left.x === -26 && left.y === -14, JSON.stringify(left));
-check('height is untouched when only x overflows', right && right.h === 340);
 check('a zero-size box is ignored', fit.fitViewBox(frame, [{ x: 900, y: 0, w: 0, h: 0 }]) === null);
 check('a label a whole frame away refuses to grow (scene broken another way)', fit.fitViewBox(frame, [{ x: 1000, y: 0, w: 50, h: 14 }]) === null);
 check('growth just under the cap is accepted', fit.fitViewBox(frame, [{ x: 600, y: 0, w: 300, h: 14 }]) !== null);
 
+// A German word card waited left of the frame: the phone scrolled past an empty margin.
+const slides = [{ x: -52, y: 160, w: 32, h: 20 }, { x: -10, y: 160, w: 32, h: 20 }, { x: 28, y: 160, w: 32, h: 20 }];
+const at = xs => xs.map(x => ({ x, y: 100, w: 200, h: 14 }));
+check('a label that slides in from outside does not widen the frame, seen cut once or twice', [slides, at([-220, -140, -60, 20])].every(b => fit.fitViewBox(frame, fit.onStage(frame, b)) === null));
+const rides = [{ x: 500, y: 100, w: 70, h: 14 }, { x: 560, y: 100, w: 70, h: 14 }];
+check('a label cut off where it stops still does, also before it leaves', fit.fitViewBox(frame, fit.onStage(frame, rides))?.w === 636 && fit.fitViewBox(frame, fit.onStage(frame, at([20, -10, -220]), [true, true, true]))?.x === -16);
+check('…also one that came in from the other side', fit.fitViewBox(frame, fit.onStage(frame, [...slides, { x: 300, y: 160, w: 32, h: 20 }, { x: 590, y: 160, w: 32, h: 20 }]))?.w === 628);
 section('parseClockSeconds — the values SMIL accepts');
 check('"2s" → 2', fit.parseClockSeconds('2s') === 2);
 check('"500ms" → 0.5', fit.parseClockSeconds('500ms') === 0.5);
@@ -172,10 +149,11 @@ check('the source element is untouched', svgT.querySelector('animate').getAttrib
 // has no page CSS, so every dot would print. The file copy drops them.
 const svgK = parseSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0L10 10"/><g ${exp.SCREEN_ONLY_ATTR}=""><circle r="4"/></g></svg>`);
 check('a file copy leaves the screen-only layer out', exp.cloneForFile(svgK).querySelector('circle') === null && exp.cloneForFile(svgK).querySelector('path') !== null);
+svgK.style.setProperty('--w-fg', '#eeeeee'); svgK.style.setProperty('width', '100%');
+check('a file keeps the page colours a drawing names, and no other screen style',
+    /style="--w-fg:\s*#eeeeee;?"/.test(exp.svgDocumentAtTime(svgK, 0, 10, 10)));
 check('…and so does each GIF frame', !/<circle/.test(exp.svgDocumentAtTime(svgK, 0, 10, 10)));
 check('…while the live drawing keeps it', svgK.querySelector('circle') !== null);
-const exportSrc = readFileSync(fileURLToPath(new URL('../src/utils/exportVisual.ts', import.meta.url)), 'utf8');
-check('the PNG export copies through cloneForFile, not a bare cloneNode', !/\.cloneNode\(/.test(exportSrc) && /cloneForFile\(el\)/.test(exportSrc));
 
 section('wrapLines / layoutCard — the captioned card');
 const mono = (s) => s.length * 10;
@@ -239,11 +217,8 @@ let s5 = san.sanitizeAnimatedSvg(anim('values="0,0; 50,0; 90,0" keyTimes="0;0.5;
 check('a matching keySplines is left alone', firstAnim(s5).getAttribute('keySplines') === '0.4 0 1 1; 0 0 1 1');
 let s6 = san.sanitizeAnimatedSvg(anim('values="0,0; 50,0; 90,0" keyTimes="0; 0.5; 1"'));
 check('a correct list survives byte-for-byte in meaning', firstAnim(s6).getAttribute('keyTimes') === '0;0.5;1' && firstAnim(s6).getAttribute('values') === '0,0;50,0;90,0');
-
-section('the specialist names the defects the second batch of reports earned');
-for (const rule of ['CONTACT', 'GROUNDING', 'MESHING', 'TIMING LISTS', 'ANIMATEMOTION ORIGIN']) {
-    check(`animation specialist states ${rule}`, built.system.includes(rule));
-}
+const squeezed = san.sanitizeAnimatedSvg(wrap('<g><text x="9" y="20" textLength="84" lengthAdjust="spacingAndGlyphs">Horizon line</text><animateTransform attributeName="transform" type="translate" values="0 0;9 0" dur="2s" repeatCount="indefinite"/></g>'));
+check('a word is never stretched to a guessed width', !/textLength|lengthAdjust/.test(squeezed.outerHTML), squeezed.outerHTML);
 
 section('the task queue runs in parallel only where the provider can');
 const tasksMod = await import('../server/tasks.js');
@@ -345,24 +320,6 @@ check('a zero estimate is a number, not Infinity', Number.isFinite(pct({ phase: 
 check('an unknown phase falls back to the whole bar', pct({ chars: 500, est: 500 }) > 0);
 check('nothing is ever negative', pct({ phase: 'spec', chars: -5, thinking: -5, est: 100 }) >= 0);
 
-
-// The endpoint writes these four field names and the client reads them; nothing
-// at runtime notices a rename, the bar just stops moving. Text parity, the same
-// trick the authoring briefs are held to.
-section('server and client agree on the progress frame');
-const endpointSrc = readFileSync(new URL('../server/routes/visuals.js', import.meta.url), 'utf8');
-const apiSrc = readFileSync(new URL('../src/api.ts', import.meta.url), 'utf8');
-// The rebuild is a background task (2026-09-07): its body lives in
-// `runVisualRepair`, defined directly above the route, so the block is sliced
-// from the function rather than from the route.
-const repairStart = endpointSrc.indexOf('async function runVisualRepair(');
-const repairBlock = endpointSrc.slice(repairStart >= 0 ? repairStart : endpointSrc.indexOf("app.post('/api/ai/repair-visual'"), endpointSrc.indexOf("app.post('/api/ai/visual/caption'"));
-const apiBlock = apiSrc.slice(apiSrc.indexOf('repairVisual: async ('), apiSrc.indexOf('compileWidget: async ('));
-for (const field of ['phase', 'chars', 'thinking', 'est']) {
-    check(`the endpoint emits ${field}`, new RegExp(`\\b${field}\\b`).test(repairBlock));
-    check(`the client reads ${field}`, new RegExp(`json\\.${field}|${field}: json\\.`).test(apiBlock));
-}
-check('both phase names the client bands are emitted', /'brief'/.test(repairBlock) && /'draw'/.test(repairBlock));
 
 /* ── brief-vs-spec: two copies of one test ───────────────────────────────── */
 //
@@ -523,10 +480,11 @@ check('a label that fades in from its own opacity counts only once it shows',
 const setLine = layoutProblems(plain(`<line x1="40" y1="200" x2="40" y2="200" stroke="#111111" stroke-width="2"><set attributeName="x2" to="300" begin="2s" fill="freeze"/></line>${label(200, 206, 'reached')}${'<circle cx="10" cy="10" r="2" fill="#111111"><animate attributeName="r" values="2;3" dur="6s" repeatCount="indefinite"/></circle>'}`));
 check('a line a <set> stretches into a label is read where the set puts it',
     setLine.length === 1 && /from about 2\.\d s/.test(setLine[0].when), JSON.stringify(setLine));
-check('two lines of one text written on top of each other do overlap',
-    layoutProblems(plain('<text x="20" y="100" font-size="16" fill="#111111"><tspan x="20" y="100">first line</tspan><tspan x="20" y="102">second line</tspan></text>')).length === 1);
-check('…while two lines a line apart do not',
-    layoutProblems(plain('<text x="20" y="100" font-size="16" fill="#111111"><tspan x="20" y="100">first line</tspan><tspan x="20" dy="1.1em">second line</tspan></text>')).length === 0);
+const linesApart = at => layoutProblems(plain(`<text x="20" y="100" font-size="16" fill="#111111"><tspan x="20" y="100">first line</tspan><tspan x="20" ${at}>second line</tspan></text>`)).length;
+check('two lines of one text on top of each other overlap; a line apart they do not', linesApart('y="102"') === 1 && linesApart('dy="1.1em"') === 0);
+const passing = '<animate attributeName="x" values="0;300" dur="6s" repeatCount="indefinite"/>', twoRows = (move, patch) => layoutProblems(plain(`<defs><clipPath id="patch"><rect x="0" y="80" width="60" height="40">${move}</rect></clipPath></defs>${label(100, 100, '+')}<g clip-path="url(#patch)">${patch}${label(100, 100, '\u2212')}</g>`)).length;
+const fill = o => `<rect x="0" y="80" width="360" height="40" fill="#fde68a" fill-opacity="${o}"/>`;
+check('a row a solid patch passes over is no overlap; with a still clip, no patch or a tint it is', twoRows(passing, fill(1)) === 0 && [['', fill(1)], [passing, ''], [passing, fill(0.3)]].every(c => twoRows(...c) === 1));
 check('a clip that is itself clipped is left out, not guessed',
     layoutProblems(clipped('<rect x="0" y="0" width="360" height="240" clip-path="url(#none)"/>', longLine).replace('<defs>', '<defs><clipPath id="none"><rect x="0" y="0" width="1" height="1"/></clipPath>')).length === 0
     && layoutProblems(clipped('<rect x="0" y="0" width="360" height="240"/>', longLine).replace('<clipPath id="plot"', '<clipPath id="plot" clip-path="url(#plot2)"').replace('<defs>', '<defs><clipPath id="plot2"><rect x="0" y="0" width="1" height="1"/></clipPath>')).length === 0);

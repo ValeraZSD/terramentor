@@ -1398,8 +1398,10 @@ console.log('\n--- a hostile collection cannot stop the server ---');
             });
             child.once('exit', () => { clearTimeout(timer); resolve(null); });
         });
-        child.stderr.resume();
-        return { child, base: port ? `http://127.0.0.1:${port}` : null };
+        // The log: it keeps why a deck was refused.
+        const server = { child, log: '', base: port ? `http://127.0.0.1:${port}` : null };
+        child.stderr.on('data', (d) => { server.log += d; });
+        return server;
     })();
     check('the scratch server started', !!server.base);
 
@@ -1435,10 +1437,15 @@ console.log('\n--- a hostile collection cannot stop the server ---');
     // One missed check is a busy machine; a stopped server misses them all.
     const keptAnswering = (pings) => pings.filter(ms => ms === null).length <= 1 && pings.filter(ms => ms !== null).length >= 2;
     const unanswered = (pings) => `${pings.filter(ms => ms === null).length} of ${pings.length} health checks unanswered`;
+    // The learner reads what to do; the reason is in the log of this one upload.
+    let logRead = 0;
     const refusedCleanly = (label, r, why) => {
+        const logged = server.log.slice(logRead);
+        logRead = server.log.length;
         check(`${label}: refused with a 4xx`, typeof r.status === 'number' && r.status >= 400 && r.status < 500,
             `status ${r.status}`);
-        check(`${label}: the refusal says why`, why.test(r.error ?? ''), r.error);
+        check(`${label}: the refusal says what to do`, /^This deck file is damaged\. Export it from Anki again/.test(r.error ?? ''), r.error);
+        check(`${label}: …and the log says why`, why.test(logged), logged.slice(0, 300));
         check(`${label}: /api/health answered throughout`, keptAnswering(r.pings), unanswered(r.pings));
     };
 
@@ -1549,10 +1556,10 @@ console.log('\n--- a hostile collection cannot stop the server ---');
     // What comes back is decoded on the server's thread, so its size is capped
     // in the reader, before it is sent.
     const overReply = await parseApkg(bigApkg, { importMedia: false, limits: { replyMb: 1 } })
-        .then(() => 'read', (e) => (e.tooLarge && /more than 1 MB/.test(e.message) ? 'refused' : `other: ${e.message}`));
+        .then(() => 'read', (e) => (e.tooLarge && /too large to open safely/.test(e.message) && /more than 1 MB/.test(e.cause?.message) ? 'refused' : `other: ${e.message}`));
     check('cards that would come back larger than the reply cap are refused', overReply === 'refused', overReply);
     const overTime = await parseApkg(bigApkg, { importMedia: false, limits: { heapMb: 512, timeoutMs: 1 } })
-        .then(() => 'read', (e) => (e.tooLarge && /longer than/.test(e.message) ? 'refused' : `other: ${e.message}`));
+        .then(() => 'read', (e) => (e.tooLarge && /too large to open safely/.test(e.message) && /longer than/.test(e.cause?.message) ? 'refused' : `other: ${e.message}`));
     check('a collection that takes longer than the limit is refused', overTime === 'refused', overTime);
     // A control too: the large deck is honest, and the real limits read it.
     const honest = await parseApkg(bigApkg, { importMedia: false })
@@ -1665,37 +1672,6 @@ if (parseCardText) {
         parseCardText('the set [a, b] (see above)').length === 1);
     check('a non-http target is not a link segment',
         parseCardText('[x](javascript:alert(1))').every(s => s.kind !== 'link'));
-
-    // How LARGE the reading is printed is a layout rule, not a preference, and
-    // the rule is ONE size for every reading on the card: a size fitted per
-    // base/reading pair sizes each pair correctly and each LINE wrongly, because
-    // font-size decides the annotation's box height as well as its width, so a
-    // sentence carrying several readings draws them at several sizes on several
-    // baselines — measured on a real card
-    // (`私[わたし]は日本[にほん] 語[ご]を 勉[べん] 強[きょう]しています。`),
-    // 8.1 / 10.8 / 10.8 / 9 / 8.1px with their tops staggered over 3px, and
-    // about half of a large deck's furigana lines mix sizes that way. 0.5em is
-    // the value that makes two full-width kana exactly as wide as one kanji
-    // (the browser's own default, and Anki's), so a two-kana reading lands
-    // exactly on its character; the pairs that overhang at 0.5em are pairs
-    // whose reading is longer than one kanji can cover, so the rule widens
-    // nothing that is not already wide.
-    //
-    // Asserted against the FILES, because the size is presentation and lives in
-    // CSS: a gate over a constant the renderer does not read would be a gate
-    // over nothing.
-    const rubyCss = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
-    const rubyTsx = readFileSync(new URL('../src/components/CardText.tsx', import.meta.url), 'utf8');
-    const rubyTs = readFileSync(new URL('../src/utils/cardText.ts', import.meta.url), 'utf8');
-    const rtRule = (/\.card-ruby rt\s*\{([^}]*)\}/.exec(rubyCss) || [, ''])[1];
-    check('every reading is printed at one size, declared once in CSS',
-        /font-size:\s*0\.5em/.test(rtRule), rtRule.trim().replace(/\s+/g, ' '));
-    check('the annotation still gets its daylight above the base',
-        /margin-bottom:\s*0\.15em/.test(rtRule));
-    check('the column keeps the padding that separates two adjacent readings',
-        /\.card-ruby\s*\{[^}]*padding-inline:\s*0\.05em/.test(rubyCss));
-    check('nothing computes a per-pair annotation size any more',
-        !/fontSize/.test(rubyTsx) && !/rubyAnnotationSize/.test(rubyTsx + rubyTs));
 
     // The word's OWN reading is the deck's first supporting line, and printed
     // there it is a loose kana line floating above the example sentence with

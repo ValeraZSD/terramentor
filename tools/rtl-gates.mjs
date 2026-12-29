@@ -37,8 +37,8 @@ import { readFileSync, globSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
-/** The lucide names a file imports by name (`X as Y` → X). no-sparkle-gates.mjs
- *  follows every other way of reaching an icon and fails closed on them. */
+/** The lucide names a file imports by name (`X as Y` → X). Any other
+ *  way of reaching an icon is refused below, so no arrow gets past rule 7. */
 function lucideImports(source) {
     const names = [];
     for (const m of source.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]lucide-react['"]/g)) {
@@ -231,7 +231,8 @@ for (const f of SOURCES) {
         ok(`${r}: no position read from offsetLeft`, !/\.offsetLeft\b/.test(text.replace(/\bvv\?\.offsetLeft\b/g, '')), 'reads .offsetLeft');
     }
     ok(`${r}: a sideways drag goes through inlineDelta()`, rawDeltaX(text) === 0, 'reads .delta.x raw');
-    for (const name of lucideImports(raw)) if (SIDEWAYS.test(name)) iconsUsed.set(name, r);
+    ok(`${r}: icons come from lucide by a named import only`, !lucideImports(text).includes('icons') && (text.match(/['"`]lucide-react(?:\/[^'"`]*)?['"`]/g) || []).length === (text.match(/import\s+(?:type\s+)?\{[^}]*\}\s*from\s*['"]lucide-react['"]/g) || []).length, 'rule 7 cannot read which icon it draws');
+    for (const name of lucideImports(text)) if (SIDEWAYS.test(name)) iconsUsed.set(name, r);
 }
 
 // ------------------------------------------------------------------ 4. stylesheets
@@ -261,7 +262,7 @@ for (const [name, file] of iconsUsed) {
 
 {
     const i18n = readFileSync(path.join(ROOT, 'src/i18n/index.ts'), 'utf8');
-    const listed = [...(/export const LANGUAGES[^=]*=\s*\[([\s\S]*?)\];/.exec(i18n)?.[1] ?? '').matchAll(/code:\s*'([a-z-]+)'/g)].map((m) => m[1]);
+    const listed = [...(/export const LANGUAGES[^=]*=\s*\[([\s\S]*?)\];/.exec(i18n)?.[1] ?? '').matchAll(/code:\s*'([a-zA-Z-]+)'/g)].map((m) => m[1]);
     const rtlSet = new Set([...(/const RTL\s*=\s*new Set\(\[([^\]]*)\]\)/.exec(i18n)?.[1] ?? '').matchAll(/'([a-z-]+)'/g)].map((m) => m[1]));
     ok('src/i18n/index.ts lists its languages and an RTL set', listed.length > 5 && rtlSet.size > 0, `languages ${listed.length}, RTL ${rtlSet.size}`);
     for (const c of listed) {

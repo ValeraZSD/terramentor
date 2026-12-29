@@ -421,8 +421,9 @@ const PATCHES_MAX = 60_000;
  * @param seeds every region: its id, centre and cap.
  * @param level the mesh's subdivision level — lower only in a test that wants
  *   it fast; the view uses `MESH_LEVEL`.
+ * @param traced the lines of these same seeds, worked out before (`landBuild.ts`).
  */
-export function buildTerrain(seeds: TerritorySeed[], level = MESH_LEVEL): Terrain {
+export function buildTerrain(seeds: TerritorySeed[], level = MESH_LEVEL, traced?: Omit<Terrain, 'ownerAt' | 'ownerNear'>): Terrain {
     const valid = seeds.filter(s => Number.isFinite(s.cap) && s.cap > 0).map(prepareSeed);
     const cutCos = valid.map(s => Math.cos(Math.min(Math.PI, cutoff(s))));
     const byId = new Map(valid.map(s => [s.id, s]));
@@ -458,6 +459,7 @@ export function buildTerrain(seeds: TerritorySeed[], level = MESH_LEVEL): Terrai
         }
         return id;
     };
+    if (traced) return { ...traced, ownerAt, ownerNear };
 
     const { verts, tris } = icosphere(level);
     const NV = verts.length;

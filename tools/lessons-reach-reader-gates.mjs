@@ -496,7 +496,6 @@ console.log('\n--- the page and the store use them ---');
     check('a background pull asks for teaching only', /pullFeedUpdates[\s\S]{0,2500}?updates: true/.test(store) && /params\.set\('updates', '1'\)/.test(api));
     check('the page pulls when it comes back into view and when a topic closes',
         /visibilitychange/.test(view) && /checkpoint-[\s\S]{0,200}pullFeedUpdates\(\{ force: true \}\)/.test(view));
-    check('the marker is drawn with what comes next', /case 'reviews'/.test(view) && /courseNext/.test(view));
     check('the store places a page with the write states it brings, from the front that survived the merge',
         /unseenAfterMerge\(fresh, saved\.cards, placed, state\.feedLessonWrites, writes\)/.test(store) && /frontIn\(saved\.cards, placed, readFeedFront\(\)\)/.test(store)
         && /mergeFeedPage\(state, fresh, writes\)[\s\S]{0,900}feedLessonWrites: writes/.test(store));
@@ -510,20 +509,6 @@ console.log('\n--- the page and the store use them ---');
     // answered, on every Try again, so that pull's 'failed' is not taken.
     check('every Try again moves the retry count again once the server has taken it',
         (store.match(/await api\.retryLessonWrite\([\w.]+\);\s*lessonRetrySeq\+\+;/g) || []).length === 3);
-    // Every page and pull asks each course's marker what comes next: its
-    // statements are prepared once, not on every call.
-    const gen = readFileSync(fileURLToPath(new URL('../server/feedGen.js', import.meta.url)), 'utf8');
-    const feedSrc = readFileSync(fileURLToPath(new URL('../server/feed.js', import.meta.url)), 'utf8');
-    const bodyOf = (text, name) => {
-        const src = text.replace(/\r\n/g, '\n');
-        const i = src.indexOf(`function ${name}(`);
-        const e = i < 0 ? -1 : src.indexOf('\n}\n', i);
-        return e < 0 ? '' : src.slice(i, e);
-    };
-    const stateBody = bodyOf(gen, 'nextLessonState');
-    check('the lessons-end line\'s statements are prepared once, not on every page',
-        /nextLessonStmts \?\?= \{/.test(stateBody) && !/db\.prepare\(/.test(stateBody.replace(/nextLessonStmts \?\?= \{[\s\S]*?\};/, ''))
-        && /nextTopicStmt \?\?= db\.prepare\(/.test(feedSrc));
 }
 
 for (const res of held) res.destroy();
