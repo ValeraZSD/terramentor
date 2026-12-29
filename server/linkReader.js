@@ -166,8 +166,8 @@ export async function readLink(raw, { lang = 'en', signal } = {}) {
 const TITLE_BYTES = 256 * 1024;
 const TITLE_TIMEOUT_MS = 10_000;
 /** What a site answers in place of the page: a check for robots, a sign-in, a page that is not there. */
-const NOT_ITS_TITLE = /^(?:just a moment|attention required|client challenge|access (?:to this page )?(?:has been )?denied|security check|vercel security|are you (?:a )?(?:human|robot)|robot check|verify(?:ing)? (?:that )?you|human verification|captcha|before you continue|sign in|please wait|page not found)/i;
-/** The same said with words a real title may begin with ("Error correction code", "500 Spanish verbs"): only when no more follows, or the rest of the message does. */
+const NOT_ITS_TITLE = /^(?:just a moment|attention required|client challenge|access (?:to this page )?(?:has been )?denied|security check|vercel security|are you (?:a )?(?:human|robot)|robot check|verify(?:ing)? (?:that )?you|human verification|captcha|before you continue|sign in\b|please wait|page not found)/i;
+/** The same said with words a real title may begin with ("Error correction code", "500 Spanish verbs"): only when no more follows, a dash or a stop does, or the rest of the message does. */
 const MAYBE_NOT_ITS_TITLE = new RegExp(`^(?:${[
     ['one moment', 'please'],
     ['log ?in', 'to\\b|required|page$'],
@@ -176,7 +176,7 @@ const MAYBE_NOT_ITS_TITLE = new RegExp(`^(?:${[
     ['untitled', 'document|page$'],
     ['not found', ''],
     ['error', '\\(?\\d{3,4}\\b|page$|occurred|loading'],
-    ['[45]\\d\\d', '\\(?(?:error|(?:page |file )?not found|forbidden|unauthori[sz]ed|bad (?:request|gateway)|internal server|service (?:temporarily )?unavailable|gateway time|too many requests|access denied)'],
+    ['[45]\\d\\d', '\\(?(?:error|(?:server|proxy) error|(?:page |file )?not found|page$|gone$|request time|authori[sz]ation required|forbidden|unauthori[sz]ed|bad (?:request|gateway)|internal server|service (?:temporarily )?unavailable|gateway time|too many requests|access denied)'],
 ].map(([words, rest]) => `${words}(?:\\s*$|\\s*[.…!:|,](?!\\d)|\\s+[-–—·•»]${rest && `|\\s+(?:${rest})`})`).join('|')})`, 'i');
 
 /**
