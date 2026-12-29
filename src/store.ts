@@ -1810,12 +1810,15 @@ function sayCourseChanged(was: Project | undefined, now: Project, updates: Proje
     const to = now.status ?? 'active';
     const undo = async () => {
         const { loadProjects } = useStore.getState();
-        // Another window or device may have moved it since: asked, not remembered.
-        await loadProjects({ silent: true });
-        const course = useStore.getState().projects.find(p => p.id === now.id);
-        // Moved again since: this press is about the move it stands beside.
-        if (course && (course.status ?? 'active') !== to) return;
         try {
+            // Another window or device may have moved it since: asked, not
+            // remembered, and nothing is written when that cannot be told.
+            await loadProjects({ silent: true });
+            const { projects, projectsLoadError } = useStore.getState();
+            if (projectsLoadError) throw projectsLoadError;
+            const course = projects.find(p => p.id === now.id);
+            // Moved again since: this press is about the move it stands beside.
+            if (course && (course.status ?? 'active') !== to) return;
             await api.updateProject(now.id, { status: from });
             await loadProjects({ silent: true });
         } catch (e) {

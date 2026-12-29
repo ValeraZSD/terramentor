@@ -250,13 +250,14 @@ section('a course moved to another view says where, by name, and Undo brings it 
 {
     const s = fresh();
     let row = { id: 7, name: 'Lenses', status: 'active', icon: 'book', color: '#5dac7a', description: '' };
-    let links = [];
+    let links = [], down = false;
     const wrote = [];
     const { useStore } = s.w.__gate;
     s.w.Headers = Headers;
     s.w.fetch = async (url, init = {}) => {
         const body = init.body ? JSON.parse(init.body) : null;
         if (body) wrote.push(body);
+        else if (down) throw new TypeError('Failed to fetch');
         if (/projects\/7$/.test(url)) row = { ...row, ...body };
         if (/resources$/.test(url) && body) links = [{ id: 3, ...body }];
         const json = /title$/.test(url) ? { ...links[0], title: 'How lenses bend light' } : /resources/.test(url) ? (body ? links[0] : links) : /projects\/7$/.test(url) ? row : [row];
@@ -280,6 +281,12 @@ section('a course moved to another view says where, by name, and Undo brings it 
     await press('Undo');
     check('a course moved again since is left where it is', wrote.length === before, JSON.stringify(wrote));
     s.act(() => useStore.setState({ toasts: [], projects: [row] }));
+    await change({ status: 'archived' });
+    down = true;
+    await press('Undo');
+    down = false;
+    check('…and so is one that may have been, when the list cannot be read', JSON.stringify(wrote.at(-1)) === '{"status":"archived"}', JSON.stringify(wrote));
+    s.act(() => useStore.setState({ toasts: [] }));
     await change({ name: 'Lenses and light' });
     await change({});
     check('a new name shows on the card, and a form saved as it was opened changed nothing: no notice', s.toasts().length === 0 && row.name === 'Lenses and light', JSON.stringify(s.toasts()));

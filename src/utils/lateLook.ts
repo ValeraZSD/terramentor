@@ -16,7 +16,7 @@ export async function wearLook(projectId: number, made: CourseLook, look: Course
     try {
         // Another window may have given it a look: asked, not remembered.
         await useStore.getState().loadProjects({ silent: true });
-        if (lookChanged(projectId, made)) return;
+        if (useStore.getState().projectsLoadError || lookChanged(projectId, made)) return;
         await api.updateProject(projectId, { icon: look.icon, color: look.color });
         await useStore.getState().loadProjects({ silent: true });
     } catch { /* it keeps the look it was made with */ }
