@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { isReportedCard } from '../utils/srs';
 import { cardRows } from '../utils/covers';
+import { useAskedNow } from '../offline/cardsAsked';
 import { cardsAsRated } from '../offline/ratings';
 import { uiLocale } from '../utils/locale';
 import { cx, FOCUS_RING } from './ui/vocabulary';
@@ -461,10 +462,13 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     // moment "More cards" wrote new ones.
     // A reported card is parked until it is fixed: Study does not show it and
     // a rating on it is refused, so the run leaves it out too.
-    const runnable = useMemo(() => flashcards.filter(c => !isReportedCard(c)), [flashcards]);
+    const askedNow = useAskedNow();
+    const open = flashcards.filter(c => !isReportedCard(c));
+    const runnable = open.filter(askedNow);
+    // A run under way outlasts the computer: it lets go of what it cannot ask by itself.
     useEffect(() => {
-        if (runnable.length === 0) setPractising(false);
-    }, [runnable.length]);
+        if (open.length === 0) setPractising(false);
+    }, [open.length]);
 
     /** The run's cards as they are now. */
     const seen = useRef<Record<number, Flashcard>>({});
@@ -477,9 +481,9 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         void loadData();
         recountCourse();
     };
-    const run = practising && runnable.length > 0 && (
+    const run = practising && open.length > 0 && (
         <FlashcardView
-            flashcards={runnable}
+            flashcards={runnable.length ? runnable : open}
             onSeen={now => { seen.current = now; }}
             onClose={endRun}
             onDelete={id => forgetFlashcards([id])}

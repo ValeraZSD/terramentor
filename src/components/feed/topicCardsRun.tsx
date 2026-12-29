@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import { scopeKey, type Flashcard, type TopicCards } from '../../types';
+import { askedNow } from '../../offline/cardsAsked';
 import { cardsAsRated, owed } from '../../offline/ratings';
 import { isReportedCard } from '../../utils/srs';
 import { lostWithServer } from '../../utils/serverReach';
@@ -34,9 +35,12 @@ export function useTopicCardsRun(cards: TopicCards | null): { offer: TopicCardsR
         try {
             const all = (await cardsAsRated(async () => (await Promise.all(nodeIds.map(api.getFlashcards))).flat()))
                 // As the offer counts them (`topicCardsLeft`, server/feed.js): a topic photo's card is asked with its photo.
-                .filter(c => !isReportedCard(c) && !c.photo_uuid);
+                .filter(c => !isReportedCard(c) && !c.photo_uuid && askedNow(c));
             const list = pick(all);
-            if (list.length && page() === asked) setRun(list);
+            if (page() !== asked) return;
+            if (list.length) setRun(list);
+            // Offered before the computer went: what is offered now.
+            else void loadFeed(useStore.getState().feedScope);
         } catch (e: any) {
             if (!(await lostWithServer(e))) addToast('error', t("Couldn't load these cards"), e?.message);
         } finally {

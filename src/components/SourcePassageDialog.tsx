@@ -6,6 +6,8 @@ import { Button, ButtonLink } from './ui/Button';
 import ScrollShade from './ui/ScrollShade';
 import { FOCUS_RING, cx } from './ui/vocabulary';
 import { api } from '../api';
+import { useServerDown } from '../hooks/useServerDown';
+import { serverDown } from '../utils/serverReach';
 import type { Citation, OpenedDocument, OpenedPassage } from '../types';
 import { failureText } from '../utils/failureText';
 import { atWords, layOutPassage, type PassageRun } from '../utils/passageText';
@@ -162,15 +164,30 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
     const current = loaded && loaded.of === citation ? loaded : null;
     const passage = current?.passage ?? null;
     const doc = passage && passage.status !== 'missing' ? passage : null;
+    // The document is on the computer; the cited words came with the answer.
+    const down = useServerDown();
+    const away = down && !!current && !passage;
+    /** Did the computer go while the text was on its way? */
+    const lost = useRef(false);
+    if (down) lost.current = true;
 
     useEffect(() => {
         if (!citation?.doc) { setLoaded(null); return; }
         let live = true;
+        lost.current = serverDown();
         api.openPassage(citation)
             .then(p => { if (live) setLoaded({ of: citation, passage: p }); })
-            .catch((e: unknown) => { if (live) setLoaded({ of: citation, passage: null, failed: failureText(e, t("The text didn't load.")) }); });
+            .catch((e: unknown) => {
+                if (!live) return;
+                // Back again before this request gave up: ask once more.
+                if (lost.current && !serverDown()) setAttempt(n => n + 1);
+                else setLoaded({ of: citation, passage: null, failed: failureText(e, t("The text didn't load.")) });
+            });
         return () => { live = false; };
     }, [citation, attempt, t]);
+    // Back again: the text it could not open.
+    const unread = !!current && !passage;
+    useEffect(() => { if (!down && unread) { setLoaded(null); setAttempt(n => n + 1); } }, [down]); // eslint-disable-line react-hooks/exhaustive-deps -- only as the computer comes back
 
     // Opened at the words, before the first paint shows the top of the text.
     // The text takes the focus, so the arrow keys move it from there.
@@ -204,6 +221,7 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
         : passage?.status === 'part' ? t("The exact words weren't found, so check this yourself. It was written from the part with a line beside it.")
         : passage?.status === 'changed' && page ? (text ? t("This page has changed since. It said:") : t("This page has changed since."))
         : passage?.status === 'changed' ? (text ? t("This file has changed since. It said:") : t("This file has changed since."))
+        : away ? (text ? t("Your computer can't be reached now. The source said:") : t("This source is on your computer, which can't be reached now."))
         : passage?.status === 'missing' ? (text ? t("This file is no longer in your library. It said:") : t("This file is no longer in your library."))
         : '';
 
@@ -212,19 +230,19 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
         : !doc?.address ? null
         : seconds == null && doc.status === 'found' ? atWords(doc.address.url, text) : doc.address.url;
     const plan = web ? planLink(web, '') : null;
-    const away = plan?.kind === 'away' ? plan.href : null;
-    const file = doc?.original && !(page && away)
+    const href = plan?.kind === 'away' ? plan.href : null;
+    const file = doc?.original && !(page && href)
         ? `${api.documentOriginalUrl(doc.id)}${layout?.unit === 'page' && layout.n ? `#page=${layout.n}` : ''}` : null;
-    const way = away && seconds != null ? { href: away, label: t("Watch from {{time}}", { time: clock(seconds) }) }
+    const way = href && seconds != null ? { href, label: t("Watch from {{time}}", { time: clock(seconds) }) }
         : file ? { href: file, label: t("Open original") }
-        : away ? { href: away, label: t("Open the page") }
+        : href ? { href, label: t("Open the page") }
         : null;
 
     const missing = passage?.status === 'missing';
-    const quoted = !!text && (!!citation?.url || missing || passage?.status === 'changed');
+    const quoted = !!text && (!!citation?.url || missing || away || passage?.status === 'changed');
     const name = doc?.title || title || t("Source {{n}}", { n: number });
     // The words alone need no tall sheet: only a document's text fills one.
-    const fill = !!citation?.doc && !missing;
+    const fill = !!citation?.doc && !missing && !away;
     // What it is and the way on. Kept words follow their "It said:" here, before
     // the button. Over a changed file's text the whole of it scrolls with the
     // text: a long quote would leave a small screen no room to read in.

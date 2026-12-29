@@ -15,6 +15,8 @@ const HELD = new Set(['paused', 'waiting']);
  * serves would stay empty.
  */
 const NOT_PHOTO_CARD = 'f.photo_uuid IS NULL';
+/** Where files stay behind, no card that asks with one (cardFiles.js). */
+const inTheStream = () => `${NOT_PHOTO_CARD} AND ${askableSql('f')}`;
 import { getGhostQuestions } from './dailyPlan.js';
 import { getNodeMasteryDetail, checkMasteryEligibility, updateMasteryFromAttempt, recordOnce } from './mastery.js';
 import { OPEN_LEAF, OPEN_WORK_LEAF, PLANNED_WORK, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER, dueReviewCounts } from './today.js';
@@ -26,6 +28,7 @@ import { getAISettings } from './ai.js';
 import { getTransferInfoMap } from './masteryTransfer.js';
 import { getPlacementInfoMap, reviewPlanned } from './headStart.js';
 import { getNewPerDay, reviewDue } from './decks.js';
+import { askableSql } from './cardFiles.js';
 import { newCardsWait, reviewGate } from './catchUp.js';
 import { projectTeaches } from './nodeRole.js';
 import { IN_DAY, studyDay, studyToday } from './studyDay.js';
@@ -264,7 +267,7 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
         SELECT p.id, p.name, p.color, p.icon, p.start_date, p.deadline, p.ai_generating,
                EXISTS(
                    SELECT 1 FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-                   WHERE n.project_id = p.id AND ${NOT_PHOTO_CARD}
+                   WHERE n.project_id = p.id AND ${inTheStream()}
                ) AS has_cards,
                ${hasPhaseSql('p.id')} AS has_phase
         FROM live_projects p
@@ -569,9 +572,9 @@ function cardBase(f) {
 const cardsLeftStmt = statementCache();
 
 /** Cards there that are new or due now. */
-const cardsOwed = (where, ids) => db.prepare(`
+const cardsOwed = (where, ids, those = inTheStream()) => db.prepare(`
     SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-    WHERE ${where} AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${NOT_PHOTO_CARD}
+    WHERE ${where} AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${those}
 `).get(...ids).c;
 
 /**
@@ -587,12 +590,15 @@ function topicCardsLeft(nodeIds, onPage) {
         SELECT f.id, (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AS owed,
                EXISTS(SELECT 1 FROM review_log r WHERE r.card_id = f.id AND r.rating = 1 AND r.source = 'app' AND ${IN_DAY('r.reviewed_at')}) AS missed
         FROM live_flashcards f
-        WHERE f.node_id IN (${nodeIds.map(() => '?').join(',')}) AND ${NOT_PHOTO_CARD} AND (f.next_review IS NULL OR f.next_review < ?)
+        WHERE f.node_id IN (${nodeIds.map(() => '?').join(',')}) AND ${inTheStream()} AND (f.next_review IS NULL OR f.next_review < ?)
     `).all(day.start, day.end, ...nodeIds, PARKED_UNTIL);
+    // Those new or due; with nothing else to practise, any of them.
+    const behind = db.prepare(`SELECT COUNT(*) FROM live_flashcards f WHERE f.node_id IN (${nodeIds.map(() => '?').join(',')}) AND ${NOT_PHOTO_CARD} AND NOT (${askableSql('f')}) AND (f.next_review IS NULL OR f.next_review ${rows.length ? `<= ${NOW_ISO}` : `< '${PARKED_UNTIL}'`})`).pluck().get(...nodeIds);
     return {
         nodeIds, total: rows.length,
         waiting: rows.filter(r => r.owed && !onPage(`fc-${r.id}`) && !onPage(`fcnew-${r.id}`)).length,
         missed: rows.filter(r => r.missed).map(r => r.id),
+        ...(behind && { behind }),
     };
 }
 
@@ -604,7 +610,7 @@ function topicCardsLeft(nodeIds, onPage) {
 function courseCardsLeft(projectId, focusIds, onPage) {
     const owed = db.prepare(`
         SELECT DISTINCT n.id, n.title FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-        WHERE n.project_id = ? AND COALESCE(n.status, '') <> 'skipped' AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${NOT_PHOTO_CARD}
+        WHERE n.project_id = ? AND COALESCE(n.status, '') <> 'skipped' AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${inTheStream()}
         ORDER BY n.id
     `).all(projectId);
     const place = id => { const i = focusIds.indexOf(id); return i < 0 ? focusIds.length : i; };
@@ -619,7 +625,8 @@ function courseCardsLeft(projectId, focusIds, onPage) {
  * What the given projects hold, for saying why a stream came back empty.
  * `topics` are work leaves, `cards` every card, `open` the topics still to do,
  * `openTaught` those in a course that teaches (the only kind a model writes
- * lessons for), `cardsLeft` the cards owed that today's limits held back.
+ * lessons for), `cardsLeft` the cards owed that today's limits held back,
+ * `cardsBehind` those owed whose picture or sound is not here.
  */
 function explainEmpty(projectIds) {
     const marks = projectIds.map(() => '?').join(',');
@@ -639,8 +646,9 @@ function explainEmpty(projectIds) {
     const cards = db.prepare(
         `SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id IN (${marks}) AND ${NOT_PHOTO_CARD}`,
     ).get(...projectIds).c;
-    const cardsLeft = cards ? cardsOwed(`n.project_id IN (${marks})`, projectIds) : 0;
-    return { topics, cards, open, openTaught, cardsLeft, building };
+    const owed = (those) => (cards ? cardsOwed(`n.project_id IN (${marks})`, projectIds, those) : 0);
+    const cardsLeft = owed();
+    return { topics, cards, open, openTaught, cardsLeft, cardsBehind: owed(NOT_PHOTO_CARD) - cardsLeft, building };
 }
 
 /**
@@ -1202,7 +1210,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                p.name AS project_name, p.color AS project_color
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         ${ACTIVE_PROJECT_JOIN}
-        WHERE ${reviewDue('f')} AND ${NOT_PHOTO_CARD}
+        WHERE ${reviewDue('f')} AND ${inTheStream()}
         ${dueWhere}
         ORDER BY f.next_review ASC, f.difficulty DESC
         LIMIT ?
@@ -1238,7 +1246,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                p.name AS project_name, p.color AS project_color
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         ${ACTIVE_PROJECT_JOIN}
-        WHERE f.next_review IS NULL AND ${NOT_PHOTO_CARD} AND f.node_id IN (${focusIds.map(() => '?').join(',')})
+        WHERE f.next_review IS NULL AND ${inTheStream()} AND f.node_id IN (${focusIds.map(() => '?').join(',')})
         ORDER BY n.project_id ASC, f.id ASC
     `).all(...focusIds) : [];
     // After the focus topics' own: unseen cards of a topic finished RECENTLY
@@ -1255,7 +1263,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                        ROW_NUMBER() OVER (PARTITION BY n.project_id ORDER BY n.completed_at DESC, f.id ASC) AS recent_rank
                 FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
                 ${ACTIVE_PROJECT_JOIN}
-                WHERE f.next_review IS NULL AND ${NOT_PHOTO_CARD} AND n.status = 'completed'
+                WHERE f.next_review IS NULL AND ${inTheStream()} AND n.status = 'completed'
                   AND (julianday(n.completed_at) >= julianday(?) OR julianday(f.created_at) >= julianday(?))
                   ${projectScope ? 'AND n.project_id = ?' : ''}
                   ${focusIds.length ? `AND f.node_id NOT IN (${focusIds.map(() => '?').join(',')})` : ''}
@@ -1601,7 +1609,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // found none is not an empty stream.
     const offers = items.filter(i => i.kind === 'lookback');
     if (!scoped && !teachingOnly && items.length === offers.length && projectInfos.length > 0) {
-        const { topics, cards, open, openTaught, cardsLeft, building } = explainEmpty(projectInfos.map(i => i.project.id));
+        const { topics, cards, open, openTaught, cardsLeft, cardsBehind, building } = explainEmpty(projectInfos.map(i => i.project.id));
         // First page: the learner holds nothing yet. Later, an empty draw means
         // they hold everything.
         const firstPage = excludeKeys.size === 0;
@@ -1643,13 +1651,13 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             if (!excluded('notice-today')) {
                 items.push({ key: 'notice-today', kind: 'notice', message: reviewGate({ now }).off ? 'Nothing is planned and your reviews wait.' : "That's today's cards done — more come back tomorrow." });
             }
-        } else if (open > 0) {
-            // Open topics nobody will write lessons for (the course does not
+        } else if (open > 0 || cardsBehind > 0) {
+            // Cards that wait for their files, or open topics nobody will write lessons for (the course does not
             // teach) and nothing of theirs to serve. Not finished either.
             if (firstPage && !excluded('notice-clear') && !offers.length) {
                 items.push({
                     key: 'notice-clear', kind: 'notice',
-                    message: projectScope
+                    message: cardsBehind > 0 ? 'Cards that ask with a picture or a sound wait for your computer.' : projectScope
                         ? "That's everything this course has ready right now."
                         : "That's everything for now — come back later or open a course to go deeper.",
                 });

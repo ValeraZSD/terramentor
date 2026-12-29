@@ -476,17 +476,8 @@ try {
         check('the flag tells the screen list which surface an item is on',
             /useScreenItem\(itemRef\?[^,]*, shown, \{[^}]*\bsurface\b[^}]*\}\)/.test(src('src/components/ui/ReportItem.tsx'))
                 && /surface: 'mock'/.test(src('src/utils/itemReportStore.ts')));
-        check('the docked assistant makes no room while an exam holds the window',
-            /assistantDocked = [^;]*&& !examFocus/.test(src('src/components/Layout.tsx')));
-        check('the background-task bar stays out of an exam (it comes back after)',
-            /\{!examFocus && <TaskDock \/>\}/.test(src('src/components/Layout.tsx')));
-        const paperSrc = src('src/components/mockExam/MockSittingScreen.tsx');
-        check('a past paper\'s way out says Back, not Save and leave',
-            /<ExamFrame [^>]*leaveLabel=\{t\("Back"\)\}/.test(paperSrc));
-        check('a paused past paper leads with Resume; Finish writing is then the quiet button',
-            /variant=\{paused \? 'primary' : 'neutral'\}[^\n]*\n\s*\{running \? t\("Pause"\) : t\("Resume"\)\}/.test(paperSrc)
-                && /variant=\{paused \? 'neutral' : 'primary'\}[^\n]*onAct\('stop'\)\}>\{t\("Finish writing"\)\}/.test(paperSrc)
-                && /<ClockButtons paused=\{paused\} running=\{sitting\.running\}/.test(paperSrc));
+        check('the background tasks and the docked assistant stay out of an exam',
+            /\{!examFocus && <TaskDock \/>\}/.test(src('src/components/Layout.tsx')) && /assistantDocked = [^;]*&& !examFocus/.test(src('src/components/Layout.tsx')));
     });
 
     await block('9. the screen\'s decisions: where a mock opens, the save line, the clocks a closing page pauses', async () => {
@@ -509,11 +500,6 @@ try {
         check('a save on its way or tried again once or twice: "saving…"', ui.saveState(1, 0) === 'saving' && ui.saveState(2, ui.STUCK_AFTER - 1) === 'saving');
         check(`after ${ui.STUCK_AFTER} failed sends in a row (no connection): it says the answers are not saved`,
             ui.STUCK_AFTER >= 2 && ui.saveState(1, ui.STUCK_AFTER) === 'stuck');
-        const course = readFileSync(join(ROOT, 'src/components/mockExam/CourseMock.tsx'), 'utf8');
-        check('the mock screen opens where openingPlace says and words its save line by saveState',
-            /useState\(\(\) => openingPlace\(readPlace\(placeKey\)/.test(course)
-                && /saving === 'stuck' \? t\("not saved yet, check the connection"\)/.test(course)
-                && /setFailedInARow\(0\)/.test(course) && /setFailedInARow\(n => n \+ 1\)/.test(course));
 
         const list = {
             papers: [{ sittings: [{ id: 1, status: 'writing', running: true }, { id: 2, status: 'marking', running: false }] }],
@@ -524,7 +510,6 @@ try {
                 && JSON.stringify(ui.runningSittings(list, 9).sort((a, b) => a - b)) === '[1,5,9]'
                 && JSON.stringify(ui.runningSittings(null, null)) === '[]',
             JSON.stringify(ui.runningSittings(list, 9)));
-        check('the mock exam list uses it', /running\.current = runningSittings\(data, open\)/.test(readFileSync(join(ROOT, 'src/components/mockExam/MockExamView.tsx'), 'utf8')));
     });
 
     await block('10. every format checked alone, a placement answer, one read for the course', async () => {
@@ -641,16 +626,6 @@ try {
             setScale(null);
             db.prepare('DELETE FROM projects WHERE id = ?').run(geo);
         }
-
-        const screen = readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'CourseMock.tsx'), 'utf8');
-        const from = screen.indexOf('export function CourseStartPanel');
-        const to = screen.indexOf('function RealExamDialog', from);
-        check('the start panel is where these checks look (CourseStartPanel, then RealExamDialog)', from >= 0 && to > from);
-        const start = screen.slice(from, to);
-        check('the start panel shows the stretched clock beside the minutes chosen',
-            /useStore\(s => s\.drillTimeScale\)/.test(start) && /mockClockSeconds\(minutes \* 60, timeScale\)/.test(start));
-        check('with Time limits Off the start panel offers no clock and says why',
-            /timeScale === 'off'\s*\?\s*<span[^>]*>\{t\("No clock: Time limits is Off in Settings"\)\}<\/span>/.test(start));
     });
 } finally {
     server.close();

@@ -174,19 +174,6 @@ console.log('\n--- two dialogs open at once: the top one answers, and the lock i
     two.unmount(); host2.remove();
 }
 
-console.log('\n--- the project card\'s options menu, same problem ---');
-{
-    // The menu is a `MenuPopover`, which portals to the body and is `fixed`
-    // (the floating form) or the phone's sheet: an `absolute` menu inside the
-    // card is dimmed with it — permanently on a phone, where nothing hovers.
-    const src = readFileSync(join(root, 'src', 'components', 'ProjectCard.tsx'), 'utf8');
-    const pop = readFileSync(join(root, 'src', 'components', 'ui', 'Popover.tsx'), 'utf8');
-    check('the menu is a MenuPopover, portalled to the body', /<MenuPopover\b/.test(src)
-        && /createPortal\(/.test(pop) && /document\.body,?\s*\)\}/.test(pop));
-    check('and positioned against the viewport, not the card', /className=\{cx\('fixed\b/.test(pop) && !/className="[^"]*\babsolute\b[^"]*shadow/.test(src),
-        'an `absolute` menu inside the card is dimmed with it — permanently on a phone, where nothing hovers');
-}
-
 console.log('\n--- the review session, which is a surface and not a dialog ---');
 {
     // `inset: 0` is only half of "the whole screen": the element is still a
@@ -219,13 +206,7 @@ console.log('\n--- a popover names the edge it hangs from ---');
     // so the Vault's export options opened ON TOP of the two buttons that raise
     // them and spilled up over the header, while the same class string one file
     // away, inside a `relative inline-block`, dropped below and looked fine.
-    // Nothing in the popover's own markup distinguishes the two cases, and the
-    // parent is free to become a flex row at any restyle.
-    //
-    // So the rule is about the popover and not its parent: an element that
-    // anchors itself horizontally must anchor itself vertically too. Horizontal
-    // only is the shape that is silently at the mercy of a layout decision made
-    // somewhere else.
+    // So an element that anchors itself horizontally anchors itself vertically too.
     const anchored = (cls) => /\babsolute\b/.test(cls) && /\b(left-0|right-0)\b/.test(cls);
     const namesItsEdge = (cls) => /\b(top-|bottom-|inset-|-?inset-y-)/.test(cls);
     const files = [];

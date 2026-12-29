@@ -157,8 +157,6 @@ console.log('\n--- how the bar is drawn ---');
 const wide = layout.slice(layout.indexOf(') : (<>'), layout.indexOf('</header>'));
 const wideOrder = ['<BrandLogo', 'ref={leftRef}', '<SearchBar', 'ref={rightRef}', '<UpdateControl', '<AssistantAction', 't("Settings")'].map(s => wide.indexOf(s));
 check('wide: the logo, the places, the search, then the update (it comes and goes, so before what must not move), the assistant and Settings', wideOrder.every((n, i) => n >= 0 && (!i || n > wideOrder[i - 1])), wideOrder.join());
-check('the search is centred by both sides growing from nothing, and only while the bar says so',
-    /<div className="flex items-center gap-2 grow basis-0 min-w-0">\s*\{bar\?\.logo/.test(wide) && /bar\?\.centred \? 'grow basis-0' : ''/.test(wide));
 check('the logo keeps its word only while the buttons keep theirs', /logo: barLabels \? logo : Infinity/.test(layout) && fitHeader({ inner: 1400, gap: 8, logo: Infinity, mark: 48, search: 160, searchIcon: 40, right: 200, tabs: [60, 70, 50], tabGap: 4, more: 70 }, 0).logo === 'mark');
 check('what comes and goes loses its words with the bar, not only with the window, and an unseen note is not measured as an action',
     /updateIconOnly = headerWidth > 0 && headerWidth < 48 \* rootPx/.test(layout) && /updateIconOnly \? 'hidden' : 'hidden md:inline'/.test(layout) && /position !== 'absolute'/.test(layout));

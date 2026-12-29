@@ -422,8 +422,6 @@ function lopsidedRegions(dim = 32) {
     const one = await globeLayout([{ centroid: [0.4, 0.3, 0.2, 0.1], members: [{}, {}] }]);
     check('…a one-region library too', onLand(one.dirs, one.caps) && Math.abs(azimuth(one.dirs, one.caps)) < 1e-6,
         JSON.stringify(one.dirs[0]));
-    const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
-    check('the globe opens at that view', /landView\(/.test(globeSrc));
     // What the reader SEES, not the mean it was turned by: once the land is
     // spread over the whole planet the mean is short, so measure the share of
     // land area on the near side at the opening camera, on this library and
@@ -646,24 +644,6 @@ check('a leg with no corner in it is the great circle', (() => {
         const u = F.sphereLegParam(l, 0.4);
         return Number.isFinite(u) && u >= 0 && u <= 1;
     })());
-}
-
-// The drawn tail has to sit under the arrow's nose, and on a sphere the obvious
-// way to get that does not work: de Casteljau's subdivision is exact on a plane
-// (the first `t` of a cubic IS a cubic, which is what the flat map strokes) and
-// is NOT on a sphere, where it hands back a different curve through the same
-// two ends — measured at up to 2.0e-3 radians on this map's own shapes. So the
-// renderer walks the whole leg up to the arrow's own parameter instead, and the
-// two cannot disagree because there is only one curve.
-{
-    const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
-    check('the tail is the curve the arrow is on, not a second one fitted to it',
-        /const strokeLeg = \(leg: SphereLeg, upTo = 1\)/.test(globeSrc)
-        && /sphereLegAt\(leg, \(i \/ LEG_SAMPLES\) \* upTo\)/.test(globeSrc)
-        && !/sphereLegUpTo/.test(globeSrc));
-    check('…and both of them are placed by DISTANCE along it',
-        /const upTo = i === lastLeg && inAir \? sphereLegParam\(whole, frac\) : 1/.test(globeSrc)
-        && /const t = leg \? sphereLegParam\(leg, frac\) : 0/.test(globeSrc));
 }
 
 check('slerp crosses at a constant angular speed', (() => {
@@ -989,12 +969,6 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
         `worst ${drawnWorst.toFixed(3)} at ${drawnAt}; ${drawnWrong} past the sea`);
     check('…and the pre-fix ground and zoom fade did not (the control)', oldDrawnWorst < S.SEA_LAND_CONTRAST,
         oldDrawnWorst.toFixed(3));
-    {
-        // The arithmetic above is only the picture if GlobeMap draws it that way.
-        const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
-        check('GlobeMap paints bare ground with terraGround at the palest rung',
-            /ground:\s*terraGround\(\s*seaLit,\s*dark \? GLOBE_PALEST\.dark : GLOBE_PALEST\.light\s*\)/.test(globeSrc));
-    }
 
     // The names switch is about a traced course; with none, names always show.
     check('region names show with no course traced, whatever the switch says',

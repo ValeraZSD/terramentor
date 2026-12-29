@@ -14,6 +14,8 @@ import ReportItem from '../ui/ReportItem';
 import Modal from '../Modal';
 import QuestionStem from '../QuestionStem';
 import AnswerInput from '../answer/AnswerInput';
+import { useItemReports } from '../../utils/itemReportStore';
+import { needsSettling, useDecimalMarks } from '../answer/numberReading';
 import AnswerReviewItem from '../answer/AnswerReviewItem';
 import { formatOf } from '../answer/formats';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
@@ -515,7 +517,19 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
         setListOpen(false);
     };
 
+    const marks = useDecimalMarks(detail.paper.projectId);
+    const answerBox = useRef<HTMLDivElement>(null);
     const finish = async () => {
+        // A number that reads two ways, or not at all, is asked about while it
+        // can still count: its question opens, where the box asks.
+        // Not a question reported as wrong: that one is left out of the score.
+        const reports = useItemReports.getState().byRef;
+        const unsettled = questions.findIndex(x => !(x.ref && reports[x.ref]) && needsSettling(x.question, answers[x.partId] ?? '', marks));
+        if (unsettled >= 0 && !timeUp) {
+            go(unsettled);
+            requestAnimationFrame(() => answerBox.current?.querySelector<HTMLElement>('input')?.focus());
+            return;
+        }
         setBusy(true);
         const saved = await flush();
         if (!saved) {
@@ -666,8 +680,8 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
                     <div className="mt-3 text-base text-slate-900 dark:text-white">
                         <QuestionStem content={q.question.question} surface="mock" media={q.question.media} mediaSize="review" />
                     </div>
-                    <div className="mt-4">
-                        <AnswerInput key={q.partId} question={q.question} value={answers[q.partId] ?? ''} disabled={finishing || leaving}
+                    <div ref={answerBox} className="mt-4">
+                        <AnswerInput key={q.partId} question={q.question} projectId={detail.paper.projectId} value={answers[q.partId] ?? ''} disabled={finishing || leaving}
                             onChange={v => change(q.partId, v)} onCommit={v => change(q.partId, v, true)} />
                         {formatOf(q.question).hint && (
                             <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t(formatOf(q.question).hint!)}</p>

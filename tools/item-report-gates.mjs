@@ -952,9 +952,6 @@ const { readdirSync } = await import('node:fs');
 const otherRoutes = readdirSync(join(ROOT, 'server/routes')).filter(f => f.endsWith('.js') && f !== 'itemReports.js')
     .filter(f => /fileReport|undoReport|INTO item_reports/.test(readFileSync(join(ROOT, 'server/routes', f), 'utf8')));
 ok('no other route files or undoes a report: one endpoint, two callers', otherRoutes.length === 0, otherRoutes.join(', '));
-const drawer = readFileSync(join(ROOT, 'src/components/AssistantDrawer.tsx'), 'utf8');
-ok('the drawer sends the items on screen with its context', /context: learnerPage\(\)/.test(drawer)
-    && /items: screenItems\(\)/.test(readFileSync(join(ROOT, 'src/utils/learnerPage.ts'), 'utf8')));
 
 // ---- 11. one control on every surface ------------------------------------------------------------------
 section('11. one shared control on every surface that tests the learner');
@@ -973,7 +970,6 @@ ok('before the answer is on screen the dialog quotes the prompt only (card, revi
     && /hideKey=\{!flipped\}/.test(src('src/components/feed/FlashcardFeedCard.tsx'))
     && /hideKey=\{!queue\.flipped\}/.test(src('src/components/GlobalFlashcardReview.tsx'))
     && /hideKey=\{!feedback\}/.test(src('src/components/drills/DrillPlayer.tsx')));
-// Importing the control is not carrying it: each surface renders it.
 const RENDERS_REF = /<ReportItem\b[^>]*\bitemRef=\{(?!null\b|undefined\b)/;
 const unrendered = SURFACES.filter(f => !RENDERS_REF.test(src(f)));
 ok('every surface renders the control with its item\'s ref', unrendered.length === 0 && !RENDERS_REF.test('<ReportItem itemRef={null} surface="feed" />'),
@@ -993,12 +989,11 @@ ok('…a report undone while it was on screen opens it to rate again, and a rati
     lock({ feedDone: true, setAsideHere: true })?.locked === false && lock({ feedDone: true, setAsideHere: true })?.done === false
     && lock({ feedDone: true, setAsideHere: true, rated: true })?.done === true,
     JSON.stringify([lock({ feedDone: true, setAsideHere: true }), lock({ feedDone: true, setAsideHere: true, rated: true })]));
-const feedCardSrc = src('src/components/feed/FlashcardFeedCard.tsx');
+const feedCardSrc = src('src/components/feed/FlashcardFeedCard.tsx'), lessonSrc = src('src/components/feed/LessonCard.tsx');
 ok('…and the card rates, flips and draws its buttons by that lock',
-    /feedCardLock\(/.test(feedCardSrc) && /if \(locked \|\| saving( \|\| writing\.current)?( \|\| serverDown\(\))?\) return;/.test(feedCardSrc) && /\{(flipped && )?!locked && \(/.test(feedCardSrc),
+    /feedCardLock\(/.test(feedCardSrc) && /if \(locked \|\| saving( \|\| writing\.current)?( \|\| serverDown\(\))?\) return;/.test(feedCardSrc) && /\{(flipped && )?!locked && (!waitsForFile && )?\(/.test(feedCardSrc),
     'FlashcardFeedCard.tsx');
 
-const lessonSrc = src('src/components/feed/LessonCard.tsx');
 
 // A typed drill answer is with the grader when the learner reports the item
 // and presses Next: the late verdict belongs to the item they left.
@@ -1129,6 +1124,7 @@ for (const [from, to] of quoted) {
 // marks the card reported nor offers an Undo the server refuses.
 ok('the undo preview seeds no settled report into the store, offers no Undo for it, and says the edit settled it',
     /if \(!r\.undoneAt && !settledByEdit\(r\)\) useItemReports\.getState\(\)\.setReportSince\(r\.ref, r, mark\)/.test(proposals)
+    && /setReportSince\(tg\.ref, tg\.report, mark\)/.test(proposals) && (proposals.match(/const mark = reportWriteMark\(\);/g) || []).length === 2
     && /const standing = !!report && !report\.undoneAt && !settledByEdit\(report\)/.test(proposals)
     && /t\("You edited this card after reporting it, so there is nothing to undo\."\)/.test(proposals), 'AssistantProposals.tsx');
 

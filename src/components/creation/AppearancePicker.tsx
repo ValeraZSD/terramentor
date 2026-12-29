@@ -23,12 +23,14 @@ import { announce } from '../../utils/a11y';
 import { accentSolidTriplet } from '../../utils/color';
 import { projectColourName } from '../../../server/projectFields.js';
 
-export default function AppearancePicker({ icon, color, glow, onIcon, onColor, onOpen }: {
+export default function AppearancePicker({ icon, color, glow, disabled = false, onIcon, onColor, onOpen }: {
     icon: string;
     color: string;
     /** Counts the times the app chose the look itself (useCourseLook): each
      *  one glows, so a tile that changed on its own is seen to. */
     glow: number;
+    /** The form is being sent: the look is on its way with it. */
+    disabled?: boolean;
     onIcon: (icon: string) => void;
     onColor: (color: string) => void;
     onOpen: (open: boolean) => void;
@@ -63,9 +65,10 @@ export default function AppearancePicker({ icon, color, glow, onIcon, onColor, o
                 label={t("Icon and colour")}
                 aria-haspopup="dialog"
                 aria-expanded={open}
+                disabled={disabled}
                 onClick={() => show(!open)}
                 icon={(
-                    <span className="relative flex h-7 w-7 items-center justify-center rounded-md text-white transition-colors duration-500" style={tile}>
+                    <span className={`relative flex h-7 w-7 items-center justify-center rounded-md text-white transition-colors duration-500 ${disabled ? 'opacity-45' : ''}`} style={tile}>
                         {fresh && <span key={`glow-${glow}`} className="look-glow" style={light} aria-hidden="true" />}
                         <span key={glow} className={fresh ? 'look-pop' : undefined}>
                             <ProjectIcon icon={icon} className="h-4 w-4" />
