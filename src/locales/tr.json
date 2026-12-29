@@ -4913,6 +4913,7 @@
   "The replay": "Yeniden oynatma",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "Yeniden oynatmanın hızı ve duraklaması, bölge adları ve video ayarları ilk hâline döner. Kurslarınızda hiçbir şey değişmez.",
   "The report log is full or cannot be written, so this report was not saved.": "Bildirim günlüğü dolu veya yazılamıyor, bu yüzden bu bildirim kaydedilmedi.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "Rapor gönderildi, ancak kitaplığınıza kaydedilmemiş olabilir. Yeniden göndermek onu iki kez kaydetmez.",
   "The request failed.": "İstek başarısız oldu.",
   "The resource wasn't added": "Kaynak eklenmedi",
   "The resource wasn't changed": "Kaynak değiştirilmedi",

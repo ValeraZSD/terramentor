@@ -5591,6 +5591,7 @@
   "The replay": "Přehrávání",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "Rychlost a pauza přehrávání, názvy oblastí a nastavení videa se vrátí do původního stavu. Na vašich kurzech se nic nemění.",
   "The report log is full or cannot be written, so this report was not saved.": "Protokol hlášení je plný nebo do něj nelze zapisovat, takže se toto hlášení neuložilo.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "Hlášení bylo odesláno, ale možná se neuložilo do vaší knihovny. Opětovné odeslání ho nezaloží dvakrát.",
   "The request failed.": "Požadavek se nezdařil.",
   "The resource wasn't added": "Zdroj se nepřidal",
   "The resource wasn't changed": "Zdroj se nezměnil",

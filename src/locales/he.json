@@ -5252,6 +5252,7 @@
   "The replay": "ההפעלה החוזרת",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "המהירות וההשהיה של ההפעלה החוזרת, שמות האזורים והגדרות הווידאו חוזרים כולם למצבם ההתחלתי. שום דבר בקורסים שלך לא משתנה.",
   "The report log is full or cannot be written, so this report was not saved.": "יומן הדיווחים מלא או שלא ניתן לכתוב אליו, ולכן הדיווח הזה לא נשמר.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "הדיווח נשלח, אבל ייתכן שלא נשמר בספרייה שלך. שליחה חוזרת לא תיצור דיווח כפול.",
   "The request failed.": "הבקשה נכשלה.",
   "The resource wasn't added": "המשאב לא נוסף",
   "The resource wasn't changed": "המשאב לא השתנה",

@@ -4913,6 +4913,7 @@
   "The replay": "Die Wiedergabe",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "Geschwindigkeit und Pause der Wiedergabe, die Namen der Regionen und die Videoeinstellungen kehren in den Ausgangszustand zurück. An deinen Kursen ändert sich nichts.",
   "The report log is full or cannot be written, so this report was not saved.": "Das Meldungsprotokoll ist voll oder kann nicht beschrieben werden, daher wurde diese Meldung nicht gespeichert.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "Die Meldung wurde gesendet, ist aber vielleicht nicht in deiner Bibliothek gespeichert. Erneutes Senden legt sie nicht doppelt an.",
   "The request failed.": "Die Anfrage ist fehlgeschlagen.",
   "The resource wasn't added": "Die Ressource wurde nicht hinzugefügt",
   "The resource wasn't changed": "Die Ressource wurde nicht geändert",

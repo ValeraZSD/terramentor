@@ -5591,6 +5591,7 @@
   "The replay": "Odtwarzanie",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "Prędkość i pauza odtwarzania, nazwy regionów oraz ustawienia wideo wrócą do stanu początkowego. W samych kursach nic się nie zmieni.",
   "The report log is full or cannot be written, so this report was not saved.": "Dziennik zgłoszeń jest pełny lub nie można do niego zapisywać, więc to zgłoszenie nie zostało zapisane.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "Zgłoszenie zostało wysłane, ale mogło nie zapisać się w Twojej bibliotece. Ponowne wysłanie nie utworzy go drugi raz.",
   "The request failed.": "Żądanie nie powiodło się.",
   "The resource wasn't added": "Zasób nie został dodany",
   "The resource wasn't changed": "Zasób nie został zmieniony",

@@ -4574,6 +4574,7 @@
   "The replay": "回放",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "回放的速度与停留时间、区域名称以及视频设置都会恢复到最初的状态。你的课程本身不会有任何改变。",
   "The report log is full or cannot be written, so this report was not saved.": "报告日志已满或无法写入，因此这份报告没有保存。",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "报告已发送，但可能尚未保存到你的课程库。再次发送不会重复提交。",
   "The request failed.": "请求失败。",
   "The resource wasn't added": "资源没有添加",
   "The resource wasn't changed": "资源没有更改",

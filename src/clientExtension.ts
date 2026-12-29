@@ -14,10 +14,12 @@
 //                   server's `modelPermission` hook waits for the learner's yes
 //                   (src/modelPermission.ts). It asks, saves the answer itself,
 //                   then calls `onAnswer`: a yes sends the request again.
-//   reportTo        whoever runs this deployment takes reports of what its model
-//                   wrote: `Choice` stands in the report dialog, off until the
-//                   learner turns it on, and shows exactly what goes; `send`
-//                   sends it before the report is filed (ui/ReportItem.tsx).
+//   reportTo        whoever runs this deployment gets a copy of each report.
+//                   `Notice` says so where a report is made, before it can be
+//                   sent, and shows all of what goes. `send` sends it before
+//                   the report is filed: true when the copy was taken, false
+//                   when none was and the report is filed without one; a throw
+//                   files nothing (ui/ReportItem.tsx `useReportCopy`).
 //   onSignedOut     a request came back signed out (a 401 with `authRequired`),
 //                   or the auth status says so: the server's body. Returns true
 //                   when it took over (sent the page elsewhere); the lock
@@ -39,8 +41,8 @@ export interface ClientExtension {
     AiPanel?: ComponentType;
     ModelPermission?: ComponentType<{ onAnswer: (allowed: boolean) => void }>;
     reportTo?: {
-        Choice: ComponentType<{ report: SentReport; checked: boolean; onChange: (checked: boolean) => void }>;
-        send: (report: SentReport) => Promise<void>;
+        Notice: ComponentType<{ report: SentReport }>;
+        send: (report: SentReport) => Promise<boolean>;
     };
     onSignedOut?: (body: Record<string, unknown>) => boolean;
 }

@@ -60,14 +60,14 @@ export interface ItemReportTarget {
     editable: boolean;
 }
 
-/** What a learner chose to send to whoever runs the deployment: this and nothing else. */
+/** The copy of a report for whoever runs the deployment: this and nothing else. */
 export interface SentReport {
-    /** One per opened dialog: a second try of a send whose answer was lost is the same report. */
+    /** One per dialog or prepared report: a second try of a send whose answer was lost is the same report. */
     id: string;
     kind: ReportKind;
     reason: ReportReason;
     note: string | null;
-    /** The item as the dialog shows it being sent. */
+    /** The item as the notice shows it being sent. */
     text: string;
     /** The model that wrote it, where its row says. */
     model: string | null;
@@ -80,7 +80,7 @@ const SENT_TEXT_MAX = 20_000;
 
 /**
  * The item in words, for `SentReport.text`. `withKey`: its answer is already on
- * the learner's screen. Before that the text leaves it out, because the dialog
+ * the learner's screen. Before that the text leaves it out, because the notice
  * shows the text.
  */
 export function reportText(target: Pick<ItemReportTarget, 'kind' | 'item'>, withKey: boolean): string {

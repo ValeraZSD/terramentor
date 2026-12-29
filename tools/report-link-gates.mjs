@@ -18,7 +18,8 @@
 //   2. no flag in its scope, no link: nothing else can open a dialog;
 //   3. once the item stands reported the link is the reported line;
 //      Where somebody takes reports (src/clientExtension.ts `reportTo`), the
-//      dialog sends one only when that was chosen, exactly as shown;
+//      dialog and the assistant's prepared report say so first and send
+//      exactly what they show;
 //   4. on every surface that marks an answer wrong — the feed question, the
 //      quiz and mastery-check results, the drill, the placement probe, the
 //      paper exercise — under a wrong verdict only: never on a right one, never
@@ -129,6 +130,7 @@ try {
                 export { default as AnswerReviewItem } from './src/components/answer/AnswerReviewItem';
                 export { default as DrillPlayer } from './src/components/drills/DrillPlayer';
                 export { default as PlacementModal } from './src/components/PlacementModal';
+                export { WrongProposals } from './src/components/AssistantProposals';
                 export { PreQuestions } from './src/components/feed/LessonPrompts';
                 export { clientExtension } from './src/clientExtension';
                 export { useItemReports } from './src/utils/itemReportStore';`,
@@ -349,21 +351,24 @@ if (ReportItem && ReportScope && useItemReports) {
     await m.unmount();
 } else ok('the flag exists', false);
 
-section('3d. sending a report to whoever runs the app: chosen, exact, and first');
-if (ReportItem && useItemReports && mod.clientExtension) {
+section('3d. a copy for whoever runs the app: said first, exact, and sent before the filing');
+if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
     const ITEM = { question: 'What is 2 + 9?', options: ['10', '11'], correct_answer: '11', explanation: 'Because 11.' };
-    let calls = [], refuse = null;
+    const REF = 'q:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    let calls = [], refuse = null, taken = true, filing = null;
+    const targetOf = (ref) => Promise.resolve({ ref, item: ITEM, kind: 'question', canRewrite: false, report: null });
     globalThis.__api = {
-        itemReportTarget: (ref) => Promise.resolve({ ref, item: ITEM, kind: 'question', canRewrite: false, report: null }),
-        reportItem: (b) => { calls.push(['file', b]); return Promise.resolve({ report: reportOf(b.ref) }); },
+        itemReportTarget: targetOf,
+        reportItem: (b) => { calls.push(['file', b]); return filing ? Promise.reject(filing) : Promise.resolve({ report: reportOf(b.ref) }); },
+        listItemReports: () => Promise.resolve({ reports: [], written: { [REF]: { model: 'model-a' } } }),
     };
-    const button = (name) => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === name);
-    const box = () => doc.querySelector('[role="dialog"] [data-share]');
+    const said = () => calls.map(c => c[0]).join();
+    const button = (name, within = '[role="dialog"]') => [...doc.querySelectorAll(`${within} button`)].find(b => b.textContent.trim() === name);
+    const notice = () => doc.querySelector('[data-notice]');
     const open = async (props = {}) => {
-        const ref = 'q:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-        await setReport(ref, null);
+        await setReport(REF, null);
         calls = [];
-        const m = await mount(h(ReportItem, { itemRef: ref, surface: 'quiz', ...props }));
+        const m = await mount(h(ReportItem, { itemRef: REF, surface: 'quiz', ...props }));
         await act(() => m.host.querySelector('button[aria-label="This is wrong"]')?.click());
         await settle();
         return m;
@@ -372,24 +377,41 @@ if (ReportItem && useItemReports && mod.clientExtension) {
     const close = async (m) => { await press(button('Cancel')); await m.unmount(); };
 
     let m = await open();
-    ok('no choice to send where nobody takes reports', dialogs() === 1 && !box());
-    await close(m);
+    ok('no notice where nobody takes reports', dialogs() === 1 && !notice());
+    await press(button('Report'));
+    ok('…and the report is filed', said() === 'file', said());
+    await m.unmount();
 
     mod.clientExtension.reportTo = {
-        Choice: ({ report, checked, onChange }) => h('button', { type: 'button', 'data-share': String(checked), onClick: () => onChange(!checked) }, report.text),
-        send: async (r) => { calls.push(['send', r]); if (refuse) throw refuse; },
+        Notice: ({ report }) => h('p', { 'data-notice': '' }, report.text),
+        send: async (r) => { calls.push(['send', r]); if (refuse) throw refuse; return taken; },
     };
+
+    // The item is still on its way: a press now would file without the notice.
+    let land;
+    globalThis.__api.itemReportTarget = (ref) => new Promise((res, rej) => { land = { ok: () => targetOf(ref).then(res), no: () => rej(new Error('offline')) }; });
     m = await open();
-    ok('the choice is there, and off', box()?.dataset.share === 'false');
-    ok('…and what it would send has no answer the screen has not shown', box()?.textContent.includes('2 + 9') && !box().textContent.includes('Because 11.'), box()?.textContent);
+    ok('Report waits for the item the notice shows', button('Report')?.disabled === true && !notice());
+    await act(() => land.ok()); await settle();
+    ok('…and opens once the notice is there', button('Report')?.disabled === false && !!notice());
+    await close(m);
+    m = await open();
+    await act(() => land.no()); await settle();
+    ok('an item that did not load holds no report back', button('Report')?.disabled === false && !notice());
     await press(button('Report'));
-    ok('left off, the report is filed and nothing is sent', calls.length === 1 && calls[0][0] === 'file', JSON.stringify(calls));
+    ok('…which is filed with no copy, as nothing said there was one', said() === 'file', said());
     await m.unmount();
+    globalThis.__api.itemReportTarget = targetOf;
+
+    m = await open();
+    ok('the notice stands above the form, on screen before the reasons',
+        !!notice() && !!(notice().compareDocumentPosition(doc.querySelector('[role="dialog"] fieldset')) & window.Node.DOCUMENT_POSITION_FOLLOWING));
+    ok('…and its text has no answer the screen has not shown', notice()?.textContent.includes('2 + 9') && !notice().textContent.includes('Because 11.'), notice()?.textContent);
+    await close(m);
 
     m = await open({ shown: { correct: false } });
     await press([...doc.querySelectorAll('[role="dialog"] input[type="radio"]')].find(r => r.value === 'offensive'));
-    await press(box());
-    const shown = box()?.textContent;
+    const shown = notice()?.textContent;
     refuse = Object.assign(new Error('Enough reports for today.'), { final: true });
     // jsdom lays nothing out: a dialog body of 400px whose last line starts at 900.
     const body = doc.querySelector('[role="dialog"] fieldset').closest('.overflow-y-auto');
@@ -403,16 +425,56 @@ if (ReportItem && useItemReports && mod.clientExtension) {
     await press(button('Report'));
     window.Element.prototype.getBoundingClientRect = rect;
     ok('refused below the fold: the dialog scrolls to the reason', scrolledTo >= 520, String(scrolledTo));
-    ok('refused: its own reason is on screen and nothing was filed', calls.map(c => c[0]).join() === 'send' && doc.body.textContent.includes('Enough reports for today.'), JSON.stringify(calls));
+    ok('refused: its own reason is on screen and nothing was filed', said() === 'send' && doc.body.textContent.includes('Enough reports for today.'), JSON.stringify(calls));
     refuse = null;
     await press(button('Report'));
-    ok('pressed again, the same report is sent, then filed', calls.map(c => c[0]).join() === 'send,send,file' && calls[0][1].id === calls[1][1].id && calls[2][1].reason === 'offensive', JSON.stringify(calls));
-    ok('…and it is the text the choice showed, answer included once the verdict is on screen',
+    ok('pressed again, the same report is sent, then filed', said() === 'send,send,file' && calls[0][1].id === calls[1][1].id && calls[2][1].reason === 'offensive', JSON.stringify(calls));
+    ok('…and it is the text the notice showed, answer included once the verdict is on screen',
         calls[1][1].text === shown && shown.includes('Because 11.') && calls[1][1].reason === 'offensive', JSON.stringify(calls[1]));
+    await m.unmount();
+
+    // The copy went out and the filing failed: "Nothing was changed" is not true then.
+    const NOTHING = 'Nothing was changed.', SENT = 'The report was sent, but it may not be saved in your library.';
+    filing = new Error('down');
+    m = await open();
+    await press(button('Report'));
+    ok('a copy sent and a filing that failed: it says the report was sent', said() === 'send,file' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
+    await close(m);
+    taken = false;
+    m = await open();
+    await press(button('Report'));
+    ok('no copy taken and a filing that failed: nothing was changed', doc.body.textContent.includes(NOTHING) && !doc.body.textContent.includes(SENT), said());
+    await close(m);
+    filing = null; taken = true;
+
+    // The report the assistant prepared: the same notice, the same copy.
+    const prepared = async () => {
+        await setReport(REF, null);
+        calls = [];
+        const p = await mount(h(mod.WrongProposals, { turnKey: 't', wrongs: [{ ref: REF, reason: 'wrong', note: 'It is 11.', rewrite: false }] }));
+        await settle();
+        return p;
+    };
+    const reportIn = (p) => [...p.host.querySelectorAll('button')].find(b => b.textContent.trim() === 'Report');
+    m = await prepared();
+    ok('the assistant\'s prepared report shows the notice, with no answer the screen has not shown',
+        notice()?.textContent.includes('2 + 9') && !notice().textContent.includes('Because 11.'), m.host.textContent);
+    const told = notice()?.textContent;
+    await press(reportIn(m));
+    ok('…and sends that copy, then files', said() === 'send,file' && calls[0][1].text === told && calls[0][1].note === 'It is 11.' && calls[0][1].model === 'model-a', JSON.stringify(calls));
+    ok('…after which the notice is gone', !notice());
+    await m.unmount();
+    refuse = new Error('down');
+    m = await prepared();
+    await press(reportIn(m));
+    ok('…a copy that could not be sent files nothing, and says so', said() === 'send' && m.host.textContent.includes(NOTHING) && !!reportIn(m), said());
+    refuse = null; filing = new Error('down');
+    await press(reportIn(m));
+    ok('…a filing that failed after the copy says the report was sent', m.host.textContent.includes(SENT) && !m.host.textContent.includes(NOTHING), m.host.textContent);
     await m.unmount();
     delete mod.clientExtension.reportTo;
     globalThis.__api = undefined;
-} else ok('the dialog and the extension mount', false);
+} else ok('the dialog, the prepared report and the extension mount', false);
 
 // ---------------------------------------------------------------------------
 section('4a. the feed question: under "Not quite" only');

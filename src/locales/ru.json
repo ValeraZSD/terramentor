@@ -5591,6 +5591,7 @@
   "The replay": "Повтор",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "Скорость и пауза повтора, названия областей и настройки видео вернутся к исходным. В самих курсах ничего не изменится.",
   "The report log is full or cannot be written, so this report was not saved.": "Журнал отчётов переполнен или недоступен для записи, поэтому этот отчёт не сохранён.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "Жалоба отправлена, но, возможно, не сохранена в вашей библиотеке. Повторная отправка не создаст её дважды.",
   "The request failed.": "Запрос не удался.",
   "The resource wasn't added": "Ресурс не добавлен",
   "The resource wasn't changed": "Ресурс не изменён",

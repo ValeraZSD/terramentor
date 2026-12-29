@@ -5252,6 +5252,7 @@
   "The replay": "La rediffusion",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "La vitesse et la pause de la rediffusion, les noms des régions et les réglages vidéo reviennent à leur état d'origine. Rien ne change dans vos cours.",
   "The report log is full or cannot be written, so this report was not saved.": "Le journal des rapports est plein ou inaccessible en écriture, donc ce rapport n'a pas été enregistré.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "Le signalement a été envoyé, mais il n'est peut-être pas enregistré dans votre bibliothèque. Le renvoyer ne le créera pas deux fois.",
   "The request failed.": "La requête a échoué.",
   "The resource wasn't added": "La ressource n'a pas été ajoutée",
   "The resource wasn't changed": "La ressource n'a pas été modifiée",
