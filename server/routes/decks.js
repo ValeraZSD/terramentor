@@ -118,10 +118,10 @@ app.get('/api/projects/:projectId/deck/retention-forecast', (req, res) => {
 // reader as the dialog's preview. Rows with a translation become cards at once;
 // a model's translations and examples follow as a task.
 app.post('/api/decks/word-list', (req, res) => {
-    const { name, text, color, wordLanguage, translateTo, examples } = req.body || {};
+    const { name, text, color, icon, wordLanguage, translateTo, examples } = req.body || {};
     if (typeof text !== 'string') return res.status(400).json(apiError('text must be a string'));
     const unset = (v) => v === undefined || v === null || v === '';
-    const fieldError = projectFieldError({ name: unset(name) ? undefined : name, color: unset(color) ? undefined : color });
+    const fieldError = projectFieldError({ name: unset(name) ? undefined : name, color: unset(color) ? undefined : color, icon: unset(icon) ? undefined : icon });
     if (fieldError) return res.status(400).json(fieldError);
     for (const [k, v] of [['wordLanguage', wordLanguage], ['translateTo', translateTo]]) {
         if (!unset(v) && !isSupportedLanguage(v)) return res.status(400).json(apiError(`${k} is not a language this app knows`));
@@ -129,7 +129,7 @@ app.post('/api/decks/word-list', (req, res) => {
     let made;
     try {
         made = createWordListDeck({
-            name, text, color: unset(color) ? undefined : color,
+            name, text, color: unset(color) ? undefined : color, icon: unset(icon) ? undefined : icon,
             wordLanguage: unset(wordLanguage) ? null : wordLanguage,
             translateTo: unset(translateTo) ? 'en' : translateTo,
             examples: examples !== false,

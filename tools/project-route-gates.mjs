@@ -126,9 +126,10 @@ console.log('\n=== create-project refuses a colour or icon the plain create refu
     ok('the Anki import refuses a 2 MB colour with a 400 and writes no project',
         bad.status === 400 && /color/.test(bad.json?.error || '') && db.prepare('SELECT COUNT(*) AS n FROM projects').get().n === projectsBefore,
         `${bad.status} ${bad.text.slice(0, 200)}`);
-    const retried = await call('POST', '/api/import/anki/commit', { stagingId: staged, color: '#10B981' });
-    ok('…and keeps the upload, so the same import goes through with a real colour',
-        retried.status === 200 && db.prepare('SELECT color FROM projects WHERE id = ?').get(retried.json?.projectId)?.color === '#10B981',
+    const retried = await call('POST', '/api/import/anki/commit', { stagingId: staged, color: '#10B981', icon: 'leaf' });
+    const wears = db.prepare('SELECT color, icon FROM projects WHERE id = ?').get(retried.json?.projectId);
+    ok('…and keeps the upload, so the same import goes through with a real colour and icon',
+        retried.status === 200 && wears?.color === '#10B981' && wears.icon === 'leaf',
         `${retried.status} ${retried.text.slice(0, 200)}`);
     for (const [label, projectName] of [['a blank name', '   '], ['a name that is a number', 5]]) {
         const before = db.prepare('SELECT COUNT(*) AS n FROM projects').get().n;
@@ -143,6 +144,30 @@ console.log('\n=== create-project refuses a colour or icon the plain create refu
 
     const stored = db.prepare('SELECT MAX(LENGTH(color)) AS c, MAX(LENGTH(icon)) AS i FROM projects').get();
     ok('no stored colour or icon is longer than 64 characters', (stored.c ?? 0) <= 64 && (stored.i ?? 0) <= 64, JSON.stringify(stored));
+}
+
+// ---- a pasted link takes its page's title ----
+{
+    console.log('\n--- a pasted link is named by its page, never over a name it was given ---');
+    const { setReaderFetchForTest } = await import(`${B}linkReader.js`);
+    const pid = Number(db.prepare("INSERT INTO projects (name) VALUES ('Links')").run().lastInsertRowid);
+    const topic = Number(db.prepare("INSERT INTO nodes (project_id, title, position) VALUES (?, 'Lenses', 0)").run(pid).lastInsertRowid);
+    const paste = async (title) => (await call('POST', '/api/resources', { node_id: topic, title, url: 'https://www.optics.example/lenses' })).json.id;
+    let asked = 0, meanwhile = () => {};
+    setReaderFetchForTest(async () => { asked++; meanwhile(); return new Response('<title>How lenses bend light</title>', { headers: { 'content-type': 'text/html' } }); });
+    const nameIt = async (id) => (await call('POST', `/api/resources/${id}/title`)).json?.title;
+    ok('a link named by its site takes the title of its page', await nameIt(await paste('optics.example')) === 'How lenses bend light' && asked === 1, asked);
+    ok('…one the learner named is not even asked for', await nameIt(await paste('My lens notes')) === 'My lens notes' && asked === 1, asked);
+    const raced = await paste('optics.example');
+    meanwhile = () => db.prepare("UPDATE resources SET title = 'Mine' WHERE id = ?").run(raced);
+    ok('…nor is a name given while the page is read written over', await nameIt(raced) === 'Mine' && asked === 2, asked);
+    // SECURITY.md promises no outbound connection with AI features off.
+    for (const off of ['lesson_reads_links', 'ai_enabled']) {
+        setSetting.run(off, 'false');
+        ok(`…and with ${off} off nothing is fetched`, await nameIt(await paste('optics.example')) === 'optics.example' && asked === 2, asked);
+        setSetting.run(off, 'true');
+    }
+    setReaderFetchForTest(null);
 }
 
 // ---- PUT and the dates a topic row carries ------------------------------------

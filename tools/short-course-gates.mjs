@@ -250,8 +250,9 @@ const bodies = [];
 let shortAnswer = 'four';
 // A promise the stub waits on before answering a short-course call: the gate
 // acts on the course while its one call is out.
-let hold = null;
+let hold = null, asked = 0;
 const stub = createServer((req, res) => {
+    if (req.url === '/page') asked++;
     let raw = '';
     req.on('data', c => { raw += c; });
     req.on('end', async () => {
@@ -411,7 +412,26 @@ r = await read('https://money.example/app');
 ok('a page that builds itself in the browser is "scripted", save it as a file', r.ok === false && r.reason === 'scripted' && r.fix === 'file' && r.title === 'Dashboard', r);
 r = await read('https://money.example/index-funds');
 ok('a real page is read: kind page, its host, its title, its text', r.ok === true && r.kind === 'page' && r.host === 'money.example' && r.title === 'Index funds, explained & compared' && r.text.includes(SENTENCES[1]), r.reason);
+// A pasted link is named by its page (POST /api/resources/:id/title): the title, or '' and it keeps its site's name.
+const titleOf = (u) => reader.readLinkTitle(u);
+ok('a link\'s name is its page\'s title, and a file\'s its file name', await titleOf('https://money.example/index-funds') === 'Index funds, explained & compared' && /^guide$/i.test(await titleOf('https://files.example/guide.pdf')), await titleOf('https://files.example/guide.pdf'));
+const unnamed = [];
+for (const p of ['members', 'gone', 'broken', 'slow', 'down']) unnamed.push(await titleOf(`https://money.example/${p}`));
+ok('…a page that fails names nothing', unnamed.every(t => t === ''), unnamed);
+const REAL = ['CAPTCHA explained', 'Error correction code', 'Error-correcting codes', '401(k) basics', '500 Spanish verbs', '500-year floods', 'Loading data with pandas', 'Login shells explained', 'One moment in history', 'Sign inequalities', 'Untitled Goose Game'];
+const ERRORS = ['Just a moment...', 'Sign in to continue', 'CAPTCHA required', 'Captcha', '404 Not Found', 'Error 404', '404', '404 | Optics', '500 Internal Server Error', '502 Proxy Error', '410 Gone', 'Error: page missing', 'Loading...', 'Log in to continue', 'Login | Optics', 'One moment, please...', 'Not Found - Optics', 'Untitled document'];
+const kept = [];
+for (const title of [...REAL, ...ERRORS]) {
+    reader.setReaderFetchForTest(async () => new Response(`<title>${title}</title>`, { headers: { 'content-type': 'text/html' } }));
+    if (await titleOf('https://money.example/x')) kept.push(title);
+}
+ok('…nor does an error page, a sign-in or a check for robots, while a real title that begins with such a word is kept', kept.join() === REAL.join(), kept);
+const sentTo = (url) => (reader.setReaderFetchForTest(async () => Object.defineProperty(new Response('<title>Drive: inloggen</title>', { headers: { 'content-type': 'text/html' } }), 'url', { value: url })), titleOf('https://money.example/x'));
+ok('…nor does a sign-in it was sent on to, in any language', await sentTo('https://accounts.google.com/v3/x') + await sentTo('https://money.example/login?to=x') === '' && await sentTo('https://money.example/login-shells') !== '');
+reader.setReaderFetchForTest(async () => Response.json({ title: 'How  lenses bend light' }));
+ok('…and a video is named by its own title', await titleOf('https://youtu.be/dQw4w9WgXcQ') === 'How lenses bend light');
 reader.setReaderFetchForTest(null);
+ok('…nor is an address on this machine asked for its title', await titleOf(`http://127.0.0.1:${stub.address().port}/page`) === '' && asked === 0, asked);
 r = await read('http://127.0.0.1:9/notes');
 const r2 = await read('http://localhost/admin');
 ok('an address on this machine is refused by netSafety, never fetched', r.ok === false && r.reason === 'refused' && r2.ok === false && r2.reason === 'refused', [r, r2]);

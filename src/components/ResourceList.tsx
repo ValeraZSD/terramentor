@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { useState, useMemo, useCallback, useEffect, useId, useRef } from 'react';
 import { api } from '../api';
 import {
   DndContext, DragEndEvent, closestCenter,
@@ -278,6 +278,20 @@ export default function ResourceList({ nodeId, settled = true }: { nodeId: numbe
     return resources.filter(r => canonicalResourceType(r.type) === activeFilter);
   }, [resources, activeFilter]);
 
+  // Said before the link is added, and only where it is so: the server opens
+  // the page unless one of these two settings is off.
+  const linkTyped = looksLikeUrl(quickAddText.trim());
+  const [opensPage, setOpensPage] = useState(false);
+  const opensPageId = useId();
+  useEffect(() => {
+    if (!linkTyped) return;
+    let here = true;
+    api.getSettings()
+      .then(s => { if (here) setOpensPage(s.ai_enabled !== 'false' && s.lesson_reads_links !== 'false'); })
+      .catch(() => { if (here) setOpensPage(false); });
+    return () => { here = false; };
+  }, [linkTyped]);
+
   const handleQuickAdd = useCallback(async () => {
     const text = quickAddText.trim();
     if (!text) return;
@@ -287,7 +301,8 @@ export default function ResourceList({ nodeId, settled = true }: { nodeId: numbe
     const title = isUrl ? extractDomain(url) || text : text;
     const type = isUrl ? detectTypeFromUrl(url) : 'link';
 
-    await createResource({ node_id: nodeId, title, url, type });
+    // Named by its site until the page's own title is read (POST /api/resources/:id/title).
+    await createResource({ node_id: nodeId, title, url, type }, { nameByPage: isUrl });
     setQuickAddText('');
   }, [quickAddText, nodeId, createResource]);
 
@@ -433,8 +448,14 @@ export default function ResourceList({ nodeId, settled = true }: { nodeId: numbe
             onKeyDown={handleQuickAddKeyDown}
             aria-label={tr("Paste a URL or type a title…")}
             placeholder={tr("Paste a URL or type a title…")}
+            aria-describedby={linkTyped && opensPage ? opensPageId : undefined}
             icon={<Plus className="w-4 h-4" />}
           />
+          {linkTyped && opensPage && (
+            <p id={opensPageId} className="mt-1.5 text-help text-muted">
+              {tr("The app opens this page once, to name the link by its title.")}
+            </p>
+          )}
         </div>
       </div>
 

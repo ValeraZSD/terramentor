@@ -52,7 +52,7 @@ const headFiles = {
 const bundle = (await esbuild.build({
     stdin: {
         contents: `
-            import { useStore } from './src/store';
+            import { useStore } from './src/store'; import { setDeviceReplies } from './src/api';
             import ToastContainer from './src/components/Toast';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el) => {
@@ -60,7 +60,7 @@ const bundle = (await esbuild.build({
                 act(() => root.render(createElement(ToastContainer)));
                 return root;
             };
-            window.__gate = { useStore, mount, act };`,
+            window.__gate = { useStore, setDeviceReplies, mount, act };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic', loader: { '.css': 'empty' },
@@ -243,6 +243,68 @@ section('dismissing leaves nothing behind');
     s.add('success', 'Saved');
     s.advance(3900);
     check('an identical toast added afterwards gets its own full 4 s', s.has('Saved'));
+    s.unmount();
+}
+
+section('a course moved to another view says where, by name, and Undo brings it back');
+{
+    const s = fresh();
+    let row = { id: 7, name: 'Lenses', status: 'active', icon: 'book', color: '#5dac7a', description: '' };
+    let links = [], down = false, downAfter = false;
+    const wrote = [];
+    const { useStore } = s.w.__gate;
+    s.w.Headers = Headers;
+    s.w.fetch = async (url, init = {}) => {
+        const body = init.body ? JSON.parse(init.body) : null;
+        if (body) { wrote.push(body); down ||= downAfter; if (downAfter) useStore.setState(s => ({ projects: s.projects.map(p => ({ ...p, name: 'Optics' })) })); }
+        else if (down) throw new TypeError('Failed to fetch');
+        if (/projects\/7$/.test(url)) row = { ...row, ...body };
+        if (/resources$/.test(url) && body) links = [{ id: 3, ...body }];
+        const json = /title$/.test(url) ? { ...links[0], title: 'How lenses bend light' } : /resources/.test(url) ? (body ? links[0] : links) : /projects\/7$/.test(url) ? row : [row];
+        return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => json, text: async () => JSON.stringify(json) };
+    };
+    const run = (fn) => s.act(async () => { await fn(); for (let i = 0; i < 9; i++) await new Promise(r => setImmediate(r)); });
+    const press = (label) => run(() => [...s.w.document.querySelectorAll('button')].find(b => b.textContent.trim() === label)?.click());
+    const change = (updates) => run(() => useStore.getState().updateProject(7, updates));
+    useStore.setState({ projects: [row], selectedNodeId: 5 });
+    for (const [to, says] of [['archived', '"Lenses" moved to Archived'], ['completed', '"Lenses" moved to Finished']]) {
+        await change({ status: to });
+        s.advance(7000);
+        check(`${says}, and there is time to press Undo`, s.has(says) && row.status === to, JSON.stringify(s.toasts()));
+        await press('Undo');
+        check('…and Undo puts it back, writing nothing else', row.status === 'active' && JSON.stringify(wrote.at(-1)) === '{"status":"active"}' && useStore.getState().projects[0].status === 'active', JSON.stringify(wrote));
+        s.act(() => useStore.setState({ toasts: [] }));
+    }
+    await change({ status: 'archived' });
+    row = { ...row, status: 'completed' };   // in another window: this one has not heard
+    const before = wrote.length;
+    await press('Undo');
+    check('a course moved again since is left where it is', wrote.length === before, JSON.stringify(wrote));
+    for (const only of [false, true]) {
+        const old = { ...row, status: 'completed' };
+        s.act(() => useStore.setState({ toasts: [], projects: [old] }));
+        await change({ status: 'archived' });
+        down = true;
+        if (only) s.w.__gate.setDeviceReplies(async () => ({ ok: true, status: 200, headers: new Headers({ 'x-study-engine': 'only' }), json: async () => [old] }));
+        await press('Undo');
+        s.w.__gate.setDeviceReplies(null);
+        down = false;
+        check(`…and so is one that may have been, when ${only ? "only this device's older copy answers" : 'the list cannot be read'}`, JSON.stringify(wrote.at(-1)) === '{"status":"archived"}' && useStore.getState().projects[0].status === 'archived', JSON.stringify([wrote.at(-1), useStore.getState().projects]));
+    }
+    s.act(() => useStore.setState({ toasts: [] }));
+    await change({ status: 'completed' });
+    downAfter = true;
+    await press('Undo');
+    down = downAfter = false;
+    check('an Undo that was saved shows, though the list cannot be read after it, and a name saved meanwhile stays', row.status === 'archived' && useStore.getState().projects[0].status === 'archived' && useStore.getState().projects[0].name === 'Optics', JSON.stringify(useStore.getState().projects));
+    s.act(() => useStore.setState({ toasts: [] }));
+    await change({ name: 'Lenses and light' });
+    await change({});
+    check('a new name shows on the card, and a form saved as it was opened changed nothing: no notice', s.toasts().length === 0 && row.name === 'Lenses and light', JSON.stringify(s.toasts()));
+    await change({ content_language: 'nl' });
+    check('a change the card does not show is said by the course\'s name', s.has('Changes to "Lenses and light" saved'), JSON.stringify(s.toasts()));
+    await run(() => useStore.getState().createResource({ node_id: 5, title: 'optics.example', url: 'https://optics.example/a' }, { nameByPage: true }));
+    check('a pasted link stands by its site\'s name, then its page\'s', wrote.at(-1)?.title === 'optics.example' && useStore.getState().resources[0]?.title === 'How lenses bend light', JSON.stringify(useStore.getState().resources));
     s.unmount();
 }
 

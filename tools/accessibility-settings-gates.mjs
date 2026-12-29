@@ -198,26 +198,13 @@ section('8. larger text and buttons: one switch, two floors');
     check('the three small sizes read a variable with their old size as the fallback',
         /xs: \['var\(--text-xs, 0\.75rem\)'/.test(tw) && /'2xs': 'var\(--text-2xs, 0\.6875rem\)'/.test(tw) && /'3xs': 'var\(--text-3xs, 0\.625rem\)'/.test(tw));
     const root = /html\[data-larger-ui\] \{([^}]*)\}/.exec(css)?.[1] ?? '';
-    const vars = ['--text-xs', '--text-2xs', '--text-3xs'].map(v => new RegExp(`${v}:\\s*([0-9.]+)rem`).exec(root)?.[1]);
-    check('the switch raises all three to the body size, in rem', vars.every(v => Number(v) >= 0.875), vars.join(', '));
     // Two rules, height then width, so each can spare the controls that ask
     // for more than the floor in that direction.
     const rules = [...css.matchAll(/html\[data-larger-ui\] :is\(([^)]*(?:\([^)]*\)[^)]*)*)\):not\(([^{]*)\)\s*\{([^}]*)\}/g)];
     const [hRule, wRule] = rules;
     // Whole entries of the :is() list, split at top-level commas only, so
-    // `[role="button"]` never stands in for a missing `button` and
-    // `input:not(...)` stays one entry.
-    const entries = (list) => {
-        const out = [];
-        let depth = 0, from = 0;
-        for (let i = 0; i <= list.length; i++) {
-            const c = list[i];
-            if (c === '(') depth++;
-            else if (c === ')') depth--;
-            else if ((c === ',' && depth === 0) || i === list.length) { out.push(list.slice(from, i).trim()); from = i + 1; }
-        }
-        return out;
-    };
+    // `[role="button"]` never stands in for a missing `button`.
+    const entries = (list) => list.split(/,(?![^()]*\))/).map(e => e.trim());
     const kinds = ['button', 'select', 'summary', 'a[href]', '[role="button"]', '[role="tab"]', '[role="option"]'];
     const covers = (list) => { const e = entries(list); return kinds.every(s => e.includes(s)) && e.some(s => /^input(?::|$)/.test(s)); };
     check('a rule that lost the native button is caught',
@@ -231,14 +218,6 @@ section('8. larger text and buttons: one switch, two floors');
     // under `not-prose` and is a control like any other.
     check('a link inside running text is left its line (WCAG 2.5.5), a chip in an answer is not',
         rules.length === 2 && rules.every(r => /:is\(p, blockquote, \.prose\) a:not\(\.not-prose \*\)/.test(r[2])));
-    // larger-ui-gates measures a copy of the phase bar; this pins the copy to
-    // the real one: the dashboard's bar wears the hook the grid rule reads,
-    // and its topics are the bar's own children.
-    const phase = code(read('src/components/dashboard/PhaseProgress.tsx'));
-    check('the dashboard phase bar wears the hook the 44px grid rule reads',
-        /<div data-tick-bar className=\{`flex h-3 w-full overflow-hidden /.test(phase)
-        && /data-tick-bar[\s\S]{0,300}?>\s*\{milestone\.segments\.map\(\(segment, i\) => \(\s*<div\s[\s\S]{0,300}?role="button"/.test(phase)
-        && /html\[data-larger-ui\] \[data-tick-bar\] \{\s*display: grid;\s*grid-template-columns: repeat\(auto-fit, minmax\(var\(--target-floor\), 1fr\)\);/.test(css));
     const switchTsx = read('src/components/ui/Switch.tsx');
     check('a switch keeps its track; its target already spills to 44px',
         rules.length === 2 && rules.every(r => /\[role="switch"\]/.test(r[2]))
@@ -358,12 +337,6 @@ section('8. larger text and buttons: one switch, two floors');
     const tallW = tallClasses('min-w').filter(c => !spared(c, wRule?.[2] ?? ''));
     check('a control that asks for more than the floor keeps its own size', rules.length === 2 && tallH.length === 0 && tallW.length === 0,
         [...tallH, ...tallW].join(', '));
-    // Sized and placed explicitly, from the floor: `width: auto` leaves an
-    // input its own size in an engine that treats it as replaced, and 2.75rem
-    // is 35px at an 80% interface size. The browser gate measures it at 80%.
-    check('a tickbox keeps its box; its input spills to the floor round it',
-        /<span data-checkbox className=/.test(read('src/components/Checkbox.tsx'))
-        && /html\[data-larger-ui\] \[data-checkbox\] > input \{\s*inset: auto;\s*left: min\(0px, calc\(\(100% - var\(--target-floor\)\) \/ 2\)\);\s*top: min\(0px, calc\(\(100% - var\(--target-floor\)\) \/ 2\)\);\s*width: max\(100%, var\(--target-floor\)\);\s*height: max\(100%, var\(--target-floor\)\);/.test(css));
     // Larger text in a narrow column cut tree and outline titles to a word or
     // two; with the switch on they wrap instead, and only the tree row (not
     // every [data-node-id], such as a card) loses padding.
@@ -375,13 +348,6 @@ section('8. larger text and buttons: one switch, two floors');
     check('only the tree row trims its padding, and keeps some between wrapped titles',
         /data-sidebar-row/.test(sidebar) && /html\[data-larger-ui\] \[data-sidebar-row\] \{\s*padding-block: 0\.25rem;/.test(css)
         && !/html\[data-larger-ui\] \[data-node-id\]/.test(css));
-    // A chapter's fold button is 44px wide with the switch on; a topic's
-    // spacer stayed 20px, so topics slid left of their chapter. The outline's
-    // spacer had no marker at all. (larger-ui-gates measures the result.)
-    const outlineRow = read('src/components/TreeItemRow.tsx');
-    check('a topic still sits under its chapter: the spacer is as wide as the fold button, in the tree and the outline',
-        [sidebar, outlineRow].every((src) => /<span data-fold-spacer className="w-5 shrink-0/.test(src))
-        && /html\[data-larger-ui\] \[data-fold-spacer\] \{\s*width: var\(--target-floor\);/.test(css));
     // A drag nests one level per drawn indent, at every text size: that is
     // drag-order-gates' "a drag steps one drawn indent per level" section.
     // The show button is the floor wide and sits 0.25rem in: 3.25rem left

@@ -109,6 +109,7 @@ export const LEFT_SETTINGS = Object.freeze({
     app_placement_notice_dismissed: 'of this computer',
     activity_log_enabled: 'of this computer',
     placement_dismissed: 'a placement test needs a model',
+    ai_enabled: 'a pasted link is opened, and a lesson written, here',
     photos_looked_for: 'photos are looked for here',
     word_list_pending_: 'a model\'s work still to do',
     time_zone: 'the device has its own',

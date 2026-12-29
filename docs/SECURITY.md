@@ -117,6 +117,14 @@ other limits.
     when it restarts, asks a page that timed out or whose server failed again after a few
     minutes, and a page the site refused or does not have only hours later), and a lesson that
     used one ends with a link to it.
+  - **(b3) Naming a link you paste into a topic.** With that same setting on, pasting a link into a
+    topic's resources opens that one page once, to name the link by the page's title
+    (`readLinkTitle` in `server/linkReader.js`): the same ordinary, vetted request as (b2), at
+    most 256 KB of the page and 10 seconds (a site name still being looked up then is waited for
+    up to 5 seconds more, and nothing is sent after it). A YouTube link is asked of
+    `www.youtube.com/oembed`, which is sent the video's address. A name you give the link is never replaced, and a page
+    that cannot be read leaves the link named by its site. With the setting off, or AI features
+    off, nothing is opened.
   - **(c) Fetching a URL you explicitly asked it to fetch.**
   - **(c2) Reading a link you add as course material.** In the New course window a link is read
     when you paste or drop it there, or press Add link (several at once, up to 100 sources in
@@ -1328,10 +1336,14 @@ you set it up and under every message box while it is on.
 In the New course window, a title you have finished typing (you leave the field) goes to the
 model you connected, which answers with one of the app's icons and one of its colours
 (`server/courseLook.js`). This happens before you press Create. It sends the title and the
-names of the icons and colours to pick from (the colours no other course of yours has),
+names of the icons and colours to pick from (the colours your other courses use least),
 nothing else in the window. With no title typed, the title of the first file or link you added
 is sent as soon as it has been read. Once you have chosen an icon or a colour yourself,
 nothing more is sent for it. With no model connected nothing is sent.
+
+The same goes for a deck's name when you import an Anki deck (its name in the file, as soon as
+the preview shows it) or make one from a word list, and when the assistant makes a deck you
+asked it for: the name is sent, never the cards.
 
 ## Photos for topics learned by sight
 
@@ -1929,7 +1941,8 @@ about ten minutes:
    search engine you saved a key for) for the duration of that creation, and nothing after it.
    Pressing **Find resources** on one topic reaches the same hosts, for that topic only.
    With "Let lessons read their topic’s links" on (it is, unless you turned it off), writing a
-   lesson opens that topic's first two web links, whatever sites those are.
+   lesson opens that topic's first two web links, whatever sites those are, and pasting a link
+   into a topic opens that link once, for its title (`www.youtube.com` for a video).
    With the "Photos" model job on, a creation also reaches `commons.wikimedia.org`, `thumb.wikimedia.org`
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
