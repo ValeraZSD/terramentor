@@ -91,6 +91,12 @@ check('a title match ranks above a match in a topic\'s text', titles(searchAll('
 const kinetic = searchAll('kinetic').nodes;
 check('a word only in the long text is found there', kinetic.map(r => [r.title, r.matchField]), [['Energy and work', 'description']]);
 check('… its snippet shows the word it was found by', /kinetic/i.test(kinetic[0]?.snippet ?? ''), true);
+{
+    // The word at the line's end is longer than the usual step back from it.
+    const waves = node(biology, 'Brain waves', `${'context '.repeat(20)}alphawave ${'sample '.repeat(8)}electroencephalographically recorded signals.`);
+    const line = searchAll('alphawave').nodes.find(r => r.nodeId === Number(waves))?.snippet ?? '';
+    check('… and ends at a whole word, a long one too', [/alphawave/.test(line), /sample…$/.test(line)], [true, true]);
+}
 check('a word only in the notes is found by the app', titles(searchAll('zebrafinch')), ['Photosynthesis']);
 check('… and not by a reader without the notes', titles(searchAll('zebrafinch', { notes: false })), []);
 check('a word in Cyrillic finds its topic', titles(searchAll('язык')), ['Нидерландский язык']);

@@ -536,8 +536,10 @@ function snippetOf(text, tokens, length) {
     let end = start + length;
     if (end < text.length) {
         // To the end of a word, unless the last one fills the line (a script without spaces).
-        const cut = text.slice(end - 20, end + 1).search(/\s\S*$/);
-        if (cut >= 0) end += cut - 20;
+        // A word longer than 60 (an address) is cut, and the found one is never left out.
+        const back = Math.max(end - 60, first);
+        const cut = text.slice(back, end + 1).search(/\s\S*$/);
+        if (cut >= 0) end = back + cut;
     }
     return `${start ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`.replace(/\n/g, ' ');
 }

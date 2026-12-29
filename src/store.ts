@@ -856,6 +856,9 @@ let searchSeq = 0;
  *  or open a study scope on the page after it (A → B → A included, where the
  *  project id alone says the stale continuation is still current). */
 let routeSeq = 0;
+/** Reads of a topic's links, numbered, and the newest one shown: a slower
+ *  answer to an earlier read of the same topic does not replace it. */
+let resourceReads = 0, resourcesShown = 0;
 /** Which loadPaceData call is the newest. A save or a removal bumps it too, so
  *  a pace answer asked for before the plan changed is not drawn after it. */
 let paceSeq = 0;
@@ -3454,10 +3457,7 @@ export const useStore = create<AppState>((set, get) => ({
         // Fallback (router not yet wired): select directly.
         if (id != null) get().revealNode(id);
         set({ selectedNodeId: id, focusedNodeId: id, resources: [] });
-        if (id) {
-            const resources = await api.getResources(id);
-            if (get().selectedNodeId === id) set({ resources });
-        }
+        if (id) await get().loadResources(id);
     },
 
     loadProjectData: async (id) => {
@@ -3606,8 +3606,7 @@ export const useStore = create<AppState>((set, get) => ({
             set({ selectedNodeId: nodeId, focusedNodeId: nodeId, resources: [] });
             get().revealNode(nodeId);
             try {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
+                await get().loadResources(nodeId);
             } catch { /* resource load is best-effort */ }
             // The link was deleted since the search, or the list did not load.
             const wanted = get().searchTarget;
@@ -3905,17 +3904,17 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     loadResources: async (nodeId) => {
+        const read = ++resourceReads;
         const resources = await api.getResources(nodeId);
-        if (get().selectedNodeId === nodeId) set({ resources });
+        if (get().selectedNodeId !== nodeId || read < resourcesShown) return;
+        resourcesShown = read;
+        set({ resources });
     },
 
     createResource: async (resData) => {
         try {
             await api.createResource(resData);
-            if (resData.node_id) {
-                const resources = await api.getResources(resData.node_id);
-                if (get().selectedNodeId === resData.node_id) set({ resources });
-            }
+            if (resData.node_id) await get().loadResources(resData.node_id);
             get().addToast('success', i18n.t('Resource added'));
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't added"), e.message);
@@ -3926,10 +3925,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.updateResource(id, updates);
             const nodeId = get().selectedNodeId;
-            if (nodeId) {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
-            }
+            if (nodeId) await get().loadResources(nodeId);
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't changed"), e.message);
         }
@@ -3939,10 +3935,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.deleteResource(id);
             const nodeId = get().selectedNodeId;
-            if (nodeId) {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
-            }
+            if (nodeId) await get().loadResources(nodeId);
             get().addToast('success', i18n.t('Resource deleted'));
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't deleted"), e.message);
@@ -3953,10 +3946,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.reorderResources(resourceIds);
             const nodeId = get().selectedNodeId;
-            if (nodeId) {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
-            }
+            if (nodeId) await get().loadResources(nodeId);
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't moved"), e.message);
         }
