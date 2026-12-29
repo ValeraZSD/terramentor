@@ -173,14 +173,14 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
         return signal?.aborted ? null : finalizeAuthoredSpec(kind, raw);
     };
     try {
-        // `readerNote` (a person, "Fix this") and `error` (the renderer) take
+        // `readerNote` (a person, "Fix") and `error` (the renderer) take
         // different prompts; the note wins when both are present.
         let spec = await draw({ error, previousSpec, readerNote, theme });
         if (spec === null) return { cancelled: true };
         save(spec);
         // Words that collide with lines render without an error, so the
         // drawing goes back once with where they collide, the way a reader's
-        // "Fix this" note does (server/svgLayout.js). The redraw is kept only
+        // "Fix" note does (server/svgLayout.js). The redraw is kept only
         // if it collides less AND keeps its words and nearly all its shapes:
         // deleting the label that collides is not a fix. A failed or cancelled
         // redraw keeps the first drawing, which is already saved and is what
@@ -223,7 +223,7 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
         // faults and provably keeps its shapes and labels (server/scene3dCheck.js
         // `keepsParts`). One built with loops or helpers cannot be proved, so
         // it is not sent back at all. Nor is one a reader asked for: their
-        // "Fix this" (one view, no names) is not undone by the check.
+        // "Fix" (one view, no names) is not undone by the check.
         const faults = kind === 'scene3d' && !readerNote ? sceneProblems(spec) : [];
         const before = kind === 'scene3d' ? sceneCensus(spec) : null;
         if (faults.length && before.repeats === 0) {

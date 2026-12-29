@@ -78,7 +78,7 @@ export default function Modal({ isOpen, onClose, title, icon, note, children, ma
     // `position: fixed` child, so the dialog stops being a full-screen overlay
     // and starts being part of whatever it was written inside. The archived and
     // completed project grids dim themselves with `opacity-70`: every dialog
-    // opened from a card there — Edit Project, Export, Add material — was drawn
+    // opened from a card there — Edit Project, Export — was drawn
     // at 70% alpha with the cards behind bleeding through it.
     // The portal leaves the subtree the workspace themes with the project's
     // colour (`Layout` sets these two vars on a descendant of <html>), so read

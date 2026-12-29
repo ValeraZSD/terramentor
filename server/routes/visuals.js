@@ -404,11 +404,11 @@ function pictureOf(dataUrl) {
 // then did not run, or the learner went back. The text passes the same checks a
 // model's reply does.
 app.put('/api/ai/widget/build', (req, res) => {
-    const { spec, html } = req.body || {};
+    const { spec, html, over } = req.body || {};
     const specText = typeof spec === 'string' ? spec.trim() : '';
     if (!specText || typeof html !== 'string' || !html) return res.status(400).json(apiError('spec and html are required'));
     try {
-        const kept = keepBuild(specText, html);
+        const kept = keepBuild(specText, html, typeof over === 'string' ? over : '');
         if (kept) clearBuildFailure(specHashOf(specText));
         res.json({ kept });
     } catch (err) {

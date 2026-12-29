@@ -11,6 +11,7 @@ import { PasswordInput, TextInput } from './ui/Field';
 import { cx, FIELD_SIZE } from './ui/vocabulary';
 import { GROUP_CAPTION, SettingNote } from './ui/SettingRow';
 import { DEVICES_CHANGED } from './OtherDevices';
+import MarkedText, { marked } from './ui/MarkedText';
 import { failureText } from '../utils/failureText';
 
 /**
@@ -233,7 +234,7 @@ function PasswordSecurity() {
                         <Block
                             id={settingTargetId('api-key')}
                             title={<span className="flex items-center gap-2"><KeyRound className="w-4 h-4" aria-hidden="true" /> {t("API key")}</span>}
-                            hint={<>{t("For scripts and bots. Send it as")}{' '}<code className="px-1 rounded bg-fill">Authorization: Bearer &lt;key&gt;</code>.</>}
+                            hint={<MarkedText as="code" className="px-1 rounded bg-fill" text={t("For scripts and bots. Send it as {{header}}.", { header: marked('Authorization: Bearer <key>') })} />}
                         >
                             {apiKey ? (
                                 <div className="flex items-center gap-2">

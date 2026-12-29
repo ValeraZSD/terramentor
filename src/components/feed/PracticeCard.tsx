@@ -366,7 +366,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                         <span className="text-2xs font-medium px-2 py-0.5 rounded-full bg-accent/10 text-accent-fg whitespace-nowrap">
                             {t("{{totalWeight}} marks", { count: totalWeight, totalWeight })}
                         </span>
-                        {done && <Check className="w-4 h-4 text-emerald-500" aria-label={t("Done")} />}
+                        {done && <Check className="w-4 h-4 text-emerald-500" aria-label={t("Completed")} />}
                         <ReportItem
                             itemRef={feedRowRef(card.feedItemId)}
                             surface="paper"

@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
 import { Field, TextInput } from './ui/Field';
 import { MenuItem } from './ui/Popover';
+import { percent } from '../utils/percent';
 
 interface Props {
     item: FlatItem;
@@ -115,7 +116,7 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
             const progress = node.progress?.percentage || 0;
             // The course tree's percentage colours: text, so 4.5:1 in both themes.
             const color = progress === 100 ? 'text-green-600 dark:text-green-400' : progress > 0 ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400';
-            return <span className={`text-xs font-medium ${color}`}>{progress}%</span>;
+            return <span className={`text-xs font-medium ${color}`}>{percent(progress)}</span>;
         }
         switch (leafStatus(node)) {
             case 'completed': return <CheckCircle className="w-4 h-4 text-green-500" />;

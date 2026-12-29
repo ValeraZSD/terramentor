@@ -615,6 +615,7 @@ console.log('\n--- what changed, in the learner\'s language ---');
     const crlf = releaseNote(rel('v1.1.0-nightly.20261211.3', { body: `${body}\n${block}`.replace(/\n/g, '\r\n') }));
     check('a release edited on GitHub (CRLF line ends) still carries its languages, read whole or by the block reader alone',
         [crlf.local?.ru?.items, Object.keys(readNotesI18n(`${body}\n${block}`.replace(/\n/g, '\r\n')) || {}).length], [['Удаление чата теперь спрашивает'], 2]);
+    check('a language file named by its script (zh-Hant) keeps its notes', Object.keys(readNotesI18n(notesI18nBlock({ One: { 'zh-Hant': '一' } }))?.One.text ?? {}), ['zh-Hant']);
     // A language that lacks one shown line is left out whole: a list never mixes two languages.
     const partial = releaseNote(rel('v1.1.0-nightly.20261213.2', { body: `${nightly(['One', 'Two'])}\n${notesI18nBlock({ One: { size: 'big', ru: 'Один', nl: 'Een' }, Two: { size: 'small', nl: 'Twee' } })}` }));
     check('a language missing one of the lines is not offered, the complete one is, and sizes stay', [Object.keys(partial.local || {}).sort(), partial.sizes], [['nl'], ['big', 'small']]);

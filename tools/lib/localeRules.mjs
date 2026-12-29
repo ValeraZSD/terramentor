@@ -2,7 +2,7 @@
 // how it addresses the reader, and the form of address it rules out. Shared by
 // tools/i18n-translate.mjs (a first pass) and tools/i18n-read.mjs (a reading).
 
-export const LANGUAGE_NAMES = { de: 'German', es: 'Spanish', fr: 'French', it: 'Italian', ja: 'Japanese', nl: 'Dutch', pl: 'Polish', pt: 'Portuguese (European)', ru: 'Russian', uk: 'Ukrainian', zh: 'Chinese (Simplified)', ar: 'Arabic', tr: 'Turkish', ko: 'Korean', sv: 'Swedish', cs: 'Czech', hi: 'Hindi', id: 'Indonesian', vi: 'Vietnamese', fa: 'Persian (Farsi, as written in Iran)', th: 'Thai' };
+export const LANGUAGE_NAMES = { de: 'German', es: 'Spanish', fr: 'French', it: 'Italian', ja: 'Japanese', nl: 'Dutch', pl: 'Polish', pt: 'Portuguese (European)', ru: 'Russian', uk: 'Ukrainian', zh: 'Chinese (Simplified)', ar: 'Arabic', tr: 'Turkish', ko: 'Korean', sv: 'Swedish', cs: 'Czech', hi: 'Hindi', id: 'Indonesian', vi: 'Vietnamese', fa: 'Persian (Farsi, as written in Iran)', th: 'Thai', ro: 'Romanian', he: 'Hebrew', 'zh-Hant': 'Chinese (Traditional, as written in Taiwan)' };
 
 /**
  * How this app addresses its reader, named per language rather than left to the
@@ -37,6 +37,17 @@ export const ADDRESS = {
     vi: "Address the reader as 'bạn', or leave the pronoun out as Vietnamese software does; never 'mày', 'cậu', 'quý khách' or 'quý vị'. Buttons are short (Lưu, Hủy, Xóa, Tiếp tục). Place tone marks the way most software does (Xóa, Hủy, hóa).",
     fa: "Address the reader as شما with plural verbs, never تو. Buttons and menu items are nouns or infinitives (ذخیره، لغو، حذف، ادامه). Use the Persian letters ی and ک, never the Arabic ي or ك; write the half-space (zero-width non-joiner) where Persian writes one (می\u200cتوانید، کارت\u200cها); Persian punctuation (، ؛ ؟ « »); Western digits (1, 2, 3); never add Unicode direction marks.",
     th: "Write polite, neutral Thai with no gendered particle: never ครับ, ค่ะ or คะ. Leave 'you' out as Thai software does; where a pronoun is needed use คุณ. Buttons are short (บันทึก, ยกเลิก, ลบ, ถัดไป). Thai puts no space between words: a space only between phrases or sentences, and where Thai software puts one around a {{placeholder}} or a Latin word.",
+    // Czech and Romanian software address the reader with the polite plural,
+    // and both mark the reader's gender on a past participle or an adjective
+    // ("jste dokončil", "sunteți sigur"), so the rule names the way round it.
+    cs: "Address the reader formally with 'vy' in lower case (můžete, vaše, vyberte), never 'ty' (tvůj, můžeš) and never a capitalised 'Vy/Váš' inside a sentence. Buttons and menu items are short infinitives or nouns, as Czech software writes them (Uložit, Zrušit, Smazat, Pokračovat). A past participle or adjective about the reader names their gender (jste dokončil/dokončila, jste si jistý): use a passive, a noun or a present tense instead (Dokončeno, Opravdu smazat?). Czech quotation marks are „…“.",
+    ro: "Address the reader formally with the second person plural (puteți, selectați, cursul dumneavoastră), never 'tu' (poți, al tău). Buttons and menu items are short infinitives or nouns, as Romanian software writes them (Salvare, Anulare, Ștergere, Continuare). A participle or adjective about the reader names their gender (sunteți sigur/sigură): use a passive, a noun or a question about the thing instead (Ștergeți cursul?). Always write ș and ț with a comma below (U+0219, U+021B), never the cedilla forms ş and ţ. Romanian quotation marks are „…”.",
+    sv: "Address the reader informally as 'du' (din/ditt/dina), never 'ni' or 'Ni', as Swedish software does. Buttons and menu items use the short imperative or noun Swedish software uses (Spara, Avbryt, Ta bort, Fortsätt). Swedish quotation marks are ”…”.",
+    // Hebrew marks the reader's gender on every second-person verb, on the
+    // imperative and on most adjectives, so, as for Arabic, the rule is about
+    // forms rather than a pronoun.
+    he: "Write modern Hebrew without niqqud (vowel points). Buttons and menu items are nouns (שמירה, ביטול, מחיקה, המשך), never an imperative (שמור / שמרי). In sentences never use a second-person verb, imperative or adjective that marks the reader's gender (תוכל / תוכלי, בחר / בחרי, אתה / את בטוח): use an infinitive (יש לבחור, אפשר להוסיף, ניתן לשמור), a passive or impersonal form (נשמר, הקורס נמחק) or a noun. Use Western digits and the punctuation Hebrew software uses; never add Unicode direction marks.",
+    'zh-Hant': "Write Traditional Chinese characters as used in Taiwan, with the terms Taiwanese software uses (檔案, 設定, 資料夾, 預設, 影片, 網路, 程式, 支援, 匯入, 匯出, 登入), never a Simplified character and never a mainland term (文件 for a file, 默认, 视频, 网络). Use 你 rather than 您, and drop the pronoun where Chinese UI convention would. Use full-width punctuation (，。：；？！) and the corner quotation marks 「」 (『』 inside them).",
 };
 
 /** German's formal Sie/Ihr/Ihre/Ihnen anywhere but at the start of a sentence,
@@ -76,4 +87,15 @@ export const WRONG_REGISTER = {
     // Thai: the gendered particles. คะ starts คะแนน ("score"), so it counts
     // only where no letter follows.
     th: /(ครับ|ค่ะ|คะ(?![\p{L}\p{M}])|มึง)/u,
+    cs: /(?<!\p{L})(tvůj|tvoje|tvá|tvých|tebe|tobě|můžeš|Vy|Vás|Vám)(?!\p{L})/u,
+    // Romanian: the familiar tu forms, and the cedilla ş/ţ that stand in for
+    // the comma-below ș/ț on old keyboards (they render, but they are misspelt).
+    ro: /(?<!\p{L})(tu|tău|poți|ești|ție)(?!\p{L})|[şţŞŢ]/u,
+    sv: /(?<!\p{L})(ni|Ni|Er|Ert|Era|Eder)(?!\p{L})/u,
+    // Hebrew: a second-person form that names the reader's gender. The bare
+    // את is also the object marker, so only the forms that cannot be are here.
+    he: /(?<![\p{L}\p{M}])(אתה|תוכל|תוכלי|בחרי|לחצי|הקישי|תרצה|תרצי)(?![\p{L}\p{M}])/u,
+    // Traditional Chinese: 您, and the common Simplified-only characters a
+    // Simplified first pass leaves behind (這 們 個 為 時 學 習 題 …).
+    'zh-Hant': /[您这们个为时学习题对开关设选项发现进还书课让说过会点击复录载显经总从动问间无应]/u,
 };

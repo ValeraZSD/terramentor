@@ -25,11 +25,11 @@ import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageL
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText, topicRange } from './courseSize.js';
-import { WORD_ASK_DEFAULT, WORD_ASK_MAX } from '../src/utils/wordList.ts';
+import { DECK_PHOTO_MAX, WORD_ASK_DEFAULT, WORD_ASK_MAX } from '../src/utils/wordList.ts';
 import { LANGUAGES } from './languageCatalog.js';
 import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
-import { STAGE_LIBRARIES, THREE_ADDONS, markStageBuild, scriptOpenings, stageImports } from './widgetStage.js';
+import { STAGE_LIBRARIES, THREE_ADDONS, markStageBuild, scriptOpenings, scriptType, stageImports } from './widgetStage.js';
 import { isSceneCode } from './scene3dCheck.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
@@ -1373,17 +1373,20 @@ const VISION_TRANSCRIBE_PROMPT =
 // vision model chosen on the connection in use) applies when that job has no
 // list of its own. Each model in the list gets its own timer, and the next is
 // asked only after a failure another model could fix (aiJobs.js `fallsOver`).
+// `job`: 'files' for a page of a file, which has a list of its own.
+// `whole`: an answer cut at the model's length limit throws (`cutShort`)
+// instead of coming back as if it were the whole page.
 // `wanted`, when given, is asked right before each model's request leaves,
 // after its probes: once it answers no, nothing is sent and the call ends with
 // an `UnwantedError` no other model is asked to fix.
 export async function transcribeImageToText(png, options = {}) {
-    const { signal, model, answered, seenOnly = false } = options;
+    const { signal, model, answered, seenOnly = false, away, job = 'vision' } = options;
     const { chainFor } = await aiJobs();
-    let chain = chainFor('vision', { model: model || null });
+    let chain = chainFor(job, { model: model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
-    if (seenOnly) chain = await seeingOnly(chain, SEEN_AS[seenOnly] ?? ['yes'], signal);
+    if (seenOnly) chain = await seeingOnly(chain, SEEN_AS[seenOnly] ?? ['yes'], signal, away);
     const last = chain[chain.length - 1];
-    return withFallback('vision', chain, signal, answered, async (settings, onModel) => {
+    return withFallback(job, chain, signal, answered, async (settings, onModel) => {
         // Chosen for being known to see: no other model may finish it (sentOn).
         const text = await transcribeOnce(seenOnly ? { ...settings, oneModel: true } : settings, png, { ...options, onModel });
         // An empty reading is a model that could not read the picture, so the
@@ -1464,26 +1467,75 @@ function tellUsage(onUsage, usage, settings) {
  *  runs only in a photo run the learner started, also takes 'listed'
  *  (server/photoMarks.js), never 'maybe'. A part the learner asks to see
  *  marked takes 'maybe' too: they are waiting, and the look proves its sight.
+ *  A scanned page takes 'proved': many are sent, so a model of unknown sight
+ *  first reads a number from a small picture (`provesSight`).
+ *  `away`: one run's models that could not be tested, with why (`sightKey` ->
+ *  error); they are not waited for again while another one reads.
  *  None left throws an error marked `noSight`. */
-const SEEN_AS = { listed: ['yes', 'listed'], maybe: ['yes', 'listed', 'maybe'] };
-async function seeingOnly(chain, accept = ['yes'], signal = null) {
+const SEEN_AS = { listed: ['yes', 'listed'], maybe: ['yes', 'listed', 'maybe'], proved: ['yes', 'listed', 'proved'] };
+async function seeingOnly(chain, accept = ['yes'], signal = null, away = new Map()) {
     // Where a model of unknown sight may be asked, one whose probe failed is of
     // unknown sight: the call then fails in its own words, not as "cannot see".
-    const unknown = accept.includes('maybe') ? 'maybe' : 'no';
+    const unknown = accept.includes('maybe') || accept.includes('proved') ? 'maybe' : 'no';
     const places = [];
+    let unproved = null;
     for (let i = 0; i < chain.length; i++) {
         // A stopped run asks no further model what it sees.
         signal?.throwIfAborted();
         const s = chain[i];
-        if (s.enabled && s.model && accept.includes(await visionAvailability(s.model, s, { signal, unknown }).catch(() => 'no'))) places.push(i);
+        if (!s.enabled || !s.model) continue;
+        if (away.has(sightKey(s))) { unproved ??= away.get(sightKey(s)); continue; }
+        let seen = await visionAvailability(s.model, s, { signal, unknown }).catch(() => 'no');
+        if (seen === 'maybe' && accept.includes('proved')) {
+            // One that cannot be reached is left out; the others may still read.
+            try { if (await provesSight(s, signal)) seen = 'proved'; } catch (err) { unproved ??= err; away.set(sightKey(s), err); }
+        }
+        if (accept.includes(seen)) places.push(i);
     }
     signal?.throwIfAborted();
+    if (!places.length) away.clear();
+    if (!places.length && unproved) throw unproved;
     if (!places.length) throw Object.assign(new Error('No model in the vision list is known to see pictures'), { noSight: true });
     const seeing = places.map(i => chain[i]);
     for (const [key, value] of [['listsSet', chain.listsSet], ['places', places], ['of', chain.length]]) {
         Object.defineProperty(seeing, key, { value, enumerable: false });
     }
     return seeing;
+}
+
+const sightProofs = new Map(); // `base|model` -> Promise<boolean>
+const blind = new Set(); // the same keys, proved to see nothing
+const sightKey = (s) => `${s.provider === 'openai' ? normalizeOpenAIBaseUrl(s.baseUrl) : s.ollamaUrl}|${s.model}`;
+
+/** Whether this model was shown the test picture and could not read it. */
+export const provedBlind = (settings) => blind.has(sightKey(settings));
+
+/** Whether a model nothing is known about reads a number drawn in a picture. A
+ *  model that ignores pictures answers too, with invented text, and only this
+ *  tells it apart. A yes or a wrong number is kept for the process's life; a
+ *  failed request is thrown, and asked again next time. */
+function provesSight(settings, signal) {
+    const key = sightKey(settings);
+    if (!sightProofs.has(key)) {
+        const asked = (async () => {
+            const { sightTest } = await import('./sightTest.js');
+            const { png, number } = await sightTest();
+            const said = await transcribeOnce({ ...settings, oneModel: true }, png, { signal, timeout: 60000, prompt: 'Write the number shown in this picture. Answer with the digits only.' })
+                .catch(async (err) => {
+                    // A model without sight often refuses the picture itself; an
+                    // account out of credit answers 400 too, and is told so.
+                    const { failureOf } = await import('./aiConnections.js');
+                    if ([400, 415, 422].includes(Number(err?.httpStatus ?? err?.status_code)) && failureOf(err).reason === 'other') return '';
+                    throw err;
+                });
+            const sees = said.replace(/\D/g, '').includes(number);
+            if (!sees) blind.add(key);
+            return sees;
+        })();
+        sightProofs.set(key, asked);
+        asked.catch(() => sightProofs.delete(key));
+    }
+    return sightProofs.get(key);
 }
 
 /** Try `once(settings, onModel)` down the chain; the first answer wins, under the
@@ -1564,7 +1616,7 @@ function stillWanted(wanted) {
     }
 }
 
-async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout = 120000, prompt, mime = 'image/png' } = {}) {
+async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout = 120000, prompt, mime = 'image/png', whole = false } = {}) {
     const instruction = prompt || VISION_TRANSCRIBE_PROMPT;
     const visionModel = settings.model;
     if (!visionModel) throw learnerError('No model selected — choose one in Settings → AI & Models');
@@ -1612,6 +1664,7 @@ async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout 
             if (shape.finishReason === DECLINED) throw declinedReplyError(settings, shape, { endpoint: baseUrl });
             const tookOver = answeredBy(settings, json);
             if (tookOver) onModel?.(tookOver);
+            if (whole && shape.finishReason === 'length') throw cutShortError();
             return json?.choices?.[0]?.message?.content?.trim() || '';
         }
         // Ollama: images ride on the message as an array of base64 strings.
@@ -1650,11 +1703,14 @@ async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout 
             }),
             stopped,
         ]);
+        if (whole && response.done_reason === 'length') throw cutShortError();
         return response.message?.content?.trim() || '';
     } finally {
         clearTimeout(timeoutId);
     }
 }
+
+const cutShortError = () => tagAIError(new Error('The reading was cut at the model\'s length limit'), { cutShort: true });
 
 // Health & Models
 
@@ -3245,20 +3301,26 @@ export function modelParamsB(model) {
  * had just asked for sat at "queued (#2)" behind the reply that asked for it.
  * `AI_CONCURRENCY` overrides both for a batch tool or an unusual endpoint.
  */
-export function aiConcurrency() {
+export function aiConcurrency(s = getAISettings()) {
     const forced = parseInt(process.env.AI_CONCURRENCY || '', 10);
     if (Number.isFinite(forced) && forced >= 1) return forced;
-    const s = getAISettings();
-    if (s.provider !== 'openai') return 1;
+    return s.provider !== 'openai' || nearbyAddress(s.baseUrl) ? 1 : 3;
+}
+
+/** Whether a model runs on this computer or network, so a call costs time, not
+ *  money. An Ollama model named "…cloud" is passed on to a paid service. */
+export const runsNearby = (s) => !/[:-]cloud$/i.test(s.model || '') && (s.provider !== 'openai' || nearbyAddress(s.baseUrl));
+
+/** A loopback, private or tailnet address, or none. */
+function nearbyAddress(baseUrl) {
     let host = '';
-    try { host = new URL(s.baseUrl || '').hostname.toLowerCase(); } catch { host = ''; }
-    const local = !host
+    try { host = new URL(baseUrl || '').hostname.toLowerCase(); } catch { host = ''; }
+    return !host
         || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
         || host === '::1' || host === '[::1]'
         || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)
         || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host)
         || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) || host.endsWith('.ts.net');
-    return local ? 1 : 3;
 }
 
 /**
@@ -3597,14 +3659,8 @@ const WIDGET_HTML_MAX_BYTES = 300_000;
  * @param {string} html
  */
 function withoutLinks(html) {
-    const markup = (/** @type {string} */ part) => {
-        // Until nothing changes: a cut can join two halves into another such tag.
-        for (let before = ''; before !== part;) {
-            before = part;
-            part = part.replace(/<link\b[^>]{0,2000}>/gi, '');
-        }
-        return part;
-    };
+    // A space in its place: two halves around a cut never join into another such tag.
+    const markup = (/** @type {string} */ part) => part.replace(/<link\b[^>]{0,2000}>/gi, ' ');
     const opening = scriptOpenings();
     const closing = /<\/script\b[^>]{0,200}>/gi;
     let out = '';
@@ -3615,7 +3671,7 @@ function withoutLinks(html) {
         if (!closing.exec(html)) break;
         out += markup(html.slice(done, open.index));
         done = opening.lastIndex = closing.lastIndex;
-        if (!/\btype\s*=\s*["']?importmap\b/i.test(open[0])) out += html.slice(open.index, done);
+        out += scriptType(open[0])?.value.toLowerCase() === 'importmap' ? ' ' : html.slice(open.index, done);
     }
     return out + markup(html.slice(done));
 }
@@ -4607,6 +4663,16 @@ meaning in: the code of the language they want the meanings in, from the same co
 count: how many words, at most ${WORD_ASK_MAX}
 \`\`\`
 Only for a list they asked for: never for a question about a word, a translation or grammar, and not as an extra under such an answer. One to three words are flashcards, not a list. Say in one or two sentences what the list is for, and that the button under your answer makes it; give the button no name of your own and promise no words by name, as the app chooses them. If you cannot tell which language they learn, ask that first; for a language not among the codes, say the app cannot make a list in it and prepare nothing. With no number said, use ${WORD_ASK_DEFAULT}; when they want more than ${WORD_ASK_MAX}, prepare ${WORD_ASK_MAX} and say another list can follow. It is always a deck of its own, also when they have one already.
+- A DECK ON ANY OTHER SUBJECT, whenever they ask for a deck, a set of flashcards or cards to learn something by heart that is not words of a language ("make me a deck of 40 European birds", "I need cards for the muscles of the arm", "карточки по столицам Европы"). The answer to that is ALWAYS this block, never cards you write out. Pressing makes a new deck: the app chooses what goes on the cards, writes them, checks each one and finds the photos. At most 1 per message, and never beside a list of words:
+\`\`\`deck
+name: a short name for the deck
+about: what it is for, what it holds and the level, as they said it; one line
+written in: the code of the language the cards are in, from the codes above
+photos: question, answer or none
+besides: only when they want more of the same, the id of the deck or course whose cards it leaves out
+count: how many cards, at most ${WORD_ASK_MAX}, with photos at most ${DECK_PHOTO_MAX}
+\`\`\`
+"photos: question" makes the photo the question and the name the answer: for things told by their look (birds, trees, buildings, paintings, flags). "photos: answer" asks in words and shows the photo beside the answer: when they want pictures but the look is not what is learned. "photos: none" for everything else, and whenever a photo would teach nothing (dates, formulas, terms, laws). Do what they said when they said it. The photos are free ones from Wikimedia Commons: no drawing, no diagram and no picture made by a model, so for the parts of a body, a cell or a machine use "none" and say that a labelled picture of theirs can be made into cards on the topic's page. One to three cards are flashcards on a topic, not a deck. A few cards for a course they have belong to its topic. Say in one or two sentences what the deck is for and that the button under your answer makes it; give the button no name of your own and promise no card by name. With no number said, use ${WORD_ASK_DEFAULT}; when they want more than fits, prepare the most and say another can follow. Cards have no sound yet: say so when they ask for it.
 EVERYTHING YOU PREPARE IS CHECKED before they can press it: every value by the app's own rules (an icon or a colour not on the lists is refused and shown as refused), a card by a second model that answers its front without seeing your back, a page by opening it. So write what is right, not what sounds right, and when a check refuses something, say so plainly rather than argue with it.`;
 
 /**
@@ -4685,6 +4751,14 @@ ${earlier.transcription || '(nothing)'}
 ALREADY MARKED (final; leave them out of rubric_results, but the feedback and next_action are about the whole work, these included):
 ${settled.join('\n') || '(none)'}`;
 }
+
+// The app's icons for a course as a model reads them, a hint where the name alone says too little.
+const ICON_HINTS = {
+    planet: 'orbits, astronomy', history: 'a scroll', museum: 'a building with columns: state, law, antiquity', scale: 'scales: justice',
+    zap: 'lightning: electricity', theater: 'drama masks', tools: 'a wrench', sigma: 'the sum sign: mathematics', cpu: 'a chip',
+    chef: 'cooking', mic: 'speaking, singing', money: 'coins', chart: 'a rising line', brush: 'painting', dice: 'chance, board games',
+};
+const COURSE_ICONS = PROJECT_ICON_NAMES.filter(n => n !== 'folder').map(n => (ICON_HINTS[n] ? `${n} (${ICON_HINTS[n]})` : n)).join(', ');
 
 export const AI_PROMPTS = {
     // The lookup pass that runs BEFORE a chat turn answers (server/aiTools.js).
@@ -5097,6 +5171,25 @@ ${[course && `Course: "${course}"`, section && `Section: "${section}"`, topic &&
 
 Write the searches.`
     }),
+    // A look for a new course (server/courseLook.js). The names are the ones the
+    // app stores; a hint stands where the word alone says too little.
+    course_look: ({ name, colours }) => ({
+        system: `You choose the icon and the colour of a new course from its title, which may be in any language.
+
+CRITICAL: Output ONLY a JSON object: {"icon": "...", "colour": "..."}
+
+Icons: ${COURSE_ICONS}
+Colours: ${colours.join(', ')}
+
+Rules:
+1. The icon is the one a learner would expect beside this title: the thing the course is about, else its field. A course that teaches a language is "languages".
+2. Prefer an icon of the subject itself to a general one (book, graduation, idea, target, star, brain).
+3. The colour is the one people connect with the subject (plants and ecology green, the sea and the sky blue, fire and energy orange). When none is, choose the one that suits it best.
+4. Copy both names exactly as they stand above. When the title names no subject at all, answer {"icon": null, "colour": null}.`,
+        user: `The course is called: "${name}"
+
+Choose its icon and colour.`
+    }),
     // The assistant: the app's one chat, reachable from every screen. The
     // cross-project snapshot, plus where the learner is standing right now
     // — with a topic open, that is the topic's whole context — so it plans,
@@ -5139,7 +5232,7 @@ The keys you may set, and ONLY these:
 - theme_tint — what colour the page itself is, which is SEPARATE from the mode: a colour name (none, warm, black, sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal) or a #RRGGBB hex. "warm" is a cream page and "black" a true-black one ("cream" and "sepia" are warm, "OLED" is black) — each is a TINT, so asked for either, set this and set \`theme\` to the mode that goes with it (light for warm, dark for black), and call the colour by the name you set.
 - accent_color — a colour name (sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal, ink, paper) or a #RRGGBB hex
 - ui_scale — a whole percent from 80 to 160 (how large the whole interface is; "bigger text" means raising this)
-- ui_language — the language of the app's own buttons and labels: a code (en, ar, de, es, fa, fr, hi, id, it, ja, ko, nl, pl, pt, ru, th, tr, uk, vi, zh), the language's own name (Nederlands, العربية) or its English name (Dutch, Arabic), or auto to follow the browser. This changes the INTERFACE only — it does not translate the learner's courses, their notes or their cards.
+- ui_language — the language of the app's own buttons and labels: a code (en, ar, cs, de, es, fa, fr, he, hi, id, it, ja, ko, nl, pl, pt, ro, ru, sv, th, tr, uk, vi, zh, zh-Hant), the language's own name (Nederlands, العربية) or its English name (Dutch, Arabic), or auto to follow the browser. This changes the INTERFACE only — it does not translate the learner's courses, their notes or their cards.
 - number_format — how numbers are written, named by example: 1,234.5 | 1.234,5 | 1 234,5 | 1 234.5 | 1234.5 | auto
 - contrast — system | standard | more  (more: darker text and stronger borders)
 - motion — system | full | reduce  (reduce stops animations and moving transitions)

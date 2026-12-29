@@ -4,7 +4,7 @@
 // The back stays on the server until the answer is revealed, ratings are the
 // app scheduler's, and a card rated Again comes back in the same session.
 (() => {
-    const { h, icon, t, mount, showError, textOf, callTool, tellModel } = TM;
+    const { h, icon, t, dirOf, own, mount, showError, textOf, callTool, tellModel } = TM;
 
     const RATINGS = [['again', 'Again'], ['hard', 'Hard'], ['good', 'Good'], ['easy', 'Easy']];
     const state = {
@@ -102,7 +102,7 @@
         return h('header', { class: 'head head-row' },
             h('div', {},
                 h('p', { class: 'eyebrow' }, t('Flashcard Review')),
-                course ? h('h1', { class: 'title' }, course) : null),
+                course ? h('h1', { class: 'title' }, own(course)) : null),
             h('div', { class: 'head-side' },
                 v ? h('span', { class: 'muted' }, `${v.reviewed}/${v.total}`) : null,
                 // As in the app's own review: a worded button, there only
@@ -115,20 +115,20 @@
 
     function cardScreen(v) {
         const c = v.card;
-        const notice = state.notice ? h('p', { class: 'notice', role: 'status' }, state.notice) : null;
+        const notice = state.notice ? h('p', { class: 'notice', role: 'status', dir: dirOf(state.notice) }, state.notice) : null;
         state.notice = '';
         return [
             header(v),
             progress(v),
             notice,
             h('section', { class: 'card', tabindex: -1, 'data-autofocus': '' },
-                h('p', { class: 'eyebrow' }, c.topic || t('Question')),
-                h('p', { class: 'card-front' }, c.front),
-                c.extraFront ? h('p', { class: 'muted' }, c.extraFront) : null,
-                c.hasMedia ? h('p', { class: 'notice' }, 'This card has a picture or sound, which only Terramentor plays.') : null,
+                h('p', { class: 'eyebrow' }, c.topic ? own(c.topic) : t('Question')),
+                h('p', { class: 'card-front', dir: dirOf(c.front) }, c.front),
+                c.extraFront ? h('p', { class: 'muted', dir: dirOf(c.extraFront) }, c.extraFront) : null,
+                c.hasMedia ? h('p', { class: 'notice', dir: 'ltr' }, 'This card has a picture or sound, which only Terramentor plays.') : null,
                 v.revealed ? h('hr', { class: 'rule' }) : null,
-                v.revealed ? h('p', { class: 'card-back' }, c.back) : null,
-                v.revealed && c.extra ? h('p', { class: 'muted' }, c.extra) : null),
+                v.revealed ? h('p', { class: 'card-back', dir: dirOf(c.back) }, c.back) : null,
+                v.revealed && c.extra ? h('p', { class: 'muted', dir: dirOf(c.extra) }, c.extra) : null),
             v.revealed
                 ? h('section', { class: 'rate' },
                     h('p', { class: 'muted center' }, t('How well did you know this?')),
@@ -159,7 +159,7 @@
     }
 
     function doneScreen(v) {
-        const notice = state.notice ? h('p', { class: 'notice', role: 'status' }, state.notice) : null;
+        const notice = state.notice ? h('p', { class: 'notice', role: 'status', dir: dirOf(state.notice) }, state.notice) : null;
         state.notice = '';
         return [
             header(v),
@@ -187,9 +187,9 @@
                 return mount(h('p', { class: 'muted loading' }, t('Loading…')));
             case 'empty':
                 return mount(h('header', { class: 'head' }, h('p', { class: 'eyebrow' }, t('Flashcard Review')), h('h1', { class: 'title', tabindex: -1, 'data-autofocus': '' }, t('No cards due'))),
-                    h('p', { class: 'muted' }, state.message || ''));
+                    h('p', { class: 'muted', dir: dirOf(state.message) }, state.message || ''));
             case 'message':
-                return mount(h('header', { class: 'head' }, h('p', { class: 'eyebrow' }, t('Flashcard Review'))), h('p', { class: 'notice', tabindex: -1, 'data-autofocus': '' }, state.message || ''));
+                return mount(h('header', { class: 'head' }, h('p', { class: 'eyebrow' }, t('Flashcard Review'))), h('p', { class: 'notice', tabindex: -1, 'data-autofocus': '', dir: dirOf(state.message) }, state.message || ''));
             case 'done':
                 return mount(...doneScreen(state.view));
             default:

@@ -8,6 +8,7 @@ import type { AiAction, AssistantChange, SaidValue } from '../types';
 import { listFormat } from '../utils/locale';
 import { ActionBlock, ActionState, ActionToggle } from './ActionBlock';
 import { useLasting } from '../hooks/useLasting';
+import { percent } from '../utils/percent';
 
 /**
  * The settings and search links an answer changed, or prepared for a press.
@@ -145,7 +146,7 @@ function Value({ of: said }: { of: SaidValue }) {
         : said.k ? t(said.k, said.n === undefined ? {} : { n: num(said.n) })
             : said.colour ? said.colour
                 : said.n === undefined ? said.text ?? ''
-                    : said.unit === 'percent' ? t("{{pct}}%", { pct: num(said.n) }) : num(said.n);
+                    : said.unit === 'percent' ? percent(said.n) : num(said.n);
     return (
         <span className="inline-flex max-w-full items-center gap-1.5">
             {said.colour && <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0 rounded-full border border-control" style={{ backgroundColor: said.colour }} />}

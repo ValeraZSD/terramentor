@@ -105,13 +105,15 @@ const CLOSERS = {
 export { LANGUAGES };
 
 const BY_CODE = new Map(LANGUAGES.map(l => [l.code, l]));
+// Read in any case ("zh-hant", "ZH-Hant"); stored and compared as the catalog writes it.
+const BY_LOWER = new Map(LANGUAGES.map(l => [l.code.toLowerCase(), l]));
 
 export function isSupportedLanguage(code) {
     return typeof code === 'string' && (code === '' || BY_CODE.has(code));
 }
 
 export function getLanguage(code) {
-    return BY_CODE.get(String(code || '').toLowerCase()) || null;
+    return BY_LOWER.get(String(code || '').toLowerCase()) || null;
 }
 
 /**

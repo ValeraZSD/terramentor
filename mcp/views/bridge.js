@@ -26,13 +26,20 @@ const TM = (() => {
     let plural = new Intl.PluralRules('en');
     let appLanguage = null;
 
+    /** The shipped languages written right to left (src/i18n/index.ts holds the app's own list). */
+    const RTL = ['ar', 'he', 'fa'];
+
     function setLanguage(code) {
-        const c = String(code || '').replace('_', '-').trim();
-        const base = c.split('-')[0].toLowerCase();
+        const c = String(code || '').trim().replace(/_/g, '-');
+        // A host says zh-TW or iw: the same rule as server/interfaceCode.js, which a view cannot import.
+        const parts = c.toLowerCase().split('-').filter((p, i, all) => !all.slice(1, i + 1).some((q) => q.length === 1));
+        const has = (...names) => names.some((n) => parts.includes(n));
+        const base = parts[0] === 'iw' ? 'he' : parts[0] !== 'zh' ? parts[0] : has('hant') || (!has('hans') && has('tw', 'hk', 'mo')) ? 'zh-Hant' : 'zh';
         const pick = words[c] ? c : (words[base] ? base : 'en');
         table = words[pick] || {};
         try { plural = new Intl.PluralRules(c || pick); } catch { plural = new Intl.PluralRules(pick); }
         document.documentElement.lang = pick;
+        document.documentElement.dir = RTL.includes(pick) ? 'rtl' : 'ltr';
     }
 
     /** The language the learner chose in Terramentor wins over the host's. */
@@ -49,6 +56,36 @@ const TM = (() => {
         if (s == null) s = find(key) ?? key;
         return String(s).replace(/\{\{\s*(\w+)\s*\}\}/g, (m, name) => (vars && vars[name] != null ? String(vars[name]) : m));
     }
+
+    // Course text keeps its own direction: an English question in a Hebrew view
+    // reads left to right, its question mark at its own end. The rule is the
+    // app's (src/utils/direction.ts): the script most of the words are in.
+    const RTL_LETTER = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
+    const NOT_WORDS = /\$\$[\s\S]*?\$\$|\$[^$\n]*\$|\\[A-Za-z]+|<\/?[A-Za-z!][^<>]{0,300}>|&#?\w{1,12};|```[\s\S]*?(?:```|$)|`[^`\n]*`|\]\([^()\s]*\)|https?:\/\/\S+|\[[a-z]+:[^[\]]{0,300}\]/g;
+    const INLINE_TAG = /^<\/?(?:a|abbr|b|del|em|font|i|ins|kbd|mark|q|s|small|span|strong|sub|sup|u)\b/i;
+    function wordsLean(text) {
+        let lean = 0;
+        let some = false;
+        for (const word of String(text ?? '').replace(NOT_WORDS, (m) => (INLINE_TAG.test(m) ? '' : ' ')).split(/\s+/)) {
+            const letters = word.match(/\p{L}/gu);
+            if (!letters) continue;
+            const rtl = RTL_LETTER.test(letters[0]);
+            if (!rtl && letters.length === 1) continue;
+            some = true;
+            lean += rtl ? 1 : -1;
+        }
+        return { lean, some };
+    }
+    /** The `dir` of an element that draws course text; a number or a formula is left to right, a tie takes the view's. */
+    function dirOf(text) {
+        const { lean, some } = wordsLean(text);
+        if (lean) return lean > 0 ? 'rtl' : 'ltr';
+        return some || !String(text ?? '').trim() ? null : 'ltr';
+    }
+    /** The `dir` of a box course text sits in, an option or a step: one with no words keeps the view's side. */
+    const boxDir = (text) => (wordsLean(text).some ? dirOf(text) : null);
+    /** Course text inside a line of the view's own: isolated, so neither reorders the other. A <bdi> with no `dir` goes by its first letter, so a tie names the direction. */
+    const own = (text, tie = document.documentElement.dir) => h('bdi', { dir: dirOf(text) || tie }, text);
 
     function send(msg) {
         host.postMessage({ jsonrpc: '2.0', ...msg }, '*');
@@ -172,7 +209,7 @@ const TM = (() => {
         const svg = document.createElementNS(SVG, 'svg');
         svg.setAttribute('viewBox', '0 0 20 20');
         svg.setAttribute('aria-hidden', 'true');
-        svg.setAttribute('class', 'icon');
+        svg.setAttribute('class', `icon icon-${name}`);
         const path = document.createElementNS(SVG, 'path');
         path.setAttribute('d', ICONS[name] || '');
         svg.append(path);
@@ -230,7 +267,8 @@ const TM = (() => {
     }
 
     function showError(err) {
-        mount(h('div', { class: 'notice notice-error', role: 'alert' }, String((err && err.message) || err || 'Something went wrong.')));
+        const text = String((err && err.message) || err || 'Something went wrong.');
+        mount(h('div', { class: 'notice notice-error', role: 'alert', dir: dirOf(text) }, text));
     }
 
     const textOf = (result) => (result && Array.isArray(result.content) ? result.content : [])
@@ -277,5 +315,5 @@ const TM = (() => {
     }
 
     setLanguage(navigator.language);
-    return { h, icon, t, mount, showError, textOf, callTool, tellModel, start, setAppLanguage };
+    return { h, icon, t, dirOf, boxDir, own, mount, showError, textOf, callTool, tellModel, start, setAppLanguage };
 })();
