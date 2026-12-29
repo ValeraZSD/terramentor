@@ -94,21 +94,20 @@ section('fitViewBox — grow the frame around labels, never move them');
 const frame = { x: 0, y: 0, w: 600, h: 340 };
 check('nothing overflowing → null', fit.fitViewBox(frame, [{ x: 10, y: 10, w: 100, h: 14 }]) === null);
 const right = fit.fitViewBox(frame, [{ x: 560, y: 100, w: 70, h: 14 }]);
-check('a label past the right edge widens the frame by the overflow plus padding', right && right.x === 0 && right.w === 636, JSON.stringify(right));
+check('a label past the right edge widens the frame by the overflow plus padding, not its height', right && right.x === 0 && right.w === 636 && right.h === 340, JSON.stringify(right));
 const left = fit.fitViewBox(frame, [{ x: -20, y: -8, w: 50, h: 14 }]);
 check('a label past the top-left moves the origin negative', left && left.x === -26 && left.y === -14, JSON.stringify(left));
-check('height is untouched when only x overflows', right && right.h === 340);
 check('a zero-size box is ignored', fit.fitViewBox(frame, [{ x: 900, y: 0, w: 0, h: 0 }]) === null);
 check('a label a whole frame away refuses to grow (scene broken another way)', fit.fitViewBox(frame, [{ x: 1000, y: 0, w: 50, h: 14 }]) === null);
 check('growth just under the cap is accepted', fit.fitViewBox(frame, [{ x: 600, y: 0, w: 300, h: 14 }]) !== null);
 
 // A German word card waited left of the frame: the phone scrolled past an empty margin.
 const slides = [{ x: -52, y: 160, w: 32, h: 20 }, { x: -10, y: 160, w: 32, h: 20 }, { x: 28, y: 160, w: 32, h: 20 }];
-check('a label that slides in from outside does not widen the frame', fit.fitViewBox(frame, fit.onStage(frame, slides)) === null);
+const at = xs => xs.map(x => ({ x, y: 100, w: 200, h: 14 }));
+check('a label that slides in from outside does not widen the frame, seen cut once or twice', [slides, at([-220, -140, -60, 20])].every(b => fit.fitViewBox(frame, fit.onStage(frame, b)) === null));
 const rides = [{ x: 500, y: 100, w: 70, h: 14 }, { x: 560, y: 100, w: 70, h: 14 }];
-check('a label cut off where it stops still does', fit.fitViewBox(frame, fit.onStage(frame, rides))?.w === 636);
-const crosses = [...slides, { x: 300, y: 160, w: 32, h: 20 }, { x: 590, y: 160, w: 32, h: 20 }];
-check('…also one that came in from the other side', fit.fitViewBox(frame, fit.onStage(frame, crosses))?.w === 628);
+check('a label cut off where it stops still does, also before it leaves', fit.fitViewBox(frame, fit.onStage(frame, rides))?.w === 636 && fit.fitViewBox(frame, fit.onStage(frame, at([20, -10, -220]), [true, true, true]))?.x === -16);
+check('…also one that came in from the other side', fit.fitViewBox(frame, fit.onStage(frame, [...slides, { x: 300, y: 160, w: 32, h: 20 }, { x: 590, y: 160, w: 32, h: 20 }]))?.w === 628);
 section('parseClockSeconds — the values SMIL accepts');
 check('"2s" → 2', fit.parseClockSeconds('2s') === 2);
 check('"500ms" → 0.5', fit.parseClockSeconds('500ms') === 0.5);
@@ -483,8 +482,9 @@ check('a line a <set> stretches into a label is read where the set puts it',
     setLine.length === 1 && /from about 2\.\d s/.test(setLine[0].when), JSON.stringify(setLine));
 const linesApart = at => layoutProblems(plain(`<text x="20" y="100" font-size="16" fill="#111111"><tspan x="20" y="100">first line</tspan><tspan x="20" ${at}>second line</tspan></text>`)).length;
 check('two lines of one text on top of each other overlap; a line apart they do not', linesApart('y="102"') === 1 && linesApart('dy="1.1em"') === 0);
-const twoRows = move => layoutProblems(plain(`<defs><clipPath id="patch"><rect x="0" y="80" width="60" height="40">${move}</rect></clipPath></defs>${label(100, 100, '+')}<g clip-path="url(#patch)">${label(100, 100, '\u2212')}</g>`)).length;
-check('a row of marks a moving clip shows over another is no overlap; a still clip leaves it one', twoRows('<animate attributeName="x" values="0;300" dur="6s" repeatCount="indefinite"/>') === 0 && twoRows('') === 1);
+const passing = '<animate attributeName="x" values="0;300" dur="6s" repeatCount="indefinite"/>', twoRows = (move, patch) => layoutProblems(plain(`<defs><clipPath id="patch"><rect x="0" y="80" width="60" height="40">${move}</rect></clipPath></defs>${label(100, 100, '+')}<g clip-path="url(#patch)">${patch}${label(100, 100, '\u2212')}</g>`)).length;
+const fill = o => `<rect x="0" y="80" width="360" height="40" fill="#fde68a" fill-opacity="${o}"/>`;
+check('a row a solid patch passes over is no overlap; with a still clip, no patch or a tint it is', twoRows(passing, fill(1)) === 0 && [['', fill(1)], [passing, ''], [passing, fill(0.3)]].every(c => twoRows(...c) === 1));
 check('a clip that is itself clipped is left out, not guessed',
     layoutProblems(clipped('<rect x="0" y="0" width="360" height="240" clip-path="url(#none)"/>', longLine).replace('<defs>', '<defs><clipPath id="none"><rect x="0" y="0" width="1" height="1"/></clipPath>')).length === 0
     && layoutProblems(clipped('<rect x="0" y="0" width="360" height="240"/>', longLine).replace('<clipPath id="plot"', '<clipPath id="plot" clip-path="url(#plot2)"').replace('<defs>', '<defs><clipPath id="plot2"><rect x="0" y="0" width="1" height="1"/></clipPath>')).length === 0);

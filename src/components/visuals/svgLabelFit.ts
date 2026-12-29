@@ -63,16 +63,17 @@ export function fitViewBox(frame: Box, labels: Box[], pad = LABEL_FIT_PAD): Box 
  * One label at each sampled instant, less its way on and off the stage. A word
  * that waits outside the frame and slides in is not cut off: a frame grown to
  * hold it there leaves an empty margin and makes a phone scroll. For a label
- * seen whole at some instant, the instants wholly outside are dropped, and a
- * cut one next to such an instant, where it is on its way. A label cut where
- * it stops keeps its box.
+ * seen whole at some instant, the instants wholly outside are dropped, and the
+ * cut ones that lead to such an instant, where it is on its way. A label cut
+ * where it stops keeps its box, and so does one `held` still while it is cut.
  */
-export function onStage(frame: Box, boxes: Box[]): Box[] {
+export function onStage(frame: Box, boxes: Box[], held: boolean[] = []): Box[] {
     const right = frame.x + frame.w, bottom = frame.y + frame.h;
     const whole = boxes.map(b => b.x >= frame.x && b.y >= frame.y && b.x + b.w <= right && b.y + b.h <= bottom);
     if (!whole.includes(true)) return boxes;
     const away = boxes.map(b => b.x + b.w <= frame.x || b.y + b.h <= frame.y || b.x >= right || b.y >= bottom);
-    return boxes.filter((_, i) => whole[i] || !(away[i] || away[i - 1] || away[i + 1]));
+    const leadsAway = (i: number, step: number): boolean => i in boxes && !whole[i] && (away[i] || leadsAway(i + step, step));
+    return boxes.filter((_, i) => whole[i] || (!away[i] && (held[i] || !(leadsAway(i, -1) || leadsAway(i, 1)))));
 }
 
 /** Clock values SMIL accepts: "2s", "500ms", "1.5", "0:03". */
@@ -150,22 +151,30 @@ export function fitSvgLabels(svg: SVGSVGElement, samples = 5): Box | null {
     const wasPaused = animated ? svg.animationsPaused() : false;
     const t0 = animated ? svg.getCurrentTime() : 0;
     const seen: Box[][] = texts.map(() => []);
-    const measure = () => texts.forEach((t, i) => {
-        const b = labelBoxInRoot(svg, t);
-        if (b) seen[i].push(b);
-    });
+    const held: boolean[][] = texts.map(() => []);
+    // `at` is the instant measured; a label in the same place a moment later stands still.
+    const measure = (at?: number) => {
+        const boxes = texts.map(t => labelBoxInRoot(svg, t));
+        if (at != null) svg.setCurrentTime(at + 0.1);
+        boxes.forEach((b, i) => {
+            if (!b) return;
+            const next = at == null ? b : labelBoxInRoot(svg, texts[i]);
+            seen[i].push(b);
+            held[i].push(!!next && Math.hypot(next.x - b.x, next.y - b.y) < 0.2);
+        });
+    };
     if (animated) {
         svg.pauseAnimations();
         for (let i = 0; i < samples; i++) {
             svg.setCurrentTime((loop * i) / samples);
-            measure();
+            measure((loop * i) / samples);
         }
         svg.setCurrentTime(t0);
         if (!wasPaused) svg.unpauseAnimations();
     } else {
         measure();
     }
-    const next = fitViewBox(frame, seen.flatMap(boxes => onStage(frame, boxes)));
+    const next = fitViewBox(frame, seen.flatMap((boxes, i) => onStage(frame, boxes, held[i])));
     if (!next) return null;
     const r = (n: number) => Math.round(n * 100) / 100;
     svg.setAttribute('viewBox', `${r(next.x)} ${r(next.y)} ${r(next.w)} ${r(next.h)}`);

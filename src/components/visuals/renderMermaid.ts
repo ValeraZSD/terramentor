@@ -97,10 +97,12 @@ function sequenceLayout(src: string, room: number) {
     return { wrap: true, wrapPadding: 4, width: Math.round(column - actorMargin * (parties - 1) / parties), actorMargin, diagramMarginX: side, diagramMarginY: 8, messageMargin: 34 };
 }
 
-/** How many arrows run through a group's title when it stands at x, y. */
+/** How many arrows run through a group's title when it stands at x, y; NaN when the title cannot be measured. */
 function arrowsThrough(group: Element, x: number, y: number, title: Element): number {
     const words = title.querySelector('foreignObject');
     const w = parseFloat(words?.getAttribute('width') || ''), h = parseFloat(words?.getAttribute('height') || '');
+    // A title written as SVG text (htmlLabels off) has no size to read.
+    if (!(w > 0 && h > 0)) return NaN;
     // The group's own arrows, drawn in the same coordinates as its title.
     const arrows = group.closest('.root')?.querySelectorAll<SVGPathElement>(':scope > .edgePaths path') ?? [];
     return Array.from(arrows).filter(path => {
@@ -215,7 +217,7 @@ const renderMermaid: VisualRenderer = async (el, code, ctx) => {
         // first box comes down through the words: it starts at the left edge,
         // as far in as it is in the middle where the words fill the group. A
         // title turned on its side, or written from the right, stays, and so does
-        // one more arrows would run through at the left.
+        // one more arrows would run through at the left, or one with no size.
         for (const group of Array.from(svgEl.querySelectorAll('.cluster'))) {
             const box = group.querySelector(':scope > rect'), title = group.querySelector(':scope > .cluster-label');
             const at = /^\s*translate\(\s*([-\d.]+)[\s,]+([-\d.]+)\s*\)\s*$/.exec(title?.getAttribute('transform') || '');

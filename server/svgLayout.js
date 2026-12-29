@@ -28,8 +28,9 @@
  *  - a stroke under a clip-path counts only inside the clip's rectangle
  *    (percents are of the frame); a clip that is not one plain rectangle
  *    leaves the stroke out;
- *  - two labels in one place are no clash when a moving clip-path shows only
- *    one of them (a row of marks that changes as something passes);
+ *  - two labels in one place are no clash when a moving clip-path shows the
+ *    later one and a solid fill moving with it lies between them (a row of
+ *    marks that changes as something passes);
  *  - a solid fill painted over the line around a label hides it there; a
  *    gradient only when every stop is solid;
  *  - a drawing that is not an SVG, holds over MAX_NODES elements or is not
@@ -603,6 +604,24 @@ function movingClip(node, rules, byId) {
     return null;
 }
 
+/**
+ * Does a passing patch put `over` in the place of `under`? Only when `over`
+ * shows through a moving clip and a solid shape painted between the two moves
+ * as well, or shows through that same clip: the clip alone hides nothing.
+ */
+function replacedInPassing(under, over, rules, byId, nodes) {
+    const clip = movingClip(over, rules, byId);
+    if (!clip || movingClip(under, rules, byId) === clip) return false;
+    const moves = (n) => n.children.some(c => /^animate/.test(c.name)) || (n.parent && n.parent.name !== '#root' && n.parent.name !== 'svg' && moves(n.parent));
+    return nodes.slice(nodes.indexOf(under) + 1, nodes.indexOf(over)).some(n => {
+        if (!/^(rect|circle|ellipse|polygon|path)$/.test(n.name)) return false;
+        for (let p = n.parent; p; p = p.parent) if (HIDDEN_CONTAINERS.has(p.name)) return false;
+        const fill = String(inherited(n, rules, 'fill') ?? '#000').trim();
+        const solid = ['fill-opacity', 'opacity'].every(k => num(inherited(n, rules, k), 1) >= SOLID);
+        return fill !== 'none' && fill !== 'transparent' && solid && (movingClip(n, rules, byId) === clip || moves(n));
+    });
+}
+
 /** An element's outline as polylines in its own units. */
 function localParts(node, a) {
     if (node.name === 'line') return [[[num(a.x1, 0), num(a.y1, 0)], [num(a.x2, 0), num(a.y2, 0)]]];
@@ -898,7 +917,8 @@ function problemsIn(source) {
     const order = new Map(flat(svg).map((n, i) => [n, i]));
     const covers = coversOf(svg, rules).map(c => ({ ...c, solid: opacityOver(c.node, rules, times, 'fill', shown).map(o => o >= SOLID) }));
     const problems = [];
-    const byId = new Map(flat(svg).filter(n => n.attrs.id).map(n => [n.attrs.id, n]));
+    const nodes = flat(svg);
+    const byId = new Map(nodes.filter(n => n.attrs.id).map(n => [n.attrs.id, n]));
     for (const l of labels) {
         if (Date.now() > until) throw OUT_OF_TIME;
         if (!l.seen.some(Boolean)) continue;
@@ -944,8 +964,7 @@ function problemsIn(source) {
             // behind the label, not a clash.
             if (la.node === lb.node && Math.abs(la.box[1] - lb.box[1]) >= 0.75 * (la.box[3] - la.box[1])) continue;
             if (la.text === lb.text && la.box.every((v, i) => Math.abs(v - lb.box[i]) < 2)) continue;
-            // One row seen only through a moving clip takes the other's place.
-            if (movingClip(la.node, rules, byId) !== movingClip(lb.node, rules, byId)) continue;
+            if (replacedInPassing(la.node, lb.node, rules, byId, nodes)) continue;
             const both = times.map((_, i) => la.seen[i] && lb.seen[i]);
             if (!both.some(Boolean)) continue;
             const when = span(times, both, loop);
