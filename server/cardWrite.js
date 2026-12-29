@@ -160,7 +160,8 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
             .map(k => [k, body[k] !== undefined ? body[k] : before[k]]));
         let media = before.media;
         if (front !== undefined && front !== before.front) media = mediaAfterEdit(media, before.front, front, learningLanguage());
-        media = dropStaleVoice(media, text);
+        // Only a change of the text makes a line stale: a review leaves the sounds alone.
+        if (Object.keys(text).some(k => (text[k] ?? '') !== (before[k] ?? ''))) media = dropStaleVoice(media, text);
         if (media !== before.media) {
             updates.push('media = ?');
             values.push(media);

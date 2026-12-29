@@ -245,9 +245,13 @@ export function noteFieldsForCard(card, { mediaName = ankiMediaName } = {}) {
     // A sound of a supporting line goes on that line: an import reads where it
     // stood, so in Back it would come home beside the answer.
     const lines = String(card?.extra ?? '').split(/\r\n|\r|\n/);
-    const onLine = lines.map((line) => media.back.filter((m) => m?.kind === 'audio' && m.at
-        && lineKey(m.at) === lineKey(line) && lineKey(m.at) !== lineKey(card?.back)));
-    const inNotes = new Set(onLine.flat());
+    const inNotes = new Set();
+    const onLine = lines.map((line) => media.back.filter((m) => {
+        const at = m?.kind === 'audio' && !inNotes.has(m) ? lineKey(m.at) : '';
+        if (!at || at !== lineKey(line) || at === lineKey(card?.back)) return false;
+        inNotes.add(m);
+        return true;
+    }));
     // Beside the answer: on the question an author's name could give it away.
     const credits = [...new Set([...media.front, ...media.back].map((m) => creditWords(m, textToAnkiHtml)).filter(Boolean))];
     return {

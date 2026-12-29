@@ -873,6 +873,9 @@ check('a server voice reads only the lines with no recording, and each clip sits
 check('...travels through Anki with its line', (await carry('anki', '/api/import/anki/inspect', 'deck', voiced, 'SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id'))[0].back[0].at === clipsOf(voiced)[0][1][1]);
 await call('PUT', `/api/ai/flashcards/${line.id}`, { extra: `${line.extra} Nu.` });
 check('...and goes when its line is edited, the recording staying', same(clipsOf(voiced)[0].map(c => c[2]), ['person']), JSON.stringify(clipsOf(voiced)));
+db.prepare("UPDATE flashcards SET media = json_insert(media, '$.front[#]', json_object('kind', 'audio', 'name', 'voice-memo.mp3')) WHERE id = ?").run(line.id);
+await call('PUT', `/api/ai/flashcards/${line.id}`, { extra: 'Nu niet.' });
+check('a person\'s own file that happens to start with voice- stays through an edit', clipsOf(voiced)[0].length === 2, JSON.stringify(clipsOf(voiced)));
 globalThis.mute = true;
 check('a voice with nothing to say leaves the deck as written', same(clipsOf(await askWords('Mute', 'de gang')), [[]]));
 server.close();
