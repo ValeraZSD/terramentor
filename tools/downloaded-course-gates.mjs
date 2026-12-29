@@ -3112,9 +3112,9 @@ scenario('the last answer of a mastery check is typed at the largest text, with 
     p.g.close();
     const before8 = await answerAll(p, undefined, 1);
     c.check('eight are asked, and the last of them is still empty', before8 === 7 && await saysThere(p, '7/8 answered'), [before8, await dialogText(p)]);
-    await textAt(p.tab, 160);
-    await p.tab.run(() => { document.querySelector('[role="dialog"]').scrollTop = 0; document.querySelector('[role="dialog"] textarea').focus({ preventScroll: true }); });
     const at = () => p.tab.run(() => { const d = document.querySelector('[role="dialog"]'), a = d.querySelector('textarea').getBoundingClientRect(), b = d.getBoundingClientRect(); return { typed: d.querySelector('textarea').value, scrolls: d.scrollHeight > d.clientHeight + 1, from: Math.round(a.top - b.top) }; });
+    await textAt(p.tab, 160); await until(async () => (await at()).scrolls); // It is drawn anew a moment later.
+    await p.tab.run(() => { document.querySelector('[role="dialog"]').scrollTop = 0; document.querySelector('[role="dialog"] textarea').focus({ preventScroll: true }); });
     const before = await at();
     await p.tab.run(() => { document.execCommand('insertText', false, 'B'); });
     const kept = await saysThere(p, '8/8 answered') && await saysThere(p, 'Your answers are kept on this device');
