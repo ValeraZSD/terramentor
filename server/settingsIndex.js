@@ -221,7 +221,7 @@ export const SETTINGS_INDEX = [
         words: k("recording, transcript, save the conversation, session history"), keys: ['labs_screen_teacher_record'], notIn: 'phone',
         unlessRefused: ['labs_screen_teacher', 'labs_screen_teacher_record'] },
     { id: 'labs-screen-teacher-limit', page: 'ai', group: k("Labs"), label: k("Spending limit for one session"), within: 'labs-screen-teacher',
-        words: k("spending limit, screen teacher cost, price of a session"), keys: ['labs_screen_teacher_limit'],
+        words: k("spending limit, screen teacher cost, price of a session"), keys: ['labs_screen_teacher_limit'], notIn: 'phone',
         unlessRefused: ['labs_screen_teacher', 'labs_screen_teacher_limit'] },
     { id: 'labs-talk', page: 'ai', group: k("Labs"), label: k("Talk with the tutor"),
         words: k("voice, speak, spoken conversation, microphone, oral practice"), terms: ['Gemini Live'], keys: ['labs_talk'], notIn: 'phone',

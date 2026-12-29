@@ -335,6 +335,7 @@ console.log('\n--- 3. refused ---');
     db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, 0, ?)').run(waiting, 'why the harbour empties twice a day');
     embeddings.indexDocument(waiting);
     for (let i = 0; i < 100 && embeddingOf(waiting) !== 'unavailable'; i++) await pause(20);
+    ok('the search model does not answer without the yes', (await embeddings.probeEmbedding()).ok === false);
     ok('a document added now waits for its place in the search', embeddingOf(waiting) === 'unavailable', String(embeddingOf(waiting)));
 }
 
@@ -342,6 +343,7 @@ console.log('\n--- 3. refused ---');
 console.log('\n--- 4. allowed, then taken back ---');
 {
     globalThis.__allowed = true;
+    ok('the search model answers the moment the yes is there', (await embeddings.probeEmbedding()).ok === true);
     // Asked for in section 3 and never written: the yes alone starts its writer.
     const before = carried().length;
     await permission.permissionGiven();

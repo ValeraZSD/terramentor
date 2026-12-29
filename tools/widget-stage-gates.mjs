@@ -242,6 +242,9 @@ async function inBrowser() {
         check('an Improve whose first reply is refused asks again about the same page', again && again.improve && /A wave/.test(again.previousHtml) && again.error === 'refused', JSON.stringify(again).slice(0, 300));
         await builds(good(), { fail: 'refused' }); await render(); await press('Improve'); await until(`/the old one stays/.test(document.getElementById('host').textContent)`); await evaluate(`window.__stored[${JSON.stringify(LEFT)}] = ${JSON.stringify(markStageBuild(good('broken2();')))}; window.__builds[${JSON.stringify(LEFT)}] = [{ fail: 'refused' }]`);
         check('… and when no reply was good enough, nothing is written over the stored build', await evaluate(`window.__render(${JSON.stringify(LEFT)}, 700)`) === 'ok' && (await calls()).filter((c) => c[0] === 'compile').length > 4 && !(await calls()).some((c) => c[0] === 'keep'), JSON.stringify(await calls()).slice(0, 300));
+        await builds(good(), { fail: 'no yes', ask: true }); await render(); await press('Improve');
+        const freed = await until(`[...document.querySelectorAll('#host button')].some((b) => b.textContent === 'Improve' && !b.disabled) && !/Improving/.test(document.getElementById('host').textContent)`);
+        check('an Improve the learner did not allow the model for ends without a word about failing', freed && !/be rebuilt/.test(await evaluate(`document.getElementById('host').textContent`)), await evaluate(`document.getElementById('host').textContent`));
         const crawl = good('(function burn(){const t=performance.now();while(performance.now()-t<70);requestAnimationFrame(burn);})();');
         await builds(crawl, good('', 'h1{color:teal}')); await render();
         const fixes = (await calls()).filter((c) => c[0] === 'compile' && !c[1].cacheOnly);
