@@ -172,13 +172,13 @@ function arrow(x1, y1, x2, y2) { line(x1, y1, x2, y2); var a = atan2(y2 - y1, x2
 function vec(x, y, dx, dy, len) { var m = Math.sqrt(dx * dx + dy * dy); if (m > 1e-9) arrow(x, y, x + (dx / m) * len, y + (dy / m) * len); }
 function legend(entries) {
     // The strongest ink on the sketch's own backdrop: the theme maps it to the page's text colour.
-    var ink = __vtLum(__vtParse(__vtAssumed) || { r: 1, g: 1, b: 1 }) < 0.4 ? 255 : 0;
+    var ink = typeof __vtAssumed === 'undefined' ? null : __vtLum(__vtParse(__vtAssumed) || { r: 1, g: 1, b: 1 }) < 0.4 ? 255 : 0;
     push();
     textAlign(LEFT, CENTER); textSize(12);
     for (var i = 0; i < entries.length; i++) {
         var ly = 20 + i * 18;
         stroke(entries[i][1], entries[i][2], entries[i][3]); strokeWeight(3); line(14, ly, 34, ly);
-        noStroke(); fill(ink, ink, ink); text(entries[i][0], 40, ly);
+        noStroke(); if (ink === null) fill(theme.fg); else fill(ink, ink, ink); text(entries[i][0], 40, ly);
     }
     pop();
 }`;
@@ -199,7 +199,7 @@ function legend(entries) {
  * shows it paused under that Play (`ctx.onPaused`), so a click in the running
  * sketch holds it and says `paused` (CLICK_PAUSE_JS).
  */
-export function buildSketchDoc(sketch: string, token: string, validate: boolean, themeJs: string, { still = false, moving = false, pausable = false }: { still?: boolean; moving?: boolean; pausable?: boolean } = {}): string {
+export function buildSketchDoc(sketch: string, token: string, validate: boolean, themeJs: string, { still = false, moving = false, pausable = false, margin = 0.5 }: { still?: boolean; moving?: boolean; pausable?: boolean; margin?: number } = {}): string {
     const stopForMotion = !still && !moving && motionReduced();
     // Blank-canvas guard (probe only): a draw() with off-screen coordinates or
     // no real drawing runs fine but renders nothing. After the manual first
@@ -230,10 +230,12 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
     // repair-loop-ready message on NaN or far-out-of-bounds geometry. The
     // margin is deliberately generous (50% of the canvas per side): shapes
     // easing in from just off-screen are legitimate; a 400 px vector is not.
+    // A sketch that lays itself out from width and height (`margin`) may draw the
+    // copies a wrap-round world needs, a whole canvas away on each side.
     // No unwrap needed — the probe iframe is discarded after the verdict.
     const geomGuard = validate ? `
                 try {
-                    var GW = c.width, GH = c.height, gmx = GW * 0.5, gmy = GH * 0.5;
+                    var GW = c.width, GH = c.height, gmx = GW * ${margin}, gmy = GH * ${margin};
                     window.__geomBad = null;
                     // Map each primitive to the EXTREME points of its footprint —
                     // not just its centre. A size-bearing shape (ellipse/circle/
@@ -476,11 +478,12 @@ ${safeSketch}
 type SandboxMessage = { __p5?: string; type?: string; message?: string; w?: number; h?: number };
 
 /** Run the doc in a hidden probe iframe until it reports ok/error or times out. */
-function probeSketch(doc: string, token: string): Promise<{ w: number; h: number }> {
+function probeSketch(doc: string, token: string, width: number): Promise<{ w: number; h: number }> {
     return new Promise((resolve, reject) => {
         const probe = document.createElement('iframe');
         probe.setAttribute('sandbox', 'allow-scripts');
-        probe.style.cssText = 'position:fixed;left:-10000px;top:0;width:640px;height:480px;visibility:hidden;';
+        probe.style.cssText = 'position:fixed;left:-10000px;top:0;height:480px;visibility:hidden;';
+        probe.style.width = `${width}px`;
         const finish = (fn: () => void) => {
             window.removeEventListener('message', onMessage);
             stopShowing();
@@ -534,11 +537,13 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
     }
 
     const token = Math.random().toString(36).slice(2);
-    const themeJs = p5ThemePrelude(ctx.palette);
-    const probeDoc = buildSketchDoc(sketch, token, true, themeJs);
+    // A sketch that reads `theme` draws for this page, at this card's width.
+    const own = /\btheme\s*\.\s*(?:bg|fg|muted|border|accent|dark)\b/.test(sketch);
+    const themeJs = p5ThemePrelude(ctx.palette, own);
+    const probeDoc = buildSketchDoc(sketch, token, true, themeJs, { margin: own ? 1.5 : 0.5 });
 
     // Renderer-in-the-loop: validate by execution before anything is shown.
-    const size = await probeSketch(probeDoc, token);
+    const size = await probeSketch(probeDoc, token, own ? Math.max(ctx.width, 280) : 640);
 
     // The display iframe only loads once the shell swaps it into the live DOM;
     // it re-reports its real canvas size then, and we keep listening to fit it.

@@ -50,8 +50,19 @@ export function svgDocumentAtTime(svg: SVGSVGElement, t: number, width: number, 
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     clone.setAttribute('width', String(width));
     clone.setAttribute('height', String(height));
-    clone.removeAttribute('style');
+    dropScreenStyle(clone);
     return new XMLSerializer().serializeToString(clone);
+}
+
+/**
+ * A file keeps the page's colours a drawing names (palette.ts themeSvgColors
+ * writes them on the root) and nothing else of its on-screen style: without
+ * them var(--w-fg) fills black and a var(--w-muted) line is not drawn at all.
+ */
+export function dropScreenStyle(clone: SVGSVGElement): void {
+    const kept = Array.from(clone.style).filter((name) => name.startsWith('--w-')).map((name) => [name, clone.style.getPropertyValue(name)]);
+    clone.removeAttribute('style');
+    for (const [name, value] of kept) clone.style.setProperty(name, value);
 }
 
 export function loadSvgImage(doc: string): Promise<HTMLImageElement> {

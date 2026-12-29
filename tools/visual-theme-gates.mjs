@@ -586,6 +586,18 @@ const svgParser = new (new JSDOM('').window.DOMParser)();
 const parseSvg = (inner) => svgParser.parseFromString(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300">${inner}</svg>`, 'image/svg+xml').documentElement;
 
+section('a drawing that names the page\'s colours keeps its own');
+for (const t of THEMES) {
+    const open = parseSvg('<path fill="#f3e2c0" stroke="var(--w-muted)"/><text fill="var(--w-fg)">bone</text>');
+    themeSvgColors(open, t);
+    check(`[${t.theme}] it is given the page's colours, and bone stays bone`,
+        open.style.getPropertyValue('--w-fg') === t.fg && open.style.getPropertyValue('--w-bg') === t.bg
+        && open.querySelector('path').getAttribute('fill') === '#f3e2c0');
+    const win = {};
+    new Function('window', p5ThemePrelude(t, true))(win);
+    check(`[${t.theme}] a sketch reads them too, and p5 itself is left alone`,
+        win.theme.bg === t.bg && win.theme.fg === t.fg && win.theme.dark === t.dark && !p5ThemePrelude(t, true).includes('__vtAdapt'));
+}
 section('a colour that states an opacity keeps it');
 // A translucent shadow, gridline or highlight band came back as a solid colour
 // (parseColor reads the three channels only), so a 10% gridline became a heavy
