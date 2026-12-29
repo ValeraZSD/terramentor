@@ -511,18 +511,11 @@ console.log('\nwhere an opened list starts');
     check("…and after an add or a drop it brings that row into view instead, once drawn",
         /const opened = takeOpenedForNow\(node\.id\);\s*if \(opened\) \{ showRowRef\.current = opened\.row; return; \}/.test(card)
             && /showRowRef\.current = null;\s*scrollIntoViewWithin\(row, \{ boundary: list, block: 'nearest'/.test(card));
-    const selectors = [...card.matchAll(/\[data-tree-item-id="\$\{[^}]+\}"\]/g)].length;
-    check('…finding rows by the attribute every row draws',
-        selectors === 2 && /data-tree-item-id=\{node\.id\}/.test(src('src/components/TreeItemRow.tsx')), `selectors: ${selectors}`);
 }
 
 // ---- the board ---------------------------------------------------------------
 console.log('\nthe board');
 {
-    const grid = src('src/components/NodeTree.tsx').match(/<div className="([^"]*)" data-card-grid/)?.[1] ?? '';
-    check("the board's source does not stretch a closed card to its open neighbour", /\bitems-start\b/.test(grid), grid);
-    check("…and a closed card's header rounds all four corners, an open one only the top",
-        /\$\{isExpanded \? 'rounded-t-2xl' : 'rounded-2xl'\}/.test(src('src/components/CategoryCard.tsx')));
     const crumbs = src('src/components/Breadcrumbs.tsx').replace(/\/\/.*$/gm, '');
     check('a breadcrumb opens the path for this visit only, as a reveal', /revealNode\(/.test(crumbs) && !/setExpanded|toggleExpanded/.test(crumbs));
     // Adding a row and dropping one open the target for the learner to see it

@@ -205,10 +205,10 @@ section('a toast holding keyboard focus does not count down');
 section('an identical toast still collapses into the first and restarts its clock');
 {
     const s = fresh();
-    s.add('success', 'Saved');
+    s.add('success', 'Saved', '20 topics moved.');
     s.advance(3000);
-    s.add('success', 'Saved');
-    check('one toast, counted twice', s.toasts().length === 1 && s.toasts()[0].count === 2);
+    s.add('success', 'Saved', '2 topics moved.');
+    check('one toast, counted twice, that says what the newest one did', s.toasts().length === 1 && s.toasts()[0].count === 2 && s.toasts()[0].details === '2 topics moved.', JSON.stringify(s.toasts()));
     s.advance(3000);
     check('the bump restarted the clock (6 s in, still up)', s.has('Saved'));
     s.advance(1100);
