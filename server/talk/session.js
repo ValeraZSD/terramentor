@@ -33,7 +33,7 @@ import { CUT_SHORT, OPENING, REOPENING, SAY_AGAIN, goOnFrom, heardUpTo, nowOn, t
 import { MOST, preparedAlready, preparedNote, sameThing, together, waitingWords } from './changes.js';
 import { isListening } from './listening.js';
 import { restsOn } from './rests.js';
-import { LIVE_1_PRICE, addUsage, emptyUsage } from '../live/price.js';
+import { LIVE_1_PRICE, addUsage, emptyUsage, takeBack } from '../live/price.js';
 import { joinSpoken, wordsHeard } from '../../src/utils/spokenWords.ts';
 
 /** The engine's own memory of the sound: past `triggerTokens` it forgets the oldest until
@@ -69,6 +69,10 @@ const DUE_MS = 8000;
 /** Words the engine writes down this soon after the tutor began to speak are the end of the question
  *  it is answering, not an interruption: its transcript of the learner runs behind. */
 const LATE_WORDS_MS = 1500;
+/** The tutor asked to end the talk: a goodbye that comes after the call is waited for this long. */
+const GOODBYE_WAIT_MS = 3000;
+/** Quiet left after the last of its goodbye, for the way to the page. */
+const LEAVE_LAG_MS = 600;
 /** A learner still speaking when the quiet runs out is waited for, this long at most: words are written down
  *  up to a few seconds late, and a room that is only loud pauses all the same. */
 const QUIET_VOICE_MS = 5_000;
@@ -223,6 +227,9 @@ export function createTalkSession({
     /** What the engine last counted, and the voice that came since: an answer cut off by a pause, the end or a lost link is billed, and its count never comes. */
     let lastCount = /** @type {any} */ ({});
     let uncountedBytes = 0;
+    /** What a pause counted for the reply it cut off, until Google's own count of it comes after all (in
+     *  the message that voice came in). @type {import('../live/price.js').LiveUsage | null} */
+    let guessed = null;
     let recapDue = false;
 
     // The turn being spoken. The learner's words can arrive after the tutor has begun to answer them
@@ -319,6 +326,9 @@ export function createTalkSession({
     let goingOn = null;
     /** What it says next is written on behind the words before it. */
     let joins = false;
+    /** The tutor asked to end the talk: since when, and since when nothing is left to hear.
+     *  `said`: some of its goodbye has come. `voice`: when a voice last stopped. `over`: the turn it was said in has ended, at `overAt`. @type {{ at: number, said: boolean, quiet: number, heard: number, voice: number, over: boolean, overAt: number, timer: ReturnType<typeof setTimeout> } | null} */
+    let leaving = null;
     /** Tool calls being answered; one the engine cancels is dropped. */
     const running = new Set();
 
@@ -353,7 +363,7 @@ export function createTalkSession({
     const isHalf = () => { const words = tidy(asked); return words !== '' && misses < HOLD_MISSES && !FINISHED.test(words); };
 
     /** Speech nobody asked for: no words, no voice and nothing given to it since its last turn. */
-    const isUnasked = () => !tidy(asked) && !typed && !owed && now() >= dueUntil && voicedMs < VOICED_MS;
+    const isUnasked = () => !tidy(asked) && !typed && !owed && !leaving && now() >= dueUntil && voicedMs < VOICED_MS;
     /** Gives the engine words to answer aloud. @param {string} text */
     const prompt = (text) => { owed = true; engine.prompt(text); };
 
@@ -418,6 +428,27 @@ export function createTalkSession({
     /** @param {() => void} f @param {number} ms */
     const later = (f, ms) => { const timer = setTimeout(f, ms); timer.unref?.(); return timer; };
 
+    /** Ends the talk the tutor asked to end, once its goodbye has been said and heard. */
+    function leave() {
+        if (!leaving || state !== 'live') return;
+        const ours = speaking || held || tail || wait || goingOn || heardMs() < sentMs;
+        const saying = ours || voiceOn;
+        if (ours) leaving.said = true;
+        if (saying) leaving.quiet = Infinity;
+        else if (leaving.quiet === Infinity) leaving.quiet = now();
+        // Called before a word of the goodbye: it is waited for.
+        if (!saying && now() - leaving.quiet >= LEAVE_LAG_MS && now() - leaving.at >= (leaving.said ? LATE_WORDS_MS : GOODBYE_WAIT_MS) && now() - Math.max(leaving.heard, leaving.voice) >= LATE_WORDS_MS) return end('tutor');
+        leaving.timer = later(leave, 200);
+    }
+    /** They have more to say: the talk goes on. */
+    function stay() {
+        if (!leaving) return;
+        clearTimeout(leaving.timer);
+        leaving = null;
+        // Its goodbye may have gone past the limit: nothing more is spent before they say so.
+        queueMicrotask(() => { if (state === 'live' && !leaving && usage.usd >= limit) pause('limit'); });
+    }
+
     /** How much of the voice the learner has heard, in ms. */
     const heardMs = () => Math.min(sentMs, played.ms + Math.max(0, now() - played.at));
     /** The page says how far it is. @param {number | null} [ms] */
@@ -464,9 +495,12 @@ export function createTalkSession({
         if (words && (asksNow() || !isListening(words))) {
             over += wait.words;
             counts.spoke++;
+            stay();
             // The engine may answer before their words are written down.
             const answer = tail ? tail.events.slice(tail.voiceAt) : [];
             stopSpeaking();
+            // Its goodbye went past the limit: none of that answer is played.
+            if (usage.usd >= limit) return pause('limit');
             // Somebody was heard, whether or not their words could be written down.
             owed = true;
             for (const e of answer) onEvent(e);
@@ -714,6 +748,13 @@ export function createTalkSession({
         }
         const other = !!reach?.looksUp(name);
         const call = other ? { kind: /** @type {const} */ ('find'), query: reach?.asks(name, args) ?? '' } : readTalkCall(name, args);
+        if ('kind' in call && call.kind === 'end') {
+            // One come late, while paused, would outlive the pause and keep the limit from pausing again.
+            if (state !== 'live') return refuse('the talk is paused, so it was not ended', 'SILENT');
+            stay();
+            leaving = { at: now(), said: false, quiet: Infinity, heard: -Infinity, voice: -Infinity, over: false, overAt: Infinity, timer: later(leave, 200) };
+            return engine.answer(callId, name, { result: 'The talk closes by itself once the learner has heard your goodbye; say one now if you have not. If they speak first it goes on: answer them, and call this again if they only said goodbye.' }, 'SILENT');
+        }
         if ('error' in call && name === 'show_source') return refuse(call.error, 'SILENT');
         if ('kind' in call && call.kind === 'cite') {
             const known = call.sources.filter(isPassage);
@@ -928,6 +969,13 @@ export function createTalkSession({
             case 'audio':
                 if (state !== 'live' || dropping) return;
                 lastSound = now();
+                // Another answer after the goodbye, to words heard since, or a voice whose words are not
+                // written down yet: they had more to say.
+                if (!speaking && leaving?.over && (leaving.heard >= leaving.at || lastLoud >= leaving.overAt)) {
+                    stay();
+                    // Past the limit none of that answer is played.
+                    if (usage.usd >= limit) return pause('limit');
+                }
                 if (!speaking) { speaking = true; speakingSince = now(); unprompted = !typed && !tidy(asked) && voicedMs < VOICED_MS; counts.replies++; }
                 {
                     // The page has nothing left to play: this is heard as soon as it gets there.
@@ -963,6 +1011,9 @@ export function createTalkSession({
                     if (wait) { clearTimeout(wait.timer); wait.timer = later(noWords, MORE_WORDS_MS); }
                     return;
                 }
+                if (leaving && now() - leaving.at > LATE_WORDS_MS) stay();
+                // Words just heard may go on ("wait, one more"): the next of them keep it open.
+                else if (leaving) leaving.heard = now();
                 // The whole answer was waiting and the learner went on: the engine answers again.
                 if (held?.over) dropHeld();
                 if (broken) { nowGuesses(); misses = 0; broken = false; heldOut = false; text = ` … ${text.replace(/^[\s.…]+/, '')}`; }
@@ -982,6 +1033,7 @@ export function createTalkSession({
             case 'turn':
                 if (dropping) { dropping = false; return; }
                 if (brokenInto) { brokenInto = false; return; }
+                if (leaving && speaking) { leaving.over = true; leaving.overAt = now(); }
                 // Closed without a word from the tutor in the middle of a sentence: the rest belongs to it.
                 if (!speaking && !written && isHalf()) { openAgain(); return; }
                 if (speaking && sentMs - heardMs() > HEARD_OUT_MS) {
@@ -994,6 +1046,7 @@ export function createTalkSession({
                 finishTurn(false);
                 return send({ type: 'turn' });
             case 'voice':
+                if (leaving && voiceOn && !e.on) leaving.voice = now();
                 voiceOn = !!e.on;
                 if (voiceOn) {
                     if (tail) { tail.voiceAt = tail.events.length; tail.before ??= new Set(prepared); }
@@ -1013,6 +1066,7 @@ export function createTalkSession({
                 if (tail) { dropNext(); return breakIn(); }
                 if (speaking && sentMs - answerFrom >= TIMED_MS) return breakIn();
                 counts.interrupted++;
+                stay();
                 // They went on before a word of the answer: still the same sentence.
                 if (!speaking && !written && isHalf()) { openAgain(); return; }
                 // Heard within `LATE_WORDS_MS`, but over a tutor that began by itself: they broke in, so
@@ -1030,6 +1084,7 @@ export function createTalkSession({
                 for (const callId of e.ids || []) running.delete(String(callId));
                 return;
             case 'usage':
+                if (guessed) { takeBack(usage, guessed); guessed = null; }
                 addUsage(usage, e.usage, LIVE_1_PRICE);
                 onUsage?.(e.usage);
                 lastCount = e.usage || {};
@@ -1039,7 +1094,8 @@ export function createTalkSession({
                     if (n < promptTokens * FORGOT) recapDue = true;
                     promptTokens = n;
                 }
-                if (state === 'live' && usage.usd >= limit) return pause('limit');
+                // A talk about to close after its goodbye is let close; if it goes on, it pauses then (`stay`).
+                if (state === 'live' && usage.usd >= limit && !leaving) return pause('limit');
                 recap();
                 return sayState();
             case 'closed':
@@ -1050,19 +1106,24 @@ export function createTalkSession({
 
     /** Counts the answer the engine is let go in: the voice that came, and what the turn before took to read and think. */
     function countCut() {
-        if (!uncountedBytes) return;
-        addUsage(usage, { ...lastCount, responseTokensDetails: undefined, responseTokenCount: uncountedBytes / VOICE_BYTES_PER_TOKEN }, LIVE_1_PRICE);
+        if (!uncountedBytes) return null;
+        const count = { ...lastCount, responseTokensDetails: undefined, responseTokenCount: uncountedBytes / VOICE_BYTES_PER_TOKEN };
+        const part = emptyUsage();
+        addUsage(part, count, LIVE_1_PRICE);
+        addUsage(usage, count, LIVE_1_PRICE);
         uncountedBytes = 0;
+        return part;
     }
 
     /** Lets go of the engine (nothing is billed while paused) and keeps what was said. @param {string} [reason] */
     function pause(reason = 'learner') {
         if (state !== 'live') return;
         state = 'paused';
-        countCut();
+        guessed = countCut();
         why = usage.usd >= limit ? 'limit' : reason;
         // Sound still on its way from before the pause is refused.
         epoch++;
+        stay();
         dropHeld();
         dropping = false;
         brokenInto = false;
@@ -1076,6 +1137,7 @@ export function createTalkSession({
     /** @param {string} reason */
     function end(reason) {
         if (state === 'ended') return;
+        stay();
         countCut();
         dropHeld();
         finishTurn(speaking, heardMs());
@@ -1160,6 +1222,9 @@ export function createTalkSession({
             const words = text.trim();
             if (state !== 'live' || !words) return false;
             lastSound = now();
+            // Typed over a goodbye that went past the limit: it waits for their yes to more, unsent.
+            if (leaving && usage.usd >= limit) { pause('limit'); return false; }
+            stay();
             cutOff();
             // Words said just before typing are a turn of their own, also those heard since an earlier typed one.
             while (asked || said || over) finishTurn(false);
@@ -1180,6 +1245,7 @@ export function createTalkSession({
             if (state !== 'live') return;
             lastSound = now();
             const spoke = speaking;
+            stay();
             cutOff();
             // Asked to go on after a sound, it may not have begun yet.
             if (spoke && !dropping) owed = false;
@@ -1201,6 +1267,7 @@ export function createTalkSession({
             recapDue = false;
             promptTokens = 0;
             engine.instruct(instructions());
+            guessed = null;
             engine.resume();
             prompt(REOPENING);
             state = 'live';
