@@ -282,7 +282,9 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                     {tr("Let lessons read their topic’s links")}
                                 </label>
                                 <p className="text-sm text-muted">
-                                    {tr("When a lesson is written, the app opens the topic’s first two web links and gives the model the passage that matches the lesson. Your course’s own files come first, and a lesson that uses a page links to it.")}{' '}
+                                    {tr("When a lesson is written, the app opens the topic’s first two web links and gives the model the passage that matches the lesson. Your course’s own files come first, and a lesson that uses a page links to it.")}
+                                </p>
+                                <p className="mt-1 text-sm text-muted">
                                     {tr("The app also opens a link you paste into a topic, to name it by its page’s title.")}
                                 </p>
                             </div>

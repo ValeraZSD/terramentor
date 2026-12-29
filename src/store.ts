@@ -1811,24 +1811,24 @@ function sayCourseChanged(was: Project | undefined, now: Project, updates: Proje
     const { addToast } = useStore.getState();
     const from = was?.status ?? 'active';
     const to = now.status ?? 'active';
+    const undo = async () => {
+        const { projects, loadProjects } = useStore.getState();
+        const course = projects.find(p => p.id === now.id);
+        // Moved again since: this press is about the move it stands beside.
+        if (course && (course.status ?? 'active') !== to) return;
+        try {
+            await api.updateProject(now.id, { status: from });
+            await loadProjects({ silent: true });
+        } catch (e) {
+            addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);
+        }
+    };
     if (updates.status && was && from !== to) {
-        addToast('success', i18n.t(COURSE_MOVED[to], { name: now.name }), undefined, {
-            label: i18n.t('Undo'),
-            run: async () => {
-                const { projects, loadProjects } = useStore.getState();
-                const course = projects.find(p => p.id === now.id);
-                // Moved again since: this press is about the move it stands beside.
-                if (course && (course.status ?? 'active') !== to) return;
-                try {
-                    await api.updateProject(now.id, { status: from });
-                    await loadProjects({ silent: true });
-                } catch (e) {
-                    useStore.getState().addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);
-                }
-            },
-        });
+        addToast('success', i18n.t(COURSE_MOVED[to], { name: now.name }), undefined, { label: i18n.t('Undo'), run: undo });
+    } else if ('deadline' in updates || 'start_date' in updates) {
+        addToast('success', i18n.t('Plan saved'));
     } else if (Object.keys(updates).some(field => !ON_THE_CARD.includes(field))) {
-        addToast('success', 'deadline' in updates || 'start_date' in updates ? i18n.t('Plan saved') : i18n.t('Changes to "{{name}}" saved', { name: now.name }));
+        addToast('success', i18n.t('Changes to "{{name}}" saved', { name: now.name }));
     }
 }
 

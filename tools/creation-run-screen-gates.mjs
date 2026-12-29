@@ -78,8 +78,7 @@ await esbuild.build({
         b.onResolve({ filter: /^\.\.\/(\.\.\/)?(api|store|i18n)$/ }, (a) => ({ path: join(stubDir, `${a.path.split('/').pop()}.js`) }));
         // The real reader of a kept line (it imports i18next bare, which
         // resolves from the repo's node_modules).
-        b.onResolve({ filter: /^\.\.\/\.\.\/utils\/serverText$/ }, () => ({ path: join(root, 'src', 'utils', 'serverText.ts') }));
-        b.onResolve({ filter: /^\.\.\/\.\.\/utils\/failureCause$/ }, () => ({ path: join(root, 'src', 'utils', 'failureCause.ts') }));
+        b.onResolve({ filter: /^\.\.\/\.\.\/utils\/(serverText|failureCause|lateLook)$/ }, (a) => ({ path: join(root, 'src', 'utils', `${a.path.split('/').pop()}.ts`) }));
     } }],
 });
 const client = await import(pathToFileURL(bundle).href);
