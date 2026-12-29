@@ -70,7 +70,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); };
 
 const resource = (over = {}) => ({
-    type: 'resource', projectId: 1, nodeId: 5, nodeTitle: 'Limits', title: 'Khan Academy: limits',
+    type: 'resource', resourceId: 9, projectId: 1, nodeId: 5, nodeTitle: 'Limits', title: 'Khan Academy: limits',
     url: 'https://example.org/limits', resourceType: 'link', matchField: 'title', snippet: '', matchRanges: [], score: 1, ...over,
 });
 const node = { type: 'node', projectId: 1, nodeId: 6, title: 'Limits at infinity', matchField: 'title', snippet: '', matchRanges: [], score: 0.5 };
@@ -83,7 +83,7 @@ async function open(results, { typed = 'lim', state, under = '' } = {}) {
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
     w.Element.prototype.scrollIntoView = () => { };
-    const opened = [];
+    const opened = [], asked = [];
     w.open = (...args) => { opened.push(args); return null; };
     w.eval(bundle);
     const { api, mount, act, useStore } = w.__gate;
@@ -91,7 +91,7 @@ async function open(results, { typed = 'lim', state, under = '' } = {}) {
     // Where focus stood when the assistant was told to open: it goes back there when it closes.
     let focusAtOpen = null;
     useStore.subscribe((s, was) => { if (s.assistantOpen && !was.assistantOpen) focusAtOpen = w.document.activeElement; });
-    api.search = async () => (typeof results === 'function' ? results() : results);
+    api.search = async (q, options) => { asked.push(options); return typeof results === 'function' ? results() : results; };
     const doc = w.document;
     mount(doc.getElementById('root'));
     const opener = doc.querySelector('button[aria-label^="Search…"]');
@@ -108,9 +108,13 @@ async function open(results, { typed = 'lim', state, under = '' } = {}) {
     const rows = () => [...doc.querySelectorAll('[data-selected]')];
     const rowOf = (title) => rows().find(r => r.textContent.includes(title));
     return {
-        w, doc, act, opened, input, rows, rowOf,
+        w, doc, act, opened, asked, input, rows, rowOf,
         focusWasBack: () => focusAtOpen === opener,
         where: () => doc.getElementById('where').textContent,
+        target: () => useStore.getState().searchTarget,
+        // Each group's heading, then its rows' titles.
+        groups: () => [...doc.querySelectorAll('[role="dialog"] .sticky')].map(h => [h.textContent.replace(/\(\d+\)/, '').trim(),
+            ...[...h.parentElement.querySelectorAll('[data-selected]')].map(r => r.querySelector('p').textContent)].join(' > ')),
         searchOpen: () => !!doc.querySelector('input[type="text"]'),
         mainButton: (row) => row.querySelector('button:not([aria-label*="new tab" i])'),
         externalButton: (row) => row?.querySelector('button[aria-label*="new tab" i]'),
@@ -121,7 +125,7 @@ async function open(results, { typed = 'lim', state, under = '' } = {}) {
         close: () => w.close(),
     };
 }
-const answer = (resources, nodes = []) => ({ projects: [], nodes, resources, documents: [] });
+const answer = (resources, nodes = [], documents = []) => ({ projects: [], nodes, resources, documents });
 
 // ---------------------------------------------------------------------------
 section('a resource result: the main action is in-app only');
@@ -131,6 +135,7 @@ section('a resource result: the main action is in-app only');
     check('the result is listed', !!row);
     await s.act(async () => { s.mainButton(row).click(); });
     check('clicking the row opens the topic in the app', s.where() === '/project/1/tree/5', s.where());
+    check('…names the link for the topic to show', s.target()?.kind === 'resource' && s.target().id === 9, JSON.stringify(s.target()));
     check('…and opens no external tab', s.opened.length === 0, JSON.stringify(s.opened));
     s.close();
 }
@@ -140,6 +145,29 @@ section('a resource result: the main action is in-app only');
     check('Enter on the selected resource opens the topic in the app', s.where() === '/project/1/tree/5', s.where());
     check('…and opens no external tab', s.opened.length === 0, JSON.stringify(s.opened));
     s.close();
+}
+
+section('inside a course the whole library is searched, the course first');
+{
+    const there = { ...node, nodeId: 8, projectId: 2, projectName: 'Analysis', title: 'Limits of sequences', score: 1 };
+    const file = { type: 'document', documentId: 4, projectId: 2, projectName: 'Analysis', nodeId: null, title: 'Limits.pdf', matchField: 'title', snippet: '', matchRanges: [], score: 0.9 };
+    const inCourse = { view: 'workspace', currentProjectId: 1 };
+    const s = await open(answer([], [node, there], [file]), { state: inCourse });
+    check('the library is asked with the course named, not narrowed to it', s.asked.at(-1)?.near === 1 && !('projectId' in s.asked.at(-1)), JSON.stringify(s.asked));
+    check('this course\'s matches stand first, the others\' after, each under its heading',
+        s.groups().join(' | ') === 'Topics in this course > Limits at infinity | Topics in other courses > Limits of sequences | Documents in other courses > Limits.pdf', s.groups().join(' | '));
+    check('another course\'s result names its course', s.rowOf('Limits of sequences').textContent.includes('Analysis'));
+    await s.act(async () => { s.mainButton(s.rowOf('Limits.pdf')).click(); });
+    const t = s.target();
+    check('a file opens on its course\'s files, with the searched words', s.where() === '/project/2/vault' && t?.kind === 'document' && t.id === 4 && t.words === 'lim', `${s.where()} ${JSON.stringify(t)}`);
+    s.close();
+    const missed = await open(answer([], [{ ...node, fuzzy: true }, there]), { state: inCourse });
+    check('a near-miss here does not stand over a real match elsewhere', missed.groups()[0]?.startsWith('Topics in other courses'), missed.groups().join(' | '));
+    missed.close();
+    // Settings lies over the course loaded last, which is not on screen.
+    const away = await open(answer([], [node, there]), { state: { view: 'settings', currentProjectId: 1 } });
+    check('outside a course there is one list and no course is put first', !away.asked.at(-1)?.near && away.groups()[0]?.startsWith('Topics >'), away.groups().join(' | '));
+    away.close();
 }
 
 section('the link has its own labelled button');

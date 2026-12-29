@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
-import { useStore } from '../store';
+import { openCourse, useStore } from '../store';
 import { isAppleOS, modShortcut, usePhysicalKeyboard } from '../utils/platform';
 import { usePhoneNav } from '../hooks/usePhoneNav';
 import { useSyncState } from '../hooks/useSyncState';
@@ -11,11 +11,7 @@ import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import type {
     SearchResultItem,
-    SearchProjectResult,
-    SearchNodeResult,
     SearchResourceResult,
-    SearchDocumentResult,
-    SearchSettingResult,
 } from '../types';
 import {
     Search, X, Folder, FileText, Link, BookOpen, Settings as SettingsIcon,
@@ -25,7 +21,6 @@ import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { Button, IconButton } from './ui/Button';
 import { safeHref } from '../utils/url';
-import { capResults } from '../utils/searchCap';
 import { settingEntry } from '../../server/settingsIndex.js';
 
 function useDebounce<T>(value: T, delay: number): T {
@@ -47,6 +42,14 @@ const CATEGORIES = [
     { key: 'setting' as const, label: k("Settings"), icon: SettingsIcon, color: 'text-secondary', bg: 'bg-canvas' },
 ];
 
+/** Inside a course the heading says which half of the library a group is from. */
+const HERE: Partial<Record<SearchResultItem['type'], string>> = {
+    node: k("Topics in this course"), resource: k("Resources in this course"), document: k("Documents in this course"),
+};
+const ELSEWHERE: Partial<Record<SearchResultItem['type'], string>> = {
+    node: k("Topics in other courses"), resource: k("Resources in other courses"), document: k("Documents in other courses"),
+};
+
 /** The project's colour; null for a setting, whose chip is the app's own grey. */
 function getItemColor(item: SearchResultItem): string | null {
     switch (item.type) {
@@ -58,7 +61,9 @@ function getItemColor(item: SearchResultItem): string | null {
     }
 }
 
-function getItemSubtitle(item: SearchResultItem): string {
+/** `here`: it stands under "in this course", so its course is not named again. */
+function getItemSubtitle(item: SearchResultItem, here: boolean): string {
+    if (here) return item.type === 'resource' ? item.nodeTitle || '' : '';
     switch (item.type) {
         case 'project':
             return '';
@@ -149,12 +154,14 @@ function HighlightedText({ text, ranges }: { text: string; ranges: Array<{ start
 
 function ResultItem({
     item,
+    here,
     isSelected,
     onSelect,
     onOpenLink,
     onFocusLink,
 }: {
     item: SearchResultItem;
+    here: boolean;
     isSelected: boolean;
     onSelect: () => void;
     /** A resource's own address, opened only by its own button. */
@@ -166,7 +173,7 @@ function ResultItem({
     const Icon = cat.icon;
     const color = getItemColor(item);
 
-    const subtitle = getItemSubtitle(item);
+    const subtitle = getItemSubtitle(item, here);
 
     const snippet = getItemSnippet(item);
     const foundIn = FOUND_IN[getItemMatchField(item)] ?? '';
@@ -199,7 +206,7 @@ function ResultItem({
             >
                 <Icon className={`w-4 h-4 ${color ? '' : 'text-muted'}`} style={color ? { color } : undefined} />
             </div>
-            <div className="flex-1 min-w-0">
+            <div className="flex-1 min-w-0 self-center">
                 <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
                     <HighlightedText text={item.title} ranges={titleRanges} />
                 </p>
@@ -268,7 +275,8 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     const navigate = useAppNavigate();
     const projects = useStore(s => s.projects);
     const nodes = useStore(s => s.nodes);
-    const currentProjectId = useStore(s => s.currentProjectId);
+    const course = useStore(openCourse);
+    const setSearchTarget = useStore(s => s.setSearchTarget);
     const storedResults = useStore(s => s.searchResults);
     const searchResultsQuery = useStore(s => s.searchResultsQuery);
     const searchError = useStore(s => s.searchError);
@@ -315,7 +323,6 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         // Topics by title: the outline carries no topic's text, and the
         // library's search below matches Overviews and notes.
         for (const n of nodes) {
-            if (currentProjectId && n.project_id !== currentProjectId) continue;
             if (tokens.every(t => n.title.toLowerCase().includes(t))) {
                 const project = projects.find(p => p.id === n.project_id);
                 results.push({
@@ -335,18 +342,16 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         }
 
         return results.sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 15);
-    }, [query, projects, nodes, currentProjectId]);
+    }, [query, projects, nodes]);
 
-    // Combine backend results with instant results, deduplicating by type+id+title
+    // The library's answer replaces the quick matches. It reads a query by its
+    // words, so where it has no course or topic at all ("C++") the quick ones stay.
     const allResults = useMemo(() => {
         if (!searchResults) return instantResults;
-
-        const combined: SearchResultItem[] = [];
-        const seen = new Set<string>();
-
-        for (const item of [
-            ...searchResults.projects,
-            ...searchResults.nodes,
+        const quick = (type: SearchResultItem['type']) => instantResults.filter(r => r.type === type);
+        return [
+            ...(searchResults.projects.length ? searchResults.projects : quick('project')),
+            ...(searchResults.nodes.length ? searchResults.nodes : quick('node')),
             ...searchResults.resources,
             ...searchResults.documents,
             // A row drawn only where there are keys, only beside the phone's
@@ -356,37 +361,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                 const needs = settingEntry(s.id)?.needs;
                 return needs === 'keyboard' ? hasKeyboard : needs === 'bottom-bar' ? phoneNav : needs === 'sync' ? syncShown : true;
             }),
-        ]) {
-            const itemId = item.type === 'node'
-                ? (item as SearchNodeResult).nodeId
-                : item.type === 'resource'
-                    ? (item as SearchResourceResult).nodeId
-                    : item.type === 'document'
-                        ? (item as SearchDocumentResult).documentId
-                        : item.type === 'setting'
-                            ? (item as SearchSettingResult).id
-                            : item.projectId;
-            const key = `${item.type}-${itemId}-${item.title}`;
-            if (!seen.has(key)) {
-                seen.add(key);
-                combined.push(item);
-            }
-        }
-
-        for (const item of instantResults) {
-            const itemId = item.type === 'node'
-                ? (item as SearchNodeResult).nodeId
-                : item.type === 'project'
-                    ? (item as SearchProjectResult).projectId
-                    : 0;
-            const key = `${item.type}-${itemId}-${item.title}`;
-            if (!seen.has(key)) {
-                seen.add(key);
-                combined.push(item);
-            }
-        }
-
-        return capResults(combined, 30);
+        ];
     }, [searchResults, instantResults, hasKeyboard, phoneNav, syncShown]);
 
     // Trigger backend search on debounced query
@@ -454,25 +429,18 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     const handleResultClick = (item: SearchResultItem) => {
         // Navigate straight to the target URL. The router sync (applyRoute) loads
         // the project if needed and reveals the node (expanding its ancestors),
-        // so no manual openProject/expand/select dance is required here.
-        if (item.type === 'project') {
-            navigate(`/project/${item.projectId}`);
-        } else if (item.type === 'node') {
-            const nodeItem = item as SearchNodeResult;
-            navigate(`/project/${nodeItem.projectId}/tree/${nodeItem.nodeId}`);
-        } else if (item.type === 'resource') {
-            const resItem = item as SearchResourceResult;
-            navigate(`/project/${resItem.projectId}/tree/${resItem.nodeId}`);
-        } else if (item.type === 'document') {
-            const docItem = item as SearchDocumentResult;
-            navigate(docItem.nodeId
-                ? `/project/${docItem.projectId}/tree/${docItem.nodeId}`
-                : `/project/${docItem.projectId}`);
-        } else if (item.type === 'setting') {
-            // Settings opens the page, scrolls to the row, flashes it and
-            // puts the focus on its control (`revealSetting`).
-            navigate((item as SearchSettingResult).href);
-        }
+        // so no manual openProject/expand/select dance is required here. A file
+        // or a link has no address of its own: the page it stands on opens or
+        // shows it (`searchTarget`).
+        setSearchTarget(item.type === 'document'
+            ? { kind: 'document', id: item.documentId, title: item.title, projectId: item.projectId, words: trimmedQuery }
+            : item.type === 'resource' ? { kind: 'resource', id: item.resourceId, nodeId: item.nodeId } : null);
+        if (item.type === 'project') navigate(`/project/${item.projectId}`);
+        else if (item.type === 'document') navigate(`/project/${item.projectId}/vault`);
+        // Settings opens the page, scrolls to the row, flashes it and
+        // puts the focus on its control (`revealSetting`).
+        else if (item.type === 'setting') navigate(item.href);
+        else navigate(`/project/${item.projectId}/tree/${item.nodeId}`);
         handleClose();
     };
 
@@ -513,24 +481,27 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         }
     };
 
-    // Group results by category for display
-    const groupedResults = useMemo(() => {
-        const groups: Record<string, SearchResultItem[]> = {};
+    // One group per kind, best first. Inside a course each kind stands twice:
+    // this course's, then the rest of the library's. The rest goes first only
+    // when this course has nothing but near-misses and the rest a real match.
+    const groups = useMemo(() => {
+        const found = new Map<string, { key: string; type: SearchResultItem['type']; here: boolean; best: number; sure: boolean; items: SearchResultItem[] }>();
         for (const item of allResults) {
-            const key = item.type;
-            if (!groups[key]) groups[key] = [];
-            groups[key].push(item);
+            const here = course !== null && item.type in HERE && 'projectId' in item && item.projectId === course;
+            const key = `${here ? 'here' : 'library'}-${item.type}`;
+            const group = found.get(key) ?? { key, type: item.type, here, best: 0, sure: false, items: [] };
+            group.items.push(item);
+            group.best = Math.max(group.best, item.score || 0);
+            group.sure ||= !('fuzzy' in item && item.fuzzy);
+            found.set(key, group);
         }
-        return groups;
-    }, [allResults]);
+        const all = [...found.values()].sort((a, b) => b.best - a.best);
+        const here = all.filter(g => g.here), library = all.filter(g => !g.here);
+        return here.some(g => g.sure) || !library.some(g => g.sure) ? [...here, ...library] : [...library, ...here];
+    }, [allResults, course]);
 
-    // Flattened in *display* (grouped) order — keyboard navigation walks this so
-    // the highlight moves one visible row at a time instead of following the
-    // score-sorted order of `allResults` (which interleaves categories).
-    const displayResults = useMemo(
-        () => Object.values(groupedResults).flat(),
-        [groupedResults]
-    );
+    // In display order: the arrow keys walk the rows as they stand.
+    const displayResults = useMemo(() => groups.flatMap(g => g.items), [groups]);
 
     const totalResults = displayResults.length;
 
@@ -614,26 +585,27 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                     </div>
                                 )}
                                 {totalResults > 0 ? (
-                                    Object.entries(groupedResults).map(([category, items]) => {
-                                        const catConfig = CATEGORIES.find(c => c.key === category);
-                                        if (!catConfig || items.length === 0) return null;
+                                    groups.map(({ key, type, here, items }) => {
+                                        const catConfig = CATEGORIES.find(c => c.key === type)!;
                                         const CatIcon = catConfig.icon;
+                                        const label = (course !== null && (here ? HERE : ELSEWHERE)[type]) || catConfig.label;
 
                                         return (
-                                            <div key={category}>
+                                            <div key={key}>
                                                 <div className={`px-4 py-2 text-xs font-semibold ${catConfig.bg} ${catConfig.color} sticky top-0 z-10`}>
                                                     <span className="flex items-center gap-1.5">
                                                         <CatIcon className="w-3 h-3" />
-                                                        {tr(catConfig.label)}
+                                                        {tr(label)}
                                                         <span className="text-slate-500 dark:text-slate-400 font-normal">({items.length})</span>
                                                     </span>
                                                 </div>
                                                 {items.map((item, idx) => {
                                                     const globalIdx = displayResults.indexOf(item);
                                                     return (
-                                                        <div key={`${category}-${idx}`} data-selected={globalIdx === selectedIndex}>
+                                                        <div key={`${key}-${idx}`} data-selected={globalIdx === selectedIndex}>
                                                             <ResultItem
                                                                 item={item}
+                                                                here={here}
                                                                 isSelected={globalIdx === selectedIndex}
                                                                 onSelect={() => handleResultClick(item)}
                                                                 onOpenLink={(url) => window.open(url, '_blank', 'noopener,noreferrer')}

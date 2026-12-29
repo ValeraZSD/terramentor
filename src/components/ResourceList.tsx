@@ -11,6 +11,8 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { useStore } from '../store';
 import { changedOf } from '../utils/changedOf';
+import { flashElement } from '../utils/flash';
+import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { safeHref } from '../utils/url';
 import {
   Plus, ExternalLink, Trash2, Link2, Video, BookOpen, FileText,
@@ -109,6 +111,7 @@ function ResourceCard({ resource, onToggle, onEdit, onDelete, onMove }: {
   return (
     <div
       ref={setNodeRef}
+      data-resource={resource.id}
       style={style}
       className={`group flex items-stretch rounded-xl border transition-all duration-150
                         ${resource.completed
@@ -211,7 +214,8 @@ function ResourceCard({ resource, onToggle, onEdit, onDelete, onMove }: {
 
 // Main component
 
-export default function ResourceList({ nodeId }: { nodeId: number }) {
+/** `settled`: what stands above the list is drawn, so a row's place will hold. */
+export default function ResourceList({ nodeId, settled = true }: { nodeId: number; settled?: boolean }) {
   const { t: tr } = useTranslation();
   const resources = useStore(s => s.resources);
   const createResource = useStore(s => s.createResource);
@@ -247,6 +251,26 @@ export default function ResourceList({ nodeId }: { nodeId: number }) {
   useEffect(() => {
     if (typeFilter && !activeFilter) setTypeFilter(null);
   }, [typeFilter, activeFilter]);
+
+  // A link pressed in the search is scrolled to and flashed, once. A filter
+  // that hides it is dropped first.
+  const listRef = useRef<HTMLDivElement>(null);
+  const searchTarget = useStore(s => s.searchTarget);
+  const setSearchTarget = useStore(s => s.setSearchTarget);
+  const wanted = settled && searchTarget?.kind === 'resource' && searchTarget.nodeId === nodeId
+    && resources.some(r => r.id === searchTarget.id) ? searchTarget.id : null;
+  useEffect(() => {
+    if (wanted == null) return;
+    if (activeFilter) { setTypeFilter(null); return; }
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-resource="${wanted}"]`);
+    if (!row) return;
+    setSearchTarget(null);
+    const place = () => scrollIntoViewWithin(row, { boundary: document.body, block: 'center' });
+    place();
+    flashElement(row);
+    // Once more when the Overview's pictures and formulas have had their moment.
+    window.setTimeout(place, 350);
+  }, [wanted, activeFilter, setSearchTarget]);
 
   const completedCount = useMemo(() => resources.filter(r => r.completed).length, [resources]);
 
@@ -366,7 +390,7 @@ export default function ResourceList({ nodeId }: { nodeId: number }) {
   // RENDER
 
   return (
-    <div>
+    <div ref={listRef}>
       {/* Header */}
       <div className="flex items-center justify-between mb-3">
         <span className="text-xs font-semibold text-slate-500 dark:text-slate-300 flex items-center gap-1.5">

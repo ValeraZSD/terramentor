@@ -52,6 +52,21 @@ export function wordHits(text: string, parts: string[]): [number, number][] {
     return hits;
 }
 
+/** How far apart a query's words may stand and still be one place, and how many places are tried. */
+const TOGETHER = 200;
+const PLACES_MAX = 500;
+
+/** The first of `starts` (offsets of hits in `text`) where the most of `parts` stand together. */
+export function bestHit(text: string, starts: number[], parts: string[]): number {
+    let best = 0, most = 0;
+    for (let i = 0; i < Math.min(starts.length, PLACES_MAX) && most < parts.length; i++) {
+        const near = text.slice(starts[i], starts[i] + TOGETHER);
+        const together = parts.filter(p => wordHits(near, [p]).length > 0).length;
+        if (together > most) { best = i; most = together; }
+    }
+    return best;
+}
+
 // Text a reader does not read as the message: what a screen reader alone
 // hears, KaTeX's hidden MathML copy, controls (a "Save" under a diagram is not
 // a word of the answer), drawn pictures, and form fields.

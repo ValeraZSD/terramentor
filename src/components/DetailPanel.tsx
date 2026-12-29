@@ -124,6 +124,9 @@ export default function DetailPanel() {
         setTextFor(selectedNodeId);
     }, [selectedNodeId, text?.description, text?.notes]);
     const textShown = textFor != null && textFor === selectedNodeId;
+    // A link pressed in the search stands on this tab.
+    const linkWanted = useStore(s => s.searchTarget?.kind === 'resource' && s.searchTarget.nodeId === selectedNodeId);
+    useEffect(() => { if (linkWanted) setActiveTab('details'); }, [linkWanted]);
     // Text from a downloaded course is to be read: saved over the computer's, an
     // edit of it would undo what was written there since.
     const textLocked = fromDevice(text);
@@ -618,7 +621,7 @@ export default function DetailPanel() {
 
                         {/* Resources */}
                         <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
-                            <ResourceList key={selectedNodeId} nodeId={selectedNodeId!} />
+                            <ResourceList key={selectedNodeId} nodeId={selectedNodeId!} settled={textShown || !!textError} />
                         </div>
                     </div>
                 )}

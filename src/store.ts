@@ -840,6 +840,15 @@ const FEED_PULL_MIN_MS = 4000;
 const admitFeedPull = pullGate(FEED_PULL_MIN_MS);
 
 /** Which performSearch call is the newest; an older answer is dropped. */
+/** What a pressed search result names beyond its page. */
+export type SearchTarget =
+    | { kind: 'document'; id: number; title: string; projectId: number; words: string }
+    | { kind: 'resource'; id: number; nodeId: number };
+
+/** The course on screen, or null: Settings keeps the last one loaded under it. */
+export const openCourse = (s: { view: string; currentProjectId: number | null }) =>
+    s.view === 'workspace' ? s.currentProjectId : null;
+
 let searchSeq = 0;
 /** Which applyRoute call is the newest. Every route bumps it — Settings and the
  *  global views too — and a route that awaited checks it before writing, so a
@@ -1458,6 +1467,10 @@ interface AppState {
      * learner still owns a message a screen wrote. `send` is for the learner's
      * own words under a button that says "Ask" (search with no results).
      */
+    /** The file or link a pressed search result names, which its address alone
+     *  cannot: the page it leads to opens or shows it once, then clears this. */
+    searchTarget: SearchTarget | null;
+    setSearchTarget: (target: SearchTarget | null) => void;
     assistantOpen: boolean;
     assistantPrefill: string | null;
     assistantPrefillSends: boolean;
@@ -1912,6 +1925,8 @@ export const useStore = create<AppState>((set, get) => ({
     feedScope: null,
     studyNodeId: null,
     _navigate: null,
+    searchTarget: null,
+    setSearchTarget: (target) => set({ searchTarget: target }),
     assistantOpen: false,
     assistantPrefill: null,
     assistantPrefillSends: false,
@@ -4051,10 +4066,9 @@ export const useStore = create<AppState>((set, get) => ({
         const seq = ++searchSeq;
 
         try {
-            const currentProjectId = get().currentProjectId;
             const results = await api.search(trimmed, {
-                projectId: currentProjectId || undefined,
-                limit: 8,
+                near: openCourse(get()) ?? undefined,
+                limit: 10,
                 lang: i18n.language,
             });
             if (seq !== searchSeq) return;
