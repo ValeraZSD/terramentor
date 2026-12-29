@@ -74,12 +74,12 @@ section('the two halves of the registry agree');
  */
 const stub = join(scratch, 'stub.js');
 writeFileSync(stub, 'export const api = new Proxy({}, { get: () => () => { throw new Error("no network in a gate"); } });\n'
-    + 'export const k = (s) => s;\nexport default {};\n');
+    + 'export const k = (s) => s;\nexport const currentLocale = () => "en";\nexport default {};\n');
 // grading.ts reads one switch from the store (is the code runner on); the
 // whole store would bring the app's start-up with it. The runner itself has
 // its own gate, `code-runner-gates.mjs`, in a real browser.
 const storeStub = join(scratch, 'store-stub.js');
-writeFileSync(storeStub, 'export const useStore = { getState: () => ({ codeRunner: false }) };\n');
+writeFileSync(storeStub, 'const state = { codeRunner: false, projects: [] };\nexport const useStore = Object.assign((pick) => pick(state), { getState: () => state });\n');
 // `contents`: a module written here instead of a file, resolved from the repo
 // root, so a component and the React that renders it are one bundle (one
 // React: a second copy breaks every hook).
@@ -95,7 +95,7 @@ async function bundleClient(entry, contents, options = {}) {
             name: 'stub-runtime',
             setup(build) {
                 build.onResolve({ filter: /(^|\/)(api|i18n)$/ }, () => ({ path: stub }));
-                build.onResolve({ filter: /^\.\.\/store$/ }, () => ({ path: storeStub }));
+                build.onResolve({ filter: /^(\.\.\/)+store$/ }, () => ({ path: storeStub }));
             },
         }],
     });
@@ -319,6 +319,105 @@ for (const [q, answer] of AGREE) {
     check(`client and server agree on ${JSON.stringify(answer)} against ${q.correct_answer}${q.tolerance === undefined ? ' (no tolerance stated)' : ''}`,
         server === clientVerdict, `server ${server}, client ${clientVerdict}`);
 }
+
+// ---------------------------------------------------------------------------
+section('numeric: a number typed the ordinary way');
+
+// What people type, the number it is, and the other number the same characters
+// can mean. Both graders are run on every row, against a key of each reading:
+// the first is right, the other is not, and what has no reading is never right.
+const { typedNumber } = await import(B + 'typedNumber.js');
+const TYPED_NUMBERS = [
+    ['9.81', 9.81], ['0,5', 0.5], ['.5', 0.5], [',5', 0.5], ['5.', 5], ['19.60', 19.6], ['1234,567', 1234.567], ['0,125', 0.125], ['+3', 3],
+    ['3 1/2', 3.5], ['-3 1/2', -3.5], ['−3 1/2', -3.5], ['1 250 1/2', 1250.5], ['1,000 1/2', 1000.5], ['1.000½', 1000.5], ['3 125/1000', 3.125], ['3/4', 0.75], ['7 / 2 m', 3.5], ['1,5/2', 0.75],
+    ['½', 0.5], ['3½', 3.5], ['-2¾', -2.75], ['1⁄2', 0.5],
+    ['v = 9.81', 9.81], ['x=5', 5], ['x = -3', -3], ['F_net = 12 N', 12], ['f(2) = 3 1/2', 3.5], ['≈ 9.8', 9.8], ['v = s/t = 4', 4],
+    ['1 000 000', 1e6], ["1'000", 1000], ['1\u202f000\u00a0000', 1e6], ['1.234,56', 1234.56], ['1,234.56', 1234.56], ['1,000,000', 1e6], ['12,34,567', 1234567], ['3.141 592 65', 3.14159265],
+    ['1,250', 1.25, 1250], ['1.250', 1.25, 1250], ['-1,250', -1.25, -1250], ['x = 1,250', 1.25, 1250], ['12.500 kg', 12.5, 12500], ['2 x 105', 2e5, 210],
+    ['3.0 × 10^8', 3e8], ['3 · 10⁸ m/s', 3e8], ['2*10^-3', 0.002], ['6,02E23', 6.02e23], ['10^3', 1000], ['10⁻²', 0.01], ['10⁻2', 0.01], ['1,250 × 10^3', 1250, 1250000], ['1,250e3', 1250, 1250000], ['1,234,567/1,234', 1234567 / 1234],
+    ['9.8 m/s^2', 9.8], ['4 kg m s-2', 4], ['50%', 50], ['50٪', 50], ['20 °C', 20], ['$5', 5], ['-€5,50', -5.5], ['٣٫٥', 3.5], ['３．５', 3.5],
+    ...['abc', '1/0', '-', 'v =', '2x = 10', 'x + 1 = 5', '1,250 × 105', '0.234 5/6', '3 1', '1,000,00', '2.5.5', '3 or 4', '5-3', '2 + 3', '5 × 3', '12:30', '3 5/2', '2 100/300', '3π', '2^3',
+        'x = 1, y = 2', '>5', '19.6 ± 0.1', '1/2/3', '--5', '5'.repeat(101)].map(t => [t, null]),
+];
+const marked = (key, typed) => [gradeLocally, gradeLocallyClient].map(g => g({ type: 'numeric', correct_answer: String(key), tolerance: 0 }, typed)).join();
+for (const [typed, value, other = null] of TYPED_NUMBERS) {
+    const read = typedNumber(typed);
+    const verdicts = value === null ? marked(parseNumber(typed) ?? 5, typed) === 'false,false'
+        : marked(value, typed) === 'true,true' && (other === null || marked(other, typed) === 'false,false');
+    check(`${JSON.stringify(typed.slice(0, 20))} is ${value === null ? 'not one number' : value}${other === null ? '' : ` or ${other}`}, and marked so on both sides`,
+        (read?.value ?? null) === value && (read?.other ?? null) === other && verdicts, JSON.stringify(read));
+}
+check('"1,25" is not an answer to 125', marked(125, '1,25') === 'false,false');
+
+// The box: what it says, and what it asks before the answer is marked.
+// React looks for a window when it loads, so there is one first.
+const dom = new (require('jsdom').JSDOM)('<!doctype html><body></body>', { url: 'http://localhost/', pretendToBeVisual: true });
+const globalsBefore = Object.fromEntries(['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].map(k => [k, globalThis[k]]));
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+const box = await import(pathToFileURL(await bundleClient('number-box.ts', `
+    export * from './src/components/answer/numberReading';
+    export { setNumberPreference } from './src/utils/numberFormat';
+    import * as React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import i18n from 'i18next';
+    import { initReactI18next } from 'react-i18next';
+    import NumericInput from './src/components/answer/NumericInput';
+    export const boot = () => i18n.use(initReactI18next).init({ lng: 'en', resources: {} });
+    export const act = React.act;
+    export const mount = (el, props) => { const r = createRoot(el); act(() => r.render(React.createElement(NumericInput, props))); return () => act(() => r.unmount()); };
+`, { jsx: 'automatic', banner: { js: "import { createRequire as cr } from 'node:module'; const require = cr(import.meta.url);" } })).href);
+const POINT = '1,234.5', COMMA = '1.234,5';
+const ask = { type: 'numeric', question: 'How far?', unit: 'm' };
+const saidOf = (text, style, course) => {
+    box.setNumberPreference(style);
+    const r = box.readingOf(ask, text, box.decimalMarks(course));
+    return `${r.state}${r.shown ? ` ${r.shown}` : ''}${r.options ? ` ${r.options.map(o => `${o.shown}=${o.text}`).join(' ')}` : ''}`;
+};
+for (const [why, text, style, course, said] of [
+    ['a plain number says nothing', '9.81', POINT, 'en', 'plain'],
+    ['nor does a comma to someone who writes one', '3,5', COMMA, 'nl', 'plain'],
+    ['a comma is read back to someone who writes a point', '3,5', POINT, 'en', 'read 3.5'],
+    ['a mixed number is read back', '3 1/2', POINT, 'en', 'read 3.5'],
+    ['a typed unit is read back in the question\'s', '1.5 km', POINT, 'en', 'read 1.5\u00a0m'],
+    ['the question\'s own unit is not', '1.5 m', POINT, 'en', 'plain'],
+    ['a comma before three digits is asked about in English', '1,250', POINT, 'en', 'ask 1250=1250 1.25=1,250'],
+    ['and is a decimal where both the reader and the course write it so', '1,250', COMMA, 'nl', 'plain'],
+    ['but asked when only one of them does', '1,250', COMMA, 'en', 'ask 1250=1250 1,25=1,250'],
+    ['a point before three digits is asked about in Dutch', '1.250', COMMA, 'nl', 'ask 1250=1250 1,25=1.250'],
+    ['a lost caret is always asked about', '2 x 105', POINT, 'en', 'ask 210=210 200\u202f000=2 x 105'],
+    ['two numbers are no number', '3 or 4', POINT, 'en', 'unreadable'],
+    ['a small number is not rounded to nothing', '1/3000', POINT, 'en', 'plain'],
+]) check(why, saidOf(text, style, course) === said, saidOf(text, style, course));
+box.setNumberPreference(POINT);
+check('an answer marked before this reading, with another verdict, is left alone',
+    box.markedReading({ ...ask, correct_answer: '3.5' }, '3 1/2', false, '.').state === 'plain'
+    && box.markedReading({ ...ask, correct_answer: '7' }, '3 1/2', false, '.').state === 'read');
+{
+    await box.boot();
+    const el = document.body.appendChild(document.createElement('div'));
+    let sent = 0, changed = null;
+    const type = (value) => box.mount(el, { question: ask, value, onChange: (v) => { changed = v; }, onSubmit: () => { sent++; } });
+    const enter = () => box.act(() => { el.querySelector('input').dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    const press = (label) => box.act(() => { [...el.querySelectorAll('button')].find(b => b.textContent === label).click(); });
+    let off = type('1,250');
+    enter();
+    check('Enter does not hand in a number that reads two ways', sent === 0 && el.querySelectorAll('button').length === 2, el.textContent);
+    press('1250');
+    check('picking the thousands writes them without the mark', changed === '1250');
+    press('1.25');
+    check('picking the decimal keeps the text, says how it is read, and holds the caret',
+        changed === '1250' && el.textContent.includes('Read as 1.25') && document.activeElement === el.querySelector('input'), el.textContent);
+    enter();
+    check('and Enter hands it in then', sent === 1);
+    off(); off = type('3 or 4'); enter();
+    check('an unreadable answer is not handed in, and the box says so',
+        sent === 1 && el.querySelector('input').getAttribute('aria-invalid') === 'true' && /can't be read as one number/.test(el.textContent), el.textContent);
+    off(); el.remove(); dom.window.close();
+    Object.assign(globalThis, globalsBefore);
+}
+
+// ---------------------------------------------------------------------------
+section('numeric: what a question may not be');
 
 check('a sound calculation has no defects',
     questionDefects({ question: rawNum.question, ...num, type: 'numeric' }).length === 0,

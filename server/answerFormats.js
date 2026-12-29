@@ -14,6 +14,7 @@
  */
 import { normalizeChoice, sanitizeExplanation, LATEX_NR_COMMANDS } from './agentic.js';
 import { sameOption } from './questionOptions.js';
+import { typedNumber } from './typedNumber.js';
 
 const text = (v) => (typeof v === 'string' ? v.trim() : '');
 
@@ -285,8 +286,9 @@ export const MAX_ACCEPTED_ANSWERS = 8;
 const SCIENTIFIC = /[×x*]\s*10\s*(?:\^|\*\*)?\s*([-+]?\d+)/i;
 
 /**
- * Read a number the way a learner types one, or null. Generous about NOTATION, strict
- * about VALUE:
+ * Read a number as a stored KEY writes it, or null. What a learner types is read by
+ * `typedNumber` (typedNumber.js), which knows more ways to write one; this stays as it
+ * is, so no stored key changes its value. Generous about NOTATION, strict about VALUE:
  *
  *  *  **A decimal comma.** `,` and `.` are both decimal points.
  *  * **Grouped digits.** A space, apostrophe or underscore between two digits only
@@ -756,7 +758,7 @@ export const ANSWER_FORMATS = {
             return out;
         },
         grade(q, answer) {
-            const given = parseNumber(answer);
+            const given = typedNumber(answer)?.value ?? null;
             if (given === null) return false;
             const key = parseNumber(q.correct_answer);
             if (key === null) return false;

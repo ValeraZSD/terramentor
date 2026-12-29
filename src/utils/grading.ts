@@ -5,6 +5,7 @@ import {
     formatOf, parseSequence, parseNumber, defaultTolerance, normalizeTyped, acceptedAnswers, spellingSlipOf,
     readPieces, arrangementsOf, foldPiece, formTested,
 } from '../components/answer/formats';
+import { typedNumber } from '../../server/typedNumber.js';
 import { testsToGradeBy, runnableLanguage } from '../runner/languages';
 import { runVerdict } from '../runner/verdict';
 import { loadRunner } from '../runner/load';
@@ -114,7 +115,7 @@ export function gradeLocally(
         return !!forgiveSpelling && spellingSlipOf(question, answer) !== null;
     }
     if (question.type === 'numeric') {
-        const given = parseNumber(answer);
+        const given = typedNumber(answer)?.value ?? null;
         const key = parseNumber(question.correct_answer);
         if (given === null || key === null) return false;
         const stated = Number(question.tolerance);

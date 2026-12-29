@@ -7,6 +7,7 @@ import AnswerInput from '../answer/AnswerInput';
 import AnswerKey from '../answer/AnswerKey';
 import SpellingNote from '../answer/SpellingNote';
 import SpellingOffer from '../answer/SpellingOffer';
+import { needsSettling, useDecimalMarks } from '../answer/numberReading';
 import { formatOf, answerHint, defaultAnswer, answerIsComplete, answerAsText, correctVerdict } from '../answer/formats';
 import { useStore } from '../../store';
 import ActionLine from '../ui/ActionLine';
@@ -189,7 +190,8 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     // An untouched ordering is already an answer (the served order counts);
     // prose and code are answers once something is typed.
     const answer = draft.trim() ? draft : defaultAnswer(question);
-    const submittable = answerIsComplete(question, answer);
+    const marks = useDecimalMarks(projectId);
+    const submittable = answerIsComplete(question, answer) && !needsSettling(question, answer, marks);
     const submit = () => grade(answer);
 
     // The verdict is said once, and focus that was on the Check button (gone
@@ -255,6 +257,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                         // Remounted when it opens again, so it takes the caret.
                         key={open ? 'again' : 'first'}
                         question={question}
+                        projectId={projectId}
                         value={draft}
                         onChange={(v) => { setDraft(v); onDraft?.(); }}
                         onCommit={format.commitsOnSelect ? grade : undefined}

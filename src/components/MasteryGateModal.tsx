@@ -7,6 +7,7 @@ import AnswerInput from './answer/AnswerInput';
 import AnswerReviewItem from './answer/AnswerReviewItem';
 import CheckRing, { ringStartOf, type RingStart } from './CheckRing';
 import { formatOf, answerHint, defaultAnswer } from './answer/formats';
+import { needsSettling, useDecimalMarks } from './answer/numberReading';
 import { isUnchecked, askedEntry } from './UncheckedKeyNote';
 import { gradeAnswer, needsComputer, notMarked, type GradedAnswer } from '../utils/grading';
 import { useStore } from '../store';
@@ -927,9 +928,18 @@ export default function MasteryGateModal({
     // to type in, and on the last one submits the check, as the footer's
     // main button does; not where that one keeps the check for later. The result then takes the focus the answer box held, so a
     // screen reader says whether it passed.
+    // A number that reads two ways, or not at all, is never marked as it
+    // stands: Submit opens its question instead, where the box asks.
+    const marks = useDecimalMarks(projectId);
+    const submitSettled = () => {
+        const unsettled = questions.findIndex((q, i) => !isReported(i) && needsSettling(q, answers[i] ?? '', marks));
+        if (unsettled < 0) { void handleSubmit(); return; }
+        if (unsettled === currentQ) answerArea.current?.querySelector<HTMLElement>('input')?.focus();
+        else { setTypeOn(true); setCurrentQ(unsettled); }
+    };
     const answerOnEnter = () => {
         if (currentQ < questions.length - 1) { setTypeOn(true); setCurrentQ(currentQ + 1); }
-        else if (allAnswered && canHandIn && !nowOrLater && !locked && !submitting) void handleSubmit();
+        else if (allAnswered && canHandIn && !nowOrLater && !locked && !submitting) submitSettled();
     };
     // Moved on by Enter to a question with nothing to type in (a choice): its
     // first option takes the focus the answer box held, as in a drill.
@@ -1130,6 +1140,7 @@ export default function MasteryGateModal({
                                                 <AnswerInput
                                                     key={currentQ}
                                                     question={q}
+                                                    projectId={projectId}
                                                     value={answers[currentQ] || ''}
                                                     onChange={(answer) => handleAnswer(currentQ, answer)}
                                                     // Handed in: what is on screen is what
@@ -1444,7 +1455,7 @@ export default function MasteryGateModal({
                                 check cannot be handed in at all. Three buttons do not fit a phone's row:
                                 two rows, each edge to edge. */}
                             {nowOrLater && (
-                                <Button wrap className="max-sm:w-full" onClick={handleSubmit} busy={submitting}>
+                                <Button wrap className="max-sm:w-full" onClick={submitSettled} busy={submitting}>
                                     {submitting ? t("Checking the answer…") : t("Submit mastery check")}
                                 </Button>
                             )}
@@ -1461,7 +1472,7 @@ export default function MasteryGateModal({
                                         {nothingLeft || locked ? t("Close") : t("Save for later")}
                                     </Button>
                                 ) : (
-                                    <Button variant="primary" wrap onClick={handleSubmit} disabled={!allAnswered || !canHandIn} busy={submitting}>
+                                    <Button variant="primary" wrap onClick={submitSettled} disabled={!allAnswered || !canHandIn} busy={submitting}>
                                         {submitting ? t("Checking the answer…") : t("Submit mastery check")}
                                     </Button>
                                 )}

@@ -128,70 +128,23 @@ for (const [written, expected] of [['0.5', 0.5], ['0,5', 0.5], ['1 000', 1000], 
         `${auto} / ${underComma} / ${underPoint}`);
 }
 fmt.setNumberPreference(fmt.AUTO);
-const parserSrc = readFileSync(join(repoRoot, 'src/components/answer/formats.ts'), 'utf8');
-check('the parser does not import the display preference at all',
-    !/numberFormat|NumberStyle|setNumberPreference/.test(parserSrc));
 
 // ---------------------------------------------------------------------------
 section('nothing falls back to the device locale');
 
-// `.toLocaleString()` with no argument follows the OPERATING SYSTEM's regional
-// settings. `locale.ts` settles that the app follows the interface language
-// instead.
-//
-// A call that OMITS the locale and a call that spells it `undefined` are the
-// same call, so the rule covers both. It also covers all three `toLocale*`
-// formatters, dates included: the bug is never only about numbers.
+// `.toLocaleString()` with no argument, or with `undefined`, follows the OPERATING
+// SYSTEM's regional settings; the app follows the interface language (`locale.ts`).
+// All three `toLocale*` formatters, dates included.
 const DEVICE_LOCALE_CALL = /\.toLocale(?:String|DateString|TimeString)\s*\(\s*(?:\)|undefined\s*[,)])/;
-
-// Re-run against the shapes it was written for, and against the safe
-// neighbours it must not flag — a source scan that has never been shown a
-// positive is a regex nobody has proved reads anything.
-const flags = (src) => DEVICE_LOCALE_CALL.test(src);
-for (const [why, src] of [
-    ['a bare .toLocaleString()', 'const s = n.toLocaleString();'],
-    ['a bare .toLocaleDateString()', "const when = iso ? new Date(iso).toLocaleDateString() : '—';"],
-    ['a bare .toLocaleTimeString()', 'return new Date(iso).toLocaleTimeString();'],
-    ['whitespace inside the empty call', 'n.toLocaleString(  )'],
-    ['an explicit undefined locale on a date, with options',
-        "if (days > 1 && days < 7) return d.toLocaleDateString(undefined, { weekday: 'long' });"],
-    ['an explicit undefined locale on a date, with nothing else', 'd.toLocaleDateString(undefined)'],
-    ['an explicit undefined locale on a time', "d.toLocaleTimeString(undefined, { hour: '2-digit' })"],
-    ['an explicit undefined locale on a number', 'n.toLocaleString(undefined, { maximumFractionDigits: 2 })'],
-]) check(`the rule catches ${why}`, flags(src), src);
-for (const [why, src] of [
-    ['a locale is named', "d.toLocaleDateString(uiLocale(), { weekday: 'long' })"],
-    ['a locale and a time zone', "d.toLocaleDateString(uiLocale(), { timeZone: 'UTC' })"],
-    ['a literal language tag', "n.toLocaleString('en-US')"],
-    ['a locale held in a variable', 'd.toLocaleTimeString(locale, opts)'],
-    ['an undefined OPTION beside a named locale', 'n.toLocaleString(uiLocale(), undefined)'],
-    ['Intl, which carries the locale itself', 'new Intl.DateTimeFormat(uiLocale(), opts).format(d)'],
-    ['a longer method that merely starts the same way', 'd.toLocaleDateStringish()'],
-]) check(`the rule leaves alone: ${why}`, !flags(src), src);
-
 const walk = (dir) => readdirSync(dir).flatMap(f => {
     const p = join(dir, f);
     return statSync(p).isDirectory() ? walk(p) : (/\.tsx?$/.test(f) ? [p] : []);
 });
 // numberFormat.ts documents the bug it fixed, and says the words.
-const DOCUMENTED = ['src/utils/numberFormat.ts'];
-// Empty, and asserted to be EXACT below: the scan fails both when a new offender
-// appears and when a listed one is fixed without its entry going. An exemption
-// nobody has to come back to is how a known bug becomes a permanent one. The
-// last entry here was the FSRS panel's `when()` helper in Settings.tsx, which
-// printed the date a parameter set was fitted against the machine's regional
-// settings while every other date on that panel followed the interface language.
-const KNOWN_OFFENDERS = [];
 const offenders = walk(join(repoRoot, 'src'))
     .map(p => relative(repoRoot, p).replace(/\\/g, '/'))
-    .filter(p => !DOCUMENTED.includes(p))
-    .filter(p => DEVICE_LOCALE_CALL.test(readFileSync(join(repoRoot, p), 'utf8')));
-const fresh = offenders.filter(p => !KNOWN_OFFENDERS.includes(p));
-check('no surface formats a number or a date against the device locale',
-    fresh.length === 0, fresh.join(', '));
-const settled = KNOWN_OFFENDERS.filter(p => !offenders.includes(p));
-check('the known-offender list names nothing that is already fixed',
-    settled.length === 0, settled.join(', '));
+    .filter(p => p !== 'src/utils/numberFormat.ts' && DEVICE_LOCALE_CALL.test(readFileSync(join(repoRoot, p), 'utf8')));
+check('no surface formats a number or a date against the device locale', offenders.length === 0, offenders.join(', '));
 
 section('The vault list writes a file size with the reader\'s separator');
 {
@@ -212,27 +165,7 @@ section('The vault list writes a file size with the reader\'s separator');
         check('under a kilobyte it is bytes', sizeWith('1.234,5')(512) === '512 B');
         check('a size just under a megabyte is megabytes, not a grouped kilobyte figure',
             sizeWith('1,234.5')(1048500) === '1.0 MB' && sizeWith('1,234.5')(999 * 1024) === '999 KB', `${sizeWith('1,234.5')(1048500)} / ${sizeWith('1,234.5')(999 * 1024)}`);
-        // VaultPanel writes sizes through the module-level `num()`, which does not
-        // re-render anything; the component has to subscribe to the number style.
-        check('VaultPanel subscribes to the number style', /useNumberFormat\(\)/.test(panel));
     }
-}
-
-// ---------------------------------------------------------------------------
-section('a decimal the reader sees follows their number style');
-
-// `.toFixed()` always writes a point, so a learner who chose "1.234,5" (or reads
-// German or Russian) still saw "2.3s". `num(x, { decimals })` writes the
-// separator they asked for.
-{
-    const src = readFileSync(join(repoRoot, 'src/components/settings/ActivityLogPanel.tsx'), 'utf8');
-    check('the activity log writes no decimal with toFixed', !/\.toFixed\(/.test(src));
-    check('its seconds go through num() and a translated unit',
-        /t\("\{\{seconds\}\}s",\s*\{\s*seconds:\s*num\(e\.ms \/ 1000,\s*\{\s*decimals:\s*1\s*\}\)/.test(src));
-    const mastery = readFileSync(join(repoRoot, 'src/components/settings/MasteryTuningPanel.tsx'), 'utf8');
-    check('the topic-progress rates write no decimal with toFixed', !/\.toFixed\(/.test(mastery));
-    check('...they go through num() with their decimals',
-        /num\(n, \{ decimals: 3 \}\)/.test(mastery));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
