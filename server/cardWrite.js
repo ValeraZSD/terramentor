@@ -11,6 +11,7 @@ import { cardEdited, parkedByReport, takenByReport } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
 import { apiError, keyed } from './clientError.js';
 import { marksStillTrue } from './speechMarks.js';
+import { mediaAfterEdit } from './wordChoice.js';
 import { checkScheduleWrite } from './scheduleBounds.js';
 import { SRS_STATE_FIELDS, srsSnapshot } from '../src/utils/srs.ts';
 
@@ -142,14 +143,19 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
     // An edit keeps each speech mark still true of the new text and drops the
     // rest; a card left with none goes back to the rules
     // (server/speechMarks.js).
+    const learningLanguage = () => db.prepare(`SELECT p.learning_language AS code FROM live_nodes n
+        JOIN live_projects p ON p.id = n.project_id WHERE n.id = ?`).get(before.node_id)?.code;
     if (before.say != null && ['front', 'back', 'extra', 'extra_front'].some(k => body[k] !== undefined && (body[k] ?? '') !== (before[k] ?? ''))) {
         // A field sent as null was cleared: its lines are gone, not kept.
         const next = Object.fromEntries(['front', 'back', 'extra', 'extra_front']
             .map(k => [k, body[k] !== undefined ? body[k] : before[k]]));
-        const learning = db.prepare(`SELECT p.learning_language AS code FROM live_nodes n
-            JOIN live_projects p ON p.id = n.project_id WHERE n.id = ?`).get(before.node_id)?.code;
         updates.push('say = ?');
-        values.push(marksStillTrue(before.say, next, learning));
+        values.push(marksStillTrue(before.say, next, learningLanguage()));
+    }
+    // A person's recording of the old word is not one of the new word.
+    if (before.media != null && front !== undefined && front !== before.front) {
+        updates.push('media = ?');
+        values.push(mediaAfterEdit(before.media, before.front, front, learningLanguage()));
     }
     if (updates.length > 0) {
         // Only a real SRS review (it stamps last_reviewed) counts as one; editing

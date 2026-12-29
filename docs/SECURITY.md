@@ -140,13 +140,15 @@ other limits.
     in a new library**, whatever model or provider it uses (Settings → Web & research → "Let
     answers use the web"). A library made by an earlier version keeps the setting it had: off,
     unless you had turned it on.
-  - **(f) Photos for a topic learned by sight**, from Wikimedia Commons, while a course is
+  - **(f) Photos, and recordings of words**: photos for a topic learned by sight, from Wikimedia Commons, while a course is
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
     "Photos for topics learned by sight"; and, only while (e) is on, when the assistant's photo lookup (`find_photos`) looks for photos for an answer, described under "Photos in the assistant's answers".
     Also when you press **Search** for a picture to make cards from, described under "Pictures
     found for covered cards", and when you press **Make the deck** on a deck with photos the
     assistant proposed, described under "Photos for a deck".
+    And when you press **Make the deck** on a list of words in a language the assistant
+    proposed, described under "Recordings for a deck of words".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
@@ -1336,7 +1338,7 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   run when you press them, with the switch on or off (like **Find resources**: a press is the
   request). No connection for photos starts when the app
   starts, with one exception: a deck with photos you asked for that was cut off goes on ("Photos
-  for a deck"). Otherwise it only makes, from photos already kept, the cards that have none yet.
+  for a deck"; a list of words goes on the same way, "Recordings for a deck of words"). Otherwise it only makes, from photos already kept, the cards that have none yet.
 - **Where it connects.** `commons.wikimedia.org` (the archive's search) and the archive's file
   hosts `thumb.wikimedia.org` and `upload.wikimedia.org` (the chosen photo, at the 960 px width
   the archive keeps rendered; the archive's `utm_` tags are taken off the address first). A
@@ -1407,6 +1409,30 @@ photo (at most 50 cards a deck, and a few spare ones) and downloads the photos i
   deck. Stop the task or delete the deck and it asks for nothing more.
 - **The credit** (author, licence, source page) stands beside the answer, never on the question,
   and goes along in a course file, a course bundle and an Anki export.
+
+## Recordings for a deck of words
+
+Ask the assistant for a deck of words in a language and it may propose one. Nothing connects
+until you press **Make the deck**; the proposal says that each word is looked up on Wikimedia
+Commons for a person's recording. While the task writes the cards, the app looks for a
+recording of each single word ("the house" counts as one, "good morning" does not) and keeps the
+ones it finds in your library (`server/wordRecordings.js`). A list you paste or upload yourself
+asks the archive for nothing.
+
+- **Where it connects, how often and who it says it is** are the same as for photos: the same
+  three hosts, one request at a time, the same User-Agent.
+- **What it sends.** The word itself, as the name of the sound file it asks for
+  ("File:Nl-huis.ogg") or in a search for one, and, as with photos, the app's name and version
+  and your IP address. Not your name, your other cards or anything else in your library.
+- **What is kept.** A recording under CC0, public domain, CC BY or CC BY-SA, at most 8 seconds
+  and 512 KB, as MP3. One word, one recording.
+- **When the archive does not answer** the cards are written all the same and are read by your
+  device's voice, where it has one for the language; those words are not looked up again.
+- **When it goes on by itself.** A list whose words were not all written when the app stopped goes
+  on at the next start, and looks for the recordings of the words it writes then. Stop the task
+  or delete the deck and it asks for nothing more.
+- **The credit** (speaker, licence, source page) stands under the answer, and goes along in a
+  course file, a course bundle and an Anki export.
 
 ## Photos in the assistant's answers
 
@@ -1858,8 +1884,8 @@ about ten minutes:
    topic only, with the job on or off, like **Find resources**.
    Pressing **Search** where you make cards from a picture reaches the same three hosts, for the
    words in the field only.
-   Pressing **Make the deck** on a proposed deck with photos reaches them for that deck, also after
-   a restart if it was cut off.
+   Pressing **Make the deck** on a proposed deck with photos, or on a proposed list of words in a
+   language, reaches them for that deck, also after a restart if it was cut off.
    With "Let answers use the web" on, an assistant answer that looks for photos reaches the same three
    hosts, for that answer only.
    With "Let answers use the web" on (it is, in a new library), an assistant answer that looks
