@@ -65,11 +65,12 @@ function mediaNames(media) {
 const STATE_TABLES = ['mastery_evidence', 'node_mastery', 'study_time', 'chat_conversations', 'chat_messages', 'paper_attempts',
     'mastery_claims', 'question_log', 'documents', 'node_sources', 'item_reports', 'answer_log'];
 let stateQueries = null;
-export const topicsWithState = (projectId) => {
+/** `except`: tables left out. A page record (`node_sources`) the app wrote is nothing of the learner's in a course they made. */
+export const topicsWithState = (projectId, except = []) => {
     stateQueries ??= STATE_TABLES.filter(t => db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'node_id'`).get())
-        .map(t => db.prepare(`SELECT DISTINCT node_id AS id FROM ${t} WHERE node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)`));
+        .map(t => [t, db.prepare(`SELECT DISTINCT node_id AS id FROM ${t} WHERE node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)`)]);
     const ids = new Set();
-    for (const s of stateQueries) for (const r of s.all(projectId)) ids.add(r.id);
+    for (const [t, s] of stateQueries) if (!except.includes(t)) for (const r of s.all(projectId)) ids.add(r.id);
     // A practice set this library's model wrote is the learner's too.
     for (const r of prep('SELECT DISTINCT node_id AS id FROM live_quizzes quizzes WHERE generated_by IS NOT NULL AND node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)').all(projectId)) ids.add(r.id);
     // A rating taken back leaves its row (server/lessonRatings.js) and is no longer anything of theirs.

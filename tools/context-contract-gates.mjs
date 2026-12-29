@@ -386,6 +386,7 @@ const NOT_DRIVEN = {
     'create.search_words': 'course creation',
     'short.write_now': 'course creation',
     'short.build': 'course creation',
+    'short.parts': 'course creation',
     'wordlist.choose': 'a word-list deck: no topic context',
     'wordlist.batch': 'a word-list deck: no topic context',
     'deck.choose': 'a deck on a subject: no topic context',

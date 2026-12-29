@@ -1063,9 +1063,9 @@ export default function AtlasView() {
     // Two snap points, folded and open, and the handle between them is both a
     // button and a grip: a tap (or Enter) toggles it, a drag moves the sheet
     // with the finger, and letting go settles on the snap point the finger was
-    // flung towards, or on the nearer one after a slow drag (`sheetGesture.ts`,
-    // pinned by `atlas-sheet-gates.mjs`). Pointer capture, so a finger that
-    // leaves the strip mid-drag still drives it; one finger only.
+    // flung towards, or on the nearer one after a slow drag (`sheetGesture.ts`).
+    // Pointer capture, so a finger that leaves the strip mid-drag still drives
+    // it; one finger only.
     const sheetPx = (px: number | null, animate = false) => {
         const el = sheetRef.current;
         if (!el) return;

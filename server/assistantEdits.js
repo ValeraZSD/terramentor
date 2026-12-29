@@ -46,6 +46,7 @@ import { persistDocument } from './stagedDocuments.js';
 import { documentChunkIds, freeDocumentAssets } from './documentAssets.js';
 import { KeyedError } from './clientError.js';
 import { undoOutline } from './outlineEdits.js';
+import { undoParts } from './courseParts.js';
 import { recordedFrom, undoSettingEdit } from './settingChanges.js';
 import { aiConfigured } from './ai.js';
 import { createAskedDeck, startWordListWork, wordListStatus } from './wordListDeck.js';
@@ -275,6 +276,7 @@ export function undoAssistantEdit(editId) {
     if (rec.kind === 'link') return undoLink(rec);
     if (rec.kind === 'attachment') return undoAttachment(rec);
     if (rec.kind === 'outline') return undoOutline(rec);
+    if (rec.kind === 'parts') return undoParts(rec);
     if (rec.kind === 'setting' || rec.kind === 'search_link') return undoSettingEdit(rec);
     const k = KINDS[rec.kind];
     const row = k?.read(rec.target_id);
