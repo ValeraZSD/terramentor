@@ -105,11 +105,11 @@ check('a search in one course stays in it', titles(searchAll('energy', { project
         return id;
     };
     const small = course('Small'), big = course('Big');
-    topic(small, 'Quokka diet');
+    for (const t of ['diet', 'habitat', 'smile', 'young']) topic(small, `Quokka ${t}`);
     for (let i = 0; i < 9; i++) topic(big, `Quokka ${i}`);
     const places = near => searchAll('quokka', { near, limit: 6 }).nodes.map(r => (r.projectId === near ? 'here' : 'other')).join(' ');
-    check('the open course comes first, the rest fills what it leaves', places(small), 'here other other other other other');
-    check('… and a big open course keeps its full list without pushing the others out', places(big), 'here here here here here here other');
+    check('the open course comes first, the rest fills what it leaves', places(small), 'here here here here other other other');
+    check('… and a big open course keeps its full list without pushing the others out', places(big), 'here here here here here here other other other');
     const near = searchAll('quoka', { near: small }).nodes[0];
     check('a misspelt word\'s result says it is a near-miss', [near?.title, near?.fuzzy], ['Quokka diet', true]);
     // One long file has a piece for every place; the short one is still found.

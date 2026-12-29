@@ -164,6 +164,9 @@ section('inside a course the whole library is searched, the course first');
     const missed = await open(answer([], [{ ...node, fuzzy: true }, there]), { state: inCourse });
     check('a near-miss here does not stand over a real match elsewhere', missed.groups()[0]?.startsWith('Topics in other courses'), missed.groups().join(' | '));
     missed.close();
+    const named = await open({ ...answer([], [{ ...node, matchField: 'description', score: 0.5 }, there]), projects: [{ type: 'project', projectId: 3, title: 'Limits', matchField: 'name', snippet: '', matchRanges: [], score: 2 }] }, { state: inCourse });
+    check('a course named by the words stands over a weaker match in this course', named.groups().map(g => g.split(' > ')[0]).join(' | ') === 'Courses | Topics in this course | Topics in other courses', named.groups().join(' | '));
+    named.close();
     // Settings lies over the course loaded last, which is not on screen.
     const away = await open(answer([], [node, there]), { state: { view: 'settings', currentProjectId: 1 } });
     check('outside a course there is one list and no course is put first', !away.asked.at(-1)?.near && away.groups()[0]?.startsWith('Topics >'), away.groups().join(' | '));

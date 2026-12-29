@@ -112,6 +112,20 @@ function routeStore() {
 }
 const resourcesOf = (s) => s.get().resources.map(r => r.node_id).join(',');
 
+section('a pressed search result waits only for the page it leads to');
+{
+    const s = routeStore();
+    const press = (target) => s.get().setSearchTarget(target);
+    const go = async (...to) => { const r = s.route(...to); s.nodes.calls.splice(0).forEach(c => c.res([node(11, 1)])); await r; await settle(); return s.get().searchTarget; };
+    press({ kind: 'resource', id: 111, nodeId: 11 });
+    check('a link in the topic opened is kept for its list', (await go(1, 11))?.id === 111);
+    press({ kind: 'resource', id: 9, nodeId: 12 });
+    check('a link that is gone is dropped', await go(1, 12) === null);
+    press({ kind: 'document', id: 4, title: 'x', projectId: 2, words: 'x' });
+    check('a file is kept for its own course\'s files', (await go(2, null, 'vault'))?.id === 4);
+    check('… and dropped on any other page', await go(2, null, 'tree') === null);
+}
+
 // ---------------------------------------------------------------------------
 section('a route answered late does not land on the route after it');
 {

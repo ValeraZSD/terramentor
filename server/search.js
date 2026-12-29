@@ -459,12 +459,12 @@ const corpusResourcesStmt = db.prepare(`
 `);
 // A file's name and course; its text is searched in the index. One attached to a
 // topic alone belongs to that topic's course. A file that could not be read has
-// no text to open.
+// no text to open, and one of no course has no page to open on.
 const corpusDocumentsStmt = db.prepare(`
     SELECT d.id, d.title, d.node_id, COALESCE(d.project_id, n.project_id) AS project_id
     FROM live_documents d
     LEFT JOIN live_nodes n ON n.id = d.node_id
-    WHERE d.status IS NOT 'failed'
+    WHERE d.status IS NOT 'failed' AND COALESCE(d.project_id, n.project_id) IS NOT NULL
     ORDER BY d.id
 `);
 // A topic's own text, for the snippet of one that made the cut.

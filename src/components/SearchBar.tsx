@@ -364,12 +364,13 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         ];
     }, [searchResults, instantResults, hasKeyboard, phoneNav, syncShown]);
 
-    // Trigger backend search on debounced query
+    // Trigger backend search on debounced query, and again in another course:
+    // the answer puts the open one first.
     useEffect(() => {
         if (debouncedQuery.trim().length >= 2) {
             performSearch(debouncedQuery);
         }
-    }, [debouncedQuery, performSearch]);
+    }, [debouncedQuery, course, performSearch]);
 
     // Reset selected index when results change
     useEffect(() => {
@@ -482,8 +483,10 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     };
 
     // One group per kind, best first. Inside a course each kind stands twice:
-    // this course's, then the rest of the library's. The rest goes first only
-    // when this course has nothing but near-misses and the rest a real match.
+    // this course's, then the other courses'. A course's own name and a setting
+    // belong to neither half: they stand among this course's by their score.
+    // This course goes last only when it has nothing but near-misses and the
+    // others a real match.
     const groups = useMemo(() => {
         const found = new Map<string, { key: string; type: SearchResultItem['type']; here: boolean; best: number; sure: boolean; items: SearchResultItem[] }>();
         for (const item of allResults) {
@@ -496,8 +499,10 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
             found.set(key, group);
         }
         const all = [...found.values()].sort((a, b) => b.best - a.best);
-        const here = all.filter(g => g.here), library = all.filter(g => !g.here);
-        return here.some(g => g.sure) || !library.some(g => g.sure) ? [...here, ...library] : [...library, ...here];
+        const here = all.filter(g => g.here), others = all.filter(g => !g.here && g.type in HERE);
+        return here.some(g => g.sure) || !others.some(g => g.sure)
+            ? [...all.filter(g => !others.includes(g)), ...others]
+            : [...all.filter(g => !g.here), ...here];
     }, [allResults, course]);
 
     // In display order: the arrow keys walk the rows as they stand.
