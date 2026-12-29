@@ -521,7 +521,9 @@ const settingsOf = (all, courses) => Object.fromEntries(Object.entries(all).filt
 async function compare(phone, what, { courses = everywhere, least = 300, expected = hereOnly } = {}) {
     const bad = new Map();
     let same = 0, notHere = 0;
-    for (const url of reads(courses)) {
+    const again = new Set();
+    const all = reads(courses);
+    for (const url of all) {
         const [a, b] = await Promise.all([onServer('GET', url), phone.ask('GET', url).catch(err => ({ status: 0, body: err.message }))]);
         // Of the courses there are, those that are here.
         if (url === '/api/projects') a.body = a.body.filter(p => courses.includes(p.id));
@@ -534,6 +536,8 @@ async function compare(phone, what, { courses = everywhere, least = 300, expecte
             continue;
         }
         const d = differences({ status: a.status, body: a.body }, { status: b.status, body: b.body });
+        // A card may come due between the two replies: both are asked once more.
+        if (d.length && !again.has(url)) { again.add(url); all.push(url); if (process.env.ALL) console.log('asked again', url, d.slice(0, 3)); continue; }
         if (d.length) bad.set(url, d); else same++;
     }
     const lines = [...bad].map(([url, d]) => `${url}\n            ${d.slice(0, process.env.ALL ? 40 : 6).join('\n            ')}`);

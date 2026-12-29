@@ -460,7 +460,7 @@ console.log('\n--- 3. one load, and only from a server that is there ---');
         };
         const secs = () => (clock.now() - T0) / 1000;
         globalThis.__plain = 0; globalThis.__reduced = reduced;
-        globalThis.window = { terramentorReload: film, matchMedia: () => ({ matches: forced }), stop: () => { seen.stopped++; }, location: { reload: () => {
+        globalThis.window = { terramentorReload: film, addEventListener: () => {}, matchMedia: () => ({ matches: forced }), stop: () => { seen.stopped++; }, location: { reload: () => {
             seen.loads++; seen.at.push(secs());
             if (takenOver !== null && (seen.loads === 1 || !answers)) clock.setTimeout(() => worker.dispatchEvent(new Event('controllerchange')), takenOver);
             else if (answers) loaded = true;
