@@ -75,6 +75,7 @@ import * as pagePhotoApi from './routes/pagePhoto.js';
 import * as ankiApi from './routes/anki.js';
 import * as bundleApi from './routes/bundle.js';
 import * as courseUpdatesApi from './routes/courseUpdates.js';
+import * as coursePartsApi from './routes/courseParts.js';
 import * as scheduleApi from './routes/schedule.js';
 import * as completionApi from './routes/completion.js';
 import * as decksApi from './routes/decks.js';
@@ -503,6 +504,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(ankiApi.routes);
     mount(bundleApi.routes);
     mount(courseUpdatesApi.routes);
+    mount(coursePartsApi.routes);
     mount(scheduleApi.scheduleRoutes);
     mount(completionApi.routes);
     mount(scheduleApi.scheduleEditRoutes);

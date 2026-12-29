@@ -607,7 +607,7 @@ export function describeConnectionFailure({ status, body = '', message = '', cau
     return { reason: 'other', status: status || null, detail: (message || body).slice(0, 300) };
 }
 
-function failureOf(err) {
+export function failureOf(err) {
     // Never sent, for want of the learner's yes (modelPermission.js): no verdict on the connection.
     if (err?.modelPermission === true) return { reason: 'other', detail: clientError(err, 403), notTried: true };
     return describeConnectionFailure({

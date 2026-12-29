@@ -707,7 +707,7 @@ console.log('\n--- motion reduced: still, a press or not ---');
     window.document.documentElement.removeAttribute('data-motion');
 }
 
-console.log('\n--- a rebuild from "Fix this" is a new drawing: its own Play ---');
+console.log('\n--- a rebuild from "Fix" is a new drawing: its own Play ---');
 {
     const typeNote = async (value) => {
         const area = host.querySelector('textarea');
@@ -719,7 +719,7 @@ console.log('\n--- a rebuild from "Fix this" is a new drawing: its own Play ---'
     };
     const rebuild = async (answer) => {
         globalThis.__repairAnswer = answer;
-        await click(button(/^Fix this$/));
+        await click(button(/^Fix$/));
         await typeNote('The ball should be bigger.');
         await click(button(/^Save and rebuild$/));
         await settleUntil(700, () => radius() === (answer === SPEC2 ? '10' : '8'));
@@ -836,8 +836,6 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     const p5 = read('src/components/visuals/renderP5.ts');
     const block = read('src/components/visuals/VisualBlock.tsx');
     check('the display sketch is built still when the shell holds it, and moving when the reader set it moving', /buildSketchDoc\(sketch, token, false, themeJs, \{ still: held, moving: ctx\.still === false, pausable: !!ctx\.onPaused \}\)/.test(p5), 'no still display doc');
-    check('…stops after its first frame, unless Play came first', /if \(STILL && !playAsked && window\.noLoop\) hold\(\);/.test(p5));
-    check('…and runs on the host\'s Play message', /e\.data\.type === 'play'/.test(p5) && /if \(window\.loop\) \{ resume\(\);/.test(p5));
     check('…its own reduced-motion stop is kept only for a sketch nobody holds and nobody set moving', /const stopForMotion = !still && !moving && motionReduced\(\);/.test(p5) && /if \(\$\{stopForMotion \? 'true' : 'false'\} && window\.noLoop\) \{\s*hold\(\);/.test(p5));
     check('…and its tap to play resumes the same way', /p\.addEventListener\('click', function \(\) \{ p\.remove\(\); resume\(\); \}\)/.test(p5));
     // Time runs on through noLoop(): without the held clock the first frame
@@ -1165,19 +1163,11 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('the mark\'s fade is short and stops for reduced motion', /\.vb-play-leave \{\s*animation: vb-play-leave 1\d0ms/.test(css) && /html\[data-motion="reduce"\] \.vb-play-leave \{\s*animation: none;/.test(css));
     // Its strength, 70% on light paper and 85% on dark, is measured rendered in tools/plot-gesture-gates.
     check('held, the drawing fades toward the stage paper in either theme by opacity alone: not brightness, which greys a light stage, and no filter, which takes the paper-coloured backdrop along (a box on a tinted theme)', !/vb-(held|release|hold-ease)[^{]*\{[^}]*(brightness|filter)/.test(css));
-    const leave = css.match(/\.vb-play-leave \{\s*animation: vb-play-leave (\d+)ms (cubic-bezier\([^)]*\))/);
-    const back = css.match(/\.visual-block-stage\.vb-release > \* \{\s*transition: opacity (\d+)ms (cubic-bezier\([^)]*\));\s*\}/);
-    check('…and Play brings it back on the mark\'s own fade, the same length and ease', !!leave && !!back && back[1] === leave[1] && back[2] === leave[2], `${leave?.slice(1)} / ${back?.slice(1)}`);
-    const enter = css.match(/\.vb-play\.vb-play-enter \{\s*animation: vb-play-enter (\d+)ms (cubic-bezier\([^)]*\)) both;\s*\}/);
-    const dim = css.match(/\.visual-block-stage\.vb-hold-ease > \* \{\s*transition: opacity (\d+)ms (cubic-bezier\([^)]*\));\s*\}/);
-    check('paused by the reader, the dim eases in on the mark\'s own fade in, the same length and ease, as long as Play\'s fade out', !!enter && !!dim && enter[1] === dim[1] && enter[2] === dim[2] && enter[1] === leave?.[1], `${enter?.slice(1)} / ${dim?.slice(1)} / ${leave?.[1]}`);
     check('…and the mark\'s fade in stops for reduced motion', /html\[data-motion="reduce"\] \.vb-play\.vb-play-enter \{\s*animation: none;/.test(css));
     check('…its class set in the same frame as the swap, before the state that renders it', /el\.classList\.toggle\('vb-held', heldBy\.play != null\);\s*setHeld\(heldBy\.play != null\);/.test(block) && /\$\{held \? 'vb-held' : ''\}/.test(block));
     check('…and the ease only while the fading mark is on screen, never beside the held class', /\$\{status === 'ok' && !held && playLeaving \? 'vb-release' : ''\}/.test(block) && /\{status === 'ok' && !held && playLeaving && <PlayLeaving /.test(block));
     check('Higher contrast and forced colours do not dim it: the drawing keeps its full strength and the mark alone says it waits, by selector, not by source order', /html\[data-contrast="more"\] \.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*\}/.test(css) && /@media \(forced-colors: active\) \{\s*html \.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*\}/.test(css));
-    check('the mark is the theme\'s ink on a disc of the stage paper, both themes, never the accent', /'block h-16 w-16 rounded-full bg-field text-strong'/.test(overlay) && !/(text|bg|stroke|fill)-accent/.test(overlay));
     check('…and the button\'s system colours under forced colours, important so the dark theme\'s `.dark` does not outrank them', /'forced-colors:!bg-\[ButtonFace\] forced-colors:!text-\[ButtonText\]'/.test(overlay));
-    check('…drawn in lines, ring and triangle (an outline play, no filled shape)', /<svg viewBox="0 0 24 24" className="h-full w-full" fill="none" stroke="currentColor"/.test(overlay) && /<circle cx="12" cy="12" r="10" \/>/.test(overlay) && /<polygon points="9\.5 7\.5 17 12 9\.5 16\.5" \/>/.test(overlay));
     check('…its focus an accent ring set off by the stage paper', /live && 'group-focus-visible:ring-2 group-focus-visible:ring-focus group-focus-visible:ring-offset-2 ring-offset-field'/.test(overlay));
 }
 

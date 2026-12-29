@@ -44,6 +44,7 @@ import { useItemReports } from '../../utils/itemReportStore';
 import { feedRowRef } from '../../utils/itemReports';
 import OwnLine from '../ui/OwnLine';
 import { LoadFailedPage } from '../LoadFailed';
+import { percent } from '../../utils/percent';
 
 /**
  * The home page: a vertical learning feed, read like a book.
@@ -860,7 +861,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
                         <p className="flex items-center justify-center gap-2 text-center text-sm text-slate-500 dark:text-slate-400 py-4">
                             <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                             {tr("Writing more lessons")}
-                            {generatingPct != null && <span className="tabular-nums">· {generatingPct}%</span>}
+                            {generatingPct != null && <span className="tabular-nums">· {percent(generatingPct)}</span>}
                             <span className="hidden sm:inline">{tr("— they'll appear here as they're ready.")}</span>
                         </p>
                     ) : scoped ? (

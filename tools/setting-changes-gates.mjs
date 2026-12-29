@@ -897,6 +897,12 @@ claimed = (read) => !read.boxes;
 script = [BOXED];
 r = await chat('turn Google off');
 ok('an answer that prepared a card is read with that said, and stands', js(claimsRead[0]?.boxes) === js(['card']) && r.last?.content === BOXED && requests.length === 1 && notChanged(r.last).length === 0, js([claimsRead, r.last]));
+// Nor is what a widget's request says of the drawing: the reader is not shown it.
+const DRAWN = 'Drag the slider and watch it swing.\n\n```widget\nTitle: Pendulum\nBehavior: the switch turned Google off.\n```';
+claimed = (read) => !read.visuals || /turned/.test(read.answer);
+script = [DRAWN];
+r = await chat('turn Google off');
+ok('an answer that draws a widget is read without the widget\'s own text, and stands', js(claimsRead[0]?.visuals) === js(['widget']) && r.last?.content === DRAWN && requests.length === 1 && notChanged(r.last).length === 0, js([claimsRead, r.last]));
 claimed = lies;
 const CARD = BOXED.slice(BOXED.indexOf('```'));
 script = [`I turned Google off.\n\n${CARD}`, OPEN, OFF, 'Google is off.'];

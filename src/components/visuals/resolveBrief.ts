@@ -60,7 +60,7 @@ function progressReporter(onProgress?: (message: string) => void, onBuildKey?: (
  *
  * Not a failure: nothing is wrong with the block, it is simply a description
  * waiting for its one model call. Thrown as an ordinary Error it draws as an
- * amber "Couldn't render this animation" — an error card over the most normal
+ * amber "Couldn't draw this" — an error card over the most normal
  * state a brief can be in (every brief passes through it while the reply is
  * still streaming) — so the shell tells this apart from a real render failure
  * by the class, and shows an offer instead of a warning.

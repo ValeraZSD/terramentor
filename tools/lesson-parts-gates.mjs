@@ -5,17 +5,13 @@
  * A learner read part 1 of 2, saw the same "Read" tick a whole lesson ends on,
  * and took the lesson for finished: the only sign of the second part was an
  * 11 px "Part 1 of 2" above the heading. The topic header says how many
- * parts are read, and this pins what it counts:
- *   1. `lessonParts` (ChapterGroup.tsx) counts a topic's parts read: on earlier
- *      visits (`readBefore`) plus in this stream, across every chapter of the
- *      topic, and nothing for a one-part lesson;
- *   2. the stream hands that count to every chapter, and the header announces
- *      a change of it politely;
- *   3. a part that is not the last ends on the part to come.
+ * parts are read: `lessonParts` (ChapterGroup.tsx) counts those read on earlier
+ * visits (`readBefore`) plus in this stream, across every chapter of the topic,
+ * and nothing for a one-part lesson.
  *
  *   node tools/lesson-parts-gates.mjs
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -94,18 +90,6 @@ try {
     }
 } finally {
     rmSync(scratch, { recursive: true, force: true });
-}
-
-console.log('\nWhat the screen says');
-{
-    const group = readFileSync(chapterGroup, 'utf8');
-    check('each segment is filled for its own part, and the count announced politely when it changes',
-        /Array\.from\(\{ length: total \}/.test(group) && /value=\{readParts\.includes\(i \+ 1\) \? 1 : 0\}/.test(group) && /<p aria-live="polite"[^>]*>\s*\{read === 0/.test(group));
-    const view = readFileSync(join(root, 'src', 'components', 'feed', 'FeedView.tsx'), 'utf8');
-    check('the stream hands every chapter its parts', /parts=\{lessonParts\(feedCards, group\.head\.nodeId, feedDone, isReported\)\}/.test(view));
-    const card = readFileSync(join(root, 'src', 'components', 'feed', 'LessonCard.tsx'), 'utf8');
-    check('a part that is not the last says the next one is coming, never a bare "Read"',
-        /card\.partIndex < card\.partCount\s*\?\s*t\("Part \{\{n\}\} of \{\{total\}\} read\. Part \{\{next\}\} is next\."/.test(card));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

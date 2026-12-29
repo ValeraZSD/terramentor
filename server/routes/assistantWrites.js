@@ -137,13 +137,15 @@ app.post('/api/assistant/outline', (req, res) => {
 });
 
 // A word list the assistant proposed: the deck is made on the press and a task
-// chooses its words and writes its cards (server/wordListDeck.js).
+// chooses its words and writes its cards (server/wordListDeck.js). A deck on
+// any other subject (`subject`) teaches no language: only its own is judged.
 app.post('/api/assistant/word-lists', (req, res) => {
-    for (const field of ['wordLanguage', 'translateTo']) {
+    const { subject, wordLanguage: _none, ...deck } = req.body || {};
+    for (const field of subject ? ['translateTo'] : ['wordLanguage', 'translateTo']) {
         if (!req.body?.[field] || !isSupportedLanguage(req.body[field])) return res.status(400).json(apiError(`${field} is not a language this app knows`));
     }
     try {
-        res.json(makeAssistantWordList(req.body || {}, { origin: requestOrigin(req, { surface: 'assistant' }) }));
+        res.json(makeAssistantWordList(subject ? deck : req.body || {}, { origin: requestOrigin(req, { surface: 'assistant' }) }));
     } catch (e) {
         sendEditError(res, e);
     }

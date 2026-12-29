@@ -4,8 +4,9 @@
 // Every tab is a window of its own and nothing of it is throttled: a tab in the
 // background of another would run its timers once a second.
 
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -26,7 +27,8 @@ export async function startTabs(exe, profile, { more = [], timeZone = null, trie
     const portFile = join(profile, 'DevToolsActivePort');
     rmSync(portFile, { force: true });
     // One that was killed opens its pages again by itself, beside those a suite asks for.
-    rmSync(join(profile, 'Default', 'Sessions'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    // Not waited for with the process standing still, here and in `kill`: a suite's server is often in it, and every other page would find it silent.
+    await rm(join(profile, 'Default', 'Sessions'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     // A Linux CI runner refuses Chromium's own process sandbox.
     const flags = process.platform === 'linux' && process.env.CI ? ['--no-sandbox', ...FLAGS] : FLAGS;
     // Edge started with this variable starts itself again without it, and the process here would end at once.
@@ -118,7 +120,7 @@ export async function startTabs(exe, profile, { more = [], timeZone = null, trie
 
     /** End every process of it at once, as a phone that kills an app does: nothing is told and nothing is written. */
     const kill = async () => {
-        if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        if (process.platform === 'win32') await new Promise((r) => { spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).once('error', r).once('exit', r); });
         else proc.kill('SIGKILL');
         await Promise.race([exited, sleep(10_000)]);
     };

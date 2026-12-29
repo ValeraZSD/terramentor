@@ -12,6 +12,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { extractWords, findMatchRanges, prepareFields, rankPrepared } from './search.js';
 import { settingRefused } from './extension.js';
+import { interfaceCodeOf } from './interfaceCode.js';
 import { signsStay } from './signs.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingHref } from './settingsIndex.js';
 
@@ -48,12 +49,13 @@ const KEYS = new Set([
 const tables = new Map();
 
 /**
- * The base code of a language tag ("pt-BR" → "pt") when the app has that
- * language, else 'en'. Only the ~20 codes with a locale file pass, so the
- * caches below, keyed by it, stay that size whatever a request sends.
+ * The base code of a language tag ("pt-BR" → "pt", "zh-TW" → "zh-Hant",
+ * `interfaceCode.js`) when the app has that language, else 'en'. Only the
+ * codes with a locale file pass, so the caches below, keyed by it, stay that
+ * size whatever a request sends.
  */
 export function baseLanguage(lang) {
-    const base = String(lang || '').trim().split(/[-_]/)[0].toLowerCase();
+    const base = interfaceCodeOf(lang);
     return knownLanguages().includes(base) ? base : 'en';
 }
 
@@ -198,12 +200,14 @@ export function searchSettings(query, { lang = 'en', limit = 6, desktop = proces
     // in the app's language. A near miss here does not stop that: "motyw" is
     // a typo of Motion in English and the very word for Theme in Polish, and
     // a language holding the words as typed wins over a typo in this one.
+    // Typos are forgiven in the app's language only: across two dozen others
+    // some word is always one letter off ("banana" and Czech "barva").
     let found = table;
     if (!whole && (q.length >= 3 || NO_SPACES.test(q))) {
         for (const other of otherLanguages(base)) {
             const rows = rowsIn(other);
             const these = shortWordsWhole(q, rankIn(q, rows), rows);
-            if (!these.hits.length) continue;
+            if (!these.hits.length || !these.whole) continue;
             const better = these.whole !== whole ? these.whole : (these.hits[0].score > (hits[0]?.score ?? 0));
             if (better) { ({ hits, whole } = these); found = tableOf(other); }
         }

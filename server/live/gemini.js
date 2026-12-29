@@ -435,7 +435,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
          */
         answer(id, name, response, scheduling) {
             if (wanted === 'closed') return;
-            const msg = JSON.stringify({ toolResponse: { functionResponses: [{ id, name, response: scheduling ? { ...response, scheduling } : response }] } });
+            const msg = JSON.stringify({ toolResponse: { functionResponses: [{ id, name, response, ...(scheduling && { scheduling }) }] } });
             if (ready && sendNow(msg)) return;
             heldAnswers.push(msg);
         },

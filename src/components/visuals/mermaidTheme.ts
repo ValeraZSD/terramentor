@@ -84,6 +84,18 @@ function scaleStroke(hue: string, palette: VisualPalette): string {
     return rgbToHex(ensureContrast(rgb, bg, 3));
 }
 
+/** A hue at full strength: a pastel written for white paper is the same colour, meant faint. */
+export function strongHue(hue: string): string {
+    return rgbToHex(ensureContrast(parseColor(hue) ?? { r: 0, g: 0, b: 0 }, { r: 1, g: 1, b: 1 }, 2.4));
+}
+
+/** A box in one hue: its surface, its outline and the words on it, always chosen together. */
+export function nodeTone(hue: string, palette: VisualPalette): string {
+    const strong = strongHue(hue);
+    const fill = scaleSurface(strong, palette);
+    return `fill:${fill},stroke:${scaleStroke(strong, palette)},color:${readableOn(fill)}`;
+}
+
 /**
  * Mermaid's `themeVariables` for the theme currently on screen.
  *
@@ -100,6 +112,10 @@ export function mermaidThemeVariables(palette: VisualPalette): Record<string, st
     const nodeFill = p.dark ? mixColors(p.bg, '#ffffff', 0.09) : mixColors(p.bg, p.accent, 0.06);
     const nodeInk = readableOn(nodeFill);
     const altFill = p.dark ? mixColors(p.bg, '#ffffff', 0.16) : mixColors(p.bg, p.accent, 0.12);
+    // Quiet, so a box the author gave a hue is the one that stands out.
+    // On a dark page half the accent all but vanished, so there it is lifted to 3:1.
+    const softLine = mixColors(p.accent, p.bg, 0.5);
+    const nodeLine = p.dark ? scaleStroke(softLine, p) : softLine;
     const clusterFill = p.dark ? mixColors(p.bg, '#ffffff', 0.04) : mixColors(p.bg, p.accent, 0.03);
 
     const vars: Record<string, string> = {
@@ -108,7 +124,7 @@ export function mermaidThemeVariables(palette: VisualPalette): Record<string, st
 
         primaryColor: nodeFill,
         primaryTextColor: nodeInk,
-        primaryBorderColor: p.accent,
+        primaryBorderColor: nodeLine,
         secondaryColor: altFill,
         secondaryTextColor: readableOn(altFill),
         secondaryBorderColor: p.border,
@@ -117,7 +133,7 @@ export function mermaidThemeVariables(palette: VisualPalette): Record<string, st
         tertiaryBorderColor: p.border,
 
         mainBkg: nodeFill,
-        nodeBorder: p.accent,
+        nodeBorder: nodeLine,
         nodeTextColor: nodeInk,
         titleColor: p.fg,
         textColor: p.fg,
@@ -133,7 +149,7 @@ export function mermaidThemeVariables(palette: VisualPalette): Record<string, st
 
         // Sequence diagrams: the actor boxes, the lifelines and the notes.
         actorBkg: nodeFill,
-        actorBorder: p.accent,
+        actorBorder: nodeLine,
         actorTextColor: nodeInk,
         actorLineColor: p.muted,
         signalColor: p.fg,
@@ -144,8 +160,9 @@ export function mermaidThemeVariables(palette: VisualPalette): Record<string, st
         activationBkgColor: altFill,
         activationBorderColor: p.accent,
         sequenceNumberColor: readableOn(p.accent),
-        noteBkgColor: altFill,
-        noteTextColor: readableOn(altFill),
+        // The page itself, so a note reads the same on every tinted band.
+        noteBkgColor: p.bg,
+        noteTextColor: p.fg,
         noteBorderColor: p.border,
 
         // State / class / ER.

@@ -197,7 +197,7 @@ export default function CompletionSummary() {
     const actions: SummaryAction[] = alreadyFiled
         ? [{ label: t("Done"), run: () => closeCompletion(), busy: false }]
         : [
-            { label: t("Move it to Completed"), run: fileAsCompleted, busy: filing },
+            { label: t("Move it to Finished"), run: fileAsCompleted, busy: filing },
             { label: t("Keep it in Active"), run: () => closeCompletion(), busy: false },
         ];
     const note = alreadyFiled ? '' : filingNote(data, text);

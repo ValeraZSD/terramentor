@@ -83,7 +83,7 @@ export type ProviderGroup = { id: ProviderInfo['group']; title: string; hint?: s
 export const PROVIDER_GROUPS: ProviderGroup[] = [
     { id: 'signin', title: k("Sign in with an account"), hint: k("Log in on their own page; no key to copy.") },
     { id: 'key', title: k("Paste an API key"), hint: k("Each needs a key made on that company's website.") },
-    { id: 'local', title: k("Run it yourself") },
+    { id: 'local', title: k("Run a model yourself") },
 ];
 
 /**

@@ -27,7 +27,7 @@ import { userSearchWords } from './projectFields.js';
 import { KeyedError } from './clientError.js';
 import { normalizeSpeechMarks, MAX_MARK_TEXT } from './speechMarks.js';
 import { storedMarks } from './photoMarkShapes.js';
-import { coversFromFile } from './pictureCovers.js';
+import { coversFromFile, pictureCredit } from './pictureCovers.js';
 
 export const VALID_NODE_STATUSES = ['not_started', 'in_progress', 'completed', 'skipped'];
 
@@ -556,7 +556,9 @@ function normalizeCardMedia(raw, where, warnings) {
             // `say`: the words a recording says (its card's speech mark,
             // server/speechMarks.js), so its button is named by them. Whole or not at all.
             const say = typeof m.say === 'string' && m.say.trim() && m.say.length <= MAX_MARK_TEXT ? m.say.trim() : null;
-            clean.push({ name, ...(kind ? { kind } : {}), ...(typeof m.alt === 'string' && m.alt ? { alt: m.alt.slice(0, 500) } : {}), ...(at ? { at } : {}), ...(say ? { say } : {}) });
+            // Who made a photo and its licence: it has to travel with the picture.
+            const credit = pictureCredit(m.credit);
+            clean.push({ name, ...(kind ? { kind } : {}), ...(typeof m.alt === 'string' && m.alt ? { alt: m.alt.slice(0, 500) } : {}), ...(at ? { at } : {}), ...(say ? { say } : {}), ...(credit ? { credit } : {}) });
         }
         if (clean.length) { out[side] = clean; any = true; }
     }

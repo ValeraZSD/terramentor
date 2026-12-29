@@ -2,7 +2,7 @@
 // (Settings, About shows them: src/components/settings/LicensesDialog.tsx).
 //
 // Vite writes the list itself (`build.license`) from the modules it bundled.
-// What reaches the bundle as finished text is not among them: three.js, the
+// What reaches the bundle as finished text is not among them: three.js, the widget libraries, the
 // code runner's worker and the study engine, which their plugins build apart, and
 // the reset Tailwind puts at the top of the stylesheet. This adds those.
 

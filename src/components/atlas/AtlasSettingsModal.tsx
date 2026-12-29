@@ -271,7 +271,7 @@ export default function AtlasSettingsModal({
                     <SettingGroup title={tr("The map")}>
                         <SettingRow
                             label={tr("Region names")}
-                            hint={tr("Off leaves the course’s line on a map of colour alone.")}
+                            hint={tr("When off, the names are hidden while a course is traced, so only its route shows on the map.")}
                             control={
                                 <Switch
                                     checked={settings.regionNames}

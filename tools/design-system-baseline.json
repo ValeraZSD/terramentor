@@ -790,7 +790,7 @@
   "hex": 17
  },
  "src/components/visuals/palette.ts": {
-  "hex": 47
+  "hex": 57
  },
  "src/components/visuals/renderAnimation.ts": {
   "raw": 2,
@@ -801,10 +801,6 @@
  },
  "src/components/visuals/renderScene3d.ts": {
   "hex": 11
- },
- "src/components/visuals/renderWidget.ts": {
-  "raw": 4,
-  "dark": 2
  },
  "src/components/visuals/sandboxTheme.ts": {
   "hex": 29

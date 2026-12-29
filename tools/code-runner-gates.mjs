@@ -119,7 +119,7 @@ section('1. the policies, exactly');
     check('the shell carries exactly one script, the bootstrap', (frameModule.RUNNER_FRAME_HTML.match(/<script\b/g) || []).length === 1
         && frameModule.RUNNER_FRAME_HTML.includes(`<script>${RUNNER_FRAME_SCRIPT}</script>`));
     const sd = directives(sandboxModule.SANDBOX_FRAME_CSP);
-    check('the visuals\' shell did not gain eval or wasm', !/unsafe-eval|wasm-unsafe-eval|blob:/.test(String(sd['script-src'])), String(sd['script-src']));
+    check('the visuals\' shell did not gain eval or wasm', !/unsafe-eval|wasm-unsafe-eval/.test(String(sd['script-src'])), String(sd['script-src']));
 
     const host = read('src/runner/frameHost.ts');
     check('the frame is sandboxed to exactly allow-scripts', /export const RUNNER_SANDBOX = 'allow-scripts';/.test(host)

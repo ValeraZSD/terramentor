@@ -270,7 +270,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                         {!profileFocused && userProfile && (
                             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                                 <span className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface/85 text-xs font-medium text-secondary shadow-sm">
-                                    <Lock className="w-3 h-3" /> {tr("Private — click to view or edit")}
+                                    <Lock className="w-3 h-3" /> {tr("Private — press to view or edit")}
                                 </span>
                             </div>
                         )}
@@ -286,10 +286,10 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                 </div>
                 <SettingRow
                     id={settingTargetId('remember-offers')}
-                    label={tr("Let the assistant suggest lines")}
+                    label={tr("Let the assistant suggest additions")}
                     htmlFor="remember-offers-switch"
                     hint={tr("When you tell the assistant something about yourself, it can offer to add that sentence here. Nothing is added until you press Add.")}
-                    control={<Switch id="remember-offers-switch" label={tr("Let the assistant suggest lines")} checked={offersLines} disabled={!snapshot?.ok} onChange={(on) => void saveOffersLines(on)} />}
+                    control={<Switch id="remember-offers-switch" label={tr("Let the assistant suggest additions")} checked={offersLines} disabled={!snapshot?.ok} onChange={(on) => void saveOffersLines(on)} />}
                 />
                 </ListSection>
                 {/* How an answer you give is marked. Spelling is off by default:

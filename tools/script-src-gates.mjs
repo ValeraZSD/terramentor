@@ -272,7 +272,7 @@ check('server/sandboxFrame.js names the shell, its policy and its document',
     check('…and not sniffed as anything else', shell.headers['x-content-type-options'] === 'nosniff');
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     check("the frame policy: nothing loads by default", same(expected['default-src'], ["'none'"]));
-    check("…scripts only inline (no 'self', no host, no blob:, no eval)", same(expected['script-src'], ["'unsafe-inline'"]),
+    check("…scripts only inline or made by the page itself (no 'self', no host, no eval)", same(expected['script-src'], ["'unsafe-inline'", 'blob:']),
         String(expected['script-src']));
     check('…a sandbox that grants scripts and nothing else', same(expected.sandbox, ['allow-scripts']));
     check('…framed by this app only', same(expected['frame-ancestors'], ["'self'"]));
@@ -478,7 +478,7 @@ check('renderWidget.ts: the visible widget is built in the theme read when it mo
     && !/probe:\s*false,\s*palette:\s*ctx\.palette/.test(widgetSrc));
 check('…with the key the store subscription compares, tint included',
     /const widgetThemeKey = [^\n]*themeKeyOf\(s\.theme, s\.pageTint\)[^\n]*s\.accentColor/.test(widgetSrc)
-    && /const builtKey = widgetThemeKey\(useStore\.getState\(\)\);/.test(widgetSrc)
+    && /builtKey = widgetThemeKey\(useStore\.getState\(\)\);\s*stopShowing = showInSandbox\(/.test(widgetSrc)
     && /const key = widgetThemeKey\(state\);/.test(widgetSrc));
 check('…and its first size report re-themes it if the theme changed while it was handed over',
     /type === 'size' && !running\) \{\s*running = true;\s*if \(lastKey !== builtKey\) sendTheme\(\);/.test(widgetSrc));

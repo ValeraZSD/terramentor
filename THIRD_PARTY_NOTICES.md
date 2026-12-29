@@ -110,7 +110,7 @@ Notable direct dependencies by licence:
   `.wasm` file the page loads to open a course kept on the device, is in the
   public domain)
 - **BSD**: `vega-embed` (3-clause), `mammoth` (2-clause)
-- **ISC**: `lucide-react`
+- **ISC**: `lucide-react`, `d3`, `topojson-client`, `world-atlas`
 - **MIT OR Apache-2.0**: `sqlite-vec` (taken under MIT)
 - **MIT**: everything remaining, including `react`, `express`,
   `better-sqlite3`, `@napi-rs/canvas`, `onnxruntime-web` (Microsoft
@@ -134,6 +134,10 @@ page is KaTeX's (`KaTeX_*.woff2` under `dist/assets/`), which arrives with the
 draws instrument pictures with Noto Sans (Regular and Bold), shipped in
 `server/instruments/fonts` with its licence beside it (SIL Open Font License
 1.1, Copyright 2022 The Noto Project Authors). No other font is vendored.
+
+The world map an interactive widget may draw is `world-atlas` (ISC, Michael Bostock), made
+from Natural Earth's data, which is in the public domain. One border is changed when the
+app is built: Crimea is drawn as part of Ukraine (`tools/lib/stageLibs.mjs`).
 
 Two sets of model files ship. One is the English OCR data that PDF math recovery
 uses (`@tesseract.js-data/eng`, packaged under MIT; the trained data itself comes

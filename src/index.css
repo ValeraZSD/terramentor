@@ -584,6 +584,32 @@ input[type="password"]::-ms-clear {
   animation: setting-flash 1.2s ease-in-out;
 }
 
+/* The New course form's icon tile when the app chose its icon and colour
+   (`AppearancePicker`): a ring and a glow in the colour it took swell round it
+   and ebb away, and the new icon lands in it. */
+@keyframes look-glow {
+  0% { box-shadow: 0 0 0 0 transparent, 0 0 0 0 transparent; }
+  30% { box-shadow: 0 0 0 3px var(--look-ring), 0 0 16px 7px var(--look-glow); }
+  100% { box-shadow: 0 0 0 6px transparent, 0 0 26px 12px transparent; }
+}
+@keyframes look-glow-still {
+  0%, 100% { box-shadow: 0 0 0 3px transparent, 0 0 16px 7px transparent; }
+  30% { box-shadow: 0 0 0 3px var(--look-ring), 0 0 16px 7px var(--look-glow); }
+}
+@keyframes look-pop {
+  0% { transform: scale(0.8); }
+  45% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+.look-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: look-glow 1.4s ease-out both;
+}
+.look-pop { animation: look-pop 0.5s ease-out; }
+
 /* A section of a topic's card on Today (`ChapterSection`) has no side
    padding of its own: the card's padding holds it, so a ring on its edge ran
    through the first letter of every line. Its ring is a layer drawn out in
@@ -716,6 +742,12 @@ html[data-motion="reduce"] *:not(.drop-flash)::after {
 html[data-motion="reduce"] .setting-flash,
 html[data-motion="reduce"] .chapter-section.setting-flash::after {
   animation-duration: 1.2s !important;
+}
+/* The glow on a tile the app changed by itself fades in place instead of
+   swelling: it is the only sign that the tile changed. */
+html[data-motion="reduce"] .look-glow {
+  animation-name: look-glow-still;
+  animation-duration: 1.4s !important;
 }
 
 /* Moving between screens (src/utils/screenSwap.ts): the old screen stays on
@@ -1199,6 +1231,18 @@ body:has([role='menu'], [data-select-list], [data-model-list], [data-panel-popov
   z-index: 109;
 }
 
+/* In the browser's top layer, over a widget in full screen: without the box a
+   browser draws round a popover. */
+.under-lists[popover] {
+  inset: auto;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  overflow: visible;
+  color: inherit;
+  background: none;
+}
+
 @keyframes toast-blip {
   0% { transform: scale(1); }
   35% { transform: scale(1.045); }
@@ -1664,6 +1708,34 @@ pre:has(> .visual-block) {
   font-family: inherit;
 }
 
+/* A widget in full screen (VisualBlock), in the browser's top layer: every line
+   up to the scroll undoes what the browser gives a popover. The frame takes the
+   width at which a page of its proportions fills the height. */
+.visual-block-full {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  color: inherit;
+  background: rgb(var(--c-white));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 100; /* for a browser without the top layer */
+  --widget-max: max(1000px, 100dvh);
+}
+.dark .visual-block-full {
+  background: rgb(var(--c-slate-900));
+}
+.visual-block-full .visual-block-stage > * {
+  width: min(100%, max(760px, (100dvh - 7.5rem) / var(--widget-ratio, 1))) !important;
+  margin-inline: auto;
+}
+
 /* A stage whose own scroll bar is drawn by the app (visuals/ScrollMeter, on a
    phone or a Mac, where the browser's bar takes no room): the browser's overlay
    bar would flash over it on every swipe. Only the bar goes; it still scrolls. */
@@ -1991,6 +2063,17 @@ body > div[id^="dvisual-mermaid-"] {
   /* function-plot's own 0.1 (0.2 on the origin) is no grid to count squares
      on: read, never competing with a curve. */
   opacity: 0.55;
+}
+/* The chart is laid out left to right; the words in it keep their own order. */
+.vb-chart svg text {
+  unicode-bidi: plaintext;
+}
+/* The library draws a curve one pixel wide, as a row of short upright strokes:
+   round ends thicken them evenly, on a slope and on the flat alike. */
+.visual-block-stage .function-plot .graph path.line {
+  stroke-width: 2.25px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .visual-block-stage .function-plot .origin {
   stroke: var(--vb-muted);

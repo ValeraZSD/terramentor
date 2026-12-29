@@ -910,6 +910,31 @@ ok('the text-colour scan catches the pre-fix `.prose a` rule',
     && solidTextRules('.x { scrollbar-color: rgb(var(--accent-rgb) / 0.2) transparent; }').length === 0,
     'solidTextRules() no longer tells text-accent from text-accent-fg');
 
+// An unticked radio or tickbox is only its edge: 3:1 (WCAG 1.4.11) on every
+// surface it is drawn on, under every tint. slate-300 on white was 1.48:1.
+const { BORDER_TOKENS } = await import('../src/utils/designTokens.ts');
+const TOGGLE_SURFACES = {
+    light: [['white'], ['100'], ['white', '50']],
+    dark: [['800'], ['900'], ['800', '900/40'], ['800', '700/50']],
+};
+const layered = (ramp, layers) => layers.reduce((base, layer) => {
+    const [rung, alpha = 100] = layer.replace(/^@/, '').split('/');
+    return hexToRgb(ramp[rung]).map((c, i) => c * alpha / 100 + (base?.[i] ?? 0) * (1 - alpha / 100));
+}, null);
+const worstEdge = (mode, edge) => Math.min(...['#ffffff', ...TINTS].flatMap((tint) => TOGGLE_SURFACES[mode].map((layers) => {
+    const ramp = themeRamp(mode, tint);
+    const [a, b] = [lum(layered(ramp, [...layers, edge])), lum(layered(ramp, layers))];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+})));
+ok('control: the old slate-300 toggle edge measures under 3:1', worstEdge('light', '300') < 3, worstEdge('light', '300').toFixed(2));
+for (const rel of ['src/components/ui/Radio.tsx', 'src/components/Checkbox.tsx']) {
+    const token = /\?\s*'border-accent[^']*'\s*:\s*'border-([a-z-]+) /.exec(read(rel))?.[1];
+    ['light', 'dark'].forEach((mode, i) => {
+        const r = BORDER_TOKENS[token] ? worstEdge(mode, BORDER_TOKENS[token][i]) : 0;
+        ok(`${rel}: the unticked edge is 3:1 or more on every ${mode} surface`, r >= 3, `border-${token}: ${r.toFixed(2)}:1`);
+    });
+}
+
 // ---------------------------------------------------------------------------
 const json = process.argv.includes('--json');
 if (json) {

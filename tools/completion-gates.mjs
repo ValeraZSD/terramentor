@@ -507,7 +507,7 @@ clockSince(clockWas);
 section('the tiles and the sentence');
 
 const stub = join(scratch, 'stub.js');
-writeFileSync(stub, 'export const api = { getCompletionScene: (id) => globalThis.__ask.scene(id), getAtlas: () => globalThis.__ask.atlas() };\nexport const k = (s) => s;\nexport const currentLocale = () => "en";\nexport default {};\n');
+writeFileSync(stub, 'export const api = { getCompletionScene: (id) => globalThis.__ask.scene(id), getAtlas: () => globalThis.__ask.atlas() };\nexport const k = (s) => s;\nexport const currentLocale = () => "en";\nexport default { t: (key, vars) => String(key).replace(/{{(\\w+)}}/g, (_, name) => String(vars?.[name])) };\n');
 async function bundleClient(entry) {
     const outfile = join(scratch, entry.replace(/[\\/]/g, '_').replace(/\.tsx?$/, '.mjs'));
     await esbuild.build({
@@ -1251,8 +1251,8 @@ section('the screen');
         const host = doc.createElement('div'); doc.body.append(host);
         const unmount = view.mount(host);
         await settle();
-        const fileButton = () => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Move it to Completed');
-        check('the screen is up, offering "Move it to Completed"', !!fileButton(), doc.body.textContent.slice(0, 120));
+        const fileButton = () => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Move it to Finished');
+        check('the screen is up, offering "Move it to Finished"', !!fileButton(), doc.body.textContent.slice(0, 120));
         /** What the first button is described by. */
         const noteOf = () => doc.getElementById(fileButton()?.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
         check('…and saying what that does', /daily reviews|daily study/.test(noteOf()), noteOf());

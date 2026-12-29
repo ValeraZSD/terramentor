@@ -52,7 +52,7 @@ export interface DeckData {
     /** A deck made from a word list, while words still wait for a meaning
      *  (`words`, not cards yet) or cards for a sentence (`sentences`), or
      *  while its words are still to be chosen (`choosing`). */
-    wordList?: { words: number; sentences: number; running: boolean; held: boolean; choosing?: boolean; modelReady: boolean };
+    wordList?: { words: number; sentences: number; running: boolean; held: boolean; choosing?: boolean; subject?: boolean; photos?: number; modelReady: boolean };
 }
 
 /** GET /api/projects/:id/deck/retention-forecast: answers a day each target would ask for. */
@@ -607,6 +607,8 @@ export interface AssistantWordListState {
     /** Words with no card yet; while `choosing`, how many were asked for. */
     words: number;
     running: boolean;
+    /** Of a deck on any subject: how many of its cards still wait for a photo. */
+    photos?: number;
     /** It waits for the learner: stopped by them, or asked for too often. */
     held: boolean;
     /** Its words are not chosen yet; neither running nor held, choosing them failed. */
@@ -904,7 +906,7 @@ export type AITaskKind =
     | 'flashcards' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
     | 'bulk' | 'recover' | 'placement' | 'atlas'
     | 'media_describe' | 'srs_optimize' | 'search_words' | 'short_course' | 'instruments'
-    | 'find_photos';
+    | 'find_photos' | 'scan';
 
 export type AITaskStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled';
 
@@ -1963,8 +1965,6 @@ export type AtlasColorMode = 'mastery' | 'course';
  * prefers the globe should still get the globe tomorrow.
  */
 export type AtlasSurface = 'map' | 'globe';
-/** What a course being written is shown as: islands of its own, or lights on the library's globe. */
-export type CreationView = 'islands' | 'globe';
 
 export interface AtlasTopic {
     id: number;
@@ -2554,6 +2554,20 @@ export interface DrillRoundResult {
     timings?: ({ latencyMs: number; shownMs: number } | null)[];
 }
 
+/** A line from the server: its English, its key and values (serverText()). */
+type ServerLine = { error?: string; messageKey?: string; params?: Record<string, unknown> };
+
+/** A PDF's pages that are pictures without text (server/scannedPages.js), counted by state. */
+export interface FileScan extends Record<'pages' | 'read' | 'blank' | 'unread' | 'unreadable' | 'ocrOnly', number> {
+    hash: string;
+    running: { waiting: boolean; done: number; total: number; stopping: boolean } | null;
+    /** Why the last run ended before its last page. */
+    ending: ServerLine | null;
+    /** What would read the rest; only on the scan's own route. `none` says why in words;
+     *  `appOnly`: the learner chose "OCR only". */
+    reader?: { kind: 'model' | 'ocr' | 'none'; model: string | null; appOnly?: boolean } & ServerLine;
+}
+
 export interface Document {
     id: number;
     node_id: number | null;
@@ -2583,6 +2597,7 @@ export interface Document {
     recovery_status?: 'running' | 'recovered' | 'failed' | 'skipped' | 'pending' | null;
     // JSON: { method:'vision'|'ocr'|'mixed', recovered:N, degradedPages:[…], perPage:{…} }
     recovery_meta?: string | null;
+    scan?: FileScan | null;
     // Number of characters extracted for RAG (from LENGTH(content) in the list query).
     char_count?: number | null;
     created_at: string;
@@ -2672,6 +2687,7 @@ export type StagedDocument =
         char_count: number;
         /** A scan with no text layer: it goes into the project but cannot shape the outline. */
         noText: boolean;
+        scan?: FileScan | null;
         /** Over the 100 MB keep limit: read for its text, its original not stored. */
         textOnly: boolean;
         /** Its text ran past the characters that are read; the rest is not used. */
@@ -3537,3 +3553,21 @@ export interface ServeProblem {
     link?: string;
     reason?: string;
 }
+
+/** The parts of a course's files (server/courseParts.js). */
+export interface CoursePart { title: string; depth: number; from: number | null; to: number | null; units: string[]; /** Topics still here though their part is out. */ kept: string[]; /** A course being made cannot tell whether the goal means it. */ unsure?: boolean }
+export interface CourseParts {
+    files: { documentId: number; title: string; parts: CoursePart[] }[];
+    /** The units the course teaches now. */
+    picked: string[];
+    /** Left-out titles no file holds any more. */
+    missing: string[];
+    locked: 'writing' | 'unfinished' | null;
+    ai: boolean;
+    /** The last change still undoable, with the parts it added and removed. */
+    undo: { id: number; added: string[]; removed: string[] } | null;
+}
+/** What a course being made asks (server/fileParts.js `partsQuestion`): `picked` is its own choice, taken when no answer came by `until`. */
+export interface PartsQuestion { id: string; files: CourseParts['files']; picked: string[]; until: number }
+/** `add`: the parts ticked now; of those, `write` are still to be written and `back` names the topics an earlier change took out. `keep`: the learner's own; of those, `skip` get marked Skipped. */
+export interface CoursePartsPlan { add: string[]; write: string[]; back: string[]; remove: string[]; /** How many topics each of `remove` stands for. */ removeTopics: number[]; cards: number; keep: string[]; skip: string[]; stamp: string; ai?: boolean }

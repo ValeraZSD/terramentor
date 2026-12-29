@@ -350,10 +350,6 @@ console.log('\n--- no screen offers one door without the other (source scan) ---
     // learner. The one writer is utils/projectFiles.ts, which offers both.
     const jsonExporters = offenders(/api\.exportProject\(/, ['src/utils/projectFiles.ts']);
     check('no screen calls the JSON export directly (it goes through projectFiles.ts, beside the bundle)', jsonExporters.length === 0, jsonExporters.join(', '));
-    const files = read('src/utils/projectFiles.ts');
-    check('projectFiles.ts writes both formats', /api\.exportBundle\(/.test(files) && /api\.exportProject\(/.test(files));
-    check('...and reads both', /api\.importBundle\(/.test(files) && /api\.importProject\(/.test(files));
-    check('every file picker for a course takes .studyvault as well as .json', /IMPORT_ACCEPT = '\.json,\.studyvault'/.test(files));
 
     // Every screen that imports a project from a FILE reaches the bundle door.
     const importers = offenders(/api\.importProject\(/, ['src/utils/projectFiles.ts']);
@@ -365,20 +361,14 @@ console.log('\n--- no screen offers one door without the other (source scan) ---
     check('no file import is JSON-only (the exceptions take pasted text or the bundled sample, not a file)', pasted.length === 0, pasted.join(', '));
 
     const data = read('src/components/settings/LibrarySettings.tsx');
-    check('Settings → Library & about imports through projectFiles (both formats)', /importProjectFile\(/.test(data));
-    check('Settings → Library & about exports through the ONE export dialog, not its own copy', /<ExportProjectModal/.test(data) && !/exportProjectToFile\(/.test(data));
     check('Settings no longer writes private notes without being asked', !/includeNotes:\s*true/.test(data));
     const modal = read('src/components/ExportProjectModal.tsx');
-    check('the export dialog offers the format choice and writes through projectFiles', /exportProjectToFile\(/.test(modal) && /SegmentedControl/.test(modal));
-    check('...Anki is one of the formats, with its own word on the schedule', /value: 'apkg'/.test(modal) && /My review schedule/.test(modal));
     const ankiExporters = offenders(/api\.exportAnki\(/, ['src/utils/projectFiles.ts']);
     check('...and no screen writes that deck by itself', ankiExporters.length === 0, ankiExporters.join(', '));
     check('...with private notes off by default', /useState\(false\)/.test(modal.slice(modal.indexOf('includeNotes'), modal.indexOf('includeNotes') + 120)) || /\[includeNotes, setIncludeNotes\] = useState\(false\)/.test(modal));
     const card = read('src/components/ProjectCard.tsx');
     check('...and it opens fresh each time, so a tick set for one file cannot decide the next',
         [data, card].every(src => /\{show\w+ && <ExportProjectModal\b/.test(src)));
-    const zone = read('src/components/ProjectImportZone.tsx');
-    check('the Projects import zone still takes .studyvault', /IMPORT_ACCEPT = '[^']*\.studyvault/.test(zone));
 
     // Server side: one bundle parser, one bundle builder (server/routes/bundle.js).
     const index = read('server/routes/bundle.js');

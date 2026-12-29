@@ -88,6 +88,7 @@ export function useTalkEnd(): string {
     const { t } = useTranslation();
     const why = useTalk(s => s.over?.why);
     return why === 'page-gone' ? t("The talk ended because this page lost its connection to it.")
+        : why === 'tutor' ? t("You said goodbye, and the tutor ended the talk.")
         : why === 'engine' || why === 'engine-error' ? t("Google's voice service ended the talk.")
             : why === 'elsewhere' ? t("The talk was ended from another window or device.")
                 : why === 'labs-off' ? t("The talk ended because it was switched off in Settings.")

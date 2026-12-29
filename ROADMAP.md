@@ -28,7 +28,7 @@ Recall questions will get better at picking the topics most worth a review.
 Labs. Next, it follows your accent and pronunciation and hears how you are
 doing from your voice.
 
-**More languages.** The interface comes in twenty languages, and so do the server's own refusals,
+**More languages.** The interface comes in twenty-five languages, and so do the server's own refusals,
 such as a file over the size limit. Next are the messages a file reader passes on, more languages
 and native speakers reading the translations.
 

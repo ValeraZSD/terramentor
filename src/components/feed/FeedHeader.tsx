@@ -67,7 +67,7 @@ export default function FeedHeader({ header, resting = false }: Props) {
     useEffect(() => { if (listsNothing) setShowTopics(false); }, [listsNothing, setShowTopics]);
     const done = stats?.itemsDoneToday ?? 0;
     const time = studiedToday ? duration(studiedToday) : null;
-    const doneText = t("{{itemsDoneToday}} done", { itemsDoneToday: done });
+    const doneText = t("{{itemsDoneToday}} done", { count: done, itemsDoneToday: done });
     // Time alone says what it is: "2 min" by itself was read as the last item's length.
     const day = done > 0
         ? (time ? `${doneText} · ${time}` : doneText)

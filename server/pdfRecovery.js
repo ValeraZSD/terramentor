@@ -13,7 +13,6 @@
 // through the tasks FIFO, and yields to interactive model work before each call.
 
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
 
@@ -21,13 +20,14 @@ import db from './database.js';
 import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
 import { PDF_LOAD_OPTIONS, boundedScale } from './pdfOptions.js';
-import { chunkText } from './ai.js';
 import { dataPaths } from './paths.js';
 import { makePrivateDir } from './privateFiles.js';
-import { indexDocument, removeChunkVectors } from './embeddings.js';
+import { replaceDocumentText } from './documentText.js';
+import { SPARSE_CHARS, adoptReadings, withReadings } from './pageReadings.js';
 import { transcribeImageToText, visionAvailability, getAISettings } from './ai.js';
 import { mayAskModel } from './modelPermission.js';
 import { firstChoice } from './aiJobs.js';
+import { detectWrittenLanguage } from './creationLanguage.js';
 
 const require = createRequire(import.meta.url);
 
@@ -38,14 +38,15 @@ async function getPdfjs() {
     return _pdfjs;
 }
 
-// Standard-font data ships with pdfjs-dist; pointing render at it improves
-// fidelity for the substituted body font (and silences the console warning).
+/** A folder of pdf.js's own files: the standard fonts, the Asian character
+ *  maps, the JPEG 2000 and colour-profile decoders. In Node pdf.js reads them
+ *  with fs from `folder + name`, so this is a path with forward slashes and a
+ *  slash at its end, never a file:// address, which fs cannot open: the page
+ *  is then drawn with whatever fonts the computer has, or none. */
 function pdfjsAssetDir(sub) {
     try {
         const pkg = require.resolve('pdfjs-dist/package.json');
-        // pdf.js validates these as URLs and requires a trailing slash — a raw
-        // Windows path (backslashes) is rejected, so hand it a file:// URL.
-        return pathToFileURL(path.join(path.dirname(pkg), sub) + path.sep).href;
+        return `${path.join(path.dirname(pkg), sub).split(path.sep).join('/')}/`;
     } catch { return undefined; }
 }
 
@@ -65,20 +66,29 @@ function pageItemsToText(items) {
     return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-// Parse a PDF once and report, per page, the text-layer text plus a degradation
-// score. Returns { numPages, pages:[{page,text,emptyRatio,chars,degraded}],
-// degradedPages:[1-based…], degraded }. Never throws for a readable PDF; a parse
-// failure is surfaced so the caller can decline recovery (keeping the text layer).
-export async function analyzePdfPages(buffer) {
+/** Open a stored PDF. `more`: extra pdf.js options (scannedPages.js bounds the
+ *  pictures it only wants to know about). The caller destroys what it opened. */
+export async function openPdf(buffer, more = {}) {
     const pdfjs = await getPdfjs();
-    const doc = await pdfjs.getDocument({
+    return pdfjs.getDocument({
         ...PDF_LOAD_OPTIONS,
         data: new Uint8Array(buffer),
         verbosity: 0,
         standardFontDataUrl: pdfjsAssetDir('standard_fonts'),
         cMapUrl: pdfjsAssetDir('cmaps'),
         cMapPacked: true,
+        wasmUrl: pdfjsAssetDir('wasm'),
+        iccUrl: pdfjsAssetDir('iccs'),
+        ...more,
     }).promise;
+}
+
+// Parse a PDF once and report, per page, the text-layer text plus a degradation
+// score. Returns { numPages, pages:[{page,text,emptyRatio,chars,degraded}],
+// degradedPages:[1-based…], degraded }. Never throws for a readable PDF; a parse
+// failure is surfaced so the caller can decline recovery (keeping the text layer).
+export async function analyzePdfPages(buffer) {
+    const doc = await openPdf(buffer);
 
     // Capture numPages BEFORE the loop — it's read again in the return below,
     // which executes after the `finally` has destroyed the proxy (reading a
@@ -122,9 +132,9 @@ async function getCanvasFactory() {
     return _canvas;
 }
 
-// Render one page to PNG bytes. scale 3 ≈ 216 DPI — enough for crisp small
-// superscripts without ballooning the image the model/OCR has to read.
-async function renderPageToPng(doc, pageNum, scale = 3) {
+/** Draw one page on white. `scaleFor` gives the scale from the page's own size
+ *  in points; the drawing is bounded (pdfOptions.js) whatever it answers. */
+export async function drawPage(doc, pageNum, scaleFor) {
     const { createCanvas } = await getCanvasFactory();
     const page = await doc.getPage(pageNum);
     try {
@@ -132,16 +142,22 @@ async function renderPageToPng(doc, pageNum, scale = 3) {
         // fits (pdfOptions.js), so a page declared metres wide is drawn smaller
         // rather than asking the canvas for gigabytes.
         const natural = page.getViewport({ scale: 1 });
-        const viewport = page.getViewport({ scale: boundedScale(natural.width, natural.height, scale) });
+        const viewport = page.getViewport({ scale: boundedScale(natural.width, natural.height, scaleFor(natural)) });
         const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
         const ctx = canvas.getContext('2d');
         ctx.fillStyle = 'white';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvasContext: ctx, viewport, canvas }).promise;
-        return canvas.toBuffer('image/png');
+        return canvas;
     } finally {
         page.cleanup();
     }
+}
+
+// Render one page to PNG bytes. scale 3 ≈ 216 DPI: enough for crisp small
+// superscripts without ballooning the image the model/OCR has to read.
+export async function renderPageToPng(doc, pageNum, scale = 3) {
+    return (await drawPage(doc, pageNum, () => scale)).toBuffer('image/png');
 }
 
 // One shared worker, created on first use and torn down when recovery goes idle.
@@ -152,6 +168,7 @@ async function renderPageToPng(doc, pageNum, scale = 3) {
 // one cache between processes.
 let _ocrWorker = null;
 let _ocrIdleTimer = null;
+let _ocrBusy = 0;
 const OCR_DATA_DIR = path.join(dataPaths().vaultRoot, 'ocr-data');
 
 /**
@@ -186,31 +203,46 @@ function ocrLangPath() {
     return dir;
 }
 
-async function getOcrWorker() {
-    if (_ocrWorker) return _ocrWorker;
-    makePrivateDir(OCR_DATA_DIR); // inside the vault, so owner-only like it
-    const { createWorker } = await import('tesseract.js');
-    _ocrWorker = await createWorker('eng', 1, {
-        langPath: ocrLangPath(),
-        cachePath: OCR_DATA_DIR,
-        logger: () => {},
-    });
+/** The one worker, as a promise: two readers starting together share it. */
+function getOcrWorker() {
+    if (!_ocrWorker) {
+        const starting = (async () => {
+            makePrivateDir(OCR_DATA_DIR); // inside the vault, so owner-only like it
+            const { createWorker } = await import('tesseract.js');
+            return createWorker('eng', 1, {
+                langPath: ocrLangPath(),
+                cachePath: OCR_DATA_DIR,
+                logger: () => {},
+            });
+        })();
+        _ocrWorker = starting;
+        starting.catch(() => { if (_ocrWorker === starting) _ocrWorker = null; });
+    }
     return _ocrWorker;
 }
 
 function scheduleOcrTeardown() {
-    clearTimeout(_ocrIdleTimer);
     _ocrIdleTimer = setTimeout(async () => {
         const w = _ocrWorker;
         _ocrWorker = null;
-        try { await w?.terminate(); } catch { /* ignore */ }
+        try { await (await w)?.terminate(); } catch { /* ignore */ }
     }, 60000);
 }
 
-async function ocrPage(png) {
-    const worker = await getOcrWorker();
-    const { data } = await worker.recognize(png);
-    return (data?.text || '').trim();
+/** What the English reader makes of a page, and how sure it is (0 to 100). */
+export async function ocrPage(png) {
+    // A worker ended in the middle of a page never answers for it, so the idle
+    // clock runs only while no page is being read.
+    clearTimeout(_ocrIdleTimer);
+    _ocrBusy += 1;
+    try {
+        const worker = await getOcrWorker();
+        const { data } = await worker.recognize(png);
+        return { text: (data?.text || '').trim(), confidence: data?.confidence ?? 0 };
+    } finally {
+        _ocrBusy -= 1;
+        if (!_ocrBusy) scheduleOcrTeardown();
+    }
 }
 
 const RECOVERY_MODE_SETTING = 'pdf_math_recovery'; // 'auto' (default) | 'off'
@@ -235,14 +267,21 @@ function getRecoveryVisionModel() {
     return configured || getAISettings().model;
 }
 
+/** How a file's pages are read: 'auto', 'always' or 'never' with a model that sees. */
+export function readingMode() {
+    return db.prepare('SELECT value FROM settings WHERE key = ?').get(VISION_MODE_SETTING)?.value ?? 'auto';
+}
+
+/** The model that reads files when that job has no list of its own. */
+export const readingModel = () => getRecoveryVisionModel() || null;
+
 // Returns { use: 'yes'|'no', model }: the vision decision and the model to
 // transcribe with. Capability is probed on the vision model, not chat.
 async function decideVision() {
-    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(VISION_MODE_SETTING);
-    const mode = row?.value ?? 'auto';
-    // The vision job's first choice reads the page: its own model when the
+    const mode = readingMode();
+    // The first choice of the job that reads files: its own model when the
     // learner gave that job one, else the recovery model on the connection in use.
-    const head = firstChoice('vision', { model: getRecoveryVisionModel() || null });
+    const head = firstChoice('files', { model: readingModel() });
     const model = head.model;
     // A page is the learner's: without their yes to the model it is read by OCR.
     if (!model || head.unavailable || mode === 'never' || !mayAskModel(head)) return { use: 'no', model };
@@ -384,15 +423,7 @@ async function runRecovery(documentId, { force }) {
     });
 
     try {
-        const pdfjs = await getPdfjs();
-        const renderDoc = await pdfjs.getDocument({
-            ...PDF_LOAD_OPTIONS,
-            data: new Uint8Array(buffer),
-            verbosity: 0,
-            standardFontDataUrl: pdfjsAssetDir('standard_fonts'),
-            cMapUrl: pdfjsAssetDir('cmaps'),
-            cMapPacked: true,
-        }).promise;
+        const renderDoc = await openPdf(buffer);
 
         // Decide vision use once (see decideVision).
         const { use: visionUse, model: visionModel } = await decideVision();
@@ -428,7 +459,7 @@ async function runRecovery(documentId, { force }) {
                     // The wait can be minutes: check again before the page goes out.
                     if (!isLiveDoc(documentId)) { deleted = true; break; }
                     try {
-                        recovered = await transcribeImageToText(png, { model: visionModel, callId: 'vision.pdf' });
+                        recovered = await transcribeImageToText(png, { job: 'files', model: visionModel, callId: 'vision.pdf' });
                         if (recovered) method = 'vision';
                     } catch (err) {
                         // Per-page failure (e.g. a transient model error) — fall through
@@ -437,9 +468,11 @@ async function runRecovery(documentId, { force }) {
                     }
                 }
 
-                if (!recovered) {
+                // The app's own reader knows English only: over another
+                // language it would put garbage in place of real words.
+                if (!recovered && (detectWrittenLanguage(p.text) ?? 'en') === 'en') {
                     try {
-                        recovered = await ocrPage(png);
+                        recovered = (await ocrPage(png)).text;
                         if (recovered) method = 'ocr';
                     } catch (err) {
                         console.warn(`[recover] OCR failed on "${doc.title}" p${p.page}: ${err.message}`);
@@ -455,7 +488,6 @@ async function runRecovery(documentId, { force }) {
             }
         } finally {
             await renderDoc.destroy();
-            scheduleOcrTeardown();
         }
         // Deleted while the last page was read: nothing is written to it.
         if (!deleted && !isLiveDoc(documentId)) deleted = true;
@@ -498,35 +530,25 @@ async function runRecovery(documentId, { force }) {
         // Each page keeps the mark pdf-parse writes after it ("-- 5 of 325 --"):
         // it is how a chunk is placed on its pages (sourceMap.js pageSpans), and a
         // course built from this book teaches each topic from its own pages.
-        const fullText = analysis.pages
+        // Pages read from their pictures (scannedPages.js) stay read, those read on another computer too.
+        const before = /** @type {string} */ (db.prepare('SELECT content FROM live_documents documents WHERE id = ?').pluck().get(documentId));
+        adoptReadings(doc.file_hash, before, analysis.pages.filter(p => (p.text || '').replace(/\s/g, '').length < SPARSE_CHARS).map(p => p.page));
+        const fullText = withReadings(analysis.pages
             .map(p => `${p.text || ''}\n\n-- ${p.page} of ${analysis.numPages} --`)
-            .join('\n\n').trim();
+            .join('\n\n').trim(), doc.file_hash);
 
-        const persist = db.transaction(() => {
+        replaceDocumentText(documentId, fullText, () => {
             // Keep the real gains even on a cancelled run (the vision/OCR work is
             // done and the recovered pages are strictly better than the dropped-
             // glyph text layer), but record `cancelled` so the badge/meta don't
             // claim a clean full pass — some degraded pages may be un-re-read.
-            db.prepare('UPDATE documents SET content = ?, recovery_status = ?, recovery_meta = ? WHERE id = ?')
-                .run(fullText, 'recovered', JSON.stringify({
+            db.prepare('UPDATE documents SET recovery_status = ?, recovery_meta = ? WHERE id = ?')
+                .run('recovered', JSON.stringify({
                     method, recovered: recoveredCount, degradedPages: analysis.degradedPages, perPage: perPageMethod,
                     ...(cancelled ? { cancelled: true } : {}),
                     ...(methods.includes('vision') ? { visionModel } : {}),
                 }), documentId);
-            db.prepare('DELETE FROM document_chunks WHERE document_id = ?').run(documentId);
-            const insertChunk = db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, ?, ?)');
-            chunkText(fullText).forEach((c, i) => insertChunk.run(documentId, i, c));
         });
-        // Re-chunking gives the new rows fresh ids, so the OLD chunks' vectors in
-        // vec_chunks (rowid-keyed, not a real FK) would be orphaned — capture the
-        // ids before the delete and sweep them, mirroring the document-delete path.
-        // Safe even if SQLite reuses a rowid: the new chunk has no vector until
-        // indexDocument (queued after) embeds it.
-        const oldChunkIds = db.prepare('SELECT id FROM document_chunks WHERE document_id = ?')
-            .all(documentId).map(r => r.id);
-        persist();
-        removeChunkVectors(oldChunkIds);
-        indexDocument(documentId); // re-embed the recovered text (no-op if embeddings off)
 
         if (cancelled) handle.cancelled(); else handle.finish();
         console.log(`[recover] "${doc.title}": recovered ${recoveredCount}/${total} page(s) via ${method}${cancelled ? ' (cancelled mid-run, partial)' : ''}`);

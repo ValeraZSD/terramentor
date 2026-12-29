@@ -1,3 +1,4 @@
+import { percent } from '../utils/percent';
 interface Props {
     progress: number;
     color: string;
@@ -38,7 +39,7 @@ export default function ProgressRing({ progress, color, size = 40 }: Props) {
                 project colour, so the number needn't (and low/light project
                 colours made it fail contrast against the card). */}
             <span className="absolute inset-0 flex items-center justify-center text-xs font-semibold text-slate-700 dark:text-slate-200">
-                {progress}%
+                {percent(progress)}
             </span>
         </div>
     );

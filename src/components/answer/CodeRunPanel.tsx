@@ -54,7 +54,7 @@ export function stoppedLine(t: TFunction, run: RunResult, language: RunnerLangua
     // ends normally: the bare error name alone tells a learner nothing.
     if (run.status === 'done') return OUT_OF_MEMORY.test(run.error ?? '') ? memory() : null;
     if (run.status === 'unavailable' || starting) return t("{{language}} could not start here, so your code was not run.", { language: name });
-    if (run.status === 'timeout') return t("Stopped after {{seconds}} seconds. Is there a loop that never ends?", { seconds: RUNNER_LIMITS.runMs / 1000 });
+    if (run.status === 'timeout') return t("Stopped after {{seconds}} seconds. Is there a loop that never ends?", { count: RUNNER_LIMITS.runMs / 1000, seconds: RUNNER_LIMITS.runMs / 1000 });
     if (run.status === 'memory') return memory();
     if (run.status === 'flood') return t("Stopped: your code sent too many messages.");
     return t("The runner stopped unexpectedly. Try again.");

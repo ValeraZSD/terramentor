@@ -854,7 +854,7 @@ function cancelTask(id) {
 function resultUnusable(id) {
     const task = tasksById.get(id);
     if (!task) return { ok: false, ...keyed('Task not found') };
-    // A repair, not a "Fix this" rebuild: they share the endpoint and the
+    // A repair, not a "Fix" rebuild: they share the endpoint and the
     // dedupe prefix, and only a repair's answer is drawn before it is kept.
     if (task.status !== 'done' || task.kind !== 'visual' || task.labelKey !== 'Repairing a visual') {
         return { ok: false, ...keyed('Not a finished visual repair') };

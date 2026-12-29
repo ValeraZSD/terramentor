@@ -112,7 +112,7 @@ const stub = createServer((req, res) => {
     });
 });
 // A port without "502"/"503"/"504" in it. feedGen's isTransient reads the
-// status (feed-retry-gates.mjs), but server code that reads those digits from
+// status (ai-retry-gates.mjs), but server code that reads those digits from
 // the error's text, URL included, would retry the refusal below three seconds
 // later, when this gate no longer refuses.
 for (;;) {

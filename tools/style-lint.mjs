@@ -22,10 +22,18 @@
 //   7. STOCK AI ICON      a sparkle, star-cluster or wand icon from lucide, or a
 //                         sparkle emoji outside the picker's table: every AI
 //                         product draws them, so they say nothing about the action.
+//   8. SHOUTED LABEL      `uppercase`, or toUpperCase() on displayed text: in
+//                         Cyrillic, capitals strip a word of its silhouette.
+//   9. CLASS STUMP        `font-semiboldr`, `text-[11px]st`: a size or weight with
+//                         letters fused on. Tailwind drops it without a word.
+//  10. SETTING            what goes round a control in Settings: a hand-written
+//                         or unnamed disclosure, a chevron that turns for its
+//                         parent (`group-open:`, anywhere), a layout keyed on
+//                         the window, a tick where a switch belongs.
 //
 //     node tools/style-lint.mjs                 # human report
 //     node tools/style-lint.mjs --json          # machine-readable
-//     node tools/style-lint.mjs --only conflict # one check (hardcoded|accent|dark|conflict|convention|scale|icon)
+//     node tools/style-lint.mjs --only conflict # one check (hardcoded|accent|dark|conflict|convention|scale|icon|caps|stump|setting)
 //     node tools/style-lint.mjs --fail-on error # exit 1 if any error-level finding
 //
 // Static & heuristic: it reads resting classes only, and the documented rainbow
@@ -163,6 +171,34 @@ const push = (f) => { if (!opt.only || opt.only === f.check) findings.push(f); }
 
 const STOCK_ICON = /sparkl|^(?:Lucide)?Stars(?:Icon)?$|^(?:Lucide)?Wand(?:2)?(?:Icon)?$/i;
 const HEX_RE = /#[0-9a-fA-F]{3,8}\b/;
+
+// --- 8-10: text rules over a whole file. A file extension, a currency code or
+// one letter's own capital is not a shouted label; a stump counts only on a line
+// that is building classes, so prose ("any text-based file") is not read as one.
+const FUSED_TYPE = /(?:^|[\s"'`:{])((?:text-(?:xs|sm|base|lg|[2-9]?xl|\[[\d.]+(?:px|rem|em)\])|font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black))[a-z]+)(?![\w-])/g;
+const CLASS_LINE = /(?:^|[\s"'`])(?:bg|border|rounded|flex|grid|gap|items|justify|[pm][xytblr]?|[wh]|text-(?:slate|gray|accent|red|amber|white))-/;
+const IN_SETTINGS = /^src\/components\/(?:Settings|SearchProvidersPanel|SecuritySettings|OtherDevices|settings\/.+|ui\/(?:SettingRow|List))\.tsx$/;
+const VIEWPORT_VARIANT = /(?<![\w-])(?:(?:max-)?(?:sm|md|lg|xl|2xl)|(?:min|max)-\[[^\]\s]+\]):[^\s'"`]*/g;
+// Ticks that pick several things from a list, or confirm: how many a file may hold.
+const CHECKLISTS = Object.fromEntries(['ServingEndpointsPicker', 'LabsPanel', 'TalkLabs'].map(n => [`src/components/settings/${n}.tsx`, 1]));
+function textRules(text, rel) {
+  if (!/\.tsx?$/.test(rel)) return;
+  const say = (check, line, token, msg) => push({ check, level: 'error', file: rel, line, token, msg });
+  const each = (re, msg) => { for (const m of text.matchAll(re)) say('setting', lineAt(text, m.index), m[0], msg); };
+  text.split('\n').forEach((line, i) => {
+    if (/\buppercase\b/.test(line)) say('caps', i + 1, 'uppercase', 'a shouted label: sentence case (GROUP_CAPTION in ui/List.tsx)');
+    const up = /(\w[\w.]*)\.toUpperCase\(\)/.exec(line);
+    if (up && !/file_type|extension|\bext\b|charAt|hex|code/i.test(line)) say('caps', i + 1, up[0], 'displayed text upper-cased: draw the string as it was written');
+    if (CLASS_LINE.test(line)) for (const m of line.matchAll(FUSED_TYPE)) say('stump', i + 1, m[1], 'not a class: a size or weight with letters fused on');
+  });
+  each(/\bgroup-open:/g, 'also fires for an open parent disclosure: `[details[open]>summary>&]:`');
+  if (IN_SETTINGS.test(rel) || rel === 'src/components/ui/Disclosure.tsx') each(VIEWPORT_VARIANT, 'keyed on the window, not on the width the row has: `SettingRow`, a flex basis, an auto-fit grid or a container rule');
+  if (!IN_SETTINGS.test(rel)) return;
+  each(/<(?:details|summary)\b/g, 'hand-written disclosure: <Explain> (prose) or <ExpandableSection> (controls)');
+  each(/<Explain\b[\s\S]{0,200}?summary=\{(?:tr|t|k)\("\s*(?:more|details?|show|info|learn more|read more)\s*"\)\}/gi, 'the disclosure names nothing: say what is inside it');
+  const ticks = [...text.matchAll(/<Checkbox\b/g)].slice(CHECKLISTS[rel] ?? 0);
+  for (const m of ticks) say('setting', lineAt(text, m.index), m[0], 'an on/off setting drawn as a tick: ui/Switch, on the right of its name');
+}
 const files = walk(SRC);
 
 for (const file of files) {
@@ -183,6 +219,8 @@ for (const file of files) {
   if (rel !== 'src/components/emojiData.ts' && text.includes('\u2728')) {
     push({ check: 'icon', level: 'error', file: rel, line: lineAt(text, text.indexOf('\u2728')), token: '\u2728', msg: 'a sparkle emoji is the stock AI mark: draw the action itself' });
   }
+
+  textRules(text, rel);
 
   for (const scope of extractScopes(text)) {
     const { line, tokens, raw } = scope;
@@ -283,14 +321,14 @@ for (const file of files) {
 // ---------------------------------------------------------------------------
 // Report.
 // ---------------------------------------------------------------------------
-const CHECK_LABEL = { hardcoded: 'HARDCODED', accent: 'ACCENT', dark: 'DARK-GAP', conflict: 'CONFLICT', convention: 'CONVENTION', scale: 'SCALE-DRIFT', icon: 'AI ICON' };
+const CHECK_LABEL = { hardcoded: 'HARDCODED', accent: 'ACCENT', dark: 'DARK-GAP', conflict: 'CONFLICT', convention: 'CONVENTION', scale: 'SCALE-DRIFT', icon: 'AI ICON', caps: 'SHOUTED', stump: 'STUMP', setting: 'SETTING' };
 const byCheck = (c) => findings.filter((f) => f.check === c);
 const summary = {
   files: files.length,
   total: findings.length,
   errors: findings.filter((f) => f.level === 'error').length,
   warns: findings.filter((f) => f.level === 'warn').length,
-  hardcoded: byCheck('hardcoded').length, accent: byCheck('accent').length, dark: byCheck('dark').length, conflict: byCheck('conflict').length, convention: byCheck('convention').length, scale: byCheck('scale').length, icon: byCheck('icon').length,
+  hardcoded: byCheck('hardcoded').length, accent: byCheck('accent').length, dark: byCheck('dark').length, conflict: byCheck('conflict').length, convention: byCheck('convention').length, scale: byCheck('scale').length, icon: byCheck('icon').length, caps: byCheck('caps').length, stump: byCheck('stump').length, setting: byCheck('setting').length,
 };
 
 if (opt.json) {
@@ -299,7 +337,7 @@ if (opt.json) {
   const C = { r: '\x1b[31m', y: '\x1b[33m', g: '\x1b[32m', c: '\x1b[36m', d: '\x1b[2m', b: '\x1b[1m', x: '\x1b[0m' };
   console.log(`\n${C.b}Style consistency lint${C.x} ${C.d}(${summary.files} files scanned)${C.x}\n`);
   console.log(`${C.b}Summary${C.x}`);
-  console.log(`  ${summary.errors ? C.r : C.g}${summary.errors} error${C.x}   ${summary.warns ? C.y : C.g}${summary.warns} warn${C.x}   ${C.d}·${C.x}   hardcoded ${summary.hardcoded}  accent ${summary.accent}  dark-gap ${summary.dark}  conflict ${summary.conflict}  convention ${summary.convention}  scale ${summary.scale}  icon ${summary.icon}\n`);
+  console.log(`  ${summary.errors ? C.r : C.g}${summary.errors} error${C.x}   ${summary.warns ? C.y : C.g}${summary.warns} warn${C.x}   ${C.d}·${C.x}   hardcoded ${summary.hardcoded}  accent ${summary.accent}  dark-gap ${summary.dark}  conflict ${summary.conflict}  convention ${summary.convention}  scale ${summary.scale}  icon ${summary.icon}  shouted ${summary.caps}  stump ${summary.stump}  setting ${summary.setting}\n`);
   if (!findings.length) {
     console.log(`${C.g}✓ No style inconsistencies found.${C.x}\n`);
   } else {

@@ -69,7 +69,8 @@ prompts or a CSP, because the code is *us* once it runs. **Never.**
 **2. In a sandboxed iframe.** `<iframe sandbox="allow-scripts">` gives the document an opaque
 origin (no cookies, no storage, no access to the parent), and an injected
 `Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src
-'unsafe-inline'; img-src data:` (inline code and `data:` images only) closes every outbound channel: no
+'unsafe-inline'; img-src data:` (inline code and `data:` images only; a widget's also allows `blob:`,
+code it already holds) closes every outbound channel: no
 `fetch`, no `<img src=https://…>`, no font, no WebSocket, no form submit. The only door is
 `postMessage` to the parent, and the parent decides what it answers. **This already exists**:
 `src/components/visuals/renderWidget.ts` builds exactly this document for every ```widget, probes

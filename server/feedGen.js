@@ -960,7 +960,7 @@ function pendingWidget(nodeId) {
         const spec = extractWidgetSpecs(lesson.content)[0]; // one widget per topic
         if (!spec) continue;
         const specHash = specHashOf(spec);
-        if (getCachedBuild(specHash)) continue; // already built (possibly by chat)
+        if (getCachedBuild(spec)) continue; // already built (possibly by chat)
         return { lessonId: lesson.id, spec, specHash, meta };
     }
     return null;
@@ -2476,8 +2476,8 @@ async function runBurst() {
                 ...(buffer.total ? {
                     percent: Math.min(99, Math.round((buffer.ready / buffer.total) * 100)),
                     message: `${buffer.ready}/${buffer.total} lessons ready · ${target.title} — ${detail}`,
-                    messageKey: '{{ready}} of {{total}} lessons ready. Now: “{{title}}”',
-                    params: { ready: buffer.ready, total: buffer.total, title: target.title },
+                    messageKey: '{{ready}} of {{count}} lessons ready. Now: “{{title}}”',
+                    params: { ready: buffer.ready, count: buffer.total, title: target.title },
                 } : { percent: 0, message: `${target.title} — ${detail}` }),
             });
 

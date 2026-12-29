@@ -70,6 +70,8 @@ const ALLOWLIST = {
     postcss: 'the engine Tailwind and Vite run through; named by neither, required by both',
     'axe-core': 'read as a file, not imported: tools/axe-gates.mjs resolves `axe-core/axe.min.js` and '
         + 'injects its source into each page the browser opens',
+    'world-atlas': 'read as a file, not imported: tools/lib/stageLibs.mjs resolves `world-atlas/countries-50m.json`',
+    'matter-js': 'bundled, not imported: tools/lib/stageLibs.mjs hands esbuild an entry that imports it',
     typescript: 'invoked as the `tsc` binary by `npm run check` and by the editor, never imported',
     '@types/node': 'the types of the `node:` built-ins, named in tsconfig.server.json `types` for the '
         + 'server files `npm run check` type-checks; built-ins are never a package import',

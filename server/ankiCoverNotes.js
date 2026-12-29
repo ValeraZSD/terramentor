@@ -33,6 +33,16 @@ function readCredit(raw, clean) {
     return { author: author?.text, licence: licence?.text, licenceUrl: licence?.url, sourceUrl: source?.url };
 }
 
+/** The class our export gives the line under a card's photo that says who made it. */
+export const CREDIT_CLASS = 'tm-credit';
+const CREDIT_LINE = new RegExp(`<div class="${CREDIT_CLASS}">(.*?)</div>`, 'gs');
+
+/** A field without the credit lines our own export wrote in it, and the first of them read. */
+export function takeCredit(raw, clean) {
+    const lines = [...String(raw ?? '').matchAll(CREDIT_LINE)];
+    return lines.length ? { raw: raw.replace(CREDIT_LINE, ''), credit: readCredit(lines[0][1], clean) } : { raw, credit: null };
+}
+
 const joined = (texts) => texts.filter(Boolean).join('\n');
 
 /**
