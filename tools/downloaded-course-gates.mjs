@@ -2583,12 +2583,12 @@ scenario('the app on the computer itself', async (c) => {
 /** Study the open topic to its end, each card rated Easy, which asks none a second time: what was done of it. */
 async function studyTopic(p) {
     const did = { lesson: await p.press('Got it, continue'), question: await p.press('Syllables') && await until(() => p.tab.run(onScreen.says, 'They mean nothing by themselves.'), 10_000), cards: 0 };
-    while (await rateNext(p)) did.cards++;
+    while (await rateNext(p, 3_000)) did.cards++;
     return did;
 }
-/** Turn the card on the screen over and rate it Easy. */
-async function rateNext(p) {
-    if (!await until(() => p.tab.run(onScreen.press, 'Reveal answer'), 3_000)) return false;
+/** Turn the card on the screen over and rate it Easy. `ms`: how long one may take to come; the first waits for the engine to start. */
+async function rateNext(p, ms) {
+    if (!await until(() => p.tab.run(onScreen.press, 'Reveal answer'), ms)) return false;
     const rated = await until(() => p.tab.run(() => { const b = [...document.querySelectorAll('[role="group"] button')].find((e) => e.innerText.includes('Easy') && e.offsetParent && !e.disabled && e.tabIndex === 0 && !e.dataset.pressed); if (b) { b.dataset.pressed = '1'; b.click(); } return !!b; }), 10_000);
     await sleep(600);
     return rated;
