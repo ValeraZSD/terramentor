@@ -7,7 +7,9 @@ import { SegmentedControl } from '../ui/SegmentedControl';
 import Slider from '../ui/Slider';
 import Switch from '../ui/Switch';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
+import { phoneApp } from '../../phoneApp';
 import { useStore } from '../../store';
+import { saveBlob } from '../../utils/openOrSave';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { AtlasRegion, AtlasSurface } from '../../types';
 import { AtlasColorMode, CourseHue } from './atlasColors';
@@ -146,6 +148,13 @@ export default function AtlasSettingsModal({
                 variant="primary"
                 href={result.url}
                 download={videoFileName(courseName, result.recording.format)}
+                onClick={(e) => {
+                    if (!phoneApp()) return;
+                    // The phone's web view ignores the link itself.
+                    e.preventDefault();
+                    saveBlob(result.recording.blob, videoFileName(courseName, result.recording.format))
+                        .catch((err: Error) => addToast('error', err.message));
+                }}
                 icon={<Download className="w-4 h-4" aria-hidden="true" />}
             >
                 {tr("Download")}

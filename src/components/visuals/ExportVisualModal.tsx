@@ -9,14 +9,17 @@ import Radio from '../ui/Radio';
 import { api } from '../../api';
 import type { VisualPalette } from './registry';
 import {
-    captionFromBrief, DEFAULT_GIF_FPS, downloadBlob, exportAnimationGif, gifDelayCs, gifFrameCount, exportStillPng, fileSlug, findExportable,
+    captionFromBrief, DEFAULT_GIF_FPS, exportAnimationGif, gifDelayCs, gifFrameCount, exportStillPng, fileSlug, findExportable,
     previewFrame, type CardText,
 } from '../../utils/exportVisual';
+import { PhoneError } from '../../phoneApp';
+import { saveBlob } from '../../utils/openOrSave';
 import { animationLoopSeconds } from './svgLabelFit';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { isCancelledRefusal } from '../../cancelledRefusal';
 
 /**
  * "Save" on a visual: the drawing as a file — a GIF for an animation, a PNG
@@ -152,7 +155,8 @@ export default function ExportVisualModal({ open, onClose, kind, code, stage, pa
             setText(t => ({ title: res.title || t.title, caption: res.caption || t.caption }));
         } catch (e) {
             if (run !== draftRun.current) return;
-            setNote(e instanceof Error ? e.message : tr("The AI could not draft a caption."));
+            const why = e instanceof Error ? e.message : tr("The AI could not draft a caption.");
+            if (!isCancelledRefusal(why)) setNote(why);
         } finally {
             if (run === draftRun.current) setDrafting(false);
         }
@@ -173,22 +177,21 @@ export default function ExportVisualModal({ open, onClose, kind, code, stage, pa
                     onProgress: (d, t) => setProgress([d, t]),
                     signal: controller.signal,
                 });
-                downloadBlob(blob, `${base}.gif`);
-                setNote(`Saved ${base}.gif (${Math.round(blob.size / 1024)} KB, ${frames} frames).`);
+                if (await saveBlob(blob, `${base}.gif`)) setNote(`Saved ${base}.gif (${Math.round(blob.size / 1024)} KB, ${frames} frames).`);
             } else {
                 const blob = await exportStillPng(target, { width, card, palette: exportPalette });
                 // The still cannot be interrupted part-way, but Escape or Stop
                 // while it was made still means no file.
                 if (controller.signal.aborted) return;
-                downloadBlob(blob, `${base}.png`);
-                setNote(`Saved ${base}.png.`);
+                if (await saveBlob(blob, `${base}.png`)) setNote(`Saved ${base}.png.`);
             }
         } catch (e) {
             // The encoder's own messages are English fragments for the
-            // console; the dialog says it in the reader's language.
+            // console; the dialog says it in the reader's language. A save the
+            // phone refused comes with its reason.
             if (!controller.signal.aborted) {
                 console.warn('Saving the picture failed:', e);
-                setNote(tr("The file could not be made."));
+                setNote(e instanceof PhoneError ? e.message : tr("The file could not be made."));
             }
         } finally {
             if (abortRef.current === controller) abortRef.current = null;

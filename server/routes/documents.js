@@ -16,8 +16,9 @@ import { extractText, isTruncated, MAX_TEXT_ONLY_BYTES } from '../extract.js';
 import { queueRecovery } from '../pdfRecovery.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { documentChunkIds, freeDocumentAssets } from '../documentAssets.js';
-import { applyReadings, lookForScans, readScan, scanStatus, scanSummary, stopReading } from '../scannedPages.js';
+import { applyReadings, lookForScans, pageReader, readScan, scanStatus, scanSummary, stopReading } from '../scannedPages.js';
 import { claimStaged, discardStaged, keepsOriginal, persistDocument, stageFile, stagedSummary, textOnlyRefusal } from '../stagedDocuments.js';
+import { answerRefused, modelRefusal } from '../modelPermission.js';
 import { getUiLanguage } from '../language.js';
 import { languageFromAcceptHeader } from '../creationLanguage.js';
 import { wrap } from './request.js';
@@ -291,6 +292,10 @@ app.post('/api/scans/:hash/read', wrap(async (req, res) => {
     const row = db.prepare('SELECT title, project_id FROM live_documents documents WHERE file_hash = ? ORDER BY id DESC').get(hash)
         ?? db.prepare('SELECT title, NULL AS project_id FROM staged_documents WHERE file_hash = ?').get(hash);
     if (!row || !scanSummary(hash)) return res.status(404).json(keyed('Document not found'));
+    // Read by the app itself, a page goes nowhere; read by a model, it needs the learner's yes.
+    const { settings } = await pageReader();
+    const refusal = settings ? modelRefusal(settings) : null;
+    if (refusal) return answerRefused(res, refusal);
     await readScan(hash, { again: req.body?.again === true, title: row.title, projectId: row.project_id });
     res.json(await scanStatus(hash));
 }));

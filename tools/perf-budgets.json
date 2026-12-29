@@ -1,10 +1,10 @@
 {
     "about": "Budgets for tools/perf-budget-gates.mjs. `measured` is the number the budget was set from, where and when. Bytes: about 15% above it; the release zips about 10%; times: about twice the slower CI runner, the phone screens 1.5 times (their time is mostly the emulated network, which does not vary). Raise a budget here, on purpose, with the reason in the commit.",
     "budgets": {
-        "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 418000, "measured": { "value": 412332, "on": "vite build in CI, 2026-12-28, with the downloads of courses and the reasons a failure gives" } },
-        "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 1390000, "measured": { "value": 1370957, "on": "vite build in CI, 2026-12-29, with practice of a course's weakest topics" } },
-        "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 29600, "measured": { "value": 29077, "on": "vite build in CI, 2026-12-28, with the downloads of courses and the reasons a failure gives" } },
-        "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 206000, "measured": { "value": 203000, "on": "vite build in CI, 2026-12-28, with the downloads of courses and the reasons a failure gives" } },
+        "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 422000, "measured": { "value": 415965, "on": "vite build, 2026-12-29, with the code of the phone app" } },
+        "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 1406000, "measured": { "value": 1386079, "on": "vite build, 2026-12-29, with the code of the phone app" } },
+        "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 31000, "measured": { "value": 30471, "on": "vite build, 2026-12-29, with the code of the phone app" } },
+        "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 213000, "measured": { "value": 209856, "on": "vite build, 2026-12-29, with the code of the phone app" } },
         "largestJsChunk": { "label": "Largest JavaScript chunk, raw", "unit": "bytes", "budget": 1730000, "measured": { "value": 1498958, "on": "vite build, 2026-11-19" } },
         "allJsRaw": { "label": "All JavaScript, raw", "unit": "bytes", "budget": 40400000, "measured": { "value": 35164695, "on": "vite build, 2026-12-29, with 25 interface languages and the libraries a widget may use (three.js add-ons, D3, Matter.js, a world map), each loaded only when needed" } },
         "distRaw": { "label": "Whole build, raw", "unit": "bytes", "budget": 57600000, "measured": { "value": 50108029, "on": "vite build, 2026-12-29, with 25 interface languages and the libraries a widget may use (three.js add-ons, D3, Matter.js, a world map), each loaded only when needed" } },

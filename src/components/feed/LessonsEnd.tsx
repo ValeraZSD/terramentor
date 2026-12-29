@@ -53,8 +53,14 @@ export default function LessonsEnd({ next, onRetry, onStart }: {
         detail = later
             ? t("Next: {{topic}}, part {{part}}.", { topic: next.title, part: next.part })
             : t("Next: {{topic}}.", { topic: next.title });
-        // Why, in plain words where the cause is known (as `LessonWriteFailed`).
-        why = next.reason ? failureReason(facts, t) : null;
+        // Only the learner's yes to the model is missing: nothing failed (as `LessonWriteFailed`).
+        if (next.modelPermission) {
+            mark = null;
+            title = t("AI writes your next lesson");
+        } else {
+            // Why, in plain words where the cause is known.
+            why = next.reason ? failureReason(facts, t) : null;
+        }
         actions = <LessonFailureActions write={next} onRetry={onRetry} filled={false} />;
     } else {
         mark = <CheckCircle2 className={icon} aria-hidden="true" />;

@@ -18,7 +18,7 @@
  */
 import { createHash } from 'node:crypto';
 import db, { NOW_ISO } from './database.js';
-import { AI_PROMPTS, aiConfigured, aiProvenance } from './ai.js';
+import { AI_PROMPTS, aiConfigured, aiProvenance, getAISettings } from './ai.js';
 import { parseCreationJson } from './agentic.js';
 import { EditError } from './assistantEdits.js';
 import { promptTitle } from './citations.js';
@@ -33,6 +33,7 @@ import { topicHasState, topicsWithState } from './courseUpdate.js';
 import { pdfStructure } from './extract.js';
 import { getLanguage, withLearning } from './language.js';
 import { logActivity } from './activityLog.js';
+import { assertMayAskModel } from './modelPermission.js';
 import { scheduleNodeSync } from './nodeEmbeddings.js';
 import { scheduleSearchWords } from './searchWords.js';
 import { partsOf, partWords, sourceWords, topicCountFor, topicsFrom } from './shortCourses.js';
@@ -458,6 +459,8 @@ export async function applyParts(/** @type {number} */ projectId, /** @type {unk
     const plan = judge(c, picked);
     if (!stamp || stamp !== plan.stamp) throw new EditError(409, k('This changed since the preview was drawn.'), { preview: { ...plan.summary, stamp: plan.stamp } });
     if (plan.write.length && !aiConfigured()) throw new EditError(409, k('No AI is connected.'), { reason: 'no_ai' });
+    // Before anything changes: a refused writer would leave the course half changed.
+    if (plan.write.length) assertMayAskModel(getAISettings);
 
     /** @type {{ leftOut: string | null, skipped: Record<string, { status: string, completed_at: string | null }> }} */
     const before = { leftOut: c.project.left_out, skipped: {} };
