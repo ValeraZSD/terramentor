@@ -32,6 +32,24 @@ export interface ReadoutCurve {
     fn: string;
 }
 
+/** The name a spec gave an entry of its `data`, read as a chart key reads it. */
+function specName(datum: Datum): string | null {
+    const named = [datum.legend, datum.label, datum.title, datum.name].find(v => typeof v === 'string' && v.trim());
+    return typeof named === 'string' ? named.trim() : null;
+}
+
+/** Points the key names: the spec marked them and said what they are ("Settles: 4 cups at 6"). */
+export interface KeyPoints { index: number; color: string; name: string }
+
+export function keyPoints(data: unknown[]): KeyPoints[] {
+    return data.flatMap((d, index) => {
+        if (!d || typeof d !== 'object' || Array.isArray(d)) return [];
+        const datum = d as Datum, name = specName(datum);
+        if (!name || datum.fnType !== 'points' || !Array.isArray(datum.points) || !datum.points.length) return [];
+        return [{ index, color: typeof datum.color === 'string' ? datum.color : 'currentColor', name }];
+    });
+}
+
 /** The curves the key names: function graphs of x, not points, text or parametric curves. */
 export function keyCurves(data: unknown[]): ReadoutCurve[] {
     const out: ReadoutCurve[] = [];
@@ -41,13 +59,11 @@ export function keyCurves(data: unknown[]): ReadoutCurve[] {
         if (typeof datum.fn !== 'string') return;
         if (datum.fnType !== undefined && datum.fnType !== 'linear') return;
         if (datum.graphType === 'scatter' || datum.graphType === 'text') return;
-        // A name the spec gave the curve, read as a chart key reads it.
-        const named = [datum.legend, datum.label, datum.title, datum.name].find(v => typeof v === 'string' && v.trim());
         out.push({
             index,
             datum: { ...datum },
             color: typeof datum.color === 'string' ? datum.color : 'currentColor',
-            name: typeof named === 'string' ? named.trim() : null,
+            name: specName(datum),
             fn: datum.fn,
         });
     });

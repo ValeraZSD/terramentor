@@ -34,7 +34,7 @@ await esbuild.build({
     outfile: out,
     logLevel: 'silent',
 });
-const { default: normalizeVegaLite, qualifyDatumFields, sanitizeVegaExpression } = await import(pathToFileURL(out).href);
+const { default: normalizeVegaLite, qualifyDatumFields, findUnboundEncodingField, sanitizeVegaExpression } = await import(pathToFileURL(out).href);
 
 // The two sanitizers that read text and the one that reads a drawing, bundled
 // the same way. The drawing's needs a DOM: a jsdom stands in for the page.
@@ -377,6 +377,74 @@ section('SVG animation: a scene\'s own play state never outranks the host\'s pau
     const plainAll = sanitized(svgWith('', 'all: initial; animation: pulse 1s infinite; fill: red'));
     const pa = plainAll.out?.querySelector('circle')?.style;
     check('…and an `all` without !important comes through, its animation under the drawing\'s keyframes name', !plainAll.thrown && !!pa && /^pulse-\S+$/.test(pa.getPropertyValue('animation-name')) && pa.getPropertyValue('fill') === 'red' && pa.getPropertyPriority('animation-play-state') === '', plainAll.thrown?.message ?? pa?.cssText.slice(0, 300));
+}
+
+section('Vega — a chart is read on the axis and the page it has');
+{
+    const style = await bundle('../src/components/visuals/vegaStyle.ts', 'vega-style.mjs');
+    const line = (x, years) => normalizeVegaLite({ mark: 'line', data: { values: years.map(year => ({ year, v: 1 })) }, encoding: { x: { field: 'year', ...x }, y: { field: 'v', type: 'quantitative' } } });
+    for (const [said, x, years] of [['categories', { type: 'ordinal' }, [1950, 1990, 2025]], ['words', { type: 'nominal' }, ['1950', '1990', '2025']], ['dates', { type: 'temporal', timeUnit: 'year' }, [1950, 1990, 2025]]]) {
+        const spec = line(x, years);
+        style.straightenNumberAxis(spec);
+        const got = spec.encoding.x;
+        check(`years written as ${said} stand at their true distance under a line`, got.type === 'quantitative' && got.axis.format === 'd' && !('timeUnit' in got) && spec.data.values[0].year === 1950, JSON.stringify(got));
+    }
+    const kept = [line({ type: 'ordinal' }, ['Mon', 'Tue', 'Wed']), line({ type: 'temporal' }, ['2024-01-01', '2024-02-01', '2024-03-01']), { ...line({ type: 'ordinal' }, [1950, 1990, 2025]), mark: 'bar' }, line({ type: 'ordinal' }, [9, 10, 11, 12, 1, 2]), line({ type: 'ordinal', sort: 'descending' }, [1, 2, 3])];
+    kept.forEach(style.straightenNumberAxis);
+    check('…while names, real dates, the categories of a bar, a school year and a chosen order stay as written', kept.map(s => s.encoding.x.type).join() === 'ordinal,temporal,ordinal,ordinal,ordinal', kept.map(s => s.encoding.x.type).join());
+
+    const banded = { layer: [
+        { mark: 'rect', data: { values: [{ from: '2000', to: '2010' }] }, encoding: { x: { field: 'from', type: 'quantitative' }, x2: { field: 'to' } } },
+        line({ type: 'quantitative' }, [1990, 2005, 2020]),
+    ] };
+    style.straightenNumberAxis(banded);
+    const logged = line({ type: 'quantitative', scale: { type: 'log' } }, [1, 10, 100]);
+    style.straightenNumberAxis(logged);
+    check('a band behind a period leaves the axis on the data, and a chosen log scale stays', banded.layer.every(l => l.encoding.x.scale?.zero === false && l.encoding.x.axis.format === 'd') && banded.layer[0].data.values[0].to === 2010 && logged.encoding.x.scale.type === 'log', JSON.stringify([banded.layer.map(l => l.encoding), logged.encoding.x]));
+
+    const twice = { mark: 'area', data: { values: [{ x: 1, y: 2 }, { x: 1, y: 2 }, { x: 1, y: 3 }] } };
+    style.dropRepeatedRows(twice);
+    const counted = { mark: 'area', data: { values: [{ x: 1 }, { x: 1 }] }, encoding: { y: { aggregate: 'count' } } };
+    style.dropRepeatedRows(counted);
+    check('a row written twice is stacked once, and counted twice', twice.data.values.length === 2 && counted.data.values.length === 2);
+
+    const noted = normalizeVegaLite({
+        data: { sequence: { start: 0, stop: 9, as: 't' } }, encoding: { x: { field: 't', type: 'quantitative' }, color: { field: 'who', type: 'nominal' } },
+        layer: [
+            { mark: 'line', transform: [{ calculate: 't*2', as: 'v' }, { calculate: "'a'", as: 'who' }], encoding: { y: { field: 'v', type: 'quantitative' } } },
+            { mark: 'rule', data: { values: [{ v: 8 }] }, encoding: { y: { field: 'v', type: 'quantitative' } } },
+        ],
+    });
+    check('a layer reaches the fields above it, and a note lets go of the channels it has no data for', noted.layer[0].transform[0].calculate === 'datum.t*2' && noted.layer[1].encoding.x === null && noted.layer[1].encoding.color === null, JSON.stringify(noted.layer));
+
+    const over = normalizeVegaLite({ data: { values: [{ k: 'b', v: 2 }] }, encoding: { x: { field: 'k', type: 'nominal', sort: '-y' } }, layer: [
+        { mark: 'text', encoding: { x: { field: 'k', type: 'nominal' }, y: { axis: null } } }, { mark: 'rule', data: { values: [{}] }, encoding: { x: { datum: 'b' } } }] });
+    check('a layer keeps the shared order, and a mark at one value needs no field', !('sort' in over.layer[0].encoding.x) && !('y' in over.layer[0].encoding) && findUnboundEncodingField(over) === null, JSON.stringify(over.layer));
+
+    const colours = await bundle('../src/components/visuals/mermaidColours.ts', 'mermaid-colours.mjs');
+    const { contrastRatio, parseColor, authorColour, isPlainColour } = await bundle('../src/components/visuals/palette.ts', 'palette.mjs');
+    for (const [name, bg, dark] of [['light', '#ffffff', false], ['dark', '#171717', true]]) {
+        const page = { bg, fg: dark ? '#f5f5f5' : '#171717', muted: '#808080', border: '#808080', dark, series: Array(8).fill('#257de0') };
+        const flow = colours.themeDiagramColours(sanitizeMermaid('flowchart TD\n A["Law"]:::green --> B["Dead"]:::mine\n classDef mine fill:#fee2e2,stroke:#dc2626'), page);
+        const tones = [...flow.matchAll(/classDef (\w+) fill:(#\w+),stroke:#\w+,color:(#\w+)/g)];
+        check(`a box's colour, named or written, has words that read on it (${name})`, tones.length === 2 && tones.every(m => contrastRatio(parseColor(m[2]), parseColor(m[3])) >= 4.5), flow);
+        const ink = ['black', '#999999'].map(c => authorColour(c, page)), ramp = { mark: 'bar', encoding: { color: { field: 'v', type: 'quantitative', scale: { range: ['#deebf7', '#08519c'] } } } };
+        style.themeChartColours(ramp, page);
+        check(`black and grey stay two colours, and a ramp keeps its order (${name})`, ink[0] !== ink[1] && ramp.encoding.color.scale.range.join() === '#deebf7,#08519c', ink.join());
+        const cell = { layer: [{ mark: 'rect', encoding: { color: { field: 'v', type: 'quantitative' } } }, { mark: { type: 'text', color: 'black' } }] }, above = { mark: { type: 'text', color: 'black' } }; [cell, above].forEach(c => style.themeChartColours(c, page));
+        check(`black words stay black on a heatmap's cells, and follow the page elsewhere (${name})`, cell.layer[1].mark.color === 'black' && above.mark.color === page.fg, JSON.stringify([cell, above]));
+        const band = /rect rgb\([^)]*\)/.exec(colours.themeDiagramColours('sequenceDiagram\n rect rgb(200, 220, 255)\n A->>B: hi\n end', page))?.[0];
+        const ratio = band && contrastRatio(parseColor(band.slice(5)), parseColor(bg));
+        check(`a pastel band is seen and stays quiet (${name})`, ratio > 1.08 && ratio < 2.5, `${band} ${ratio}`);
+    }
+    const styled = sanitizeMermaid('flowchart TD\n subgraph P["Phase"]\n A --> B\n end\n style A fill:#f96\n style Phase fill:#f96');
+    check('a box\'s own style stays; one for a name nothing has, or in a timeline, is dropped', /style A /.test(styled) && !/style Phase/.test(styled) && !/style/.test(sanitizeMermaid('timeline\n 1990 : A\n style A fill:#f96')), styled);
+    const page = { bg: '#ffffff', fg: '#171717', series: [] }, spaces = ' '.repeat(4000), began = Date.now();
+    colours.themeDiagramColours(`flowchart TD\n class${spaces}!`, page); sanitizeMermaid(`sequenceDiagram\n participant${spaces}x\n${spaces}y`);
+    const bare = colours.themeDiagramColours(`sequenceDiagram\n rect${spaces}\n A->>B: hi\n end`, page);
+    check('a colour is a colour, never an address to load', ['red', '#ff0000', 'rgb(1 2 3 / 20%)'].every(isPlainColour) && !['url(https://a.example/x.png)', 'var(--x, url(//a.example))', 'red url(/api)'].some(isPlainColour) && parseColor('constructor') === null);
+    const trend = normalizeVegaLite({ data: { values: [{ x: 1, y: 2 }] }, layer: [{ mark: 'line', transform: [{ regression: 'y', on: 'x', extent: [0, 10] }], encoding: { x: { field: 'x' }, y: { field: 'y' } } }] }); check('a trend line drawn over a set range keeps its regression', trend.layer[0].transform?.[0]?.regression === 'y', JSON.stringify(trend.layer));
+    check('a band with no colour keeps its message, and a long run of spaces costs nothing', /A->>B: hi/.test(bare) && Date.now() - began < 1000, `${Date.now() - began} ms`);
 }
 
 rmSync(scratch, { recursive: true, force: true });
