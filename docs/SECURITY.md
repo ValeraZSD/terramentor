@@ -145,7 +145,8 @@ other limits.
     course that has none, and when you press **Look again** on such a topic, described under
     "Photos for topics learned by sight"; and, only while (e) is on, when the assistant's photo lookup (`find_photos`) looks for photos for an answer, described under "Photos in the assistant's answers".
     Also when you press **Search** for a picture to make cards from, described under "Pictures
-    found for covered cards".
+    found for covered cards", and when you press **Make the deck** on a deck with photos the
+    assistant proposed, described under "Photos for a deck".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
@@ -1318,7 +1319,8 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   On a topic that has examples, **Look again** runs the same search for that topic only. Both
   run when you press them, with the switch on or off (like **Find resources**: a press is the
   request). No connection for photos starts when the app
-  starts: at start it only makes, from photos already kept, the cards that have none yet.
+  starts, with one exception: a deck with photos you asked for that was cut off goes on ("Photos
+  for a deck"). Otherwise it only makes, from photos already kept, the cards that have none yet.
 - **Where it connects.** `commons.wikimedia.org` (the archive's search) and the archive's file
   hosts `thumb.wikimedia.org` and `upload.wikimedia.org` (the chosen photo, at the 960 px width
   the archive keeps rendered; the archive's `utm_` tags are taken off the address first). A
@@ -1366,6 +1368,29 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   (words only, no image), and answers which part shows each.
   These calls go to your configured endpoints, like the rest of course creation.
 - **The activity log** records each run as numbers only (topics, photos found, requests).
+
+## Photos for a deck
+
+Ask the assistant for a deck on any subject and it may propose one with photos, on the question
+or beside the answer. Nothing connects until you press **Make the deck**; the proposal says
+where the photos come from. The task then searches Wikimedia Commons for each card that needs a
+photo (at most 50 cards a deck, and a few spare ones) and downloads the photos it keeps
+(`server/deckSubject.js`).
+
+- **Where it connects, how often and what is kept** are the same as above: the same three hosts,
+  one request at a time, the same licences, sizes and refusals.
+- **What it sends.** The name of each thing, as your model wrote it from the deck's name and
+  what it is for ("Turdus merula"). Your notes and documents are not in front of that model; when
+  you ask for more of the same, the cards of the deck to go beside are, so none is made twice.
+- **Which photo.** Only one whose title, description or categories in the archive hold the
+  thing's name, and that your model picked among the results. When the vision job's model is
+  known to see images, or its provider's catalogue says so, it looks at every photo before it is
+  kept, so a deck of 50 can send it 50 photos and more.
+- **When it goes on by itself.** A deck cut off by a restart, or whose photos the archive did
+  not answer for, goes on at the next start of the app, or when you press **Continue** in the
+  deck. Stop the task or delete the deck and it asks for nothing more.
+- **The credit** (author, licence, source page) stands beside the answer, never on the question,
+  and goes along in a course file, a course bundle and an Anki export.
 
 ## Photos in the assistant's answers
 
@@ -1816,6 +1841,8 @@ about ten minutes:
    topic only, with the job on or off, like **Find resources**.
    Pressing **Search** where you make cards from a picture reaches the same three hosts, for the
    words in the field only.
+   Pressing **Make the deck** on a proposed deck with photos reaches them for that deck, also after
+   a restart if it was cut off.
    With "Let answers use the web" on, an assistant answer that looks for photos reaches the same three
    hosts, for that answer only.
    With "Let answers use the web" on (it is, in a new library), an assistant answer that looks

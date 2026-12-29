@@ -740,6 +740,9 @@ export function withoutOpenMockKey(ref, view) {
     return rest;
 }
 
+/** A card whose question is a photo alone: there are no words to write again. @param {{ front?: string | null } | null | undefined} card */
+export const onlyAPicture = (card) => !String(card?.front ?? '').trim();
+
 function publicReport(row) {
     if (!row) return null;
     const item = safeParse(row.item, {}) || {};
@@ -760,7 +763,7 @@ function publicReport(row) {
         // A card the learner wrote or imported is theirs to fix: the editor is
         // offered instead of a rewrite.
         editable: row.kind === 'card' && !!undo.parked,
-        canRewrite: ['question', 'lesson', 'paper'].includes(row.kind) || (row.kind === 'card' && !!undo.card),
+        canRewrite: ['question', 'lesson', 'paper'].includes(row.kind) || (row.kind === 'card' && !!undo.card && !onlyAPicture(undo.card)),
         rewrite,
     };
 }

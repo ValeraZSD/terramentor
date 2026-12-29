@@ -52,7 +52,7 @@ export interface DeckData {
     /** A deck made from a word list, while words still wait for a meaning
      *  (`words`, not cards yet) or cards for a sentence (`sentences`), or
      *  while its words are still to be chosen (`choosing`). */
-    wordList?: { words: number; sentences: number; running: boolean; held: boolean; choosing?: boolean; modelReady: boolean };
+    wordList?: { words: number; sentences: number; running: boolean; held: boolean; choosing?: boolean; subject?: boolean; photos?: number; modelReady: boolean };
 }
 
 /** GET /api/projects/:id/deck/retention-forecast: answers a day each target would ask for. */
@@ -607,6 +607,8 @@ export interface AssistantWordListState {
     /** Words with no card yet; while `choosing`, how many were asked for. */
     words: number;
     running: boolean;
+    /** Of a deck on any subject: how many of its cards still wait for a photo. */
+    photos?: number;
     /** It waits for the learner: stopped by them, or asked for too often. */
     held: boolean;
     /** Its words are not chosen yet; neither running nor held, choosing them failed. */

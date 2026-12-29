@@ -62,7 +62,7 @@ const namesSetting = (message, lang) => message.length <= REQUEST_MAX && longWor
 export const changedSomething = (calls, text) => calls.some(c => c.change) || settingKeysIn(text).length > 0;
 
 /** The opening line of a block the page draws as a box of its own with a press, and its end: read as src/utils/assistantWrites.ts reads them. */
-const BOX_OPENS = /(?:^|\n)([ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|words|save|wrong|remember)[ \t]*)(?=\n|$)/gi;
+const BOX_OPENS = /(?:^|\n)([ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|words|deck|save|wrong|remember)[ \t]*)(?=\n|$)/gi;
 const BOX_CLOSES = /```[ \t]*(?=\n|$)/g;
 /**
  * Every such block in the answer, whole; one never closed runs to the end. `drawn`: the
