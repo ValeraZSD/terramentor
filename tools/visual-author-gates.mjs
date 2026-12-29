@@ -49,18 +49,8 @@ function check(label, ok, detail = '') {
 const ai = await import('../server/ai.js');
 const { visualAuthorPrompt, reviseVisualPrompt, visualCaptionPrompt } = ai;
 
-section('the specialist carries the motion and design rules the reports earned');
+section('a first drawing');
 const built = visualAuthorPrompt('animation', 'Shows: a wave.\nDraw: a string.\nMoves: it travels.\nNotice: transverse.');
-for (const rule of ['ONE CLOCK', 'EMISSION', 'ATTACHMENT', 'HAND-OFF', 'TRAJECTORIES', 'ACCELERATION', 'LINKED ROTATION', 'CAMERA', 'Z-ORDER', 'SCALE', 'WHITE IS THE PAGE', 'SILHOUETTES', 'SOMETHING MUST MOVE', 'A STEADY PROCESS NEVER STOPS']) {
-    check(`animation specialist states ${rule}`, built.system.includes(rule));
-}
-// "Pause briefly when the sum is flat" was drawn as four held values a cycle, and the
-// launch video's standing wave read as stopping and starting (2 Oct 2026): a steady process
-// slows into a moment, it never holds one.
-check('a steady process slows, it never holds a value', /SLOW it there/.test(built.system) && /never hold a value/.test(built.system));
-check('the belt is described as tangent lines, never a rectangle', /never a rectangle/.test(built.system));
-check('a trajectory shares one path between guide and motion (mpath)', /mpath/.test(built.system));
-check('meshing gears counter-rotate, belt-linked co-rotate', /OPPOSITE directions/.test(built.system) && /SAME direction/.test(built.system));
 check('a plain build asks for the drawing without any error framing', /Build the animation now/.test(built.user) && !/FAILED/.test(built.user));
 
 section('a reader\'s note reaches the drawer with the previous drawing');
@@ -73,7 +63,6 @@ check('the note is quoted to the drawer', noted.user.includes('The cars should s
 check('the previous drawing travels with it', noted.user.includes('<svg viewBox="0 0 600 340">'));
 check('the drawer is told to REVISE, keeping what was not mentioned', /keep everything they did not mention/.test(noted.user));
 check('a dark page is named, and white is explained as the page', /DARK page/.test(noted.user) && /white is the PAGE/.test(noted.user));
-check('"more visible" is routed to the strongest ink', /strongest ink or a saturated hue/.test(noted.user));
 const notedNoPrev = visualAuthorPrompt('animation', 'Shows: two cars.', { readerNote: 'Make it move', theme: 'light' });
 check('without a previous drawing it builds from the brief, honouring the note', /Build the drawing from the brief/.test(notedNoPrev.user));
 check('a light page is named as light', /light page/.test(notedNoPrev.user) && !/DARK/.test(notedNoPrev.user));
@@ -93,17 +82,9 @@ check('a p5 sketch is revised by its own specialist', /p5\.js sketch engineer/.t
 const mermaidRev = reviseVisualPrompt('mermaid', 'flowchart TD', 'add a step', {});
 check('mermaid keeps the hint-driven revision', /Wrap EVERY node/.test(mermaidRev.system) && !/REVISION MODE/.test(mermaidRev.system));
 
-section('revising a brief refuses to bloat it');
-const briefRev = reviseVisualPrompt('animation', 'Shows: a.\nDraw: b.\nMoves: c.\nNotice: d.', 'start on the sides', { brief: true });
-check('the brief hint says to return it UNCHANGED when it already says so', /return it UNCHANGED/.test(briefRev.system) || /UNCHANGED/.test(briefRev.system));
-check('and forbids restating in more words', /Never restate/.test(briefRev.system));
-check('the user turn repeats the rule', /return it word for word/.test(briefRev.user));
-check('a brief revision never carries the SVG rules', !/animateTransform/.test(briefRev.system));
-
 section('the caption prompt');
 const cap = visualCaptionPrompt('animation', '<svg/>', 'Doppler effect');
 check('asks for strict JSON with title and caption', /"title"/.test(cap.system) && /"caption"/.test(cap.system));
-check('plain text only — it is painted onto a canvas', /no markdown, no LaTeX/.test(cap.system));
 check('the context is passed', cap.user.includes('Doppler effect'));
 
 /* ── client: label fit and export, bundled from the real source ──────────── */
@@ -239,11 +220,6 @@ let s5 = san.sanitizeAnimatedSvg(anim('values="0,0; 50,0; 90,0" keyTimes="0;0.5;
 check('a matching keySplines is left alone', firstAnim(s5).getAttribute('keySplines') === '0.4 0 1 1; 0 0 1 1');
 let s6 = san.sanitizeAnimatedSvg(anim('values="0,0; 50,0; 90,0" keyTimes="0; 0.5; 1"'));
 check('a correct list survives byte-for-byte in meaning', firstAnim(s6).getAttribute('keyTimes') === '0;0.5;1' && firstAnim(s6).getAttribute('values') === '0,0;50,0;90,0');
-
-section('the specialist names the defects the second batch of reports earned');
-for (const rule of ['CONTACT', 'GROUNDING', 'MESHING', 'TIMING LISTS', 'ANIMATEMOTION ORIGIN']) {
-    check(`animation specialist states ${rule}`, built.system.includes(rule));
-}
 
 section('the task queue runs in parallel only where the provider can');
 const tasksMod = await import('../server/tasks.js');

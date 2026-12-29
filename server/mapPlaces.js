@@ -10,6 +10,9 @@
 //   found   three or more alike topics no region is like become a region of
 //           their own, on free ground beside the regions they are most like and
 //           the lands of their own course, where those are about as like them.
+//   home    a topic that came before its course had land goes to that land once it has,
+//           if that is more like it; one that waited as a guest waits there instead.
+//           Only what came while the course was being written, or in this build.
 //   cut     a region grown past the size limit becomes two where it lies.
 //   join    past the limit on regions, a small one goes to the neighbour it is most like;
 //           where no two such lie side by side, the new topics stay guests instead.
@@ -537,15 +540,55 @@ export function capsFor(dirs, counts) {
 }
 
 /**
+ * Bring topics home that came before their course had land. The first part of a course often
+ * settles on another subject's land, or waits there as a guest, and the land of its own that
+ * comes later is more like it. Only those `mayMove` names go; every other topic stays.
+ *
+ * @param {object[]} map the regions that were there; one founded in this build keeps its founders
+ * @param {object[]} made the regions founded in this build
+ * @param {(topic:object) => boolean} mayMove
+ */
+async function callHome(map, made, mayMove) {
+    const regions = [...map, ...made], owners = ownersOf(regions);
+    const landsOf = new Map(), changed = new Set();
+    for (const [r, course] of owners) if (course != null && r.centroid) landsOf.set(course, [...(landsOf.get(course) ?? []), r]);
+    for (const r of map) {
+        let sum = null, n = 0;
+        for (const m of r.members.filter(t => landsOf.has(t.project_id) && owners.get(r) !== t.project_id && mayMove(t))) {
+            await breathe();
+            const loose = r.loose.has(m.id);
+            const { region, sim } = nearestRegion(loose ? ownLands(owners, m.project_id, m.vec) : landsOf.get(m.project_id), m.vec);
+            if (!region) continue;
+            if (!loose) {
+                if (!sum) {
+                    sum = new Float64Array(m.vec.length);
+                    for (const o of r.members) if (!r.loose.has(o.id)) { n++; for (let d = 0; d < sum.length; d++) sum[d] += o.vec[d]; }
+                }
+                // Without the topic itself: on a small land it would speak for staying.
+                const rest = sum.map((x, d) => x - m.vec[d]);
+                if (n < 2 || !normalizeInto(rest) || sim <= dot(rest, m.vec)) continue;
+                for (let d = 0; d < sum.length; d++) sum[d] -= m.vec[d];
+                n--;
+            }
+            unseat(r, m);
+            seat(region, m, loose);
+            if (!loose) changed.add(r).add(region);
+        }
+    }
+    for (const r of changed) r.centroid = middleOf(r);
+}
+
+/**
  * Seat new topics on an existing map. Returns the regions, in place of the ones given;
  * `regions` is not to be used afterwards.
  *
  * @param {object[]} regions `{ id, key, u, labelId, labelSize, size, members, away, off, loose }`
  * @param {{id:number, vec:Float32Array}[]} fresh topics with no place, in id order
- * @param {{threshold:number, limit:number, arrange:(region:object)=>Map<number, number[]>}} opts
- *   `arrange` lays out the inside of a region that has no places yet
+ * @param {{threshold:number, limit:number, arrange:(region:object)=>Map<number, number[]>, early?:Set<number>}} opts
+ *   `arrange` lays out the inside of a region that has no places yet; `early`: earlier topics of
+ *   a course being written, which may still go to land of its own
  */
-export async function growMap(regions, fresh, { threshold, limit, arrange }) {
+export async function growMap(regions, fresh, { threshold, limit, arrange, early = new Set() }) {
     const newIds = new Set(fresh.map(t => t.id));
     let map = regions.map(r => ({ ...r, old: true, gained: false, stale: false, centroid: middleOf(r) }));
 
@@ -625,6 +668,8 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
             await breathe();
         }
     }
+    remeasure();
+    await callHome(map, made, t => newIds.has(t.id) || early.has(t.id));
     while (drawn() + made.length > limit && joinTwo()) await nextTick();
     for (const r of map) await settle(r, m => newIds.has(m.id));
 
@@ -663,6 +708,7 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
 
 // ---- the stored map ------------------------------------------------------------
 
+const topicsIn = (course) => db.prepare('SELECT COUNT(*) FROM live_nodes WHERE project_id = ? AND is_note = 0').pluck().get(course);
 const settingOf = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
 
 /** The model that wrote the vectors now in the library, or null on one that does not say. */
@@ -785,6 +831,9 @@ function takeOverKeys(regions, earlier) {
 
 let chain = Promise.resolve();
 
+/** The topics seated while their course was being written, by course (`callHome`). Those that lay there before are not in it. */
+const came = new Map();
+
 /**
  * The regions to draw, each with its stored place; new topics are seated and saved first.
  * One at a time: two builds seating the same topics would each write their own answer.
@@ -852,7 +901,7 @@ async function placeNow(topics, { space: model, archived, redraw, limit, waiting
         state = { ...stored.state, space: stored.state.space ?? space.model };
     }
 
-    let changed = whole;
+    let changed = whole, saved = true;
     // Vectors of another model cannot be compared with the regions, so nothing is seated meanwhile.
     if (whole || !moved) {
         const homes = new Set(regions.flatMap(r => r.members.map(m => m.id)));
@@ -870,7 +919,9 @@ async function placeNow(topics, { space: model, archived, redraw, limit, waiting
         }
         if (fresh.length) {
             fresh.sort((a, b) => a.id - b.id);
-            regions = await growMap(regions, fresh, { threshold: state.threshold, limit, arrange });
+            for (const t of fresh) if (t.writing) came.set(t.project_id, (came.get(t.project_id) ?? new Set()).add(t.id));
+            const early = new Set([...new Set(fresh.map(t => t.project_id))].flatMap(course => [...(came.get(course) ?? [])]));
+            regions = await growMap(regions, fresh, { threshold: state.threshold, limit, arrange, early });
             if (whole) takeOverKeys(regions, stored);
             changed = true;
         }
@@ -896,10 +947,18 @@ async function placeNow(topics, { space: model, archived, redraw, limit, waiting
                 writeMap(regions, state, whole ? null : stored.places);
             } catch (err) {
                 if (redraw) throw err;
+                saved = false;
                 // The picture is still right; it is worked out again on the next build.
                 console.error(`[Atlas] the map's places could not be saved: ${err.message}`);
             }
         }
+    }
+
+    // A course is marked finished before the vectors of its last part are here: its early topics
+    // are forgotten once every topic it has is on the map.
+    if (saved) for (const course of came.keys()) {
+        const here = topics.filter(t => t.project_id === course);
+        if (!here.some(t => t.writing) && here.length >= topicsIn(course)) came.delete(course);
     }
 
     // A region whose topics are all archived or in the bin keeps its ground and is not drawn.

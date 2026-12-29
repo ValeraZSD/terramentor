@@ -2212,7 +2212,9 @@ export const api = {
     // may sit "queued" for a while; `onEvent` receives lifecycle updates the
     // block UI shows live. A cached build resolves immediately. On a repair
     // pass, `error` (+ optional `previousHtml`) bypasses the cache and asks the
-    // builder to fix the broken build. `cacheOnly` never starts a build: a
+    // builder to fix the broken build. `improve` asks for a better version of
+    // `previousHtml` (`picture`: a data: URL of it, for a model that sees).
+    // `cacheOnly` never starts a build: a
     // miss resolves with empty html (history blocks use it so re-rendering old
     // chats can't silently enqueue expensive LLM work).
     // `auto` marks a build nobody pressed for (a finished reply's widget): the
@@ -2221,10 +2223,10 @@ export const api = {
     // block is read, recorded on the task (ids only).
     compileWidget: async (
         spec: string,
-        opts: { error?: string; previousHtml?: string; force?: boolean; cacheOnly?: boolean; auto?: boolean; origin?: import('./types').AITaskOrigin } = {},
+        opts: { error?: string; previousHtml?: string; improve?: boolean; picture?: string; force?: boolean; cacheOnly?: boolean; auto?: boolean; origin?: import('./types').AITaskOrigin } = {},
         onEvent?: (evt: { status?: string; queuePosition?: number | null; thinking?: number; progress?: number; buildKey?: string }) => void,
         signal?: AbortSignal,
-    ): Promise<{ html: string; cached: boolean; declined?: string; lastError?: string }> => {
+    ): Promise<{ html: string; cached: boolean; before?: string; declined?: string; lastError?: string }> => {
         const response = await apiFetch(`${SSE_BASE}/ai/widget/compile`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -2265,11 +2267,16 @@ export const api = {
             }
             if (json.done) {
                 if (!json.html) throw new Error('the build produced no HTML.');
-                return { html: json.html as string, cached: !!json.cached };
+                return { html: json.html as string, cached: !!json.cached, before: typeof json.before === 'string' ? json.before : '' };
             }
         }
         throw new Error('the widget build stream ended without a result.');
     },
+
+    // Keep this build as the spec's, over a newer one that did not run or that
+    // the learner went back from. `over`: only if that one is still the stored one.
+    keepWidgetBuild: (spec: string, html: string, over?: string) =>
+        request<{ kept: boolean }>('/ai/widget/build', { method: 'PUT', body: JSON.stringify({ spec, html, over }) }),
 
     // The specialist authoring pass for ```animation and ```p5 (server/
     // visualAuthor.js). Same protocol as compileWidget above, deliberately —
