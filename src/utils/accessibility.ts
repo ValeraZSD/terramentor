@@ -159,6 +159,9 @@ export const A11Y_STORAGE_KEY = 'terramentor-a11y';
  *  system that changed since the last visit is followed from the first paint. */
 interface A11yCache {
     motion?: MotionPref;
+    // Not replayed at boot (the cached theme colours carry it): for a lock
+    // screen that is repainted before the settings arrive.
+    contrast?: ContrastPref;
     letterSpacing?: SpacingLevel;
     wordSpacing?: SpacingLevel;
     lineSpacing?: SpacingLevel;
@@ -193,6 +196,7 @@ export function applyA11yToDom(prefs: A11yPrefs): void {
     try {
         const cache: A11yCache = {
             motion: prefs.motion,
+            contrast: prefs.contrast,
             letterSpacing: prefs.letterSpacing,
             wordSpacing: prefs.wordSpacing,
             lineSpacing: prefs.lineSpacing,
@@ -212,6 +216,7 @@ export function cachedA11yPrefs(): A11yPrefs {
         return {
             ...DEFAULT_A11Y,
             motion: pick(MOTION_PREFS, c.motion, DEFAULT_A11Y.motion),
+            contrast: pick(CONTRAST_PREFS, c.contrast, DEFAULT_A11Y.contrast),
             letterSpacing: pick(SPACING_LEVELS, c.letterSpacing, 'normal'),
             wordSpacing: pick(SPACING_LEVELS, c.wordSpacing, 'normal'),
             lineSpacing: pick(SPACING_LEVELS, c.lineSpacing, 'normal'),

@@ -512,11 +512,8 @@ async function openBrowser(exe) {
 
 // The page's own policy, read from the app rather than copied, so a change
 // there is tested here.
-function pagePolicy() {
-    const src = read('server/app.js');
-    const m = src.match(/const CSP_ENFORCED = (\[[\s\S]*?\])\.join\('; '\);/);
-    if (!m) throw new Error('CSP_ENFORCED not found in server/app.js');
-    return vm.runInNewContext(m[1]).join('; ');
+async function pagePolicy() {
+    return (await import(pathToFileURL(join(repoRoot, 'server/pageHeaders.js')).href)).CSP_ENFORCED;
 }
 
 // The worker the probe runs: no runtime, every network API still on its
@@ -623,7 +620,7 @@ async function browserHalf(exe) {
         'quickjs.wasm': qjsWasmPath,
     };
     const app = express();
-    const policy = pagePolicy();
+    const policy = await pagePolicy();
     app.use((req, res, next) => { res.setHeader('Content-Security-Policy', policy); next(); });
     app.get('/', (req, res) => res.type('html').send('<!doctype html><html><head><meta charset="utf-8"><title>runner gate</title></head><body><script type="module" src="/host.js"></script></body></html>'));
     app.get('/host.js', (req, res) => {

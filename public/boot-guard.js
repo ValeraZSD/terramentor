@@ -19,6 +19,8 @@
 //     is all there is, so nothing is dropped), or in a tab that cannot
 //     remember it tried (its storage refused: it would reload forever), it
 //     shows a line and a Reload button.
+//     The phone app shows it at once: its files come from the app itself, so
+//     a reload by itself would load the same ones;
 //   - a page that does come up after a repair reports that it recovered; one
 //     that comes up while the repair runs is left running, and told that its
 //     service worker and saved pages are gone.
@@ -84,6 +86,10 @@
     function mounted() {
         var root = document.getElementById('root');
         return !!(root && root.firstElementChild);
+    }
+    function inPhoneApp() {
+        var c = window.Capacitor;
+        return !!(c && c.Plugins && c.Plugins.Phone);
     }
     function tried() {
         try { return sessionStorage.getItem(KEY) === '1'; } catch (e) { return false; }
@@ -284,7 +290,7 @@
             if (online) report({ reason: reason, waitedMs: waited, page: build, server: serverBuild, worker: workerPath(), repaired: again, detail: detail });
             // Reload by itself only once it is sure the next load will know
             // it already tried.
-            if (online && !again && remember(true)) {
+            if (online && !again && !inPhoneApp() && remember(true)) {
                 repair().then(function () {
                     if (stopped || mounted()) { remember(false); leaveRunning(); return; }
                     location.reload();

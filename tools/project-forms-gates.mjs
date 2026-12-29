@@ -44,10 +44,15 @@ const bundle = (await esbuild.build({
             import PaceIndicator from './src/components/PaceIndicator';
             import AnkiImportModal from './src/components/AnkiImportModal';
             import PaceHistory from './src/components/plan/PaceHistory';
+            import WordListModal from './src/components/WordListModal';
+            import AddPaperDialog from './src/components/mockExam/AddPaperDialog';
+            import PracticeCard from './src/components/feed/PracticeCard';
+            import { canReloadNow } from './src/utils/freshness';
+            import { MemoryRouter } from 'react-router-dom';
             import { api } from './src/api';
             import { createElement as h, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, node) => { const root = createRoot(el); act(() => root.render(node)); return root; };
-            window.__gate = { useStore, mount, act, h, ScheduleModal, ProjectImportZone, PaceIndicator, AnkiImportModal, PaceHistory, api };`,
+            window.__gate = { useStore, mount, act, h, ScheduleModal, ProjectImportZone, PaceIndicator, AnkiImportModal, PaceHistory, WordListModal, AddPaperDialog, PracticeCard, MemoryRouter, canReloadNow, api };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -471,6 +476,64 @@ section('undoing an Anki import whose course is already gone closes the importer
     check('Undo meeting a 404 closes the importer (the course is gone either way)', closed === 1,
         `closed ${closed}; on screen: ${w.document.querySelector('[role="alert"]')?.textContent ?? host.textContent.slice(0, 200)}`);
     check('…and reads the project list again', fetched.slice(before).some(u => /\/api\/projects(\?|$)/.test(u)), fetched.slice(before).join(', '));
+    w.close();
+}
+
+// ---------------------------------------------------------------------------
+section('the page does not load itself again under a form that holds a chosen file or work');
+{
+    // Back from the camera or the file picker the page may hear of a newer build.
+    // A reload then would throw away what was just chosen (`holdReload`).
+    const { w, g, host } = page((url) => ({ ok: true, status: 200, body: /paper\/capability/.test(url) ? { vision: true }
+        : /paper\/solution/.test(url) ? { referenceSolution: 'x = 2' } : /languages/.test(url) ? [] : {} }));
+    const button = (re) => [...w.document.querySelectorAll('button')].find(b => re.test(b.textContent || ''));
+    /** What `canReloadNow` says before, with the work in the form, and once the form is gone. */
+    const held = async (node, fill) => {
+        const said = [g.canReloadNow()];
+        const root = g.mount(host, g.h(g.MemoryRouter, null, node));
+        await g.act(async () => { await settle(); });
+        await g.act(async () => { await fill?.(); await settle(); });
+        w.document.activeElement?.blur();
+        said.push(g.canReloadNow());
+        await g.act(async () => { root.unmount(); await settle(); });
+        said.push(g.canReloadNow());
+        return said.join(' ');
+    };
+    const want = 'true false true';
+    g.api.inspectAnkiDeck = async () => ({
+        stagingId: 'staged-2', suggestedName: 'Fixture deck', warnings: [],
+        stats: { notes: 1, cards: 1, skipped: 0, withImages: 0, withSounds: 0, decks: [{ name: 'Fixture deck', count: 1 }], noteTypes: [], skipReasons: {} },
+        samples: [],
+    });
+    g.useStore.setState({ projects: [], toasts: [], ankiImportFile: new w.File(['x'], 'deck.apkg') });
+    let got = await held(g.h(g.AnkiImportModal, { open: true, onClose() { } }));
+    check('an Anki deck that was read', got === want, got);
+
+    g.useStore.setState({ wordListOpen: true });
+    got = await held(g.h(g.WordListModal), async () => {
+        const box = w.document.querySelector('textarea');
+        Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, 'value').set.call(box, 'hond;dog');
+        box.dispatchEvent(new w.Event('input', { bubbles: true }));
+    });
+    check('a word list', got === want, got);
+
+    got = await held(g.h(g.AddPaperDialog, { projectId: 1, topics: [], documents: [], onClose() { }, onAdded() { } }), async () => {
+        const box = w.document.querySelector('[role="dialog"] input:not([type="file"])');
+        Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(box, 'Exam 2025');
+        box.dispatchEvent(new w.Event('input', { bubbles: true }));
+    });
+    check('an exam paper', got === want, got);
+
+    const card = { type: 'practice', key: 'p1', feedItemId: 1, mode: 'text', title: 'Solve', prompt: 'Solve for x.', rubric: [{ id: 'a', text: 'Isolates x', weight: 1 }], projectId: 1, nodeId: 1, nodeTitle: 'Algebra' };
+    got = await held(g.h(g.PracticeCard, { card, done: false, onDone() { } }), () => { button(/solution|mark/i)?.click(); });
+    check('an exercise on paper being marked', got === want, got);
+    w.createImageBitmap = () => new Promise(() => { });
+    got = await held(g.h(g.PracticeCard, { card: { ...card, key: 'p2' }, done: false, onDone() { } }), () => {
+        const input = w.document.querySelector('input[type="file"]');
+        Object.defineProperty(input, 'files', { value: [new w.File(['x'], 'work.jpg', { type: 'image/jpeg' })] });
+        input.dispatchEvent(new w.Event('change', { bubbles: true }));
+    });
+    check('a photo of the work that is still being read', got === want, got);
     w.close();
 }
 

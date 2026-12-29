@@ -474,7 +474,7 @@ try {
         // server withholds the key for them and not for the same question
         // in a quiz.
         check('the flag tells the screen list which surface an item is on',
-            /useScreenItem\(itemRef, shown, \{[^}]*\bsurface\b[^}]*\}\)/.test(src('src/components/ui/ReportItem.tsx'))
+            /useScreenItem\(itemRef\?[^,]*, shown, \{[^}]*\bsurface\b[^}]*\}\)/.test(src('src/components/ui/ReportItem.tsx'))
                 && /surface: 'mock'/.test(src('src/utils/itemReportStore.ts')));
         check('the background tasks and the docked assistant stay out of an exam',
             /\{!examFocus && <TaskDock \/>\}/.test(src('src/components/Layout.tsx')) && /assistantDocked = [^;]*&& !examFocus/.test(src('src/components/Layout.tsx')));

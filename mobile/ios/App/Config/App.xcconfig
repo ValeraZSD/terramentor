@@ -1,0 +1,9 @@
+// What the two builds share. Debug.xcconfig and Release.xcconfig say which app it is.
+#include "Version.xcconfig"
+
+TM_GROUP = group.$(TM_BUNDLE_ID)
+
+IPHONEOS_DEPLOYMENT_TARGET = 17.4
+TARGETED_DEVICE_FAMILY = 1
+SWIFT_VERSION = 5.0
+CODE_SIGN_STYLE = Automatic
