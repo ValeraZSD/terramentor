@@ -6,7 +6,7 @@ import db from '../database.js';
 import * as tasks from '../tasks.js';
 import {
     ReportError, fileReport, getReport, learnerFaultText, listReports, parseRef, resolveTarget,
-    rewriteSource, setRewrite, undoReport, withoutOpenMockKey, writtenByRefs,
+    onlyAPicture, rewriteSource, setRewrite, undoReport, withoutOpenMockKey, writtenByRefs,
 } from '../itemReports.js';
 import { AttemptReusedError } from '../mastery.js';
 import { generateMaterial } from '../studyMaterial.js';
@@ -33,7 +33,7 @@ const modelCanWrite = () => {
     const s = getAISettings();
     return !!(s.enabled && s.model);
 };
-const rewriteOffered = (kind, modelWritten) => modelCanWrite()
+const rewriteOffered = (kind, modelWritten, item) => modelCanWrite() && !(kind === 'card' && onlyAPicture(item))
     && (['question', 'lesson', 'paper'].includes(kind) || (kind === 'card' && modelWritten));
 
 const positiveInt = (v) => {
@@ -75,7 +75,7 @@ app.get('/api/item-reports/target', (req, res) => {
             item: withoutOpenMockKey(target.ref, target.item), report: existing || null,
             // Offered before filing: a new version of model-written items, an editor
             // for the learner's own card.
-            canRewrite: rewriteOffered(target.kind, target.modelWritten),
+            canRewrite: rewriteOffered(target.kind, target.modelWritten, target.item),
             editable: target.kind === 'card' && !target.modelWritten,
         });
     } catch (err) {

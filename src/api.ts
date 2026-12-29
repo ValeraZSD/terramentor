@@ -2057,7 +2057,9 @@ export const api = {
 
     /** Make the deck of a word list the assistant proposed; its task chooses the words. */
     makeAssistantWordList: (body: {
-        name: string; about: string; count: number; wordLanguage: string; translateTo: string; color: string; source: string;
+        name: string; about: string; count: number; translateTo: string; color: string; source: string;
+        /** A word list names its language; a deck on another subject its photos. */
+        wordLanguage?: string; subject?: true; pictures?: 'front' | 'back' | null; besides?: number | null;
     }) => request<{ projectId: number; taskId: string | null; existed: boolean }>('/assistant/word-lists', {
         method: 'POST',
         body: JSON.stringify(body),
