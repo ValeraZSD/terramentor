@@ -10,9 +10,8 @@ import { recordCardEvidence } from './cardEvidence.js';
 import { cardEdited, parkedByReport, takenByReport } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
 import { apiError, keyed } from './clientError.js';
-import { marksStillTrue } from './speechMarks.js';
+import { dropStaleVoice, marksStillTrue } from './speechMarks.js';
 import { mediaAfterEdit } from './wordChoice.js';
-import { dropStaleVoice } from './spokenLines.js';
 import { checkScheduleWrite } from './scheduleBounds.js';
 import { SRS_STATE_FIELDS, srsSnapshot } from '../src/utils/srs.ts';
 

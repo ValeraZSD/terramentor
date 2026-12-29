@@ -13,7 +13,7 @@ import db from './database.js';
 import { extension } from './extension.js';
 import { sniffMediaType } from './fileKinds.js';
 import { parseCardMedia } from './ankiExport.js';
-import { cardLines, lineKey, parseSpeechMarks } from './speechMarks.js';
+import { lineKey, parseSpeechMarks } from './speechMarks.js';
 import { keepFile } from './storageRoom.js';
 import { statementCache } from './statements.js';
 
@@ -21,8 +21,6 @@ const stmt = statementCache();
 
 /** How such a clip's file is named: what tells it from a recording once a course file has carried it. */
 const PREFIX = 'voice-';
-/** The whole name, so a person's own "voice-memo.mp3" is never taken for one. */
-const CLIP = /^voice-[A-Za-z-]+-[0-9a-f]{12}\.\w+$/;
 /** Lines in one call of the hook. */
 const LINES_PER_CALL = 20;
 
@@ -100,20 +98,4 @@ function keep(projectId, card, marks, sounds, language) {
         if (added) stmt('UPDATE flashcards SET media = ? WHERE id = ?').run(JSON.stringify(media), card.id);
     }
     return added;
-}
-
-/**
- * A `media` column after the card's text changed: the server voice's clip of a
- * line the card no longer has goes, since it would still say the old words.
- * @param {string | null} raw @param {Parameters<typeof cardLines>[0]} next the card as it now reads
- * @returns {string | null}
- */
-export function dropStaleVoice(raw, next) {
-    if (!raw?.includes(PREFIX)) return raw;
-    const media = parseCardMedia(raw);
-    const lines = new Set(cardLines(next).map(lineKey));
-    const fits = (/** @type {Clip} */ m) => !CLIP.test(String(m.name ?? '')) || lines.has(lineKey(m.at));
-    const front = media.front.filter(fits), back = media.back.filter(fits);
-    if (front.length === media.front.length && back.length === media.back.length) return raw;
-    return front.length || back.length ? JSON.stringify({ front, back }) : null;
 }
