@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonRating, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, PaperUnreadPoint, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonRating, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, PaperUnreadPoint, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { dueChanged, onPlanChanged } from './utils/dueChanged';
 import { isCancelledRefusal } from './cancelledRefusal';
@@ -18,6 +18,7 @@ import { outlineReread, rememberNodeText } from './utils/nodeText';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
+import { PLAN_ROWS_MS, planChange, planChangeLine } from './utils/planChange';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
 import { endTalk } from './components/talk/talk';
@@ -36,6 +37,7 @@ import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
 import { asAnsweredHere } from './utils/keptAnswers';
+import type { GradedAnswer } from './utils/grading';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
 import { answersToSend, giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, onWaitingSent, firstSendsOver, sendNow, sendWaiting } from './offline/answerSender';
 import { onAnswersSent } from './offline/answersSent';
@@ -56,6 +58,8 @@ import {
 } from './utils/pagePattern';
 import { dropRepaint, repaint } from './utils/pagePainter';
 import { taskPlace, placeRoute } from './utils/taskPlace';
+import { useItemReports } from './utils/itemReportStore';
+import { feedRowRef, questionRef } from './utils/itemReports';
 import { mergeTaskList } from './utils/taskList';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
 import { normalizeDrillTimeScale, type DrillTimeScale } from './components/drills/parseDrill';
@@ -148,7 +152,8 @@ function feedAnswerSaved(key: string, nodeId?: number) {
     const card = feedCards.find(c => c.key === key);
     const topic = card && 'nodeId' in card ? card.nodeId : nodeId;
     if (topic != null) noteAnswerSaved(topic);
-    if (card && (card.kind === 'lesson' || card.kind === 'question')) {
+    // A question of a mixed round teaches no topic here: no checkpoint follows it.
+    if (card && (card.kind === 'lesson' || (card.kind === 'question' && !card.mixed))) {
         const teaching = (c: FeedCard) => (c.kind === 'lesson' || c.kind === 'question') && c.nodeId === card.nodeId;
         const open = feedCards.some(c => teaching(c) && !feedDone[c.key]);
         const closed = feedCards.some(c => c.kind === 'checkpoint' && c.nodeId === card.nodeId);
@@ -216,17 +221,18 @@ export const themeKeyOf = (theme: Theme, tint: string) => `${theme}:${tint}`;
  *  comparison it now is, because ninety-odd call sites read it and the day the
  *  axis grows a third answer is not the day to find them. */
 export const isDarkTheme = (t: Theme): boolean => t === 'dark';
-export type WorkspaceView = 'dashboard' | 'tree' | 'vault' | 'study' | 'exam' | 'sight';
+export type WorkspaceView = 'dashboard' | 'tree' | 'vault' | 'study' | 'practice' | 'exam' | 'sight';
 
 /** The in-workspace views, used to validate the `:view` URL segment. `study`
  *  is the LEARNING view of a course: the feed scoped to the whole project
  *  (`/project/:id/study`) or to one topic (`/project/:id/study/:nodeId`).
- *  Every other view administers the course; this one teaches it. */
+ *  `practice` is the same feed with questions from the course's weakest topics
+ *  (`/project/:id/practice/:sectionId?`). The other views administer the course. */
 export const VALID_WORKSPACE_VIEWS: ReadonlySet<WorkspaceView> = new Set<WorkspaceView>([
-    'dashboard', 'tree', 'vault', 'study', 'exam', 'sight',
+    'dashboard', 'tree', 'vault', 'study', 'practice', 'exam', 'sight',
 ]);
 
-/** THREE SCOPES, ONE STREAM — defined in types.ts (api.ts names it too),
+/** FOUR SCOPES, ONE STREAM — defined in types.ts (api.ts names it too),
  *  re-exported here because every caller reaches it through the store. */
 export type { FeedScope } from './types';
 export { scopeKey } from './types';
@@ -858,6 +864,15 @@ const writeWelcomeCache = (done: boolean) => {
 const FEED_PULL_MIN_MS = 4000;
 const admitFeedPull = pullGate(FEED_PULL_MIN_MS);
 
+/** What a pressed search result names beyond its page. */
+export type SearchTarget =
+    | { kind: 'document'; id: number; title: string; projectId: number; words: string }
+    | { kind: 'resource'; id: number; nodeId: number };
+
+/** The course on screen, or null: Settings keeps the last one loaded under it. */
+export const openCourse = (s: { view: string; currentProjectId: number | null }) =>
+    s.view === 'workspace' ? s.currentProjectId : null;
+
 /** Which performSearch call is the newest; an older answer is dropped. */
 let searchSeq = 0;
 /** Which applyRoute call is the newest. Every route bumps it — Settings and the
@@ -866,6 +881,9 @@ let searchSeq = 0;
  *  or open a study scope on the page after it (A → B → A included, where the
  *  project id alone says the stale continuation is still current). */
 let routeSeq = 0;
+/** Reads of a topic's links, numbered, and the one last shown: a slower
+ *  answer to an earlier read of the same topic does not replace it. */
+let resourceReads = 0, resourcesShown = { nodeId: 0, read: 0 };
 /** Which loadPaceData call is the newest. A save or a removal bumps it too, so
  *  a pace answer asked for before the plan changed is not drawn after it. */
 let paceSeq = 0;
@@ -929,6 +947,8 @@ let feedSeq = 0;
 let lessonRetrySeq = 0;
 /** Practice presses on the open finished topic's page; every load starts at none. */
 let feedPractice: FeedPractice | null = null;
+/** More practice was pressed and its questions are on their way. */
+let moreAsked = false;
 /**
  * A next or pulled page merged into the stream (`placeCheckpoints`). Cards on
  * screen never move, except that a lesson the page was waiting on goes where
@@ -947,7 +967,7 @@ function mergeFeedPage(
     fresh: FeedCard[],
     writes: Readonly<Record<number, LessonWrite>>,
 ) {
-    const stream = state.feedScope?.kind !== 'node';
+    const stream = state.feedScope?.kind !== 'node' && state.feedScope?.kind !== 'practice';
     if (!fresh.length) {
         // A page with nothing new can still end a topic's wait (its topic
         // closed, AI off): the topics that waited under it go ahead too.
@@ -1341,11 +1361,15 @@ interface AppState {
     feedCourseNext: Record<number, CourseNext>;
     /** The studied topic's cards, for what its page says when it has no more to show. */
     feedTopicCards: TopicCards | null;
+    /** On practice of a course's weakest topics: what is practised and how many questions are left. */
+    feedWeakest: FeedResponse['weakest'] | null;
     /** Keys of held cards a landed lesson replaced (the Overview standing in
      *  for it), still sent as held on every later page (`heldKeys`). */
     feedReplacedKeys: string[];
     /** Card keys consumed this session (cards collapse in place, never unmount). */
     feedDone: Record<string, boolean>;
+    /** What this page's answered questions showed, by card: a round's score, and the verdict when its page is opened again. */
+    feedAnswers: Record<string, GradedAnswer>;
     /** Whether each end-of-topic card last drew a filled button, by card key. */
     endCardFilled: Record<string, boolean>;
     setEndCardFilled: (key: string, filled: boolean) => void;
@@ -1379,6 +1403,8 @@ interface AppState {
     studyNode: (projectId: number, nodeId: number) => void;
     /** Open the feed scoped to one course: `/project/:id/study`. */
     studyProject: (projectId: number) => void;
+    /** Practise a course's weakest topics: under one section, or (null) anywhere in it. */
+    practiseWeakest: (projectId: number, section: number | null) => void;
     /** Fetch the next batch (exclude = keys already on screen); append-only. */
     extendFeed: () => Promise<void>;
     /** Below the reader's screen, the stream as the computer has it: what is there is a downloaded course's. */
@@ -1398,6 +1424,8 @@ interface AppState {
     retryCourseNext: (projectId: number) => Promise<void>;
     /** Practice on a finished or skipped topic's page: five more of its own questions. */
     practiseTopic: (nodeId: number) => void;
+    /** Another round on the page of a course's weakest topics. */
+    practiseMore: () => void;
     /** "Write a new version" (or "Write the lesson") on a finished or skipped topic's page. */
     writeTopicLesson: (nodeId: number) => Promise<void>;
     /**
@@ -1481,6 +1509,10 @@ interface AppState {
     assistantOpen: boolean;
     assistantPrefill: string | null;
     assistantPrefillSends: boolean;
+    /** The file or link a pressed search result names, which its address alone
+     *  cannot: the page it leads to opens or shows it once, then clears this. */
+    searchTarget: SearchTarget | null;
+    setSearchTarget: (target: SearchTarget | null) => void;
     openAssistant: (prefill?: string, how?: { send?: boolean }) => void;
     closeAssistant: () => void;
     /** Read-and-clear, so re-opening the drawer doesn't refill an old question. */
@@ -1691,7 +1723,8 @@ interface AppState {
     setTodayTopicsOpen: (open: boolean) => void;
     /** Opens the list, and counts it anew: a card reviewed since moves no header by itself. */
     showTodayTopics: () => Promise<void>;
-    scheduleProject: (projectId: number, config: ScheduleConfig) => Promise<boolean>;
+    /** `before`: the course's rows before this save, when it began with another write (days off); null when they could not be read. */
+    scheduleProject: (projectId: number, config: ScheduleConfig, before?: Node[] | null) => Promise<boolean>;
     removeSchedule: (projectId: number) => Promise<boolean>;
     loadPaceData: (projectId: number) => Promise<void>;
     showConfirm: (options: ShowConfirmOptions) => Promise<boolean>;
@@ -1839,6 +1872,11 @@ function lineWithout(projectId: number, { completionPending, completionWaiting }
     return { completionPending: first, completionWaiting: rest };
 }
 
+/** This practice round is the one on the page, with a question still to answer. One reported is not asked any more, as on the page. */
+const midPractice = (state: Pick<AppState, 'feedScope' | 'feedCards' | 'feedDone'>, scope: FeedScope) =>
+    scopeKey(state.feedScope) === scopeKey(scope) && state.feedCards.some(c => c.kind === 'question' && !state.feedDone[c.key]
+        && useItemReports.getState().byRef[feedRowRef(c.feedItemId) ?? questionRef(c.question) ?? ''] == null);
+
 export const useStore = create<AppState>((set, get) => ({
     view: 'today',
     theme: initialTheme(),
@@ -1934,11 +1972,13 @@ export const useStore = create<AppState>((set, get) => ({
     feedLessonWrites: {},
     feedCourseNext: {},
     feedTopicCards: null,
+    feedWeakest: null,
     feedReplacedKeys: [],
     feedLoading: false,
     feedLoadError: null,
     feedExhausted: false,
     feedDone: {},
+    feedAnswers: {},
     endCardFilled: {},
     setEndCardFilled: (key, filled) => set(state => state.endCardFilled[key] === filled ? state
         : { endCardFilled: { ...state.endCardFilled, [key]: filled } }),
@@ -1948,6 +1988,17 @@ export const useStore = create<AppState>((set, get) => ({
     feedScope: null,
     studyNodeId: null,
     _navigate: null,
+    searchTarget: null,
+    setSearchTarget: (target) => {
+        set({ searchTarget: target });
+        // Its topic is open already, so no route loads the links: one added
+        // elsewhere is read now, and one deleted since is given up.
+        const missing = () => target?.kind === 'resource' && get().selectedNodeId === target.nodeId && !get().resources.some(r => r.id === target.id);
+        if (target?.kind !== 'resource' || !missing()) return;
+        void get().loadResources(target.nodeId).catch(() => { /* given up below */ }).then(() => {
+            if (get().searchTarget === target && missing()) set({ searchTarget: null });
+        });
+    },
     assistantOpen: false,
     assistantPrefill: null,
     assistantPrefillSends: false,
@@ -2950,6 +3001,20 @@ export const useStore = create<AppState>((set, get) => ({
         if (nav) nav(`/project/${projectId}/study`);
     },
 
+    practiseWeakest: (projectId, section) => {
+        const scope: FeedScope = { kind: 'practice', id: projectId, section };
+        // Pressed on the practice page itself: the address may not change, so
+        // the next round is asked for here. Pressed elsewhere, Settings say, a
+        // finished round makes way and the page asks for its own.
+        const onPage = get().view === 'workspace' && get().workspaceView === 'practice';
+        if ((onPage || get().feedScope?.kind === 'practice') && !midPractice(get(), scope)) {
+            set({ feedScope: null, feedCards: [], feedWeakest: null });
+            if (onPage) void get().loadFeed(scope);
+        }
+        const nav = get()._navigate;
+        if (nav) nav(`/project/${projectId}/practice${section == null ? '' : `/${section}`}`);
+    },
+
     loadFeed: async (scope = null) => {
         const seq = ++feedSeq;
         const headerSeq = feedHeaderSeq;
@@ -2958,10 +3023,14 @@ export const useStore = create<AppState>((set, get) => ({
         // lands, the new topic's header sat over it and its Try again asked
         // for the topic the learner had left.
         const sameScope = scopeKey(get().feedScope) === scopeKey(scope);
+        // Practice and lessons never stand in for each other: a load that failed
+        // would leave the one under the other's name.
+        if (!sameScope && [scope?.kind, get().feedScope?.kind].includes('practice')) set({ feedCards: [], feedWeakest: null });
         set(sameScope
             ? { feedLoading: true, feedLoadError: null, feedScope: scope }
             : { feedLoading: true, feedLoadError: null, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedCourseNext: {}, feedTopicCards: null, feedReplacedKeys: [] });
         feedPractice = null;
+        moreAsked = false;
         const before = heldNow();
         const missedBefore = missedSeq;
         try {
@@ -2984,10 +3053,12 @@ export const useStore = create<AppState>((set, get) => ({
                 feedCourseNext: pulledLessonWrites(res.courseNext, sameScope ? get().feedCourseNext : {}, sameScope && retrySeq !== lessonRetrySeq),
                 feedReplacedKeys: [],
                 feedTopicCards: missedSince(res.topicCards, missedBefore, held.answers),
+                feedWeakest: res.weakest ?? null,
                 feedExhausted: res.exhausted,
                 // A card answered while the computer was gone is done on this
                 // device: the server does not know it yet, so it served it again.
                 feedDone: here.done,
+                feedAnswers: here.answers,
                 feedFocusItemId: null,
                 feedLoading: false,
             });
@@ -3037,6 +3108,7 @@ export const useStore = create<AppState>((set, get) => ({
                 return {
                     ...mergeFeedPage(state, fresh, writes),
                     feedDone: { ...state.feedDone, ...here.done },
+                    feedAnswers: { ...state.feedAnswers, ...here.answers },
                     feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     // Merged, not replaced: a later page carries head starts only
                     // for the topics IT holds, and dropping the earlier ones would
@@ -3047,6 +3119,7 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
                     feedTopicCards: missedSince(res.topicCards, missedBefore, held.answers),
+                    feedWeakest: res.weakest ?? null,
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                 };
@@ -3073,6 +3146,8 @@ export const useStore = create<AppState>((set, get) => ({
         const awayCard = (c: FeedCard) => c.kind === 'revisit' && !!c.needsComputer && !checksOut.has(c.nodeId);
         const heldOf = (cards: FeedCard[]) => heldKeys(cards.filter(c => !awayCard(c)), get().feedReplacedKeys);
         const kept = (cards: FeedCard[], atLeast = 0) => {
+            // A practice round is one set, and its score counts every answer in it.
+            if (get().feedScope?.kind === 'practice') return cards;
             const front = readFeedFront();
             const at = front === null ? -1 : cards.findIndex(c => c.key === front);
             return at < 0 ? cards : cards.slice(0, Math.max(at, atLeast));
@@ -3106,6 +3181,7 @@ export const useStore = create<AppState>((set, get) => ({
                     ...page,
                     feedCards: page.feedCards.flatMap(c => (isAway(c) ? said.get(c.key) ?? [] : awayCard(c) ? [] : [c])),
                     feedDone: { ...state.feedDone, ...here.done },
+                    feedAnswers: { ...state.feedAnswers, ...here.answers },
                     feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
                     feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
@@ -3113,6 +3189,7 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
                     feedTopicCards: missedSince(res.topicCards, missedBefore, held.answers),
+                    feedWeakest: res.weakest ?? null,
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                     feedLoadError: null,
@@ -3155,6 +3232,7 @@ export const useStore = create<AppState>((set, get) => ({
             const held = await before;
             const here = answeredHere(res, held);
             if (seq !== feedSeq) return;
+            moreAsked = false;
             fromHere.feed ||= fromDevice(res);
             const seen = new Set(exclude);
             const fresh = here.cards.filter(c => !seen.has(c.key));
@@ -3172,6 +3250,7 @@ export const useStore = create<AppState>((set, get) => ({
                 return {
                     ...mergeFeedPage(state, fresh, writes),
                     feedDone: { ...state.feedDone, ...here.done },
+                    feedAnswers: { ...state.feedAnswers, ...here.answers },
                     feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
                     feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
@@ -3179,14 +3258,22 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
                     feedTopicCards: missedSince(res.topicCards, missedBefore, held.answers),
+                    feedWeakest: res.weakest ?? null,
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                     // The page came after all: a failure said earlier is over.
                     feedLoadError: null,
                 };
             });
-        } catch {
-            if (seq === feedSeq) set({ feedLoading: false });
+        } catch (e) {
+            if (seq !== feedSeq) return;
+            set({ feedLoading: false });
+            // Pressed, so its failure is said, and the next press asks for the same round.
+            if (moreAsked && feedPractice) {
+                moreAsked = false;
+                feedPractice = { ...feedPractice, rounds: feedPractice.rounds - 1 };
+                get().addToast('error', i18n.t("Couldn't load these questions"), messageOf(e));
+            }
         }
     },
 
@@ -3210,6 +3297,14 @@ export const useStore = create<AppState>((set, get) => ({
 
     practiseTopic: (nodeId) => {
         feedPractice = { nodeId, rounds: (feedPractice?.nodeId === nodeId ? feedPractice.rounds : 0) + 1 };
+        void get().pullFeedUpdates({ force: true });
+    },
+
+    practiseMore: () => {
+        // The page came with its first round.
+        if (moreAsked) return;
+        moreAsked = true;
+        feedPractice = { nodeId: null, rounds: (feedPractice?.rounds ?? 1) + 1 };
         void get().pullFeedUpdates({ force: true });
     },
 
@@ -3329,7 +3424,11 @@ export const useStore = create<AppState>((set, get) => ({
 
     consumeFeedCard: async (key, payload, shown) => {
         // Optimistic: collapse the card immediately; the server call settles stats.
-        set(state => ({ feedDone: { ...state.feedDone, [key]: true } }));
+        // What a question showed goes with it, or a round's score would lag its last answer.
+        set(state => ({
+            feedDone: { ...state.feedDone, [key]: true },
+            ...(payload.kind === 'question' && shown ? { feedAnswers: { ...state.feedAnswers, [key]: shown as GradedAnswer } } : {}),
+        }));
         const attemptId = payload.attemptId ?? newAttemptId();
         try {
             await giveAnswer({
@@ -3485,10 +3584,7 @@ export const useStore = create<AppState>((set, get) => ({
         // Fallback (router not yet wired): select directly.
         if (id != null) get().revealNode(id);
         set({ selectedNodeId: id, focusedNodeId: id, resources: [] });
-        if (id) {
-            const resources = await api.getResources(id);
-            if (get().selectedNodeId === id) set({ resources });
-        }
+        if (id) await get().loadResources(id);
     },
 
     loadProjectData: async (id) => {
@@ -3566,6 +3662,11 @@ export const useStore = create<AppState>((set, get) => ({
 
     applyRoute: async ({ view, projectId = null, workspaceView = 'dashboard', nodeId = null }) => {
         const route = ++routeSeq;
+        // A pressed search result is for the page it leads to. Any other page
+        // drops it, or it would open there on a later visit.
+        const target = get().searchTarget;
+        if (target && !(view === 'workspace' && (target.kind === 'document'
+            ? projectId === target.projectId && workspaceView === 'vault' : workspaceView === 'tree' && nodeId === target.nodeId))) set({ searchTarget: null });
         // SETTINGS: render as an overlay; leave any loaded project intact so
         // returning to it is instant (no reload).
         if (view === 'settings') {
@@ -3594,6 +3695,13 @@ export const useStore = create<AppState>((set, get) => ({
         // WORKSPACE
         if (projectId == null || Number.isNaN(projectId)) { get()._navigate?.('/'); return; }
         const wsView = VALID_WORKSPACE_VIEWS.has(workspaceView) ? workspaceView : 'dashboard';
+        const node = nodeId != null && nodeId > 0 ? nodeId : null;
+        // A round left in the middle is still there on the way back. A finished
+        // one is not: the weakest topics may be others by now.
+        if (wsView === 'practice' && get().workspaceView !== 'practice' && get().feedScope?.kind === 'practice'
+            && !midPractice(get(), { kind: 'practice', id: projectId, section: node })) {
+            set({ feedScope: null, feedCards: [], feedWeakest: null });
+        }
         // Switch the shell to workspace up front so the header updates immediately,
         // even while a cold deep-link is still loading its data below.
         if (get().view !== 'workspace' || get().workspaceView !== wsView) {
@@ -3614,13 +3722,14 @@ export const useStore = create<AppState>((set, get) => ({
         // open one at a time. The node (when there is one) is the page, not a
         // selection: the detail panel stays closed, so on a phone the study
         // stream is not covered by the panel's full-screen overlay.
-        if (wsView === 'study') {
-            const scope: FeedScope = nodeId != null && !Number.isNaN(nodeId)
-                ? { kind: 'node', id: nodeId }
-                : { kind: 'project', id: projectId };
+        // PRACTICE: the same page with questions from the course's weakest
+        // topics; its node is the section they are under.
+        if (wsView === 'study' || wsView === 'practice') {
+            const scope: FeedScope = wsView === 'practice' ? { kind: 'practice', id: projectId, section: node }
+                : node != null ? { kind: 'node', id: node }
+                    : { kind: 'project', id: projectId };
             if (get().selectedNodeId !== null) set({ selectedNodeId: null, focusedNodeId: null, resources: [] });
-            const wantNode = scope.kind === 'node' ? scope.id : null;
-            if (get().studyNodeId !== wantNode) set({ studyNodeId: wantNode });
+            if (get().studyNodeId !== node) set({ studyNodeId: node });
             if (scopeKey(get().feedScope) !== scopeKey(scope)) void get().loadFeed(scope);
             return;
         }
@@ -3632,9 +3741,11 @@ export const useStore = create<AppState>((set, get) => ({
             set({ selectedNodeId: nodeId, focusedNodeId: nodeId, resources: [] });
             get().revealNode(nodeId);
             try {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
+                await get().loadResources(nodeId);
             } catch { /* resource load is best-effort */ }
+            // The link was deleted since the search, or the list did not load.
+            const wanted = get().searchTarget;
+            if (route === routeSeq && wanted?.kind === 'resource' && wanted.nodeId === nodeId && !get().resources.some(r => r.id === wanted.id)) set({ searchTarget: null });
         }
     },
 
@@ -3928,17 +4039,17 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     loadResources: async (nodeId) => {
+        const read = ++resourceReads;
         const resources = await api.getResources(nodeId);
-        if (get().selectedNodeId === nodeId) set({ resources });
+        if (get().selectedNodeId !== nodeId || (resourcesShown.nodeId === nodeId && read < resourcesShown.read)) return;
+        resourcesShown = { nodeId, read };
+        set({ resources });
     },
 
     createResource: async (resData) => {
         try {
             await api.createResource(resData);
-            if (resData.node_id) {
-                const resources = await api.getResources(resData.node_id);
-                if (get().selectedNodeId === resData.node_id) set({ resources });
-            }
+            if (resData.node_id) await get().loadResources(resData.node_id);
             get().addToast('success', i18n.t('Resource added'));
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't added"), e.message);
@@ -3949,10 +4060,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.updateResource(id, updates);
             const nodeId = get().selectedNodeId;
-            if (nodeId) {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
-            }
+            if (nodeId) await get().loadResources(nodeId);
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't changed"), e.message);
         }
@@ -3962,10 +4070,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.deleteResource(id);
             const nodeId = get().selectedNodeId;
-            if (nodeId) {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
-            }
+            if (nodeId) await get().loadResources(nodeId);
             get().addToast('success', i18n.t('Resource deleted'));
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't deleted"), e.message);
@@ -3976,10 +4081,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.reorderResources(resourceIds);
             const nodeId = get().selectedNodeId;
-            if (nodeId) {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
-            }
+            if (nodeId) await get().loadResources(nodeId);
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't moved"), e.message);
         }
@@ -4015,14 +4117,15 @@ export const useStore = create<AppState>((set, get) => ({
             return;
         }
         // Collapse into an existing floating toast with the identical type + message:
-        // bump its counter, keep the first one's details, and restart its countdown so it
+        // bump its counter and restart its countdown so it
         // lingers while duplicates keep arriving (the component re-blips on the count change).
+        // An error keeps the first one's details; a success says what the newest did.
         const existing = get().toasts.find(t => t.type === type && t.message === message);
         if (existing) {
             set(state => ({
                 toasts: state.toasts.map(t =>
                     t.id === existing.id
-                        ? { ...t, count: t.count + 1, timestamp: Date.now() }
+                        ? { ...t, details: type === 'success' ? details : t.details, count: t.count + 1, timestamp: Date.now() }
                         : t
                 ),
             }));
@@ -4086,10 +4189,9 @@ export const useStore = create<AppState>((set, get) => ({
         const seq = ++searchSeq;
 
         try {
-            const currentProjectId = get().currentProjectId;
             const results = await api.search(trimmed, {
-                projectId: currentProjectId || undefined,
-                limit: 8,
+                near: openCourse(get()) ?? undefined,
+                limit: 10,
                 lang: i18n.language,
             });
             if (seq !== searchSeq) return;
@@ -4121,7 +4223,7 @@ export const useStore = create<AppState>((set, get) => ({
         // narrowed the whole course down to itself.
         // The photo practice carries none either: an open topic's photos
         // beside it would name the answers.
-        const nodeId = view === 'study' || view === 'sight' ? null : get().selectedNodeId;
+        const nodeId = view === 'study' || view === 'practice' || view === 'sight' ? null : get().selectedNodeId;
         nav(`/project/${pid}/${view}${nodeId ? `/${nodeId}` : ''}`);
     },
 
@@ -4151,8 +4253,10 @@ export const useStore = create<AppState>((set, get) => ({
         if (askedToday && get().feedScope === null && get().feedHeader) await get().loadFeed(null);
     },
 
-    scheduleProject: async (projectId, config) => {
+    scheduleProject: async (projectId, config, before) => {
         try {
+            // Only for the line that says what moved: unread, the plan is saved all the same.
+            const rows = before !== undefined ? before : await (async () => api.getNodes(projectId, PLAN_ROWS_MS))().catch(() => null);
             const result = await api.scheduleProject(projectId, config);
             if (!result.success) { get().addToast('error', i18n.t("Your plan wasn't made"), result.error); return false; }
             // Only a change to the open course outdates the pace on screen.
@@ -4164,7 +4268,8 @@ export const useStore = create<AppState>((set, get) => ({
             // verdict says whether a window that short can be met.
             await get().loadProjects();
             if (projectId === get().currentProjectId) await rereadCourse(projectId);
-            get().addToast('success', i18n.t('Plan saved'));
+            const change = rows && result.nodes ? planChange(rows, result.nodes) : null;
+            get().addToast('success', i18n.t('Plan saved'), change ? planChangeLine(change, i18n.t, todayStr(), before !== undefined) : undefined);
             return true;
         } catch (e: any) {
             get().addToast('error', i18n.t("Your plan wasn't made"), e.message);
@@ -4560,6 +4665,7 @@ async function readAgain(): Promise<void> {
     // A page of it that is out has its own say about where it came from.
     if (getState().feedLoading) await new Promise<void>((ok) => { const stop = useStore.subscribe((s) => { if (!s.feedLoading) { stop(); ok(); } }); });
     if (!fromHere.feed || serverDown()) return;
-    if (feedOpen) await getState().continueFeed();
+    // A practice round left in the middle is still there on the way back to it.
+    if (feedOpen || getState().feedScope?.kind === 'practice') await getState().continueFeed();
     else await getState().loadFeed(getState().feedScope);
 }

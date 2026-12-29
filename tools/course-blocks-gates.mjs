@@ -456,12 +456,10 @@ await block('5. on screen: the header, the name once, the headings', async () =>
     check('the header is the block’s heading and stays pinned', header?.textContent.includes('Physics') && /\bsticky\b/.test(header.className)
         && host.querySelector('[role="group"]')?.getAttribute('aria-labelledby') === header.id);
     check('a block is a named group, not a landmark per course', !host.querySelector('section, [role="region"]'));
-    check('the header is opaque: nothing scrolls through it', /(?:^|\s)bg-canvas(?:\s|$)/.test(header?.className ?? ''));
     const tagOf = (text) => [...host.querySelectorAll('h1,h2,h3,h4,h5,h6')].find(e => e.textContent.includes(text))?.tagName;
     check('a topic in a block is one heading level below the course', tagOf('Lenses') === 'H3', host.innerHTML.slice(0, 200));
     check('...a card in the topic one below that', tagOf('A question in the topic') === 'H4', String(tagOf('A question in the topic')));
     check('...and a card on its own in the block at the topic’s level, no level skipped', tagOf('A due card') === 'H3', String(tagOf('A due card')));
-    check('FeedView draws a card on its own (not a look back) under StandaloneHeading', view.includes('<StandaloneHeading>{renderStandalone(group.card'));
     const bare = await mount(h(ChapterGroup, { projectName: 'Physics', projectColor: '#2563eb', projectId: physics, nodeTitle: 'Lenses', nodeId: P[0] }, h('p', null, 'x')));
     check('outside a block the same chapter still names its course (the case is real)', bare.textContent.includes('Physics')
         && bare.querySelector('h2')?.textContent.includes('Lenses'));

@@ -179,6 +179,7 @@ async function page(path, lib = LIB, overview = [], phone = null) {
         if (/\/api\/short-courses(\?|$)/.test(u)) return json({ courses: current.filter(p => p.made_from && !p.phase_count && p.status !== 'archived').map(rowOf) });
         if (/\/api\/short-courses\/\d+\/retry$/.test(u)) return json({ projectId: Number(u.match(/(\d+)\/retry$/)[1]), taskId: 't1' });
         if (/\/api\/schedule\/overview$/.test(u)) return json({ projects: overview });
+        if (/\/api\/projects\/\d+\/nodes$/.test(u)) return json([]);
         return new Promise(() => { });
     };
     w.eval(bundle);

@@ -2,6 +2,7 @@
  * What the global assistant may PREPARE, which the learner presses.
  *
  *   [[check:PROJECT_ID:NODE_ID]]   open the app's own mastery check on a topic
+ *   [[practise:PROJECT_ID:SECTION_ID]]   practise the course's weakest topics
  *   ```card  topic/front/back ```  preview a flashcard, with an Add button
  *   ```report  kind/title/fields ``` preview a problem report, with a Review
  *                                  button that opens Report a problem filled in
@@ -54,6 +55,12 @@ export interface CheckTarget {
     nodeId: number;
 }
 
+/** Practice of a course's weakest topics; `section` null: anywhere in it. */
+export interface PracticeTarget {
+    projectId: number;
+    section: number | null;
+}
+
 export interface CardProposal {
     projectId: number;
     nodeId: number;
@@ -77,11 +84,15 @@ const tidy = (s: string) => s.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n'
 
 /** `[[check:3:41]]`, matched loosely and validated after, like `[[open:…]]`. */
 const CHECK_RE = /\[\[\s*check\s*:\s*([^\]:]*?)\s*:\s*([^\]:]*?)\s*\]\]/gi;
-const PARTIAL_MARKER_RE = /\[\[[a-z0-9:-]*\]?$/i;
+/** `[[practise:3:41]]`: practice of a course's weakest topics, under one section or (`[[practise:3]]`) anywhere in it. */
+const PRACTICE_RE = /\[\[\s*practi[sc]e\s*:\s*([^\]:]*?)\s*(?::\s*([^\]:]*?)\s*)?\]\]/gi;
+/** Still being typed at the end of a stream, with the spaces the two above allow. */
+const PARTIAL_MARKER_RE = /\[\[\s*[a-z0-9-]*\s*(?::[^\]\n]*)?\]?$/i;
 
-export function splitChecks(content: string, streaming = false): { body: string; checks: CheckTarget[] } {
-    if (!content.includes('[[')) return { body: content, checks: [] };
+export function splitChecks(content: string, streaming = false): { body: string; checks: CheckTarget[]; practice: PracticeTarget | null } {
+    if (!content.includes('[[')) return { body: content, checks: [], practice: null };
     const checks: CheckTarget[] = [];
+    let practice: PracticeTarget | null = null;
     let body = content.replace(CHECK_RE, (_m, pid: string, nid: string) => {
         const projectId = asId(pid);
         const nodeId = asId(nid);
@@ -89,9 +100,15 @@ export function splitChecks(content: string, streaming = false): { body: string;
             checks.push({ projectId, nodeId });
         }
         return '';
+    }).replace(PRACTICE_RE, (_m, pid: string, section?: string) => {
+        const projectId = asId(pid);
+        const within = section === undefined ? null : asId(section);
+        // A section that is empty or no id is not the whole course.
+        if (projectId !== null && (within !== null || section === undefined)) practice ??= { projectId, section: within };
+        return '';
     });
     if (streaming) body = body.replace(PARTIAL_MARKER_RE, '');
-    return { body: body === content ? content : tidy(body), checks };
+    return { body: body === content ? content : tidy(body), checks, practice };
 }
 
 /** A complete prepared block (```card, ```project, …), on lines of its own.

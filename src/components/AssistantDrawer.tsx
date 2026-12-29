@@ -10,7 +10,7 @@ import { modelLine, modelMarks, sameModel, type ModelIdentity, type ModelMark } 
 import { inlineArrow, isRtl } from '../utils/direction';
 import { splitChecks, splitWriteBlocks, untypedOfSend } from '../utils/assistantWrites';
 import {
-    CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, OutlineProposals, ProjectChangeProposals,
+    CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, OutlineProposals, PracticeButton, ProjectChangeProposals,
     RememberProposals, ReportProposals, SaveProposals, TopicChangeProposals, WordListProposals, WrongProposals,
 } from './AssistantProposals';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
@@ -2978,6 +2978,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 (utils/assistantWrites.ts). Nothing
                                                 here happens until they press it. */}
                                             <CheckButtons checks={splitChecks(m.content).checks} labels={labels} />
+                                            <PracticeButton practice={splitChecks(m.content).practice} onOpen={() => { if (!docked) onClose(); }} />
                                             <CardProposals cards={writes.cards} labels={labels} turnKey={turnKey} />
                                             {/* An item on their screen it checked and
                                                 found wrong: Report sends the same

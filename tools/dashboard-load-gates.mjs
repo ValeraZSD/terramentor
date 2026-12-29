@@ -82,7 +82,7 @@ const hub = (id, edition = '') => ({
     todaySchedule: [], overdueTopics: [], milestones: [],
     heroTask: { id: 10 + id, title: `Hero of course ${id}${edition}`, status: 'not_started', scheduled_start: null, scheduled_end: null, parent_id: 2 },
     flashcardSummary: { totalCards: 0, dueCount: 0, newAvailable: 0, newPerDay: 0, introducedToday: 0, weakCount: 0, retention: null, decks: [] },
-    quizSummary: { totalQuizzes: 0, averageScore: null, weakTopics: [], recentAttempts: [] },
+    quizSummary: { totalQuizzes: 0, averageScore: null, recentAttempts: [] },
     insights: null, pace: null,
     stats: { totalNodes: 4, completedNodes: 0, progressPercent: 0, daysUntilDeadline: null },
 });
