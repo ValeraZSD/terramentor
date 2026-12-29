@@ -11,6 +11,7 @@ export interface LiveState {
     state: 'connecting' | 'live' | 'paused' | 'ended';
     /** Why it is paused or ended: `learner`, `idle`, `unheard`, `page-gone`, `labs-off`, `engine`, `engine-error`;
      *  in window mode also `key` or `strip` (pressed there), `window-gone` and `helper-gone`;
+     *  `limit` (paused at the spending limit), `teacher` (the teacher ended it after a goodbye);
      *  `shutdown` when the server stops (the page gets `ended` with no line of its own for it). */
     why: string;
     /** Counts the pauses (and resumes while live); audio and pictures name the one they were
@@ -35,6 +36,9 @@ export interface LiveState {
     /** What the session has cost on the learner's key so far, in USD at Google's list prices
      *  (server/live/price.js); it moves once a turn. */
     usd: number;
+    /** What it may cost before it pauses, and how much more Resume allows there, in USD. */
+    limitUsd?: number;
+    moreUsd?: number;
 }
 
 /** One ended session, as listed under Labs (server/live/history.js). */
@@ -59,9 +63,12 @@ export interface LivePastSession {
 export type LiveRecordEntry =
     | { t: number; kind: 'you' | 'teacher' | 'note'; text: string }
     | { t: number; kind: 'picture'; n: number }
-    | { t: number; kind: 'mark'; mark: LiveMark }
+    /** `n`: the picture it was placed on, when that was kept. */
+    | { t: number; kind: 'mark'; mark: LiveMark; n?: number }
     | { t: number; kind: 'clear'; id: string | null }
     | { t: number; kind: 'look'; box: LiveBox }
+    | { t: number; kind: 'missed'; what: string }
+    | { t: number; kind: 'cut' }
     | { t: number; kind: 'state'; state?: 'paused' | 'live' | 'ended'; why?: string; level?: LiveHelpLevel };
 
 export interface LiveRecord { version: number; entries: LiveRecordEntry[] }
@@ -99,11 +106,13 @@ export interface LiveBox { top: number; left: number; bottom: number; right: num
 
 export interface LiveMark {
     id: string;
-    kind: 'point' | 'ring' | 'arrow' | 'label';
+    kind: 'point' | 'ring' | 'arrow' | 'label' | 'sketch';
     at?: LivePoint;
     box?: LiveBox;
     from?: LivePoint;
     to?: LivePoint;
+    /** A sketch's lines, each x, y, x, y... */
+    strokes?: number[][];
     text?: string;
     why?: string;
     seconds: number;

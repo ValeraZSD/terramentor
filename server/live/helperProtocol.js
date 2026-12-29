@@ -8,8 +8,10 @@
 //   windows                       which windows could be watched
 //   watch { id, epoch, labels, look }  watch one of them, with the strip's words and colours
 //   unwatch                       stop watching: the strip and the marks go
-//   state { state, epoch, link, muted }  the session's state, for the strip and the pictures
-//   mark { mark, n }              draw a mark, placed on the picture numbered n
+//   state { state, epoch, link, muted, limit }  the session's state, for the strip and the pictures;
+//                                 `limit`: paused at its spending limit
+//   mark { mark, n }              draw a mark, placed on the picture numbered n; `mark.exact`: its place
+//                                 was found there, so only a control that fits it takes it over
 //   clear { id }                  take a mark away (none named: all)
 //   caption { text }              the teacher's words, for the strip
 //   quit
@@ -53,6 +55,7 @@ export const STRIP_LABELS = Object.freeze({
     reconnecting: 'Reconnecting…',
     live: 'Sharing {app} with the teacher',
     paused: 'Paused: the teacher sees and hears nothing',
+    limit: 'Paused at your spending limit. Resume allows more.',
     held: 'Hidden while you type a password',
     muted: 'Your microphone is off',
     keyHint: '{key} pauses',
