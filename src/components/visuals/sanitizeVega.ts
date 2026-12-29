@@ -374,7 +374,9 @@ export function findUnboundEncodingField(
 
 function isValidTransform(t: unknown): boolean {
     if (!t || typeof t !== 'object' || Array.isArray(t)) return false;
-    const ops = Object.keys(t).filter((k) => TRANSFORM_OPS.has(k));
+    let ops = Object.keys(t).filter((k) => TRANSFORM_OPS.has(k));
+    // A regression or a density also takes an `extent`: the range it is drawn over.
+    if (ops.length > 1) ops = ops.filter((k) => k !== 'extent');
     if (ops.length !== 1) return false; // must be exactly one operation type
     if (ops[0] === 'aggregate') {
         const agg = (t as Record<string, unknown>).aggregate;

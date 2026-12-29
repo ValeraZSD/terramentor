@@ -192,7 +192,7 @@ function lessThanAsText(line: string): string {
 }
 
 /** The words of a sequence diagram's line when they are one quoted label: a name, a message, a note, a block's title. */
-const SEQUENCE_QUOTED = /^(\s*(?:[^:"]*:|(?:participant|actor)\s+[^:"]+\s+as|loop|alt|else|opt|par|and|critical|option|break)\s*)"([^"]*)"\s*$/;
+const SEQUENCE_QUOTED = /^((?:[^:"]*:|\s*(?:(?:participant|actor)\s[^:"]*?\sas|loop|alt|else|opt|par|and|critical|option|break))\s*)"([^"]*)"\s*$/;
 
 /**
  * Where the diagram itself starts: past blank lines, a `---` front-matter

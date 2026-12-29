@@ -82,10 +82,12 @@ export function normalizePlotOptions(options: Record<string, unknown>): Record<s
     // A graph over time written in `t`: the only letter an ordinary curve knows
     // is x, and the axis says what it stands for.
     if (Array.isArray(out.data)) {
+        const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
+        const inX = (o: Record<string, unknown>) => (typeof o.fn === 'string' ? { fn: o.fn.replace(/\bt\b/g, 'x') } : {});
         out.data = out.data.map((d) => {
             const s = d as Record<string, unknown> | null;
             const plain = s && typeof s === 'object' && typeof s.fn === 'string' && (s.fnType === undefined || s.fnType === 'linear') && !s.scope;
-            return plain && /\bt\b/.test(s.fn as string) && !/\bx\b/.test(s.fn as string) ? { ...s, fn: (s.fn as string).replace(/\bt\b/g, 'x') } : d;
+            return plain && /\bt\b/.test(s.fn as string) && !/\bx\b/.test(s.fn as string) ? { ...s, ...inX(s), ...(isObj(s.derivative) ? { derivative: { ...s.derivative, ...inX(s.derivative) } } : {}) } : d;
         });
     }
 

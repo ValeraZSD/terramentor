@@ -4,7 +4,7 @@ import { appendCaption, takeTitle } from './chartTitle';
 import { readCurve, validatePlotRender } from './validatePlot';
 import { fitYDomain } from './plotDomain';
 import { functionPlotParts } from './functionPlotModule';
-import { authorColour } from './palette';
+import { authorColour, isPlainColour } from './palette';
 import { labelledTicks, tickGaps, tickText } from './axisLabels';
 import { num } from '../../utils/numberFormat';
 import { BASE_ROOT_PX, readRootFontSize } from '../../hooks/useRootFontSize';
@@ -146,10 +146,9 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     const single = data.length === 1;
     for (let i = 0; i < data.length; i++) {
         const entry = data[i] as Record<string, unknown>;
-        if (entry && typeof entry === 'object' && !entry.color) {
-            entry.color = single ? ctx.palette.accent : ctx.palette.series[i % ctx.palette.series.length];
-        } else if (entry && typeof entry === 'object' && typeof entry.color === 'string') {
-            entry.color = authorColour(entry.color, ctx.palette);
+        if (entry && typeof entry === 'object') {
+            const own = typeof entry.color === 'string' && entry.color ? authorColour(entry.color, ctx.palette) : '';
+            entry.color = isPlainColour(own) ? own : single ? ctx.palette.accent : ctx.palette.series[i % ctx.palette.series.length];
         }
         // function-plot draws a scatter point with a radius of ONE pixel — four
         // measured points were four specks nobody could find on the grid.
