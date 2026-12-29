@@ -112,11 +112,11 @@ export function dayLabel(iso: string, now: Date = new Date()): string {
     return new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }).format(d);
 }
 
-/** "Dec 3", the year only when it is not this year. */
-export function shortDay(date: string, today: string): string {
+/** "Dec 3", the year only when it is not this year; "Fri, Dec 3" with `weekday`. */
+export function shortDay(date: string, today: string, weekday = false): string {
     const sameYear = date.slice(0, 4) === today.slice(0, 4);
     return parseDate(date).toLocaleDateString(uiLocale(), {
-        month: 'short', day: 'numeric', timeZone: 'UTC', ...(sameYear ? {} : { year: 'numeric' }),
+        month: 'short', day: 'numeric', timeZone: 'UTC', ...(sameYear ? {} : { year: 'numeric' }), ...(weekday ? { weekday: 'short' } : {}),
     });
 }
 

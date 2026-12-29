@@ -35,7 +35,8 @@ export function planChange(before: readonly Node[], after: readonly Node[]): Pla
 
 /** The same in one line, for under "Plan saved". */
 export function planChangeLine({ topics, first, last }: PlanChange, t: TFunction, today: string): string {
-    const date = shortDay(last, today);
+    // With its weekday: the last study day is often a day or two before the date asked for.
+    const date = shortDay(last, today, true);
     return oneStop(first
         ? t("{{count}} topics planned. The last topic is planned for {{date}}.", { count: topics, date })
         : t("{{count}} topics moved. The last topic is planned for {{date}}.", { count: topics, date }));

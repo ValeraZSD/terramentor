@@ -267,7 +267,8 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     // A kept part of a finished topic is read again, never asked about first.
     const asking = !done && !card.saved && (card.preQuestions?.length ?? 0) > 0;
     const studyNode = useStore(s => s.studyNode);
-    const readOn = card.saved && card.readAt
+    // A new version stands as read since the old one was; that day was the old text's.
+    const readOn = card.saved && card.readAt && !card.newVersion
         ? new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(card.readAt))
         : null;
     const articleRef = useRef<HTMLElement>(null);
