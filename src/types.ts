@@ -37,6 +37,8 @@ export interface DeckData {
     newAvailable: number;
     newRemaining: number;
     newPerDay: number;
+    /** Cards that can be asked here, due or not. */
+    askable: number;
     /** New or due, but the picture or sound they ask with stayed on the computer (a downloaded course). */
     behind: number;
     introducedToday: number;

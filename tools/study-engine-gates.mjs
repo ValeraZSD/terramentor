@@ -896,7 +896,7 @@ section('8. some of the courses');
             const ids = (cards) => cards.map(c => c.id).sort((a, b) => a - b).join();
             return {
                 sessions: [all, own, queue.cards].map(ids), stream: ids(stream.items.filter(i => i.card).map(i => i.card)),
-                due: [deck.dueReviews, dashboard.flashcardSummary?.dueCount, courses.find(c => c.id === shown.id).due_flashcard_count], fresh: deck.newAvailable, cards: deck.totals.cards,
+                due: [deck.dueReviews, dashboard.flashcardSummary?.dueCount, courses.find(c => c.id === shown.id).due_flashcard_count], fresh: deck.newAvailable, cards: [deck.totals.cards, deck.askable],
             };
         };
         const [there, here] = [await asks(onServer), await asks(p.ask)];
@@ -904,7 +904,7 @@ section('8. some of the courses');
         check('the computer asks every card, with its picture or sound', there.sessions.every(s => s === [...due, ...unseen].join()) && there.due.every(n => n === 5) && there.fresh === 5, JSON.stringify(there));
         check('a phone asks those with words on their front, in a session and in the stream', here.sessions.every(s => s === inWords) && here.stream === inWords, JSON.stringify([here, inWords]));
         check('...and says that many are due, and that many new', here.due.every(n => n === 2) && here.fresh === 2, JSON.stringify(here));
-        check('...of a course with as many cards as ever', here.cards === 10 && there.cards === 10, JSON.stringify([here.cards, there.cards]));
+        check('...of a course with as many cards as ever, and how many of them it can ask', here.cards.join() === '10,4' && there.cards.join() === '10,10', JSON.stringify([here.cards, there.cards]));
         await p.close();
         // What waits is shared out over days: the picture cards, owed the longest, take no part of a day's share there.
         db.prepare('DELETE FROM flashcards').run();

@@ -108,6 +108,8 @@ export interface ReviewQueue {
      * the caller uses it to look up what to undo. See `canGoBack`.
      */
     back: () => number | null;
+    /** How many cards were answered, whatever was taken back since: the same card asked again is another asking. */
+    asked: number;
     /** True while there is a step to take back. */
     canGoBack: boolean;
     /** Which card `back()` would return to, without moving. Lets a caller look
@@ -183,6 +185,7 @@ export function useReviewQueue(total: number): ReviewQueue {
     const [history, setHistory] = useState<Step[]>([]);
     /** The learner has chosen to be served early; see `waitingUntil` below. */
     const [waitingOverride, setWaitingOverride] = useState(false);
+    const [asked, setAsked] = useState(0);
 
     /**
      * Where to go next, given the state this step is about to produce.
@@ -220,6 +223,7 @@ export function useReviewQueue(total: number): ReviewQueue {
 
     const step = useCallback((requeueAt: number | null, markReviewed: boolean) => {
         setFlipped(false);
+        setAsked(n => n + 1);
         setWaitingOverride(false);
         const wasPendingAt = pending.has(index) ? (pending.get(index) as number) : null;
 
@@ -414,6 +418,7 @@ export function useReviewQueue(total: number): ReviewQueue {
         letGo,
         reset,
         back,
+        asked,
         canGoBack: history.length > 0,
         peekBack: history.length > 0 ? history[history.length - 1].index : null,
         drop,

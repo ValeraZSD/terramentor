@@ -264,12 +264,12 @@ export default function CardsPanel({
                         ? t("{{n}} new cards met today, and nothing else is due. Come back tomorrow.", { count: deck.introducedToday, n: fmt(deck.introducedToday) })
                         : t("Nothing is due right now.")}
             </p>
-            {/* Offered whenever the deck still holds ANYTHING — new
-                cards to meet or reviews that have not come round
-                yet. Gating this on `totals.new > 0` alone would
+            {/* Offered whenever the deck still holds ANYTHING that can
+                be asked here — new cards to meet or reviews that have
+                not come round yet. Gating this on `totals.new > 0` alone would
                 leave a deck with every card in rotation and
                 nothing due until Thursday impossible to open. */}
-            {(deck.totals.new > 0 || deck.totals.cards > 0) && (
+            {deck.askable > 0 && (
                 <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
                     <Button
                         variant="neutral"

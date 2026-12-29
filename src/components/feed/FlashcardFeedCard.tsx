@@ -92,8 +92,10 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const { done, locked } = feedCardLock({ feedDone, rated: ratedWith !== null, holds, deleted, setAsideHere: aside });
     // A rated card the feed mounts again shows its answer: there is no turning it any more.
     const flipped = turned || (locked && !holds && !deleted);
-    // Its picture or sound stayed on the computer. One turned already is on the screen with it.
-    const waitsForFile = !useAskedNow()(fc) && !flipped && !locked;
+    // Its picture or sound stayed on the computer. One turned already is on the screen with it, also when it is turned back.
+    const [wasTurned, setWasTurned] = useState(false);
+    if (turned && !wasTurned) setWasTurned(true);
+    const waitsForFile = !useAskedNow()(fc) && !wasTurned && !locked;
 
     // The flip takes away the Reveal button that held focus, so focus moves to
     // the ratings, and back to Reveal answer when the card is turned back from

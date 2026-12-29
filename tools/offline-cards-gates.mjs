@@ -856,7 +856,7 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
     // computer meanwhile, and one of those is on the screen. `again`: the
     // review is opened anew with that rating still waiting.
     const five = [9, 10, 11, 12, 13].map(id => ({ ...FC, id, front: `card ${id}` }));
-    const DECK = { project: { id: 1, name: 'Dutch', color: '#3b82f6', icon: '', kind: 'deck', description: '' }, totals: { new: 0, learning: 0, young: 5, mature: 0, relearning: 0, cards: 5 }, dueReviews: 5, newAvailable: 0, newRemaining: 0, newPerDay: 20, introducedToday: 0, reviewed: 5, lapsed: 0, seen: 5, forecast: { days: [], beyond: 0 }, stages: [], matureDays: 21, currentStageId: null, desiredRetention: 0.9 };
+    const DECK = { project: { id: 1, name: 'Dutch', color: '#3b82f6', icon: '', kind: 'deck', description: '' }, totals: { new: 0, learning: 0, young: 5, mature: 0, relearning: 0, cards: 5 }, askable: 5, dueReviews: 5, newAvailable: 0, newRemaining: 0, newPerDay: 20, introducedToday: 0, reviewed: 5, lapsed: 0, seen: 5, forecast: { days: [], beyond: 0 }, stages: [], matureDays: 21, currentStageId: null, desiredRetention: 0.9 };
     const path = view === 'due' ? '/api/projects/1/flashcards/due' : '/api/projects/1/deck/queue';
     const reply = (cards) => json(view === 'due' ? cards : { cards, counts: DECK, reviews: cards.length, fresh: 0 });
     const there = five.filter(card => [11, 13].includes(card.id));
@@ -1005,7 +1005,26 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         check('...and says what it waits for, in its place', NEED.test(f.host.querySelectorAll('[data-card-plate]')[0].textContent), f.host.textContent.slice(0, 200));
         await p.comeBack();
         seen.push(plates());
-        check('a feed page that holds a picture card: it is not asked while the computer is gone', seen.join() === '2,1,2', seen.join());
+        await p.click(p.buttons(f.host, 'Reveal answer')[0]);
+        await p.goAway();
+        await p.click(f.host.querySelector('[data-card-plate]'));
+        seen.push(plates());
+        check('a feed page that holds a picture card: it is not asked while the computer is gone, one turned already can be turned back', seen.join() === '2,1,2,2', seen.join());
+        p.close();
+    }
+    const topic = (total) => (g) => { g.useStore.setState({ feedCards: [], feedLoading: false, feedExhausted: true, feedScope: { kind: 'node', id: 5 }, feedTopicCards: { nodeIds: [5], total, waiting: 0, missed: [], behind: 3 } }); return [g.M.FeedView, { studyNodeId: 5, breaks: { data: null } }]; };
+    for (const [what, path, said, view] of [
+        ['a topic', '', {}, topic(0)],
+        ['a topic with word cards for another day', '', {}, topic(2)],
+        ['a deck', '/api/projects/1/deck', { project: { id: 1, name: 'Bones', kind: 'deck' }, totals: { new: 3, learning: 0, young: 0, mature: 0, cards: 3 }, askable: 0, behind: 3, dueReviews: 0, newAvailable: 0, newRemaining: 0, newPerDay: 20, introducedToday: 0, reviewed: 0, seen: 0, forecast: { days: [], beyond: 0 }, stages: [], matureDays: 21, desiredRetention: 0.9 }, (g) => [g.M.CardsPanel, { projectId: 1 }]],
+    ]) {
+        const p = page({ storage });
+        p.g.setDeviceReplies((url, init, network) => { if (p.net.mode !== 'gone' || new URL(url, 'http://localhost/').pathname !== path) return network(); const res = json(said); res.headers.set('x-study-engine', '1'); return Promise.resolve(res); });
+        await p.goAway();
+        const m = p.mount(p.h(...view(p.g)));
+        await p.wait(400);
+        const text = m.host.textContent;
+        check(`${what} whose cards of today ask with a picture says so, and offers none`, /No more cards here for now/.test(text) && NEED.test(text) && !/Study ahead|Waiting for your feed|on its own day/.test(text), text.slice(0, 200));
         p.close();
     }
     {
@@ -1022,9 +1041,9 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         const before = ratingButtons(body).length;
         await p.goAway();
         const after = ratingButtons(body).length;
-        await p.click(ratingButtons(body)[2]);
+        await p.click(ratingButtons(body)[0]);
         await p.wait(200);
-        check('the computer goes in a run of pictures alone: the card on the screen is rated, and the run ends', before === 4 && after === 4 && /Session complete/.test(body.textContent) && p.kept().length === 1, `${before} ${after}; ${body.textContent.slice(0, 200)}`);
+        check('the computer goes in a run of pictures alone: the card on the screen is missed, and does not come back', before === 4 && after === 4 && /Session complete/.test(body.textContent) && p.kept().length === 1, `${before} ${after}; ${body.textContent.slice(0, 200)}`);
         p.close();
     }
     for (const view of ['FlashcardView', 'GlobalFlashcardReview']) for (const [what, run, first] of [
@@ -1053,6 +1072,25 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         await p.wait(300);
         for (let i = 0; i < 6 && !/Session complete/.test(body.textContent); i++) await rate(2);
         check(`${view}: the computer goes ${what}, and no picture is asked`, asked.join() === (first ? '9,72' : '71,9,72') && /Session complete/.test(body.textContent), `${asked}; ${body.textContent.slice(0, 200)}`);
+        p.close();
+    }
+    {
+        const cards = [picture(71), picture(73), FC], p = page({ storage, routes: Object.fromEntries([picture(71), picture(73), FC].map(c => [`/api/ai/flashcards/${c.id}`, () => json(c)])) });
+        p.mount(p.h(p.g.M.GlobalFlashcardReview, { fetchCards: async () => cards, onClose() { } }));
+        await p.wait(300);
+        const body = p.w.document.body, stays = [], look = async () => { await p.wait(200); stays.push(!/de fiets|Session complete/.test(body.textContent)); };
+        const press = async (words) => { await p.click(p.buttons(body, words)[0]); await p.wait(200); };
+        await p.g.act(async () => { p.g.useItemReports.getState().setReport('card:71', { id: 1, ref: 'card:71', reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+        await press('Next card');
+        await p.goAway();
+        await look();
+        await press('Reveal answer');
+        await p.click(ratingButtons(body)[2]);
+        await look();
+        await press('Undo the last rating');
+        await p.g.act(async () => { p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true })); });
+        await look();
+        check('the computer goes after a picture card was passed: the one on the screen stays, also when an undo brings it back and it is turned again', stays.join() === 'true,false,true' && !ratingButtons(body).some(b => b.tabIndex === 0), `${stays}; ${body.textContent.slice(0, 200)}`);
         p.close();
     }
     for (const [what, fetched, wants] of [['of nothing', [], 0], ['with one picture card missed', [picture(61)], 1]]) {

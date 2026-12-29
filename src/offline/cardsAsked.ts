@@ -27,18 +27,20 @@ export const useAskedNow = (): (card: Flashcard) => boolean => (useFilesAway() ?
 /**
  * A run under way lets go of the cards that ask with a picture or a sound for as
  * long as the computer is gone: also of one that a ladder or an undo brings back.
- * The card on the screen as it goes stays: its picture is there. `busy`: an
+ * The card on the screen as it goes stays until it is answered: its picture is there. `busy`: an
  * answer is on its way, and the queue moves once it is.
  */
 export function useCardsLeftBehind(queue: ReviewQueue, cards: readonly Flashcard[], busy: boolean, left: (unanswered: number[]) => void): void {
     const away = useFilesAway();
-    const wasHere = useRef(false), shown = useRef<number | null>(null);
+    const wasHere = useRef(false), shown = useRef<{ index: number; asked: number } | null>(null);
     useEffect(() => {
         if (!away) { wasHere.current = cards.length > 0; shown.current = null; return; }
-        if (wasHere.current) { wasHere.current = false; shown.current = queue.index; }
-        if (shown.current !== queue.index) shown.current = null;
+        // Turned over, it was seen: also one that an undo brings back.
+        if (wasHere.current || queue.flipped) shown.current = { index: queue.index, asked: queue.asked };
+        wasHere.current = false;
+        if (shown.current?.index !== queue.index || shown.current.asked !== queue.asked) shown.current = null;
         if (busy) return;
-        const unanswered = queue.letGo(i => asksWithFile(cards[i]), shown.current);
+        const unanswered = queue.letGo(i => asksWithFile(cards[i]), shown.current?.index ?? null);
         if (unanswered.size) left([...unanswered]);
     });
 }

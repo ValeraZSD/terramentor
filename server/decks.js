@@ -252,9 +252,11 @@ export function deckCounts(projectId, { now = new Date() } = {}) {
 
     return {
         totals,
+        /** Of them, those whose picture or sound is here (cardFiles.js). */
+        askable: cards.filter(c => c.askable).length,
         dueReviews,
         newAvailable: Math.min(newHere, newRemaining),
-        /** New or due, and their picture or sound is not here (cardFiles.js). */
+        /** New or due, and not of those. */
         behind,
         newRemaining,
         newPerDay: perDay,

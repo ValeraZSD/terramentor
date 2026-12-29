@@ -501,7 +501,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     const studyHeader = studying ? (
         // Drawn on the page like the home feed's strip (FeedHeader): it
         // scrolls away with the page, so a fill would only hide the pattern.
-        <div className="max-w-2xl mx-auto px-4">
+        <div className="w-full max-w-2xl mx-auto px-4">
             <div className="py-2.5 flex items-center gap-2 border-b border-slate-200 dark:border-slate-700">
                 <Button
                     size="sm"
@@ -558,7 +558,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     const failedPage = (
         <LoadFailedPage className={scoped ? 'flex-1' : 'h-full'} title={tr("Couldn't load your feed")} waiting={tr("Waiting for your feed")} error={feedLoadError} onRetry={() => loadFeed(useStore.getState().feedScope)} />
     );
-    const failedHere = feedCards.length === 0 && (down || (feedLoadError != null && !feedLoading && (!scoped || scopeMatches)));
+    const failedHere = feedCards.length === 0 && ((down && !topicCards?.behind) || (feedLoadError != null && !feedLoading && (!scoped || scopeMatches)));
     if (failedHere && scoped) {
         return (
             <div className="h-full flex flex-col page-canvas">
@@ -608,12 +608,13 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                     <div className="text-center max-w-sm px-6">
                         <Layers className="w-12 h-12 mx-auto mb-3 text-muted" aria-hidden="true" />
                         <p className="text-balance text-lg font-medium text-strong">
-                            {!waiting ? tr("No card of this topic is due today")
+                            {!waiting ? topicCards?.behind ? tr("No more cards here for now") : tr("No card of this topic is due today")
                                 : studying ? tr("{{count}} cards of this topic wait for another day", { count: waiting })
                                     : tr("{{count}} cards of “{{topic}}” wait for another day", { count: waiting, topic: topicCards?.title })}
                         </p>
                         <p className="text-body text-secondary mt-1 mb-4">
-                            {waiting ? tr("A few cards come each day, so they do not all fall due together. You can also study these now.") : tr("Each card comes back on its own day.")}
+                            {waiting ? tr("A few cards come each day, so they do not all fall due together. You can also study these now.")
+                                : topicCards?.behind ? tr("Cards that ask with a picture or a sound wait for your computer.") : tr("Each card comes back on its own day.")}
                         </p>
                         <div className="flex flex-wrap justify-center gap-2">
                             <Button variant="primary" busy={cardsRun.busy} onClick={() => void cardsRun.open()}>{cardsRun.label}</Button>
