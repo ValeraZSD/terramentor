@@ -1187,9 +1187,9 @@ async function realHelper(exe, fixtureExe) {
         ok('pictures stop at once: none follows the press, before the server answers', pressedAt >= 0 && late === 0, `${late} after the press`);
 
         link.send('state', { state: 'paused', epoch: 1, link: false, muted: false });
-        await wait(300);
-        const stripPaused = readdirSync(snaps).includes('strip.png') ? readFileSync(join(snaps, 'strip.png')) : null;
-        ok('the strip shows the pause', !!stripPaused && !!stripLive && !stripPaused.equals(stripLive));
+        // (A busy computer paints it later; a picture still being written is read again.)
+        const stripPaused = stripLive && await until(() => { try { const p = readFileSync(join(snaps, 'strip.png')); return p.length && !p.equals(stripLive); } catch { return false; } }, 5000);
+        ok('the strip shows the pause', !!stripPaused);
         // Marks hide while paused: one asked for now would be answered as shown with nothing to see.
         r = await link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm3', seconds: 30, why: 'Export' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         ok('a mark asked for while paused is not shown, and says why', r?.shown === false && /paused/.test(r.why ?? ''), JSON.stringify(r));
