@@ -15,7 +15,7 @@ import { scheduleSearchWords } from '../searchWords.js';
 import { isNodeWeight, sanitizeResourceType, VALID_NODE_STATUSES } from '../curriculumSchema.js';
 import { sanitizeUrl } from '../urlSafety.js';
 import { TAUGHT_SQL } from '../progress.js';
-import { getGateConfig, getSetting } from '../settingsStore.js';
+import { getGateConfig } from '../settingsStore.js';
 import { BY_APP, restore, softDelete } from '../softDelete.js';
 import { emptiedAbove, lineOf, nestRefusal } from '../topicWork.js';
 import { findResourcesForSubElement } from '../resourceSearch.js';
@@ -826,11 +826,10 @@ const siteOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '
 
 // Name a link just pasted by its page's title (server/linkReader.js). Only while it is still named by its site: a name
 // the learner gave, before or while the page is read, stays. A page that cannot be read leaves the row as it is.
-// Nothing is opened with AI features off: docs/SECURITY.md promises no outbound connection then.
 app.post('/api/resources/:id/title', async (req, res) => {
     const row = liveResource().get(req.params.id);
     if (!row) return res.status(404).json(keyed('Resource not found'));
-    if (!row.url || row.title !== siteOf(row.url) || !lessonReadsLinks() || getSetting('ai_enabled', 'true') !== 'true') return res.json(row);
+    if (!row.url || row.title !== siteOf(row.url) || !lessonReadsLinks()) return res.json(row);
     const title = await readLinkTitle(row.url, { lang: uiLanguage(req.headers['accept-language']) });
     if (title) db.prepare('UPDATE resources SET title = ? WHERE id = ? AND title = ? AND url = ?').run(title, row.id, row.title, row.url);
     res.json(liveResource().get(row.id) ?? row);
