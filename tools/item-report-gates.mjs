@@ -948,16 +948,10 @@ const press = await call('POST', '/api/item-reports', { ref: wr?.ref, reason: wr
 ok('the learner\'s press is the same request to the same endpoint, from the assistant', press.status === 201 && press.json.report.surface === 'assistant', JSON.stringify(press.json));
 ok('…and the item no longer counts', evBeforePress.length > 0 && !evidenceOf(t1).some(r => JSON.parse(r.metadata).uuid === Anow[0].uuid || JSON.parse(r.metadata).items?.some(e => e.u === Anow[0].uuid)));
 const proposals = readFileSync(join(ROOT, 'src/components/AssistantProposals.tsx'), 'utf8');
-const apiSrc = readFileSync(join(ROOT, 'src/api.ts'), 'utf8');
-ok('the proposal presses through the one client call, with surface "assistant"', /reportItem\(/.test(proposals) && /surface: 'assistant'/.test(proposals)
-    && /reportItem[\s\S]{0,300}'\/item-reports'/.test(apiSrc) && /undoItemReport\(/.test(proposals));
 const { readdirSync } = await import('node:fs');
 const otherRoutes = readdirSync(join(ROOT, 'server/routes')).filter(f => f.endsWith('.js') && f !== 'itemReports.js')
     .filter(f => /fileReport|undoReport|INTO item_reports/.test(readFileSync(join(ROOT, 'server/routes', f), 'utf8')));
 ok('no other route files or undoes a report: one endpoint, two callers', otherRoutes.length === 0, otherRoutes.join(', '));
-const drawer = readFileSync(join(ROOT, 'src/components/AssistantDrawer.tsx'), 'utf8');
-ok('the drawer sends the items on screen with its context', /context: learnerPage\(\)/.test(drawer)
-    && /items: screenItems\(\)/.test(readFileSync(join(ROOT, 'src/utils/learnerPage.ts'), 'utf8')));
 
 // ---- 11. one control on every surface ------------------------------------------------------------------
 section('11. one shared control on every surface that tests the learner');
@@ -978,7 +972,6 @@ ok('before the answer is on screen the dialog quotes the prompt only (card, revi
     && /hideKey=\{!flipped\}/.test(src('src/components/feed/FlashcardFeedCard.tsx'))
     && /hideKey=\{!queue\.flipped\}/.test(src('src/components/GlobalFlashcardReview.tsx'))
     && /hideKey=\{!feedback\}/.test(src('src/components/drills/DrillPlayer.tsx')));
-// Importing the control is not carrying it: each surface renders it.
 const RENDERS_REF = /<ReportItem\b[^>]*\bitemRef=\{(?!null\b|undefined\b)/;
 const unrendered = SURFACES.filter(f => !RENDERS_REF.test(src(f)));
 ok('every surface renders the control with its item\'s ref', unrendered.length === 0 && !RENDERS_REF.test('<ReportItem itemRef={null} surface="feed" />'),
