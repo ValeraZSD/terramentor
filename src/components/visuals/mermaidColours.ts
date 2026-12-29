@@ -13,7 +13,7 @@ import { diagramKind } from './sanitizeMermaid';
  */
 
 /** The classes a diagram may use without defining them: `A["Law"]:::green`. */
-export const DIAGRAM_HUES: Record<string, string> = Object.fromEntries(HUE_WORDS.map((word, i) => [word, SERIES_SEED.light[i]]));
+export const DIAGRAM_HUES: Record<string, string> = Object.assign(Object.create(null), Object.fromEntries(HUE_WORDS.map((word, i) => [word, SERIES_SEED.light[i]])));
 
 /** Under this chroma a colour is grey, and grey is the look every box already has. */
 const GREY_CHROMA = 0.06;

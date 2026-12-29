@@ -175,8 +175,9 @@ const renderMermaid: VisualRenderer = async (el, code, ctx) => {
         // with narrower boxes closer together, so a phone shows it whole or nearly.
         if (ctx.width > 0 && laid.width * MIN_LEGIBLE_SCALE > ctx.width) {
             configure(COMPACT);
-            const closer = await lay(narrowArrowWords(flatQuestions(safe, true)));
-            if (closer.width > 0 && closer.width < laid.width) laid = closer;
+            // The first drawing stands if the closer one fails.
+            const closer = await lay(narrowArrowWords(flatQuestions(safe, true))).catch(() => null);
+            if (closer && closer.width > 0 && closer.width < laid.width) laid = closer;
         }
         return laid.drawn;
     };

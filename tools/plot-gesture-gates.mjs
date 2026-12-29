@@ -101,8 +101,8 @@ try {
             // ...and the place of the way back after a zoom.
             + (readFileSync(join(SRC, 'src/index.css'), 'utf8').match(/\.vb-plot-reset\s*\{[^}]*\}/)?.[0] ?? '');
         writeFileSync(entry, `import r from ${JSON.stringify(join(SRC, 'src/components/visuals/renderPlot.ts').replace(/\\/g, '/'))};
-import { setNumberPreference } from ${JSON.stringify(join(SRC, 'src/utils/numberFormat.ts').replace(/\\/g, '/'))};
-(window as any).__numbers = setNumberPreference;
+import { cloneForFile, drawAxisNames } from ${JSON.stringify(join(SRC, 'src/utils/exportVisual.ts').replace(/\\/g, '/'))}; import { setNumberPreference } from ${JSON.stringify(join(SRC, 'src/utils/numberFormat.ts').replace(/\\/g, '/'))};
+(window as any).__numbers = setNumberPreference; (window as any).__file = () => { const s = document.querySelector('#g svg') as SVGSVGElement, c = cloneForFile(s), r = s.getBoundingClientRect(); c.setAttribute('viewBox', '0 0 ' + r.width + ' ' + r.height); drawAxisNames(s, c); return { box: c.getAttribute('viewBox')!.split(' ').map(Number), h: r.height, said: [...c.querySelectorAll(':scope > text')].slice(-2).map(t => [t.textContent, Number(t.getAttribute('y'))]) }; };
 const ctx = { isDark: false, width: 358, palette: { accent: '#2563eb', series: ['#2563eb', '#dc2626'] }, keep: new Map() };
 // #spec draws another graph (the guides and readouts below); the gestures use this one.
 const el = document.getElementById('g')!, spec = location.hash ? decodeURIComponent(location.hash.slice(1)) : ${JSON.stringify(spec)};
@@ -616,6 +616,8 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await q(`k.querySelector('[data-readout="values"]').click();`); await tab(1); await type('y', '2.0000005');
             got = await signed('x');
             check(`an x that had to be rounded says so: y = x at 2.0000005 (${got})`, got === 'x ≈ 2');
+            await open('#' + encodeURIComponent('{"data":[{"points":[[1,1]],"fnType":"points","graphType":"scatter","name":"p","color":"url(https://a.example/x.png)"}],"xAxis":{"label":"Time (s)"},"yAxis":{"label":"Distance (m)"}}')); const file = await page.evaluate('window.__file()'), lit = await page.evaluate(`document.getElementById('g').innerHTML.includes('a.example')`);
+            check(`a saved picture has the axes' names, above and under the graph (${JSON.stringify(file)}), and a point's colour loads no address`, !lit && file.said.map(s => s[0]).join() === 'Distance (m),Time (s)' && file.box[1] < file.said[0][1] && file.said[1][1] < file.box[1] + file.box[3] && file.box[3] > file.h);
             // A log axis has nine ticks to every power of ten: the powers are the ones that keep their numbers.
             await open('#' + encodeURIComponent('{"data":[{"fn":"x"}],"xAxis":{"type":"log","domain":[1,1000]},"yAxis":{"domain":[0,1000]}}'));
             const onLog = await page.evaluate(`[...document.querySelectorAll('#g .x.axis .tick text')].filter(t => t.getBoundingClientRect().width > 0).map(t => t.textContent)`);

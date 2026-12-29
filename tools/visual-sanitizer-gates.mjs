@@ -427,7 +427,7 @@ section('Vega — a chart is read on the axis and the page it has');
     check('a layer keeps the shared order, and a mark at one value needs no field', !('sort' in over.layer[0].encoding.x) && !('y' in over.layer[0].encoding) && findUnboundEncodingField(over) === null, JSON.stringify(over.layer));
 
     const colours = await bundle('../src/components/visuals/mermaidColours.ts', 'mermaid-colours.mjs');
-    const { contrastRatio, parseColor, authorColour } = await bundle('../src/components/visuals/palette.ts', 'palette.mjs');
+    const { contrastRatio, parseColor, authorColour, isPlainColour } = await bundle('../src/components/visuals/palette.ts', 'palette.mjs');
     for (const [name, bg, dark] of [['light', '#ffffff', false], ['dark', '#171717', true]]) {
         const page = { bg, fg: dark ? '#f5f5f5' : '#171717', muted: '#808080', border: '#808080', dark, series: Array(8).fill('#257de0') };
         const flow = colours.themeDiagramColours(sanitizeMermaid('flowchart TD\n A["Law"]:::green --> B["Dead"]:::mine\n classDef mine fill:#fee2e2,stroke:#dc2626'), page);
@@ -436,6 +436,8 @@ section('Vega — a chart is read on the axis and the page it has');
         const ink = ['black', '#999999'].map(c => authorColour(c, page)), ramp = { mark: 'bar', encoding: { color: { field: 'v', type: 'quantitative', scale: { range: ['#deebf7', '#08519c'] } } } };
         style.themeChartColours(ramp, page);
         check(`black and grey stay two colours, and a ramp keeps its order (${name})`, ink[0] !== ink[1] && ramp.encoding.color.scale.range.join() === '#deebf7,#08519c', ink.join());
+        const cell = { layer: [{ mark: 'rect', encoding: { color: { field: 'v', type: 'quantitative' } } }, { mark: { type: 'text', color: 'black' } }] }, above = { mark: { type: 'text', color: 'black' } }; [cell, above].forEach(c => style.themeChartColours(c, page));
+        check(`black words stay black on a heatmap's cells, and follow the page elsewhere (${name})`, cell.layer[1].mark.color === 'black' && above.mark.color === page.fg, JSON.stringify([cell, above]));
         const band = /rect rgb\([^)]*\)/.exec(colours.themeDiagramColours('sequenceDiagram\n rect rgb(200, 220, 255)\n A->>B: hi\n end', page))?.[0];
         const ratio = band && contrastRatio(parseColor(band.slice(5)), parseColor(bg));
         check(`a pastel band is seen and stays quiet (${name})`, ratio > 1.08 && ratio < 2.5, `${band} ${ratio}`);
@@ -443,8 +445,10 @@ section('Vega — a chart is read on the axis and the page it has');
     const styled = sanitizeMermaid('flowchart TD\n subgraph P["Phase"]\n A --> B\n end\n style A fill:#f96\n style Phase fill:#f96');
     check('a box\'s own style stays; one for a name nothing has, or in a timeline, is dropped', /style A /.test(styled) && !/style Phase/.test(styled) && !/style/.test(sanitizeMermaid('timeline\n 1990 : A\n style A fill:#f96')), styled);
     const page = { bg: '#ffffff', fg: '#171717', series: [] }, spaces = ' '.repeat(4000), began = Date.now();
-    colours.themeDiagramColours(`flowchart TD\n class${spaces}!`, page);
+    colours.themeDiagramColours(`flowchart TD\n class${spaces}!`, page); sanitizeMermaid(`sequenceDiagram\n participant${spaces}x\n${spaces}y`);
     const bare = colours.themeDiagramColours(`sequenceDiagram\n rect${spaces}\n A->>B: hi\n end`, page);
+    check('a colour is a colour, never an address to load', ['red', '#ff0000', 'rgb(1 2 3 / 20%)'].every(isPlainColour) && !['url(https://a.example/x.png)', 'var(--x, url(//a.example))', 'red url(/api)'].some(isPlainColour) && parseColor('constructor') === null);
+    const trend = normalizeVegaLite({ data: { values: [{ x: 1, y: 2 }] }, layer: [{ mark: 'line', transform: [{ regression: 'y', on: 'x', extent: [0, 10] }], encoding: { x: { field: 'x' }, y: { field: 'y' } } }] }); check('a trend line drawn over a set range keeps its regression', trend.layer[0].transform?.[0]?.regression === 'y', JSON.stringify(trend.layer));
     check('a band with no colour keeps its message, and a long run of spaces costs nothing', /A->>B: hi/.test(bare) && Date.now() - began < 1000, `${Date.now() - began} ms`);
 }
 
