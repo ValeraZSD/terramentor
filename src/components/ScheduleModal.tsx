@@ -6,7 +6,7 @@ import { api } from '../api';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { todayStr } from '../utils/tree';
-import { planChange, planChangeLine } from '../utils/planChange';
+import { PLAN_ROWS_MS, planChange, planChangeLine } from '../utils/planChange';
 import DaysOffSection, { isDaysOff } from './breaks/DaysOffSection';
 import { useBreaks } from './breaks/useBreaks';
 import type { DaysOffDraft } from './breaks/breakData';
@@ -204,15 +204,15 @@ export default function ScheduleModal() {
         const s = session.current;
         setBusy('save');
         // Days off move topics as well: read before the first write, one line says what all of it did.
-        const before = offEdited ? await api.getNodes(projectId).catch(() => null) : undefined;
+        const before = offEdited ? await api.getNodes(projectId, PLAN_ROWS_MS).catch(() => null) : undefined;
         // Some out and others in is one write: refused, all of them stay as they were.
         if (offEdited && !await daysOff.write(api.addDaysOff(offAdded?.first, offAdded?.last, offRemoved.map(b => b.id)))) { setBusy(null); return; }
         if (offEdited && session.current === s) { setOffGone([]); setOffFresh(null); }
         if (!courseEdited) {
-            const after = before && await api.getNodes(projectId).catch(() => undefined);
+            const after = before && await api.getNodes(projectId, PLAN_ROWS_MS).catch(() => undefined);
             const change = before && after ? planChange(before, after) : null;
             setBusy(null);
-            useStore.getState().addToast('success', t("Plan saved"), change ? planChangeLine(change, t, today) : undefined);
+            useStore.getState().addToast('success', t("Plan saved"), change ? planChangeLine(change, t, today, true) : undefined);
             if (session.current === s) loadPace();
             return;
         }

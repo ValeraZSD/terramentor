@@ -312,6 +312,8 @@
   "{{count}} terms added to your daily review_other": "आपके दैनिक दोहराव में {{count}} शब्द जोड़े गए",
   "{{count}} to revisit_one": "फिर से देखने के लिए {{count}} उत्तर",
   "{{count}} to revisit_other": "फिर से देखने के लिए {{count}} उत्तर",
+  "{{count}} topics moved in this course. The last topic is planned for {{date}}._one": "इस कोर्स में {{count}} विषय का दिन बदला। आखिरी विषय {{date}} के लिए तय है।",
+  "{{count}} topics moved in this course. The last topic is planned for {{date}}._other": "इस कोर्स में {{count}} विषयों के दिन बदले। आखिरी विषय {{date}} के लिए तय है।",
   "{{count}} topics moved. The last topic is planned for {{date}}._one": "{{count}} विषय का दिन बदला। आखिरी विषय {{date}} के लिए तय है।",
   "{{count}} topics moved. The last topic is planned for {{date}}._other": "{{count}} विषयों के दिन बदले। आखिरी विषय {{date}} के लिए तय है।",
   "{{count}} topics not started are left out._one": "{{count}} शुरू न किया गया विषय बाहर रखा गया है।",

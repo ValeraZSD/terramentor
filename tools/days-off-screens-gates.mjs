@@ -16,6 +16,7 @@
 //   5. The assistant's proposals: nothing is written before the press, Undo
 //      takes back exactly that, and old dates or a pace already in force offer
 //      no press.
+//   6. A lesson part written again leaves the next one on the page.
 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -118,6 +119,7 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
             if (dates.first) state.breaks.push({ id: 7, ...dates });
         }
         else if (method === 'DELETE') state.breaks = state.breaks.filter(b => b.id !== parseInt(path.split('/').at(-1)));
+        if (path === '/projects/5/schedule') return answer({ success: true, nodes: state.planned });
         if (path === '/feed/header') return answer(header);
         if (/^\/feed(\?|$)/.test(path)) return answer({ date: day(0), header: { ...header, away: !!(state.current || state.catchUp) }, items: state.feed ?? [], exhausted: true });
         return answer(path.startsWith('/breaks') ? state : path === '/projects/5/nodes' ? state.rows?.shift() ?? [] : []);
@@ -247,12 +249,6 @@ section('2. A day off');
     const broken = await page('FeedScreen', {}, { noCards: true, store: { ...store, feedHeader: null, feedCards: [{ key: 'fi-1', kind: 'lesson', nodeId: 1, projectId: 1, content: 'Text.' }] } });
     check('the code of the cards did not come: the screen says so, with its way out', broken.text().includes('needs a reload') && broken.el.querySelectorAll('button').length === 1, broken.text());
     broken.close();
-    const part = (key, partIndex) => ({ key, kind: 'lesson', saved: true, nodeId: 1, nodeTitle: 'Light', projectId: 1, projectName: 'Optics', partIndex, partCount: 2, markdown: `Text ${key}.`, degraded: false, source: 'generated', done: true });
-    const reading = await page('FeedScreen', {}, { store: { ...store, feedCards: [part('a', 1), part('b', 2)] } });
-    const second = [...reading.el.querySelectorAll('.chapter-section')].at(-1);
-    reading.act(() => reading.useStore.setState({ feedCards: [part('c', 1), part('b', 2)] }));
-    check('a new version of part 1 leaves part 2 on the page, so the text being read does not jump', second?.isConnected && reading.text().includes('Text c'), reading.text());
-    reading.close();
     // A phone draws the stream from its downloaded courses while the computer is gone, and says nothing of days off.
     const phone = await page('FeedScreen', {}, { data: { breaks: [current], current, catchUp: null, hold: '/breaks' }, store: { ...store, feedHeader: { ...header, away: false } } });
     const drawn = phone.el.querySelector('.page-canvas') ?? phone.el.firstElementChild;
@@ -373,8 +369,22 @@ section('4. In a course’s plan');
     await gone.press('Remove days off'); await gone.press('Save');
     check('one taken out and none added: that alone is sent', String(gone.writes) === 'POST /breaks {"without":[1]}', gone.writes);
     const said = gone.useStore.getState().toasts.at(-1);
-    check('the toast says how many topics moved and the new last day', said?.message === 'Plan saved' && /^2 topics moved\. .*Jun 22/.test(said.details), said);
+    check('the toast says how many topics moved in this course and its new last day', said?.message === 'Plan saved' && /^2 topics moved in this course\. .*Jun 22/.test(said.details), said);
     gone.close();
+    const both = await open();
+    // The days off move topic 3, the new end date topic 4: read once more in between, the line would say one.
+    both.state.rows = [rows(day(2), day(5)), rows(day(3), day(5))];
+    both.state.planned = rows(day(3), day(12));
+    await both.press('Remove days off'); await both.fill(1, day(50)); await both.press('Save');
+    const once = both.useStore.getState().toasts.filter(t => t.message === 'Plan saved');
+    check('dates and days off saved together: one line counts what both moved', both.writes.map(w => w.split(' ')[1]).join() === '/breaks,/projects/5/schedule' && once.length === 1 && /^2 topics moved in this course\. .*Jun 22/.test(once[0].details), [both.writes, once]);
+    both.close();
+    const alone = await open();
+    alone.state.rows = [rows(day(2), day(5))];
+    alone.state.planned = rows(day(3), day(12));
+    await alone.fill(1, day(50)); await alone.press('Save');
+    check('…and dates alone, which move no other course, say only how many', /^2 topics moved\. /.test(alone.useStore.getState().toasts.at(-1)?.details), alone.useStore.getState().toasts);
+    alone.close();
 }
 
 section('5. What the assistant proposes');
@@ -439,6 +449,16 @@ section('5. What the assistant proposes');
     const none = await page('BreakProposals', { breaks: [], catchUps: [10] });
     check('nothing to catch up: no box', none.el.textContent === '', none.text());
     none.close();
+}
+
+section('6. A lesson part written again');
+{
+    const part = (key, partIndex) => ({ key, kind: 'lesson', saved: true, nodeId: 1, nodeTitle: 'Light', projectId: 1, projectName: 'Optics', partIndex, partCount: 2, markdown: `Text ${key}.`, degraded: false, source: 'generated', done: true });
+    const reading = await page('FeedScreen', {}, { store: { feedScope: null, feedHeader: header, projects: [], projectsLoaded: true, feedLoading: false, feedCards: [part('a', 1), part('b', 2)] } });
+    const second = [...reading.el.querySelectorAll('.chapter-section')].at(-1);
+    reading.act(() => reading.useStore.setState({ feedCards: [part('c', 1), part('b', 2)] }));
+    check('a new version of part 1 leaves part 2 on the page', second?.isConnected && reading.text().includes('Text c'), reading.text());
+    reading.close();
 }
 
 console.log(`\ndays-off-screens-gates: ${pass} passed, ${fail} failed`);

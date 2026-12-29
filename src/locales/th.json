@@ -192,6 +192,7 @@
   "{{count}} technical change on GitHub_other": "การเปลี่ยนแปลงทางเทคนิค {{count}} รายการบน GitHub",
   "{{count}} terms added to your daily review_other": "เพิ่มคำศัพท์ {{count}} คำเข้าสู่การทบทวนประจำวันแล้ว",
   "{{count}} to revisit_other": "คำตอบ {{count}} ข้อที่ต้องกลับมาทวน",
+  "{{count}} topics moved in this course. The last topic is planned for {{date}}._other": "เลื่อนวันแล้ว {{count}} หัวข้อในคอร์สนี้ หัวข้อสุดท้ายวางแผนไว้สำหรับ {{date}}",
   "{{count}} topics moved. The last topic is planned for {{date}}._other": "เลื่อนวันแล้ว {{count}} หัวข้อ หัวข้อสุดท้ายวางแผนไว้สำหรับ {{date}}",
   "{{count}} topics not started are left out._other": "ข้ามหัวข้อ {{count}} รายการที่ยังไม่เริ่มเรียน",
   "{{count}} topics planned. The last topic is planned for {{date}}._other": "วางแผนแล้ว {{count}} หัวข้อ หัวข้อสุดท้ายวางแผนไว้สำหรับ {{date}}",

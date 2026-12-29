@@ -312,6 +312,8 @@
   "{{count}} terms added to your daily review_other": "{{count}} terim günlük tekrarınıza eklendi",
   "{{count}} to revisit_one": "Yeniden bakılacak {{count}} cevap",
   "{{count}} to revisit_other": "Yeniden bakılacak {{count}} cevap",
+  "{{count}} topics moved in this course. The last topic is planned for {{date}}._one": "Bu kursta {{count}} konunun günü değişti. Son konunun planlanan tarihi: {{date}}.",
+  "{{count}} topics moved in this course. The last topic is planned for {{date}}._other": "Bu kursta {{count}} konunun günü değişti. Son konunun planlanan tarihi: {{date}}.",
   "{{count}} topics moved. The last topic is planned for {{date}}._one": "{{count}} konunun günü değişti. Son konunun planlanan tarihi: {{date}}.",
   "{{count}} topics moved. The last topic is planned for {{date}}._other": "{{count}} konunun günü değişti. Son konunun planlanan tarihi: {{date}}.",
   "{{count}} topics not started are left out._one": "Başlanmamış {{count}} konu dışarıda bırakıldı.",

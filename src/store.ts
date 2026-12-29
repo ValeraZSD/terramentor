@@ -15,7 +15,7 @@ import { outlineReread, rememberNodeText } from './utils/nodeText';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
-import { planChange, planChangeLine } from './utils/planChange';
+import { PLAN_ROWS_MS, planChange, planChangeLine } from './utils/planChange';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
 import { endTalk } from './components/talk/talk';
@@ -4099,7 +4099,7 @@ export const useStore = create<AppState>((set, get) => ({
     scheduleProject: async (projectId, config, before) => {
         try {
             // Only for the line that says what moved: unread, the plan is saved all the same.
-            const rows = before !== undefined ? before : await (async () => api.getNodes(projectId))().catch(() => null);
+            const rows = before !== undefined ? before : await (async () => api.getNodes(projectId, PLAN_ROWS_MS))().catch(() => null);
             const result = await api.scheduleProject(projectId, config);
             if (!result.success) { get().addToast('error', i18n.t("Your plan wasn't made"), result.error); return false; }
             // Only a change to the open course outdates the pace on screen.
@@ -4113,7 +4113,7 @@ export const useStore = create<AppState>((set, get) => ({
             void refreshFeedHeader();
             if (projectId === get().currentProjectId) await rereadCourse(projectId);
             const change = rows && result.nodes ? planChange(rows, result.nodes) : null;
-            get().addToast('success', i18n.t('Plan saved'), change ? planChangeLine(change, i18n.t, todayStr()) : undefined);
+            get().addToast('success', i18n.t('Plan saved'), change ? planChangeLine(change, i18n.t, todayStr(), before !== undefined) : undefined);
             return true;
         } catch (e: any) {
             get().addToast('error', i18n.t("Your plan wasn't made"), e.message);

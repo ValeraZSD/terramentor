@@ -312,6 +312,8 @@
   "{{count}} terms added to your daily review_other": "{{count}} termer tillagda i din dagliga repetition",
   "{{count}} to revisit_one": "{{count}} svar att gå igenom igen",
   "{{count}} to revisit_other": "{{count}} svar att gå igenom igen",
+  "{{count}} topics moved in this course. The last topic is planned for {{date}}._one": "{{count}} ämne flyttat i den här kursen. Det sista ämnet är planerat till {{date}}.",
+  "{{count}} topics moved in this course. The last topic is planned for {{date}}._other": "{{count}} ämnen flyttade i den här kursen. Det sista ämnet är planerat till {{date}}.",
   "{{count}} topics moved. The last topic is planned for {{date}}._one": "{{count}} ämne flyttat. Det sista ämnet är planerat till {{date}}.",
   "{{count}} topics moved. The last topic is planned for {{date}}._other": "{{count}} ämnen flyttade. Det sista ämnet är planerat till {{date}}.",
   "{{count}} topics not started are left out._one": "{{count}} ämne som inte har påbörjats utelämnas.",

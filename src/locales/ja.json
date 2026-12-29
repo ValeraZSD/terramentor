@@ -192,6 +192,7 @@
   "{{count}} technical change on GitHub_other": "GitHubに技術的な変更が{{count}}件",
   "{{count}} terms added to your daily review_other": "{{count}} 個の用語を毎日の復習に追加しました",
   "{{count}} to revisit_other": "見直し {{count}} 問",
+  "{{count}} topics moved in this course. The last topic is planned for {{date}}._other": "このコースでは {{count}} 件のトピックの日程が変わりました。最後のトピックは {{date}} の予定です。",
   "{{count}} topics moved. The last topic is planned for {{date}}._other": "{{count}} 件のトピックの日程が変わりました。最後のトピックは {{date}} の予定です。",
   "{{count}} topics not started are left out._other": "未開始の {{count}} 個のトピックは除外されています。",
   "{{count}} topics planned. The last topic is planned for {{date}}._other": "{{count}} 件のトピックを予定に入れました。最後のトピックは {{date}} の予定です。",

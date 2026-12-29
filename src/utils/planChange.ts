@@ -33,11 +33,15 @@ export function planChange(before: readonly Node[], after: readonly Node[]): Pla
     return topics ? { topics, first: had === 0, last } : null;
 }
 
-/** The same in one line, for under "Plan saved". */
-export function planChangeLine({ topics, first, last }: PlanChange, t: TFunction, today: string): string {
+/** How long a save waits for the rows this line is made from: past it, the plan is saved without the line. */
+export const PLAN_ROWS_MS = 4000;
+
+/** The same in one line, for under "Plan saved". `daysOff`: days off were saved, which move every course's topics; these are one's. */
+export function planChangeLine({ topics, first, last }: PlanChange, t: TFunction, today: string, daysOff = false): string {
     // With its weekday: the last study day is often a day or two before the date asked for.
     const date = shortDay(last, today, true);
     return oneStop(first
         ? t("{{count}} topics planned. The last topic is planned for {{date}}.", { count: topics, date })
+        : daysOff ? t("{{count}} topics moved in this course. The last topic is planned for {{date}}.", { count: topics, date })
         : t("{{count}} topics moved. The last topic is planned for {{date}}.", { count: topics, date }));
 }

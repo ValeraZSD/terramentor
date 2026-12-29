@@ -312,6 +312,8 @@
   "{{count}} terms added to your daily review_other": "{{count}} Begriffe zu deiner täglichen Wiederholung hinzugefügt",
   "{{count}} to revisit_one": "{{count}} Antwort zum Wiederholen",
   "{{count}} to revisit_other": "{{count}} Antworten zum Wiederholen",
+  "{{count}} topics moved in this course. The last topic is planned for {{date}}._one": "In diesem Kurs {{count}} Thema verschoben. Das letzte Thema ist für {{date}} geplant.",
+  "{{count}} topics moved in this course. The last topic is planned for {{date}}._other": "In diesem Kurs {{count}} Themen verschoben. Das letzte Thema ist für {{date}} geplant.",
   "{{count}} topics moved. The last topic is planned for {{date}}._one": "{{count}} Thema verschoben. Das letzte Thema ist für {{date}} geplant.",
   "{{count}} topics moved. The last topic is planned for {{date}}._other": "{{count}} Themen verschoben. Das letzte Thema ist für {{date}} geplant.",
   "{{count}} topics not started are left out._one": "{{count}} nicht begonnenes Thema wird ausgelassen.",

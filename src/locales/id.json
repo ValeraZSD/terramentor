@@ -192,6 +192,7 @@
   "{{count}} technical change on GitHub_other": "{{count}} perubahan teknis di GitHub",
   "{{count}} terms added to your daily review_other": "{{count}} istilah ditambahkan ke pengulangan harian Anda",
   "{{count}} to revisit_other": "{{count}} jawaban perlu ditinjau ulang",
+  "{{count}} topics moved in this course. The last topic is planned for {{date}}._other": "{{count}} topik dipindahkan di kursus ini. Topik terakhir direncanakan untuk {{date}}.",
   "{{count}} topics moved. The last topic is planned for {{date}}._other": "{{count}} topik dipindahkan. Topik terakhir direncanakan untuk {{date}}.",
   "{{count}} topics not started are left out._other": "{{count}} topik yang belum dimulai tidak dimasukkan.",
   "{{count}} topics planned. The last topic is planned for {{date}}._other": "{{count}} topik direncanakan. Topik terakhir direncanakan untuk {{date}}.",
