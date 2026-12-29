@@ -346,6 +346,39 @@ function scrub(svg: SVGSVGElement): void {
     scopeStyles(svg);
 }
 
+let idSeq = 0;
+/**
+ * Give one drawing's ids a name of their own. Two scenes on a page both call a
+ * gradient "metal" or a part "tooth", and `url(#metal)` or `<use href="#tooth">`
+ * means the FIRST on the page: the second would be painted with the other's.
+ */
+export function ownIds(svg: SVGSVGElement): void {
+    const all = [svg, ...Array.from(svg.querySelectorAll('*'))];
+    const own = new Set(all.map(el => el.id).filter(id => /^[a-z_\u0080-\uffff][\w.\-\u0080-\uffff]*$/i.test(id)));
+    if (!own.size) return;
+    // No hyphen: in begin="a-i1.end" a browser reads it as a minus, and the animation never starts.
+    const tag = `_i${(++idSeq).toString(36)}`;
+    // As it is written, in CSS and in begin= too: `gear\.1` is the part "gear.1".
+    const tagged = (written: string) => (own.has(written.replace(/\\(.)/g, '$1')) ? written + tag : written);
+    const inUrls = (text: string) => text.replace(/(url\(\s*["']?#)([^"')\s]+)/gi, (_, open: string, id: string) => open + tagged(id));
+    const inSelectors = (text: string) => text
+        .replace(/#((?:[\w-]|[\u0080-\uffff]|\\.)+)/g, (_, id: string) => `#${tagged(id)}`)
+        .replace(/(\[id=["']?)([^"'\]]+)/gi, (_, open: string, id: string) => open + tagged(id));
+    for (const el of all) {
+        for (const { name, value } of Array.from(el.attributes)) {
+            let next = inUrls(value);
+            if (name === 'id') next = tagged(value);
+            else if (/^aria-(?:labelledby|describedby)$/.test(name)) next = value.split(/\s+/).map(tagged).join(' ');
+            // begin="slide.end+0.5s": an animation that waits for another.
+            else if (name === 'begin' || name === 'end') next = value.replace(/((?:[\w-]|[\u0080-\uffff]|\\.)+)(?=\.[a-z])/gi, tagged);
+            else if (/href$/.test(name)) next = value.replace(/^(\s*#)(\S+)/, (_, open: string, id: string) => open + tagged(id));
+            if (next !== value) el.setAttribute(name, next);
+        }
+        // Selectors run up to each brace; a colour or a variable stands inside a rule.
+        if (el.localName === 'style') el.textContent = inUrls((el.textContent || '').replace(/[^{};]*\{/g, inSelectors));
+    }
+}
+
 let scopeSeq = 0;
 /** Attribute that marks one drawing's root, so its stylesheet can say "only here". */
 const SCOPE_ATTR = 'data-vb-scope';
@@ -673,6 +706,22 @@ export function smallestLabelUnits(svg: SVGSVGElement, fallback = 16): number {
         min = Math.min(min, ...sizes);
     }
     return Number.isFinite(min) ? min : fallback;
+}
+
+/** Every size its words are written in, times `k` (sceneStage). A size in `em` follows by itself. */
+export function scaleLabelSizes(svg: SVGSVGElement, k: number): void {
+    if (Math.abs(k - 1) < 0.001) return;
+    const times = (n: string) => String(Math.round(parseFloat(n) * k * 100) / 100);
+    for (const node of [svg, ...Array.from(svg.querySelectorAll('text, tspan, g'))] as SVGElement[]) {
+        const units = /^\s*([\d.]+)\s*(?:px)?\s*$/;
+        const inline = units.exec(node.style?.fontSize || ''), attr = units.exec(node.getAttribute('font-size') || '');
+        if (inline) node.style.fontSize = `${times(inline[1])}px`;
+        if (attr) node.setAttribute('font-size', times(attr[1]));
+        else if (node === svg && !inline) node.setAttribute('font-size', times('16'));
+    }
+    for (const sheet of styleSheets(svg)) {
+        sheet.textContent = (sheet.textContent || '').replace(CSS_FONT_SIZE, (_, prefix: string, value: string, unit?: string) => `${prefix}${times(value)}${unit ?? 'px'}`);
+    }
 }
 
 export function sanitizeAnimatedSvg(code: string): SVGSVGElement {
