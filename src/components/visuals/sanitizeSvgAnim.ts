@@ -356,7 +356,8 @@ export function ownIds(svg: SVGSVGElement): void {
     const all = [svg, ...Array.from(svg.querySelectorAll('*'))];
     const own = new Set(all.map(el => el.id).filter(id => /^[a-z_\u0080-\uffff][\w.\-\u0080-\uffff]*$/i.test(id)));
     if (!own.size) return;
-    const tag = `-i${(++idSeq).toString(36)}`;
+    // No hyphen: in begin="a-i1.end" a browser reads it as a minus, and the animation never starts.
+    const tag = `_i${(++idSeq).toString(36)}`;
     // As it is written, in CSS and in begin= too: `gear\.1` is the part "gear.1".
     const tagged = (written: string) => (own.has(written.replace(/\\(.)/g, '$1')) ? written + tag : written);
     const inUrls = (text: string) => text.replace(/(url\(\s*["']?#)([^"')\s]+)/gi, (_, open: string, id: string) => open + tagged(id));

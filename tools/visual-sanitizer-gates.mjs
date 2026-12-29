@@ -284,7 +284,7 @@ section('SVG animation — a relative font size in a stylesheet is left alone');
         && wide.querySelector('text').getAttribute('font-size') === '9' && wide.getAttribute('font-size') === '8', wide.outerHTML);
     const pair = [0, 1].map(() => { const s = parse('#fade{fill:url(#fade)} .x{--c:#fade} [id="fade.1"]{r:1}'); s.insertAdjacentHTML('beforeend', '<g id="fade" fill="#fade" aria-label="fade"/><use href="#fade" stroke="url(#fade)" begin="fade.end+1s"/><g id="fade.1"/><use href="#fade.1"/><use href="#fadeé"/>'); svgAnim.ownIds(s); return s; });
     const [one, two] = pair.map(s => s.querySelector('g').id), scene = pair[1].innerHTML;
-    check('two scenes keep their own parts of one name; a colour or words spelled like it stay', one !== two && ['id="ID"', 'href="#ID"', 'stroke="url(#ID)"', 'begin="ID.end+1s"', '#ID{fill:url(#ID)}', `[id="fade.1${two.slice(4)}"]`, `id="fade.1${two.slice(4)}"`, `href="#fade.1${two.slice(4)}"`, 'href="#fadeé"', '--c:#fade', 'fill="#fade"', 'aria-label="fade"'].every(t => scene.includes(t.replaceAll('ID', two))), scene);
+    check('two scenes keep their own parts of one name; a colour or words spelled like it stay', one !== two && !two.includes('-') && ['id="ID"', 'href="#ID"', 'stroke="url(#ID)"', 'begin="ID.end+1s"', '#ID{fill:url(#ID)}', `[id="fade.1${two.slice(4)}"]`, `id="fade.1${two.slice(4)}"`, `href="#fade.1${two.slice(4)}"`, 'href="#fadeé"', '--c:#fade', 'fill="#fade"', 'aria-label="fade"'].every(t => scene.includes(t.replaceAll('ID', two))), scene);
     check('and still counted as the smallest label', svgAnim.smallestLabelUnits(parse('.a{font-size:8px}')) === 8);
 }
 
