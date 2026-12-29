@@ -92,6 +92,7 @@ export function ownedWords(language, { except = null } = {}) {
     for (const raw of /** @type {Iterable<string>} */ (waiting.iterate(except))) {
         try {
             const list = JSON.parse(raw);
+            if (list.subject) continue;
             if (list.wordLanguage && list.wordLanguage !== language) continue;
             for (const it of list.items ?? []) for (const key of keysOf(it.word, language)) owned.add(key);
         } catch { /* a row nobody can read holds no word */ }
@@ -138,56 +139,76 @@ Give ${count} words.${avoid.length ? `\nLeave these out, the learner has them: $
 }
 
 /**
- * Up to `count` words for the list, none the learner has. `known` counts the
- * entries left out for that reason, `replies` the answers that could be read.
- * @param {AskedList & { count: number }} list
- * `wanted` says, before each call, whether anybody still waits for the words.
- * @param {{ owned: Set<string>, signal?: AbortSignal, wanted?: () => boolean }} how
+ * Up to `count` entries a model chooses, asked for in rounds until there are
+ * enough: none twice, and none of `owned`. What is left out is named in the
+ * next round. `ask` makes one call; `field` is the list in its answer, and
+ * `read` makes one entry of an item, with the `key` it is compared by and the
+ * `label` it is named by, or null. `known` counts the entries left out as
+ * owned, `replies` the answers that could be read; `wanted` says, before each
+ * call, whether anybody still waits. `avoid` is named from the first call on.
+ * @template {{ key: string, label: string }} E
+ * @param {{ count: number, field: string, owned: Set<string>, avoid?: string[], read: (raw: unknown) => E | null,
+ *   ask: (round: { count: number, avoid: string[] }) => Promise<string>, signal?: AbortSignal, wanted?: () => boolean }} how
  */
-export async function chooseWords({ name, about, count, language }, { owned, signal, wanted = () => true }) {
-    /** @type {string[]} */
-    const words = [];
+export async function chooseEntries({ count, field, owned, avoid = [], read, ask, signal, wanted = () => true }) {
+    /** @type {E[]} */
+    const chosen = [];
     /** @type {Set<string>} */
     const taken = new Set();
     /** @type {Map<string, string>} */
     const leftOut = new Map();
     let replies = 0;
-    for (let round = 0; round < CHOICE_ROUNDS && words.length < count && wanted(); round++) {
-        const need = count - words.length;
-        const { system, user } = wordChoicePrompt({ name, about, language }, {
-            // A few more than needed: some are ones the learner has.
-            count: need + Math.ceil(need / 4),
-            avoid: [...words, ...leftOut.values()].slice(-AVOID_MAX),
-        });
+    for (let round = 0; round < CHOICE_ROUNDS && chosen.length < count && wanted(); round++) {
+        const need = count - chosen.length;
         let resp;
         try {
-            resp = await generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', job: 'questions', callId: 'wordlist.choose' });
+            // A few more than needed: some are ones the learner has.
+            resp = await ask({ count: need + Math.ceil(need / 4), avoid: [...avoid, ...chosen.map(e => e.label), ...leftOut.values()].slice(-AVOID_MAX) });
         } catch (err) {
-            // The words of an earlier round are kept: a shorter list, not none.
-            if (signal?.aborted || !words.length) throw err;
+            // What an earlier round gave is kept: a shorter list, not none.
+            if (signal?.aborted || !chosen.length) throw err;
             break;
         }
         signal?.throwIfAborted();
         let reply = null;
-        try { reply = parseObjectResponse(resp, { key: 'words' })?.words; } catch { /* asked again */ }
+        try { reply = parseObjectResponse(resp, { key: field })?.[field]; } catch { /* asked again */ }
         if (!Array.isArray(reply)) continue;
         replies++;
         let fresh = 0;
         for (const raw of reply) {
-            const word = usableWord(raw, language);
-            const key = word && wordKey(word, language);
-            if (!key || taken.has(key)) continue;
-            if (owned.has(key)) {
-                if (!leftOut.has(key)) { leftOut.set(key, word); fresh++; }
+            const entry = read(raw);
+            if (!entry?.key || taken.has(entry.key)) continue;
+            if (owned.has(entry.key)) {
+                if (!leftOut.has(entry.key)) { leftOut.set(entry.key, entry.label); fresh++; }
                 continue;
             }
-            if (words.length >= count) continue;
-            taken.add(key);
-            words.push(word);
+            if (chosen.length >= count) continue;
+            taken.add(entry.key);
+            chosen.push(entry);
             fresh++;
         }
         // Nothing it had not said before: another round would say it again.
         if (!fresh) break;
     }
-    return { words, known: leftOut.size, replies };
+    return { chosen, known: leftOut.size, replies };
+}
+
+/**
+ * Up to `count` words for the list, none the learner has (`chooseEntries`).
+ * @param {AskedList & { count: number }} list
+ * @param {{ owned: Set<string>, signal?: AbortSignal, wanted?: () => boolean }} how
+ */
+export async function chooseWords({ name, about, count, language }, { owned, signal, wanted }) {
+    const { chosen, known, replies } = await chooseEntries({
+        count, field: 'words', owned, signal, wanted,
+        read: (raw) => {
+            const word = usableWord(raw, language);
+            return word ? { key: wordKey(word, language), label: word } : null;
+        },
+        ask: (round) => {
+            const { system, user } = wordChoicePrompt({ name, about, language }, round);
+            return generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', job: 'questions', callId: 'wordlist.choose' });
+        },
+    });
+    return { words: chosen.map(e => e.label), known, replies };
 }

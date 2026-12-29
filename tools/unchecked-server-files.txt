@@ -309,7 +309,6 @@ server/softDelete.js
 server/sourceMap.js
 server/sourceMaterial.js
 server/specFences.js
-server/sqlText.js
 server/stagedDocuments.js
 server/stamp.js
 server/statements.js

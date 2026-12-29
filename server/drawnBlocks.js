@@ -54,6 +54,10 @@ const WORDS = {
     name: 'name', title: 'name', about: 'about', 'what-for': 'about', 'words-in': 'words', language: 'words', words: 'words',
     'meaning-in': 'meaning', 'meanings-in': 'meaning', count: 'count', 'how-many': 'count',
 };
+const DECK = {
+    name: 'name', title: 'name', about: 'about', 'what-for': 'about', 'written-in': 'language', language: 'language', 'cards-in': 'language',
+    photos: 'photos', photo: 'photos', pictures: 'photos', besides: 'besides', count: 'count', 'how-many': 'count',
+};
 const SAVE = {
     file: 'file', attachment: 'file', 'attachment-id': 'file', id: 'file', to: 'to', where: 'to', topic: 'to', into: 'to',
     title: 'title', name: 'title', description: 'description', 'what-it-shows': 'description',
@@ -139,6 +143,7 @@ const DRAWN = {
         const topics = new Set((f.topics ?? '').split('\n').map(l => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 200)).filter(Boolean));
         return !!projectName(f.name ?? '') && !!f.from && topics.size >= SHORT_TOPICS[0];
     },
+    deck: (text) => !!projectName(fieldsOf(text, DECK).name ?? ''),
     words(text) {
         const f = fieldsOf(text, WORDS);
         return !!projectName(f.name ?? '') && !!readLanguage(f.words);
