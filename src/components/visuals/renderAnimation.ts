@@ -1,5 +1,5 @@
 import type { VisualRenderer } from './registry';
-import { sanitizeAnimatedSvg, scaleLabelSizes, smallestLabelUnits } from './sanitizeSvgAnim';
+import { ownIds, sanitizeAnimatedSvg, scaleLabelSizes, smallestLabelUnits } from './sanitizeSvgAnim';
 import { sceneStage } from './animationStage';
 import { themeSvgColors } from './palette';
 import { resolveVisualSpec } from './resolveBrief';
@@ -66,6 +66,7 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
     // Keep a pristine copy: Replay swaps in a fresh clone, which restarts both
     // SMIL clocks and CSS animations from zero.
     const pristine = sanitizeAnimatedSvg(spec);
+    ownIds(pristine);
     // The model coloured this scene for a page it could not see — almost always
     // white paper, because that is what an SVG defaults to in its training data.
     // On a dark theme a `stroke="#1e293b"` arrow is not faint, it is absent, and

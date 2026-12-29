@@ -264,8 +264,7 @@ views({'Side': [0, 0, 1]});`;
 const NUMBERED = `title('Many parts');
 ['nucleus', 'nucleolus', 'Golgi apparatus', 'smooth endoplasmic reticulum', 'lysosome', 'centriole', 'lysosome'].forEach((n, i) => label(sphere({r: 0.4, at: [i - 3, i % 2, 0], color: i % 2 ? 'green' : 'red'}), n));
 views({'Side': [0, 0, 1]});`;
-// A named part in front of an unnamed wall, and a point beside a post: the
-// dot stands on its own part, the words run away from the middle.
+// A named part before an unnamed wall, a point beside a post: the dot is on its part, the words run outward.
 const BEFOREWALL = (color) => `title('In front');
 box({size: [3.2, 1.6, 0.1], at: [0, -1, -1], color: 'red'}); cylinder({r: 0.4, h: 2, at: [0, 1, 0], color: 'orange'});
 label(box({size: [0.8, 0.5, 0.3], at: [0, -1, 0], color: '${color}'}), 'Stack');
@@ -328,7 +327,7 @@ const vase = solid(new THREE.LatheGeometry([[0, 0], [0.8, 0.1], [0.5, 1.4], [0.7
 const lamp = sphere({r: 0.3, at: [1.6, 1.6, 0], color: 'yellow', finish: 'glow'});
 const ghost = sphere({r: 0.5, at: [-1.6, 0.5, 0], finish: 'glass'});
 const hand = new THREE.Mesh(new THREE.BoxGeometry(3, 0.1, 3), new THREE.MeshStandardMaterial({color: 0x888888}));
-scene.add(hand); label(vase, 'Vase'); label(lamp, 'Lamp');
+scene.add(hand); label(vase, 'Vase'); label(lamp, 'Lamp'); label([0, 1, 0], 'Middle');
 onFrame((t) => { lamp.position.y = 1.6 + Math.sin(t);
     caption([vase.material.clearcoat === 1, lamp.material.emissive.r > 0, ghost.material.opacity < 0.5, vase.castShadow, hand.receiveShadow, !ghost.castShadow].join());
 });
@@ -877,8 +876,7 @@ async function inBrowser(browserPath, threeCode) {
                 p1.changed > 0.01 && after.views.join() === 'Front,Above*');
             keep(`water-720-${theme}-above`, await shot(b.frame));
             if (!dark) {
-                // From the keyboard as a reader gets there: Tab from the page
-                // lands on the stage, the frame's first stop.
+                // From the keyboard as a reader gets there: Tab lands on the stage, the frame's first stop.
                 const key = async (k, code, vk) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk }); };
                 await evaluate(`document.activeElement && document.activeElement.blur && document.activeElement.blur()`);
                 await key('Tab', 'Tab', 9);
@@ -1192,9 +1190,10 @@ loop(4); onFrame((t) => { th.material.color.copy(a.material.color); th.position.
         r = await draw(MADE, { width: 640, dark: false, still: true });
         const made = r === 'ok' ? await (await frame())("document.getElementById('s3-caption').textContent") : r;
         check(`a lathe, a glowing lamp, glass and a hand-made table take their material and the shadow (${made})`, made === 'true,true,true,true,true,true');
+        const dots = r === 'ok' ? await (await frame())("[...document.querySelectorAll('.s3-label i')].map((d) => Math.round(d.getBoundingClientRect().top))") : [];
+        check(`a vase turned up from its foot is named at its middle, not its foot (${dots.join()})`, Math.abs(dots[0] - dots[2]) < 25);
         if (r === 'ok') keep('made-640', await shot((await boxes(await frame())).frame));
-        // The unlit half of a moon is dark on every page: drawn in the
-        // page's ink it turned white on a dark page and read as the lit half.
+        // Drawn in the page's ink, a moon's unlit half was white on a dark page and read as the lit one.
         await open();
         r = await draw(NIGHT, { width: 300, dark: true, still: true });
         check(`a night side and a black part draw (${r})`, r === 'ok');
@@ -1259,10 +1258,8 @@ loop(4); onFrame((t) => { th.material.color.copy(a.material.color); th.position.
             await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
             return { drawn, span: (await pixels(await shot(b.stage))).span, seen };
         };
-        // An attacker flying in from 6 units off and a leaving atom flying 6
-        // the other way: framed round the flight, the molecule stood a
-        // quarter of a 640 stage high and a sixth of a phone's, in an empty
-        // band. A wide, flat model gets a shorter stage instead.
+        // Framed round the flight of an attacker and a leaving atom, the molecule stood a
+        // sixth of a phone's stage high. A wide, flat model gets a shorter stage instead.
         for (const width of [640, 300]) {
             await open();
             const drawn = await draw(STRIP_SCENE(6), { width, dark: true, still: true });

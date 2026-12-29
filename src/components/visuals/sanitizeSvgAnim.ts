@@ -346,6 +346,39 @@ function scrub(svg: SVGSVGElement): void {
     scopeStyles(svg);
 }
 
+let idSeq = 0;
+/**
+ * Give one drawing's ids a name of their own. Two scenes on a page both call a
+ * gradient "metal" or a part "tooth", and `url(#metal)` or `<use href="#tooth">`
+ * means the FIRST on the page: the second would be painted with the other's.
+ */
+export function ownIds(svg: SVGSVGElement): void {
+    const all = [svg, ...Array.from(svg.querySelectorAll('*'))];
+    const own = new Map<string, string>();
+    const tag = `-i${(++idSeq).toString(36)}`;
+    for (const el of all) if (/^[a-z_][\w-]*$/i.test(el.id)) own.set(el.id, el.id + tag);
+    if (!own.size) return;
+    const named = (text: string) => text.replace(/#([a-z_][\w-]*)/gi, (m, id: string) => (own.has(id) ? `#${own.get(id)}` : m));
+    for (const el of all) {
+        for (const attr of Array.from(el.attributes)) {
+            const { name, value } = attr;
+            let next = value;
+            if (name === 'id') next = own.get(value) ?? value;
+            else if (/^aria-(?:labelledby|describedby)$/.test(name)) next = value.split(/\s+/).map(id => own.get(id) ?? id).join(' ');
+            // begin="slide.end+0.5s": an animation that waits for another.
+            else if (name === 'begin' || name === 'end') next = value.replace(/([a-z_][\w-]*)(?=\.[a-z])/gi, id => own.get(id) ?? id);
+            // A bare #abc in fill is a colour; a reference is the whole href or sits in url().
+            else if (/href$/.test(name)) next = named(value);
+            else if (value.includes('url(')) next = value.replace(/url\([^)]*\)/gi, named);
+            if (next !== value) el.setAttribute(name, next);
+        }
+        if (el.localName === 'style') {
+            // Selectors, up to each brace, and url() inside the rules.
+            el.textContent = (el.textContent || '').replace(/[^{};]*\{|url\([^)]*\)/gi, named);
+        }
+    }
+}
+
 let scopeSeq = 0;
 /** Attribute that marks one drawing's root, so its stylesheet can say "only here". */
 const SCOPE_ATTR = 'data-vb-scope';
