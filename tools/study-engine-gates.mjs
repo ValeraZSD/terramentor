@@ -896,14 +896,13 @@ section('8. some of the courses');
             const ids = (cards) => cards.map(c => c.id).sort((a, b) => a - b).join();
             return {
                 sessions: [all, own, queue.cards].map(ids), stream: ids(stream.items.filter(i => i.card).map(i => i.card)),
-                due: [deck.dueReviews, dashboard.flashcardSummary?.dueCount, courses.find(c => c.id === shown.id).due_flashcard_count], fresh: deck.newAvailable, cards: [deck.totals.cards, deck.askable],
+                due: [deck.dueReviews, dashboard.flashcardSummary?.dueCount, courses.find(c => c.id === shown.id).due_flashcard_count], fresh: deck.newAvailable, cards: [deck.totals.cards, deck.askable], behind: deck.behind,
             };
         };
-        const [there, here] = [await asks(onServer), await asks(p.ask)];
-        const inWords = [...due.slice(0, 2), ...unseen.slice(0, 2)].join();
+        const [there, here] = [await asks(onServer), await asks(p.ask)], inWords = [...due.slice(0, 2), ...unseen.slice(0, 2)].join();
         check('the computer asks every card, with its picture or sound', there.sessions.every(s => s === [...due, ...unseen].join()) && there.due.every(n => n === 5) && there.fresh === 5, JSON.stringify(there));
         check('a phone asks those with words on their front, in a session and in the stream', here.sessions.every(s => s === inWords) && here.stream === inWords, JSON.stringify([here, inWords]));
-        check('...and says that many are due, and that many new', here.due.every(n => n === 2) && here.fresh === 2, JSON.stringify(here));
+        check('...and says that many are due, and that many new', here.due.every(n => n === 2) && here.fresh === 2 && here.behind === 6 && there.behind === 0, JSON.stringify(here));
         check('...of a course with as many cards as ever, and how many of them it can ask', here.cards.join() === '10,4' && there.cards.join() === '10,10', JSON.stringify([here.cards, there.cards]));
         await p.close();
         // What waits is shared out over days: the picture cards, owed the longest, take no part of a day's share there.
@@ -923,7 +922,10 @@ section('8. some of the courses');
         const worded = ['\n', '\u00a0'].map(blank => insert('flashcards', { node_id, front: `${blank}Word`, back: 'back', ...met }));
         const odd = await holding(shown), both = await asks(odd.ask);
         check('a front that begins with an empty line or a wide space is asked and counted', both.sessions.every(s => s === worded.join()) && both.due.every(n => n === 2), JSON.stringify(both));
-        await odd.close();
+        await odd.close(); db.prepare('UPDATE flashcards SET next_review = ?').run(isoAgo(-7 * DAY));
+        const later = await holding(shown), topicSays = (await later.ask('GET', `/api/feed?nodeId=${node_id}&limit=50`)).body.topicCards;
+        check('a card with a picture or a sound that is due another day does not wait for the computer', (await asks(later.ask)).behind === 0 && topicSays?.total === 2 && !topicSays.behind, JSON.stringify(topicSays));
+        await later.close(); db.prepare('UPDATE flashcards SET next_review = ?').run(isoAgo(DAY));
         db.prepare('DELETE FROM flashcards WHERE id IN (?, ?)').run(...worded);
         db.prepare("UPDATE nodes SET status = 'completed' WHERE id = ?").run(node_id);
         const bare = await holding(shown), said = await noticesOf(bare.ask, `&projectId=${shown.id}`);

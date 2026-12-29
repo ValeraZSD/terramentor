@@ -992,7 +992,7 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
 {
     const storage = { 'terramentor.courses': JSON.stringify([{ uuid: 'c1', id: 1, name: 'Dutch', tag: 't', at: 0, size: 1 }]) };
     const picture = (id) => ({ ...FC, id, front: '', back: `bone ${id}`, media: JSON.stringify({ front: [{ hash: 'a'.repeat(64), kind: 'image' }], back: [] }) });
-    const NEED = /wait for your computer/;
+    const NEED = /waits? for your computer/;
     {
         const p = page({ storage, routes: { '/api/ai/flashcards/9': () => json(FC) } });
         const cards = [picture(41), FC].map(card => ({ key: `fc-${card.id}`, kind: 'flashcard', isNew: false, card }));
@@ -1012,10 +1012,10 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         check('a feed page that holds a picture card: it is not asked while the computer is gone, one turned already can be turned back', seen.join() === '2,1,2,2', seen.join());
         p.close();
     }
-    const topic = (total) => (g) => { g.useStore.setState({ feedCards: [], feedLoading: false, feedExhausted: true, feedScope: { kind: 'node', id: 5 }, feedTopicCards: { nodeIds: [5], total, waiting: 0, missed: [], behind: 3 } }); return [g.M.FeedView, { studyNodeId: 5, breaks: { data: null } }]; };
-    for (const [what, path, said, view] of [
+    const topic = (total, behind = 3) => (g) => { g.useStore.setState({ feedCards: [], feedLoading: false, feedExhausted: true, feedScope: { kind: 'node', id: 5 }, feedTopicCards: { nodeIds: [5], total, waiting: 0, missed: [], behind } }); return [g.M.FeedView, { studyNodeId: 5, breaks: { data: null } }]; };
+    for (const [what, path, said, view, title = /The cards left here wait for your computer/, not = /Study ahead|Waiting for your feed|on its own day/] of [
         ['a topic', '', {}, topic(0)],
-        ['a topic with word cards for another day', '', {}, topic(2)],
+        ['a topic with word cards for another day', '', {}, topic(2)], ['a topic with no picture', '', {}, topic(2, 0), /No card of this topic is due today/, /wait for your computer|Waiting for your feed/],
         ['a deck', '/api/projects/1/deck', { project: { id: 1, name: 'Bones', kind: 'deck' }, totals: { new: 3, learning: 0, young: 0, mature: 0, cards: 3 }, askable: 0, behind: 3, dueReviews: 0, newAvailable: 0, newRemaining: 0, newPerDay: 20, introducedToday: 0, reviewed: 0, seen: 0, forecast: { days: [], beyond: 0 }, stages: [], matureDays: 21, desiredRetention: 0.9 }, (g) => [g.M.CardsPanel, { projectId: 1 }]],
     ]) {
         const p = page({ storage });
@@ -1024,7 +1024,7 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         const m = p.mount(p.h(...view(p.g)));
         await p.wait(400);
         const text = m.host.textContent;
-        check(`${what} whose cards of today ask with a picture says so, and offers none`, /No more cards here for now/.test(text) && NEED.test(text) && !/Study ahead|Waiting for your feed|on its own day/.test(text), text.slice(0, 200));
+        check(`${what} says what its cards of today wait for, and offers none`, title.test(text) && !not.test(text), text.slice(0, 200));
         p.close();
     }
     {
@@ -1043,7 +1043,7 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         const after = ratingButtons(body).length;
         await p.click(ratingButtons(body)[0]);
         await p.wait(200);
-        check('the computer goes in a run of pictures alone: the card on the screen is missed, and does not come back', before === 4 && after === 4 && /Session complete/.test(body.textContent) && p.kept().length === 1, `${before} ${after}; ${body.textContent.slice(0, 200)}`);
+        check('the computer goes in a run of pictures alone: the card on the screen is missed, and does not come back', before === 4 && after === 4 && /Session complete/.test(body.textContent) && NEED.test(body.textContent) && p.kept().length === 1, `${before} ${after}; ${body.textContent.slice(0, 200)}`);
         p.close();
     }
     for (const view of ['FlashcardView', 'GlobalFlashcardReview']) for (const [what, run, first] of [
@@ -1071,7 +1071,7 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         for (let i = 0; i < 100 && !ratingButtons(body).some(b => !b.disabled) && !p.buttons(body, 'Reveal answer').length && !/Session complete/.test(body.textContent); i++) await p.wait(100);
         await p.wait(300);
         for (let i = 0; i < 6 && !/Session complete/.test(body.textContent); i++) await rate(2);
-        check(`${view}: the computer goes ${what}, and no picture is asked`, asked.join() === (first ? '9,72' : '71,9,72') && /Session complete/.test(body.textContent), `${asked}; ${body.textContent.slice(0, 200)}`);
+        check(`${view}: the computer goes ${what}, and no picture is asked`, asked.join() === (first ? '9,72' : '71,9,72') && /Session complete/.test(body.textContent) && /wait for your computer/.test(body.textContent) === !!first, `${asked}; ${body.textContent.slice(0, 200)}`);
         p.close();
     }
     {

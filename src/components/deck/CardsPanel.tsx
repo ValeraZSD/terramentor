@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-    Play, Loader2, CheckCircle2, Settings2, CalendarDays, FastForward, Layers, ListOrdered, BookOpen, Plus,
+    Play, Loader2, CheckCircle2, Settings2, CalendarDays, FastForward, Layers, ListOrdered, BookOpen, MonitorOff, Plus,
 } from 'lucide-react';
 import { api } from '../../api';
 import { DashboardSection } from '../dashboard/DashboardSection';
+import { useReloadWithAnswers } from '../LoadFailed';
 import { useStore } from '../../store';
 import type { DeckData, DeckStage } from '../../types';
 import GlobalFlashcardReview from '../GlobalFlashcardReview';
@@ -140,6 +141,8 @@ export default function CardsPanel({
         seenReloadKey.current = reloadKey;
         void load({ silent: true });
     }, [reloadKey, load]);
+    // With no such page around it, the cards that waited for the computer are offered once it is back.
+    useReloadWithAnswers(false, reloadKey === undefined && !!deck?.behind, () => { if (reloadKey === undefined) return load({ silent: true }); });
     // This deck's card tasks starting or ending (a word-list run, one a model
     // connection started): read the deck again, so its waiting line and Continue
     // show once the run stops, and the line hides while one runs. Its percent
@@ -253,11 +256,11 @@ export default function CardsPanel({
     );
 
     // Nothing owed today: what is true instead, and the way to study anyway.
-    const nothingOwed = (
+    const nothingOwed = (waiting: string) => (
         <>
             <p className="text-sm text-slate-600 dark:text-slate-300">
                 {deck.behind > 0
-                    ? t("Cards that ask with a picture or a sound wait for your computer.")
+                    ? waiting
                     : nothingLeftEver
                     ? t("Nothing is due and there are no new cards left to meet. The forecast below says when the deck comes back.")
                     : deck.introducedToday > 0
@@ -307,7 +310,7 @@ export default function CardsPanel({
                                 </Button>
                             </ActionLine>
                         </div>
-                    ) : nothingOwed}
+                    ) : nothingOwed(t("Cards that ask with a picture or a sound wait for your computer."))}
                     <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-700">
                         <DeckBar totals={deck.totals} matureDays={deck.matureDays} />
                     </div>
@@ -372,8 +375,8 @@ export default function CardsPanel({
                 icon centred over the text where every other section has a
                 20px one beside its title. */}
             <DashboardSection
-                icon={owed > 0 ? BookOpen : CheckCircle2}
-                title={owed > 0 ? t("Cards today") : deck.behind > 0 ? t("No more cards here for now") : nothingLeftEver ? t("Every card is in rotation") : t("Done for today")}
+                icon={owed > 0 ? BookOpen : deck.behind > 0 ? MonitorOff : CheckCircle2}
+                title={owed > 0 ? t("Cards today") : deck.behind > 0 ? t("The cards left here wait for your computer") : nothingLeftEver ? t("Every card is in rotation") : t("Done for today")}
             >
                 {owed > 0 ? (
                     <>
@@ -405,7 +408,7 @@ export default function CardsPanel({
                     </>
                 ) : (
                     <div>
-                        {nothingOwed}
+                        {nothingOwed(t("They ask with a picture or a sound. You can study them once your computer can be reached."))}
                         {dials}
                     </div>
                 )}

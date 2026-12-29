@@ -27,7 +27,7 @@ import StartHereCard from './StartHereCard';
 import { isRunLive, useCreationRuns } from '../creation/creationRuns';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
 import { READER_AT_END, feedGenSignal, lessonPending, streamWait } from '../../utils/feedPlacement';
-import { ArrowLeft, Dumbbell, FolderOpen, History, Layers, Loader2, ListTree } from 'lucide-react';
+import { ArrowLeft, Dumbbell, FolderOpen, History, Layers, Loader2, ListTree, MonitorOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n/key';
 import ActionLine from '../ui/ActionLine';
@@ -36,6 +36,7 @@ import { findNode, getNodePath } from '../../utils/tree';
 import { feedCardActivity, type StudyActivity } from '../../utils/studyTime';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useServerDown } from '../../hooks/useServerDown';
+import { useFilesAway } from '../../offline/cardsAsked';
 import { ContentLang } from '../../utils/contentLang';
 import { motionReduced } from '../../utils/accessibility';
 import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
@@ -403,6 +404,8 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     // loaded again the moment the computer answers, rather than left saying
     // there is nothing to study.
     const down = useServerDown();
+    /** Without the computer, and read from the courses on this device. */
+    const onCopy = useFilesAway();
     const wasDown = useRef(false);
     useEffect(() => {
         if (down) { wasDown.current = true; return; }
@@ -558,7 +561,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     const failedPage = (
         <LoadFailedPage className={scoped ? 'flex-1' : 'h-full'} title={tr("Couldn't load your feed")} waiting={tr("Waiting for your feed")} error={feedLoadError} onRetry={() => loadFeed(useStore.getState().feedScope)} />
     );
-    const failedHere = feedCards.length === 0 && ((down && !topicCards?.behind) || (feedLoadError != null && !feedLoading && (!scoped || scopeMatches)));
+    const failedHere = feedCards.length === 0 && ((down && !topicCards?.behind && !(onCopy && topicCards?.total)) || (feedLoadError != null && !feedLoading && (!scoped || scopeMatches)));
     if (failedHere && scoped) {
         return (
             <div className="h-full flex flex-col page-canvas">
@@ -608,13 +611,13 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                     <div className="text-center max-w-sm px-6">
                         <Layers className="w-12 h-12 mx-auto mb-3 text-muted" aria-hidden="true" />
                         <p className="text-balance text-lg font-medium text-strong">
-                            {!waiting ? topicCards?.behind ? tr("No more cards here for now") : tr("No card of this topic is due today")
+                            {!waiting ? topicCards?.behind ? tr("The cards left here wait for your computer") : tr("No card of this topic is due today")
                                 : studying ? tr("{{count}} cards of this topic wait for another day", { count: waiting })
                                     : tr("{{count}} cards of “{{topic}}” wait for another day", { count: waiting, topic: topicCards?.title })}
                         </p>
                         <p className="text-body text-secondary mt-1 mb-4">
                             {waiting ? tr("A few cards come each day, so they do not all fall due together. You can also study these now.")
-                                : topicCards?.behind ? tr("Cards that ask with a picture or a sound wait for your computer.") : tr("Each card comes back on its own day.")}
+                                : topicCards?.behind ? tr("They ask with a picture or a sound. You can study them once your computer can be reached.") : tr("Each card comes back on its own day.")}
                         </p>
                         <div className="flex flex-wrap justify-center gap-2">
                             <Button variant="primary" busy={cardsRun.busy} onClick={() => void cardsRun.open()}>{cardsRun.label}</Button>
@@ -647,22 +650,22 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                 {studyHeader}
                 <div className="flex-1 flex items-center justify-center">
                     <div className="text-center max-w-sm px-6">
-                        <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
-                        <p className="text-lg font-medium text-slate-700 dark:text-slate-200">
-                            {topicCards?.behind ? tr("No more cards here for now") : studying ? tr("Nothing to study here yet") : tr("Nothing to study in this course yet")}
+                        {topicCards?.behind ? <MonitorOff className="w-12 h-12 mx-auto mb-3 text-muted" aria-hidden="true" /> : <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />}
+                        <p className="text-balance text-lg font-medium text-slate-700 dark:text-slate-200">
+                            {topicCards?.behind ? tr("The cards left here wait for your computer") : studying ? tr("Nothing to study here yet") : tr("Nothing to study in this course yet")}
                         </p>
-                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">
-                            {topicCards?.behind ? tr("Cards that ask with a picture or a sound wait for your computer.") : studying
+                        <p className="text-balance text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">
+                            {topicCards?.behind ? tr("They ask with a picture or a sound. You can study them once your computer can be reached.") : studying
                                 ? tr("This topic has no overview, notes, saved questions or cards yet. With an AI model on, its lessons are being written now — they appear here as they are ready.")
                                 : tr("No topic in this course has an overview, notes, saved questions or cards yet. With an AI model on, its lessons are being written now — they appear here as they are ready.")}
                         </p>
                         <Button
                             variant="primary"
                             onClick={() => studying
-                                ? openProjectNode(currentProjectId ?? 0, studyNodeId)
+                                ? (topicCards?.behind ? studyProjectFeed(currentProjectId ?? 0) : openProjectNode(currentProjectId ?? 0, studyNodeId))
                                 : setWorkspaceView('tree')}
                         >
-                            {studying ? tr("Open topic details") : tr("See every topic in this course")}
+                            {studying ? (topicCards?.behind ? tr("Keep studying this course") : tr("Open topic details")) : tr("See every topic in this course")}
                         </Button>
                     </div>
                 </div>

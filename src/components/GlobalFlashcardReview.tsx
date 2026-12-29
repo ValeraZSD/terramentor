@@ -270,6 +270,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const [skipped, setSkipped] = useState(0);
     /** The cards deleted on the way, by their place in the queue. */
     const [removed, setRemoved] = useState<number[]>([]);
+    /** Cards left the run with the computer. */
+    const [leftSome, setLeftSome] = useState(false);
     /** Reported cards moved past, and cards reviewed elsewhere meanwhile: out of the session, but not reviewed in it. */
     const [passed, setPassed] = useState<number[]>([]);
     /** Cards the server refused a rating of, once it was reached: not reviewed, unless another answer of theirs counts. */
@@ -358,7 +360,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         setPassed(prev => [...prev, ...gone]);
     };
     const filesAway = useFilesAway();
-    useCardsLeftBehind(queue, cards, loading || saving || undoing || editing || moreOpen || listing, leaveOut);
+    useCardsLeftBehind(queue, cards, loading || saving || undoing || editing || moreOpen || listing, left => { leaveOut(left); setLeftSome(true); });
     useEffect(() => {
         if (!stillDue || saving || undoing) return;
         setStillDue(null);
@@ -367,6 +369,24 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     }, [stillDue, saving, undoing, queue, cards]);
     // With no card on screen there is none to keep: the computer may have some.
     useReloadOnReturn(loadError !== null || fromCopy, () => (loadError !== null || cards.length === 0 ? loadDueCards() : askAgain().catch(() => { /* gone again: asked at the next return */ })), loading);
+
+    const reviewAgain = () => {
+        undoSteps.current = [];
+        dropped.current.clear();
+        setGiven(stillWaiting);
+        queue.reset();
+        setSkipped(0);
+        setRemoved([]);
+        setLeftSome(false);
+        setPassed([]);
+        setRefused([]);
+        setFlagged([]);
+        setEndedEarly(false);
+        setAnswers([]);
+        void loadDueCards();
+    };
+    // Every card left with the computer, and none was answered: it is back, and so are they.
+    useReloadOnReturn(leftSome && queue.isComplete && answers.length === 0, reviewAgain, loading);
 
     const currentCard = cards[queue.index];
     // A load error may have no message (''), so it is tested against null.
@@ -756,6 +776,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         {stoppedShort && (
                             <p className="text-muted mt-1">{t("{{count}} cards still due", { count: remaining })}</p>
                         )}
+                        {leftSome && filesAway && !nothingDue && <p className="text-muted mt-1">{t("Cards that ask with a picture or a sound wait for your computer.")}</p>}
                         {waits && <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred className="mt-3" />}
                     </div>
 
@@ -802,20 +823,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 {...SESSION_ACTION}
                                 // An undo landing in the new round would open it on the old card.
                                 disabled={undoing}
-                                onClick={() => {
-                                    undoSteps.current = [];
-                                    dropped.current.clear();
-                                    setGiven(stillWaiting);
-                                    queue.reset();
-                                    setSkipped(0);
-                                    setRemoved([]);
-                                    setPassed([]);
-                                    setRefused([]);
-                                    setFlagged([]);
-                                    setEndedEarly(false);
-                                    setAnswers([]);
-                                    loadDueCards();
-                                }}
+                                onClick={reviewAgain}
                             >
                                 {t("Review again")}
                             </Button>
