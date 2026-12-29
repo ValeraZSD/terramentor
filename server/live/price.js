@@ -119,6 +119,13 @@ export function addUsage(totals, usage, price = LIVE_PRICE) {
     return usd;
 }
 
+/** Takes `part` out of `totals` again: a guess the engine's own count takes the place of. @param {LiveUsage} totals @param {LiveUsage} part */
+export function takeBack(totals, part) {
+    for (const side of /** @type {const} */ (['in', 'cached', 'out'])) for (const [k, n] of Object.entries(part[side])) totals[side][k] -= n;
+    totals.thoughts -= part.thoughts;
+    totals.usd -= part.usd;
+}
+
 /** Adds one request to the finder to `totals`. @param {LiveUsage} totals @param {any} u its `usageMetadata` */
 export function addFinderUsage(totals, u) {
     const f = (totals.finder ??= { calls: 0, in: 0, out: 0, usd: 0 });

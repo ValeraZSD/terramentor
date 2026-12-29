@@ -33,7 +33,7 @@ import { CUT_SHORT, OPENING, REOPENING, SAY_AGAIN, goOnFrom, heardUpTo, nowOn, t
 import { MOST, preparedAlready, preparedNote, sameThing, together, waitingWords } from './changes.js';
 import { isListening } from './listening.js';
 import { restsOn } from './rests.js';
-import { LIVE_1_PRICE, addUsage, emptyUsage } from '../live/price.js';
+import { LIVE_1_PRICE, addUsage, emptyUsage, takeBack } from '../live/price.js';
 import { joinSpoken, wordsHeard } from '../../src/utils/spokenWords.ts';
 
 /** The engine's own memory of the sound: past `triggerTokens` it forgets the oldest until
@@ -227,6 +227,9 @@ export function createTalkSession({
     /** What the engine last counted, and the voice that came since: an answer cut off by a pause, the end or a lost link is billed, and its count never comes. */
     let lastCount = /** @type {any} */ ({});
     let uncountedBytes = 0;
+    /** What a pause counted for the reply it cut off, until Google's own count of it comes after all (in
+     *  the message that voice came in). @type {import('../live/price.js').LiveUsage | null} */
+    let guessed = null;
     let recapDue = false;
 
     // The turn being spoken. The learner's words can arrive after the tutor has begun to answer them
@@ -494,6 +497,8 @@ export function createTalkSession({
             // The engine may answer before their words are written down.
             const answer = tail ? tail.events.slice(tail.voiceAt) : [];
             stopSpeaking();
+            // Its goodbye went past the limit: none of that answer is played.
+            if (usage.usd >= limit) return pause('limit');
             // Somebody was heard, whether or not their words could be written down.
             owed = true;
             for (const e of answer) onEvent(e);
@@ -1074,6 +1079,7 @@ export function createTalkSession({
                 for (const callId of e.ids || []) running.delete(String(callId));
                 return;
             case 'usage':
+                if (guessed) { takeBack(usage, guessed); guessed = null; }
                 addUsage(usage, e.usage, LIVE_1_PRICE);
                 onUsage?.(e.usage);
                 lastCount = e.usage || {};
@@ -1095,16 +1101,20 @@ export function createTalkSession({
 
     /** Counts the answer the engine is let go in: the voice that came, and what the turn before took to read and think. */
     function countCut() {
-        if (!uncountedBytes) return;
-        addUsage(usage, { ...lastCount, responseTokensDetails: undefined, responseTokenCount: uncountedBytes / VOICE_BYTES_PER_TOKEN }, LIVE_1_PRICE);
+        if (!uncountedBytes) return null;
+        const count = { ...lastCount, responseTokensDetails: undefined, responseTokenCount: uncountedBytes / VOICE_BYTES_PER_TOKEN };
+        const part = emptyUsage();
+        addUsage(part, count, LIVE_1_PRICE);
+        addUsage(usage, count, LIVE_1_PRICE);
         uncountedBytes = 0;
+        return part;
     }
 
     /** Lets go of the engine (nothing is billed while paused) and keeps what was said. @param {string} [reason] */
     function pause(reason = 'learner') {
         if (state !== 'live') return;
         state = 'paused';
-        countCut();
+        guessed = countCut();
         why = usage.usd >= limit ? 'limit' : reason;
         // Sound still on its way from before the pause is refused.
         epoch++;
@@ -1252,6 +1262,7 @@ export function createTalkSession({
             recapDue = false;
             promptTokens = 0;
             engine.instruct(instructions());
+            guessed = null;
             engine.resume();
             prompt(REOPENING);
             state = 'live';

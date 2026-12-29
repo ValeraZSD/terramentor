@@ -48,7 +48,7 @@
 import { randomBytes } from 'node:crypto';
 import { LIVE_TOOLS, describeMark, hasPlace, placeMark, readToolCall } from './tools.js';
 import { proactiveVideoFor, teacherInstructions } from './instructions.js';
-import { addFinderUsage, addUsage, emptyUsage } from './price.js';
+import { addFinderUsage, addUsage, emptyUsage, takeBack } from './price.js';
 
 /** At most one changed frame a second reaches the engine (its documented rate for video). */
 const FRAME_GAP_MS = 1000;
@@ -63,6 +63,8 @@ const HEARD_LAG_MS = 600;
 const GOODBYE_WAIT_MS = 1500;
 /** Words written down this soon after the end was asked for are the ones it answers. */
 const LATE_WORDS_MS = 1500;
+/** What the teacher is told of one asked for past the limit while the session closes. */
+const CLOSING_WHY = 'not drawn: the session has reached its spending limit and is closing';
 /** What the teacher is told of a mark or sketch a password field kept back. */
 const HELD_WHY = 'not drawn: a password field has the focus; nothing is shown until it is left';
 /** A goodbye the engine never says it has finished is taken as finished after this. */
@@ -197,6 +199,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     /** The newest count Google sent, and the voice since, which it has not counted yet. */
     let lastCount = /** @type {any} */ ({});
     let uncountedBytes = 0;
+    /** What a pause counted for the reply it cut off, until Google's own count of it comes after all (in
+     *  the message that voice came in). @type {import('./price.js').LiveUsage | null} */
+    let guessed = null;
     /** The engine hears a voice; its words are written down later. */
     let voiceOn = false;
     /** What the session may cost before it pauses; a Resume there allows `limitUsd` more. */
@@ -326,8 +331,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         // Words just heard may go on ("wait, one more"): the next of them keep it open.
         const due = Math.max(closing.seen, voiceEnds + HEARD_LAG_MS, closing.said ? 0 : closing.at + GOODBYE_WAIT_MS, lastHeard >= closing.at ? lastHeard + LATE_WORDS_MS : 0);
         // So may a voice with no words yet, and a sketch asked for before the goodbye is still drawn.
-        const over = !(speaking || voiceOn || seeking.size) || t - closing.at > CLOSE_AT_MOST_MS;
-        if (over && t >= due) return end('teacher');
+        // (The finder's own time limit ends that wait.)
+        const over = !(speaking || voiceOn) || t - closing.at > CLOSE_AT_MOST_MS;
+        if (over && !seeking.size && t >= due) return end('teacher');
         closing.stop = later(closeWhenHeard, Math.min(500, Math.max(50, due - t)));
     }
     /** The learner has more to say, or paused: the end the teacher asked for is off. */
@@ -378,7 +384,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         // Said before "there is no picture": the hold is what took it away.
         if (held && (call.kind === 'mark' || call.kind === 'sketch')) return refuse(HELD_WHY);
         // While it closes past the limit nothing pauses it (`spent`), so nothing more is paid for here.
-        if (closing && usage.usd >= limit && (call.kind === 'sketch' || (call.kind === 'mark' && call.find.length))) return answer({ error: 'not drawn: the session has reached its spending limit and is closing' }, 'SILENT');
+        if (closing && usage.usd >= limit && (call.kind === 'sketch' || (call.kind === 'mark' && call.find.length))) return answer({ error: CLOSING_WHY }, 'SILENT');
         if (call.kind === 'mark') {
             /** @type {import('./tools.js').Mark | null} */
             let placed = null;
@@ -464,7 +470,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 voiceOn = !!e.on;
                 return;
             case 'link':
-                if (!e.up) voiceOn = false;
+                // The count for a reply the link was lost in never comes.
+                if (!e.up) { voiceOn = false; countCut(); }
                 if (e.up && linkUpAt === null) linkUpAt = now();
                 if (!e.up && linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; if (state === 'live' && !e.planned) counts.reconnects++; }
                 // A link down while live is a reconnect the page shows; a
@@ -529,6 +536,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 }
                 return;
             case 'usage':
+                if (guessed) { takeBack(usage, guessed); guessed = null; }
                 addUsage(usage, e.usage);
                 onUsage?.(e.usage);
                 lastCount = e.usage || {};
@@ -547,9 +555,13 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     /** Counts the reply the engine is let go in, whose own count never comes: the voice that came, and
      *  what the turn before took to read and think. */
     function countCut() {
-        if (!uncountedBytes) return;
-        addUsage(usage, { ...lastCount, responseTokensDetails: [{ modality: 'AUDIO', tokenCount: uncountedBytes / VOICE_BYTES_PER_TOKEN }], responseTokenCount: uncountedBytes / VOICE_BYTES_PER_TOKEN });
+        if (!uncountedBytes) return null;
+        const count = { ...lastCount, responseTokensDetails: undefined, responseTokenCount: uncountedBytes / VOICE_BYTES_PER_TOKEN };
+        const part = emptyUsage();
+        addUsage(part, count);
+        addUsage(usage, count);
         uncountedBytes = 0;
+        return part;
     }
 
     /** Close the engine link (nothing is billed while paused); resume reconnects. */
@@ -568,7 +580,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         stopSeeking();
         voiceEnds = 0;
         voiceOn = false;
-        countCut();
+        guessed = countCut();
         // Paused before the engine is told, so the link it takes down is not reported as a reconnect.
         state = 'paused';
         // Past the limit (a goodbye may go past it) every pause is the limit's, and Resume says what it
@@ -724,6 +736,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             // Paused at the limit, Resume is the learner's yes to as much again, once they could see it was.
             if (usage.usd >= limit && typeof seen === 'number' && seen < limitSeq) { sayState(); return; }
             if (usage.usd >= limit) limit = usage.usd + limitUsd;
+            guessed = null;
             engine.resume();
             state = 'live';
             why = '';

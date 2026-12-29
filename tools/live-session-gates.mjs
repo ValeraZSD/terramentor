@@ -945,7 +945,7 @@ section('5c. the teacher ends the session itself');
         x.f.emit(voice(500));
         await x.bye();
         x.f.emit({ type: 'turn' });
-        x.pass(5000);
+        x.pass(15_000);
         ok('a sketch still being drawn is waited for', x.s.state().state === 'live');
         release();
         await settle();
@@ -1079,6 +1079,17 @@ section('5d. the spending limit');
     s.resume();
     for (let i = 0; i < 3; i++) { f.emit({ type: 'audio', data: 'AAAA' }); s.pause(); if (s.state().why !== 'limit') s.resume(); }
     ok('...and reaches it', s.state().why === 'limit' && s.state().usd >= 1, [s.state().why, s.state().usd]);
+    s.resume();
+    const was = s.state().usd;
+    f.emit({ type: 'audio', data: Buffer.alloc(480_000).toString('base64') });
+    s.pause();
+    f.emit({ type: 'usage', usage: { promptTokenCount: 1e5, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e5 }] } });
+    ok('...and Google\'s own count, when it still comes, takes the place of that one', Math.abs(s.state().usd - was - first) < 1e-9, [was, s.state().usd]);
+    s.resume();
+    f.emit({ type: 'audio', data: Buffer.alloc(480_000).toString('base64') });
+    const linked = s.state().usd;
+    f.emit({ type: 'link', up: false });
+    ok('one lost with the connection is counted too', Math.abs(s.state().usd - linked - first - 0.003) < 1e-9, [linked, s.state().usd]);
     s.end('learner');
 }
 {
