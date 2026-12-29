@@ -1801,7 +1801,7 @@ const COURSE_MOVED = {
 const ON_THE_CARD = ['name', 'description', 'icon', 'color', 'status'];
 
 /** A course as the server saved it. The list may fail to load after: what was saved is known all the same. */
-export function showSaved(now: Project) {
+function showSaved(now: Project) {
     useStore.setState(s => ({ projects: s.projects.map(p => p.id === now.id ? { ...p, ...now } : p) }));
 }
 

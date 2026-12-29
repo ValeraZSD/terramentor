@@ -59,7 +59,7 @@ const stubs = {
         + '  async cancelProjectWithAI() {},\n'
         + '  async dismissTask() {},\n'
         + '};\n',
-    store: 'export const showSaved = () => {}; export const useStore = { getState: () => ({ loadProjects() {}, addToast(...a) { globalThis.__notices?.push(a); } }) };\n',
+    store: 'export const useStore = { getState: () => ({ loadProjects() {}, addToast(...a) { globalThis.__notices?.push(a); } }) };\n',
     i18n: "const t = (s, o) => s.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : ''));\n"
         + "export const k = (s) => s;\nexport default { t, language: 'en' };\n",
 };
@@ -522,7 +522,7 @@ if (!HEAD) {
     const mountStubs = {
         'react-i18next': `const t = ${"(s, o) => s.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : ''))"}; export const useTranslation = () => ({ t, i18n: { language: 'en' } });`,
         store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast(kind, text) { globalThis.__toasts.push(text); } };
-            export const showSaved = () => {}; export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const refreshCourse = async () => {}; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light'; export const DEFAULT_THEME_TINT = '#fff';`,
+            export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const refreshCourse = async () => {}; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light'; export const DEFAULT_THEME_TINT = '#fff';`,
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
         api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); }, getEmbeddingStatus: async (opts = {}) => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused, probe: opts.probe === false ? null : await (globalThis.__probes++, globalThis.__probe ?? { ok: true }) }) }; export const newAttemptId = () => "a";',
         // The globe draws on a canvas jsdom does not have: here it says back what a case tells it to, once a frame.
