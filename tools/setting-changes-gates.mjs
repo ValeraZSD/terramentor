@@ -65,8 +65,8 @@ const stub = createServer((req, res) => {
         const json = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(js(body)); };
         if (req.url.endsWith('/models')) return json(200, { data: [{ id: 'stub-model' }] });
         const body = JSON.parse(raw || '{}');
-        // The library being indexed in the background: it must not take a chat's answer.
-        if (!body.messages) return json(404, { error: { message: 'stub: chat only' } });
+        // The library being indexed, or a course's search words, in the background: neither may take a chat's answer.
+        if (!body.messages || /good YouTube searches/.test(body.messages[0]?.content)) return json(404, { error: { message: 'stub: chat only' } });
         if (isJudge(body)) {
             judged.push(JSON.parse(body.messages.at(-1).content));
             if (verdict === 'down') return json(400, { error: { message: 'stub: refused on purpose' } });
