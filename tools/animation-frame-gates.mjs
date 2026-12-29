@@ -140,7 +140,6 @@ for (const [w, h] of [[360, 240], [360, 320]]) for (const ctx of [279, 337, 459,
         && s.width * h / w <= Math.max(stage.TALL_STAGE + 1, stage.legibleStageWidth(w, S, ctx) * h / w)
         && (ctx < 680 || s.width > stage.legibleStageWidth(w, S, ctx)) && s.type <= 1 && paints >= floorPx && paints <= ceilingPx + 0.05);
 }
-
 // The scratch database is still open (ai.js opened it on import).
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* temp dir, best effort */ }
 console.log(`\n${pass} passed, ${fail} failed`);
