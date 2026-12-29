@@ -530,7 +530,13 @@ function snippetOf(text, tokens, length) {
         const gap = text.slice(first - 40, first).search(/\s/);
         start = gap < 0 ? first : first - 40 + gap + 1;
     }
-    return `${start ? '…' : ''}${text.slice(start, start + length)}`.replace(/\n/g, ' ');
+    let end = start + length;
+    if (end < text.length) {
+        // To the end of a word, unless the last one fills the line (a script without spaces).
+        const cut = text.slice(end - 20, end + 1).search(/\s\S*$/);
+        if (cut >= 0) end += cut - 20;
+    }
+    return `${start ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`.replace(/\n/g, ' ');
 }
 
 const isFuzzy = ({ matchType }) => matchType === 'trigram' || matchType === 'levenshtein';
