@@ -22,6 +22,8 @@ export function tickText(v: number, written: string, mark = '.', gap = 0): strin
     }
     // function-plot keeps six digits: 1,000,001 and 1,000,002 were both 1M.
     if (size >= 1e6 && Number.isInteger(v)) written = `${v / 1e6}M`;
+    // 1965 is a year as often as an amount, and "1.965k" is neither.
+    if (size >= 1000 && size < 10000) written = String(Number(v.toPrecision(12)));
     // A whole tick has a minus sign (U+2212) and a fractional one a hyphen: one axis, one sign.
     return written.replace(/^-/, '−').replace('.', mark);
 }

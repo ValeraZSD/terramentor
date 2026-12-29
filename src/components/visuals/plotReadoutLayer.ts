@@ -20,8 +20,8 @@ import { createRoot } from 'react-dom/client';
 import type { VisualPalette } from './palette';
 import type { PlotEvaluator } from './plotDomain';
 import type { KeyPointChart } from './plotKeyPointLayer';
-import PlotReadoutPanel, { NO_MARKS, type ReadoutController, type ReadoutField, type ReadoutMarks } from './PlotReadoutPanel';
-import { keyCurves } from './plotReadouts';
+import PlotReadoutPanel, { NO_MARKS, PointKey, type ReadoutController, type ReadoutField, type ReadoutMarks } from './PlotReadoutPanel';
+import { keyCurves, keyPoints } from './plotReadouts';
 import { dragValue } from './plotReadoutSteps';
 import { plotMoved, resetPlotView, type GestureChart } from './plotGestures';
 import { SCREEN_ONLY_ATTR } from './svgFrames';
@@ -75,7 +75,18 @@ export interface ReadoutLayerOptions {
 }
 
 export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep, onDots, namedPoints, unpin, onEmptyTap }: ReadoutLayerOptions): () => void {
-    const curves = keyCurves(data);
+    const curves = keyCurves(data), points = keyPoints(data);
+    if (!curves.length && points.length) {
+        const footer = el.appendChild(document.createElement('div'));
+        Object.assign(footer.style, { width: stage.style.width, maxWidth: '100%', margin: '0 auto' });
+        const root = createRoot(footer);
+        flushSync(() => root.render(createElement(PointKey, { points })));
+        return () => {
+            // As below: a still copy holds the place until the redraw.
+            if (footer.isConnected) footer.replaceWith(footer.cloneNode(true));
+            queueMicrotask(() => root.unmount());
+        };
+    }
     const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
     const canvas = svg?.querySelector<SVGGElement>('g.canvas');
     const content = canvas?.querySelector<SVGGElement>(':scope > g.content');
@@ -488,7 +499,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     footer.style.margin = '0 auto';
     el.appendChild(footer);
     const root = createRoot(footer);
-    flushSync(() => root.render(createElement(PlotReadoutPanel, { curves, evaluate, controller })));
+    flushSync(() => root.render(createElement(PlotReadoutPanel, { curves, points, evaluate, controller })));
 
     // A redraw is made off the page, where a word has no width to place it by.
     const wordsFrame = requestAnimationFrame(() => { if (grips.isConnected) drawMarks(); });
