@@ -162,6 +162,41 @@ export async function readLink(raw, { lang = 'en', signal } = {}) {
     return link.video ? readVideo(link, { lang, signal }) : readPage(link, { lang, signal });
 }
 
+/** How much of a page is read for its title: some sites write theirs 20 KB in. */
+const TITLE_BYTES = 256 * 1024;
+const TITLE_TIMEOUT_MS = 10_000;
+/** What a site answers in place of the page: a check for robots, a sign-in, a page that is not there. */
+const NOT_ITS_TITLE = /^(?:just a moment|one moment|attention required|client challenge|access (?:to this page )?(?:has been )?denied|security check|vercel security|are you (?:a )?(?:human|robot)|robot check|verify(?:ing)? (?:that )?you|human verification|captcha|before you continue|sign in|log ?in|please wait|loading|redirecting|untitled|error\b|not found|page not found|[45]\d\d\b)/i;
+
+/**
+ * The title of the page at a link the learner saved, or '' when it cannot be told: no more than the start of a page is
+ * read, and nothing of a file but its name. A video is asked of YouTube's oEmbed: its watch page may be a consent page.
+ */
+export async function readLinkTitle(raw, { lang = 'en' } = {}) {
+    const link = parseLink(raw);
+    if (!link.ok) return '';
+    try {
+        const res = await fetchImpl(link.video ? `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(link.url)}` : link.url, {
+            headers: { 'User-Agent': BROWSER_UA, Accept: 'text/html,application/xhtml+xml,*/*;q=0.5', 'Accept-Language': acceptLanguage(lang) },
+            signal: AbortSignal.timeout(TITLE_TIMEOUT_MS),
+        });
+        const type = (res.headers.get('content-type') || '').toLowerCase();
+        let title = '';
+        if (res.ok && link.video) title = String(JSON.parse(await readCappedText(res, TITLE_BYTES)).title ?? '');
+        else if (res.ok && /text\/html|application\/xhtml/.test(type)) title = pageTitle(await readCappedText(res, TITLE_BYTES, { sniffCharset: true }), link.host);
+        else {
+            await res.body?.cancel?.().catch(() => {});
+            const name = res.ok ? fileNameOf(res, link.url) : '';
+            // "1706.03762.pdf" says no more than the site's name.
+            if (READABLE_FILE.test(name) && /\p{L}{3}/u.test(titleFromFile(name))) title = titleFromFile(name);
+        }
+        title = title.replace(/\s+/g, ' ').trim().slice(0, 200);
+        return /[\p{L}\p{N}]/u.test(title) && !NOT_ITS_TITLE.test(title) ? title : '';
+    } catch {
+        return '';
+    }
+}
+
 const isPdf = (buf) => !!buf && buf.subarray(0, 1024).indexOf('%PDF-') !== -1;
 const READABLE_FILE = /\.(?:pdf|docx|pptx|xlsx|txt|md|markdown)$/i;
 

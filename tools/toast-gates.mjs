@@ -246,5 +246,49 @@ section('dismissing leaves nothing behind');
     s.unmount();
 }
 
+section('a course moved to another view says where, by name, and Undo brings it back');
+{
+    const s = fresh();
+    let row = { id: 7, name: 'Lenses', status: 'active', icon: 'book', color: '#5dac7a', description: '' };
+    let links = [];
+    const wrote = [];
+    const { useStore } = s.w.__gate;
+    s.w.Headers = Headers;
+    s.w.fetch = async (url, init = {}) => {
+        const body = init.body ? JSON.parse(init.body) : null;
+        if (body) wrote.push(body);
+        if (/projects\/7$/.test(url)) row = { ...row, ...body };
+        if (/resources$/.test(url) && body) links = [{ id: 3, ...body }];
+        const json = /title$/.test(url) ? { ...links[0], title: 'How lenses bend light' } : /resources/.test(url) ? (body ? links[0] : links) : /projects\/7$/.test(url) ? row : [row];
+        return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => json, text: async () => JSON.stringify(json) };
+    };
+    const run = (fn) => s.act(async () => { await fn(); for (let i = 0; i < 9; i++) await new Promise(r => setImmediate(r)); });
+    const press = (label) => run(() => [...s.w.document.querySelectorAll('button')].find(b => b.textContent.trim() === label)?.click());
+    const change = (updates) => run(() => useStore.getState().updateProject(7, updates));
+    useStore.setState({ projects: [row], selectedNodeId: 5 });
+    for (const [to, says] of [['archived', '"Lenses" moved to Archived'], ['completed', '"Lenses" moved to Finished']]) {
+        await change({ status: to });
+        s.advance(7000);
+        check(`${says}, and there is time to press Undo`, s.has(says) && row.status === to, JSON.stringify(s.toasts()));
+        await press('Undo');
+        check('…and Undo puts it back, writing nothing else', row.status === 'active' && JSON.stringify(wrote.at(-1)) === '{"status":"active"}' && useStore.getState().projects[0].status === 'active', JSON.stringify(wrote));
+        s.act(() => useStore.setState({ toasts: [] }));
+    }
+    await change({ status: 'archived' });
+    await run(() => useStore.setState({ projects: [{ ...row, status: 'completed' }] }));
+    const before = wrote.length;
+    await press('Undo');
+    check('a course moved again since is left where it is', wrote.length === before, JSON.stringify(wrote));
+    s.act(() => useStore.setState({ toasts: [], projects: [row] }));
+    await change({ name: 'Lenses and light' });
+    await change({});
+    check('a new name shows on the card, and a form saved as it was opened changed nothing: no notice', s.toasts().length === 0 && row.name === 'Lenses and light', JSON.stringify(s.toasts()));
+    await change({ content_language: 'nl' });
+    check('a change the card does not show is said by the course\'s name', s.has('Changes to "Lenses and light" saved'), JSON.stringify(s.toasts()));
+    await run(() => useStore.getState().createResource({ node_id: 5, title: 'optics.example', url: 'https://optics.example/a' }, { nameByPage: true }));
+    check('a pasted link stands by its site\'s name, then its page\'s', wrote.at(-1)?.title === 'optics.example' && useStore.getState().resources[0]?.title === 'How lenses bend light', JSON.stringify(useStore.getState().resources));
+    s.unmount();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

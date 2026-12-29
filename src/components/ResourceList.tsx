@@ -264,7 +264,8 @@ export default function ResourceList({ nodeId }: { nodeId: number }) {
     const title = isUrl ? extractDomain(url) || text : text;
     const type = isUrl ? detectTypeFromUrl(url) : 'link';
 
-    await createResource({ node_id: nodeId, title, url, type });
+    // Named by its site until the page's own title is read (POST /api/resources/:id/title).
+    await createResource({ node_id: nodeId, title, url, type }, { nameByPage: isUrl });
     setQuickAddText('');
   }, [quickAddText, nodeId, createResource]);
 

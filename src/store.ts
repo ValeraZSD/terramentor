@@ -25,8 +25,9 @@ import { accentSolidTriplet, accentFgTriplet, isFormerDefaultAccent, parseCssCol
 import { accentTextSurface } from './utils/accentVars';
 import { themeVars, themeColorFor, themeRamp } from './utils/themeRamp';
 import { type A11yPrefs, A11Y_KEYS, applyA11yToDom, cachedA11yPrefs, motionReduced, readA11yPrefs, resolveContrast, storedA11yValue, systemPrefersDark, watchSystemPreferences } from './utils/accessibility';
+import { announce } from './utils/a11y';
 import { glideSettled, glideStep, type Glide } from './utils/glide';
-import i18n from './i18n';
+import i18n, { k } from './i18n';
 // A cycle, and a safe one: each side reads the other only inside functions.
 import { openCreationRunForTask } from './components/creation/creationRuns';
 import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i18n';
@@ -1651,7 +1652,8 @@ interface AppState {
     reorderNodes: (nodeIds: number[], parentId: number | null, movedId?: number) => Promise<void>;
     refreshNodes: () => Promise<void>;
     loadResources: (nodeId: number) => Promise<void>;
-    createResource: (resData: Partial<Resource>) => Promise<void>;
+    /** `nameByPage`: a pasted link, which takes its page's title once that is read. */
+    createResource: (resData: Partial<Resource>, options?: { nameByPage?: boolean }) => Promise<void>;
     updateResource: (id: number, updates: Partial<Resource>) => Promise<void>;
     deleteResource: (id: number) => Promise<void>;
     reorderResources: (resourceIds: number[]) => Promise<void>;
@@ -1708,8 +1710,8 @@ const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const toastClock = new Map<string, { left: number; since: number | null }>();
 /** True while a held no-answer toast is shown after its probe found the computer there, or one about kept answers (`sayOfAnswers`). */
 let toastAsIs = false;
-/** What is said of kept answers takes as long to read as an error, whichever it is. */
-const toastDuration = (type: Toast['type']) => (type === 'error' || toastAsIs ? TOAST_ERROR_DURATION : TOAST_DURATION);
+/** What is said of kept answers takes as long to read as an error, whichever it is; one with a button is read, then reached for. */
+const toastDuration = (type: Toast['type'], action?: Toast['action']) => (type === 'error' || action || toastAsIs ? TOAST_ERROR_DURATION : TOAST_DURATION);
 function armToast(id: string, ms: number, expire: () => void, held = false) {
     const prev = toastTimers.get(id);
     if (prev) clearTimeout(prev);
@@ -1791,6 +1793,43 @@ function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
             await refreshCourse();
         },
     });
+}
+
+const COURSE_MOVED = {
+    active: k('"{{name}}" moved to Active'),
+    completed: k('"{{name}}" moved to Finished'),
+    archived: k('"{{name}}" moved to Archived'),
+};
+/** What a course's card shows, so a change to it needs no notice. */
+const ON_THE_CARD = ['name', 'description', 'icon', 'color'];
+
+/**
+ * What a change to a course did. One that moved it to another view took its
+ * card off the screen: said by name, with the way back.
+ */
+function sayCourseChanged(was: Project | undefined, now: Project, updates: ProjectUpdate) {
+    const { addToast } = useStore.getState();
+    const from = was?.status ?? 'active';
+    const to = now.status ?? 'active';
+    if (updates.status && was && from !== to) {
+        addToast('success', i18n.t(COURSE_MOVED[to], { name: now.name }), undefined, {
+            label: i18n.t('Undo'),
+            run: async () => {
+                const { projects, loadProjects } = useStore.getState();
+                const course = projects.find(p => p.id === now.id);
+                // Moved again since: this press is about the move it stands beside.
+                if (course && (course.status ?? 'active') !== to) return;
+                try {
+                    await api.updateProject(now.id, { status: from });
+                    await loadProjects({ silent: true });
+                } catch (e) {
+                    useStore.getState().addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);
+                }
+            },
+        });
+    } else if (Object.keys(updates).some(field => !ON_THE_CARD.includes(field))) {
+        addToast('success', 'deadline' in updates || 'start_date' in updates ? i18n.t('Plan saved') : i18n.t('Changes to "{{name}}" saved', { name: now.name }));
+    }
 }
 
 /** How many times each project was asked about, so an older answer cannot end a newer question. */
@@ -3651,10 +3690,13 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     updateProject: async (id, updates) => {
+        // Saved as it was opened.
+        if (!Object.keys(updates).length) return true;
+        const was = get().projects.find(p => p.id === id);
         try {
-            await api.updateProject(id, updates);
+            const now = await api.updateProject(id, updates);
             await get().loadProjects();
-            get().addToast('success', i18n.t('Course updated'));
+            sayCourseChanged(was, now, updates);
             return true;
         } catch (e: any) {
             get().addToast('error', i18n.t("The course wasn't changed"), e.message);
@@ -3897,14 +3939,19 @@ export const useStore = create<AppState>((set, get) => ({
         if (get().selectedNodeId === nodeId) set({ resources });
     },
 
-    createResource: async (resData) => {
+    createResource: async (resData, { nameByPage = false } = {}) => {
         try {
-            await api.createResource(resData);
+            const made = await api.createResource(resData);
             if (resData.node_id) {
                 const resources = await api.getResources(resData.node_id);
                 if (get().selectedNodeId === resData.node_id) set({ resources });
             }
-            get().addToast('success', i18n.t('Resource added'));
+            // The row itself says it to the eye.
+            announce(i18n.t('Resource added'));
+            // Said by the name changing, and by nothing when it cannot be read.
+            if (nameByPage) void api.nameResource(made.id).then(({ title }) => set(s => ({
+                resources: s.resources.map(r => (r.id === made.id && r.title === made.title ? { ...r, title } : r)),
+            })), () => { /* it keeps its site's name */ });
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't added"), e.message);
         }
@@ -3993,13 +4040,13 @@ export const useStore = create<AppState>((set, get) => ({
             }));
             // A duplicate arriving under the pointer restarts the clock, but does not start it.
             const held = toastClock.get(existing.id)?.since === null;
-            armToast(existing.id, toastDuration(type), () => { get().removeToast(existing.id); }, held);
+            armToast(existing.id, toastDuration(type, action), () => { get().removeToast(existing.id); }, held);
             return;
         }
         const id = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
         const toast: Toast = { id, type, message, details, timestamp: Date.now(), count: 1 };
         set(state => ({ toasts: [...state.toasts, toast] }));
-        armToast(id, toastDuration(type), () => { get().removeToast(id); });
+        armToast(id, toastDuration(type, action), () => { get().removeToast(id); });
     },
 
     removeToast: (id) => {

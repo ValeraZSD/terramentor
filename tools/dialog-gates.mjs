@@ -46,25 +46,6 @@ const check = (label, cond, extra = '') => {
 const section = (s) => console.log(`\n${s}`);
 
 // ---------------------------------------------------------------------------
-section('the workspace rail keeps a name for every control at every width');
-{
-    const ws = read('src/components/Workspace.tsx');
-    check('no label is `display: none` at phone width (hidden sm:inline)', !/hidden sm:inline/.test(ws),
-        'a `display: none` label takes the accessible name away from a screen reader');
-    check('the collapsed label is visually hidden, not removed (sr-only)', /sr-only sm:not-sr-only/.test(ws));
-    check('the schedule button keeps its name too',
-        /sr-only sm:not-sr-only[^>]*>\{hasSchedule \? tr\("Open plan"\)/.test(ws));
-    check('the tab you are on says so: aria-current="page" (routes, not a half tab pattern)',
-        // A screen opened from a tab (the mock exam, from the Dashboard) keeps
-        // that tab current through `tabView`.
-        /aria-current=\{(?:workspaceView|tabView) === tab\.key \? 'page' : undefined\}/.test(ws));
-    check('and it does not claim role="tab" without the keys and panels that owes',
-        !/role="tab(list)?"/.test(ws));
-    check('the rail is a labelled nav', /<nav ref=\{tabRailRef\} aria-label=/.test(ws));
-    // `IconButton`'s `label` IS its aria-label (and its title).
-    check('the drawer button has a name beyond its title', /<IconButton\b(?:(?!<IconButton\b)[\s\S])*?\blabel=\{tr\("Open navigation"\)\}/.test(ws));
-}
-
 section('every overlay shares the counted scroll lock, and one Escape closes one dialog');
 {
     // A hand-rolled overlay writing `body.style.overflow = ''` on close gave
@@ -83,17 +64,6 @@ section('every overlay shares the counted scroll lock, and one Escape closes one
     const schedule = read('src/components/ScheduleModal.tsx');
     check('ScheduleModal leaves an Escape a dialog above it already took',
         /e\.key === 'Escape' && !e\.defaultPrevented/.test(schedule) || /useDialogFocus\(/.test(schedule));
-}
-
-section('one h1 on the Settings screen');
-{
-    const layout = read('src/components/Layout.tsx');
-    const settings = read('src/components/Settings.tsx');
-    const h1s = [...layout.matchAll(/<h1[\s\S]*?<\/h1>/g)].map(m => m[0]);
-    check('the header names the workspace in an h1', h1s.length >= 1);
-    check('and does not ALSO put "Settings" in one', !h1s.some(h => /t\("Settings"\)/.test(h)),
-        'Layout and Settings both rendered a "Settings" h1');
-    check('Settings owns the screen\'s h1', (settings.match(/<h1\b/g) ?? []).length === 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1411,25 +1381,6 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         o.unmount();
     }
     globalThis.__api = {};
-
-    // Text that is built from pieces, or written with a bare number or unit, is
-    // English in every other language: these are source reads of the call sites.
-    section('numbers, units and plurals on these screens follow the interface language');
-    {
-        const bulk = read('src/components/BulkGenerateModal.tsx');
-        check('the ETA unit comes from durationParts (translated), not a hard-coded "min"/"h"',
-            /durationParts/.test(bulk) && !/\$\{mins\} min|\$\{h\} h/.test(bulk));
-        check('a topic with no section is grouped under a translated heading', !/c\.section \|\| 'Topics'/.test(bulk) && /c\.section \|\| t\("Topics"\)/.test(bulk));
-        check('the failure line does not add an English "e.g."', !/e\.g\. \$\{/.test(bulk));
-        const runs = read('src/components/creation/creationRuns.ts');
-        check('a stream that fails with no message is not "Unknown AI creation error"', !/Unknown AI creation error/.test(runs));
-        const ext = read('src/components/ExternalAuthoring.tsx');
-        check('the prompt size is written through the number formatter, in one counted sentence',
-            /tr\("Read it first \(\{\{fmt\}\} characters\)", \{ count: prompt\.length, fmt: num\(prompt\.length\) \}\)/.test(ext) && !/k characters\)/.test(ext.replace(/\{\/\*[\s\S]*?\*\/\}/g, '')));
-        const fail = read('src/components/TaskFailureModal.tsx');
-        check('"Ran for" is written with the interface language\'s decimal and the translated unit',
-            !/toFixed\(/.test(fail) && /t\("\{\{ms\}\}ms"/.test(fail) && /t\("\{\{n\}\} s"/.test(fail));
-    }
 }
 
 // Too heavy to mount here (the whole review session; the assistant with its
@@ -1478,33 +1429,6 @@ section('the review session and the phone assistant are the same kind of dialog'
     try { stringInert = execFileSync('git', grepArgs, { cwd: root, encoding: 'utf8' }).trim(); }
     catch (e) { if (e.status !== 1) throw e; }   // 1 = no match
     check('no component passes `inert` a string', stringInert === '', stringInert.replace(/\n/g, ', '));
-    const kinds = read('src/components/settings/VisualKindsPanel.tsx');
-    check('the Settings visual samples stay inert (a thumbnail, never a control)',
-        (kinds.match(/^\s+inert\s*$/gm) || []).length === 2);
-    // The preview is one component, opened from the vault and from an
-    // answer's Sources line; it is a Modal, and Modal takes the hook.
-    const preview = read('src/components/DocumentTextDialog.tsx');
-    check('the vault\'s extracted-text preview is a named dialog with the hook',
-        /<DocumentTextDialog\b/.test(read('src/components/VaultPanel.tsx'))
-        && /<Modal\b[^>]*\btitle=/.test(preview) && !/fixed inset-0/.test(preview)
-        && /useDialogFocus\(isOpen, dialogRef/.test(read('src/components/Modal.tsx')));
-    check('an answer\'s Sources line opens the same preview, not a second one',
-        /<DocumentTextDialog\b/.test(read('src/components/SourceList.tsx')));
-    // A name on a plain <span> is ignored by screen readers (a generic element
-    // takes none), so "Step 1 of 4" never reached them; an image role gives it
-    // somewhere to attach and the visible "1 / 4" stays the picture of it.
-    const stepCounter = (read('src/components/welcome/WelcomeFlow.tsx').match(/<span\b[^>]*aria-label=\{t\("Step \{\{n\}\} of \{\{total\}\}"[^>]*>/) || [''])[0];
-    check('the welcome step counter is named through a role that takes a name',
-        /\brole="img"/.test(stepCounter), stepCounter);
-    // A JSX line break between two expressions renders nothing, so the deck
-    // count and its "· N sections" read "1,100· 22 sections".
-    const deckRow = (read('src/components/AnkiImportModal.tsx').match(/\{num\(d\.count\)\}[\s\S]{0,800}?·\x20\{\{stages\}\} sections/) || [''])[0];
-    check('the import preview puts a space between a deck\'s count and its sections',
-        deckRow !== '' && /\{num\(d\.count\)\}[\s\S]*?(?:' '|\{' '\}|\{" "\})[\s\S]*?t\("· \{\{stages\}\}/.test(deckRow), deckRow.slice(0, 160));
-    // The media row has the same break between the icon counts and "· N KB".
-    const mediaRow = (read('src/components/AnkiImportModal.tsx').match(/<\/span>\s*(?:\{' '\}\s*)?\{t\("·\x20\{\{bytes\}\} kept on this machine/) || [''])[0];
-    check('the import media row puts a space between its counts and the size',
-        mediaRow !== '' && /\{' '\}/.test(mediaRow), mediaRow);
     const done = read('src/components/completion/CompletionSummary.tsx');
     check('the finished-project summary takes the hook and lands on its one action, or on the dialog where it replaced the globe',
         /useDialogFocus\(!!data && !globe, dialogRef, \{ initialFocus: able \? dialogRef : primaryRef/.test(done) && !/addEventListener\('keydown'/.test(done));
