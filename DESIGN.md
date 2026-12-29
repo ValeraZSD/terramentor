@@ -127,7 +127,7 @@ On a phone, body text (a paragraph, a row's name) is at least 16px and a help
 line is one step under it; nothing is under 12px (`text-2xs` and
 `text-3xs` are counted as debt). All sizes are rem, so interface scale grows
 the whole interface. Group captions are sentence case, never upper case
-(`GROUP_CAPTION`, `settings-vocabulary-lint.mjs`).
+(`GROUP_CAPTION`; `style-lint.mjs --only caps`).
 
 ## Layout
 

@@ -882,6 +882,9 @@ async function* streamChatSse(
     }
 }
 
+/** What a course wears: an icon's stored name and a `#rrggbb`. */
+export interface CourseLook { icon: string; color: string }
+
 /**
  * One AI project creation over SSE, fresh (`/ai/create-project`) or carried on
  * (`/ai/continue-creation`): both send the same frames. A failure before or
@@ -2707,6 +2710,11 @@ export const api = {
         deadline = ''
     ): AsyncGenerator<AIProjectProgress> =>
         streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds, size, deadline: deadline || null }, signal),
+
+    /** The icon and colour that suit a new course's title; `look: null` when the model has none to offer.
+     *  Waits a little longer than the server does (`COURSE_LOOK.limitMs`). */
+    courseLook: (name: string, signal?: AbortSignal) =>
+        request<{ look: CourseLook | null }>('/ai/course-look', { method: 'POST', body: JSON.stringify({ name }), signal, timeout: 50000 }),
 
     /** Carry on a creation that stopped: the server writes only what is missing
      *  from the project (a phase's sections, a section's topics, a topic's link

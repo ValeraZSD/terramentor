@@ -34,7 +34,7 @@ const heldAt = (p: Point): CSSProperties => ({ transform: 'scale(calc(1 / var(--
 
 /** A label as its tag shows it, standing alone: the first letter a capital (a
  *  model writes "pale throat"). Code, not CSS: the app keeps text-transform off
- *  (settings-vocabulary-lint); the sentence a screen reader gets keeps it as written. */
+ *  (style-lint.mjs); the sentence a screen reader gets keeps it as written. */
 const asTag = (label: string) => {
     const [first = '', ...rest] = Array.from(label);
     return first.toLocaleUpperCase() + rest.join('');
