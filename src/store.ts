@@ -1839,14 +1839,11 @@ function sayCourseChanged(was: Project | undefined, now: Project, updates: Proje
         const { loadProjects } = useStore.getState();
         try {
             // Another window or device may have moved it since: asked, not
-            // remembered, and nothing is written when that cannot be told.
-            await loadProjects({ silent: true });
-            const { projects, projectsLoadError } = useStore.getState();
-            if (projectsLoadError) throw projectsLoadError;
-            const course = projects.find(p => p.id === now.id);
+            // remembered, and nothing is written when that cannot be told: a
+            // copy kept on this device may be older than the move itself.
+            const course = (await api.getProjects(true)).find(p => p.id === now.id);
             // Moved again since: this press is about the move it stands beside.
-            if (course && (course.status ?? 'active') !== to) return;
-            showSaved(await api.updateProject(now.id, { status: from }), { status: from });
+            if (!course || (course.status ?? 'active') === to) showSaved(await api.updateProject(now.id, { status: from }), { status: from });
             await loadProjects({ silent: true });
         } catch (e) {
             addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);

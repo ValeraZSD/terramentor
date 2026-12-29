@@ -1021,7 +1021,7 @@ export const api = {
     removeSearchProvider: (id: string) => request<{ success: boolean }>(`/search-providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
     // Projects
-    getProjects: () => request<Project[]>('/projects'),
+    getProjects: (own = false) => request<Project[]>('/projects', { own }),
 
     /** Just the ids that are mid-generation. The whole project list runs to hundreds
      *  of kB on a large library and this answer is a few bytes, which is the difference

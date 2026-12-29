@@ -52,7 +52,7 @@ const headFiles = {
 const bundle = (await esbuild.build({
     stdin: {
         contents: `
-            import { useStore } from './src/store';
+            import { useStore } from './src/store'; import { setDeviceReplies } from './src/api';
             import ToastContainer from './src/components/Toast';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el) => {
@@ -60,7 +60,7 @@ const bundle = (await esbuild.build({
                 act(() => root.render(createElement(ToastContainer)));
                 return root;
             };
-            window.__gate = { useStore, mount, act };`,
+            window.__gate = { useStore, setDeviceReplies, mount, act };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic', loader: { '.css': 'empty' },
@@ -280,12 +280,17 @@ section('a course moved to another view says where, by name, and Undo brings it 
     const before = wrote.length;
     await press('Undo');
     check('a course moved again since is left where it is', wrote.length === before, JSON.stringify(wrote));
-    s.act(() => useStore.setState({ toasts: [], projects: [row] }));
-    await change({ status: 'archived' });
-    down = true;
-    await press('Undo');
-    down = false;
-    check('…and so is one that may have been, when the list cannot be read', JSON.stringify(wrote.at(-1)) === '{"status":"archived"}', JSON.stringify(wrote));
+    for (const only of [false, true]) {
+        const old = { ...row, status: 'completed' };
+        s.act(() => useStore.setState({ toasts: [], projects: [old] }));
+        await change({ status: 'archived' });
+        down = true;
+        if (only) s.w.__gate.setDeviceReplies(async () => ({ ok: true, status: 200, headers: new Headers({ 'x-study-engine': 'only' }), json: async () => [old] }));
+        await press('Undo');
+        s.w.__gate.setDeviceReplies(null);
+        down = false;
+        check(`…and so is one that may have been, when ${only ? "only this device's older copy answers" : 'the list cannot be read'}`, JSON.stringify(wrote.at(-1)) === '{"status":"archived"}' && useStore.getState().projects[0].status === 'archived', JSON.stringify([wrote.at(-1), useStore.getState().projects]));
+    }
     s.act(() => useStore.setState({ toasts: [] }));
     await change({ status: 'completed' });
     downAfter = true;
