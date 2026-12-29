@@ -620,6 +620,7 @@ console.log('\nleaving the frame');
         "location = 'https://example.com/?d=' + data;",
         "go(location = 'https://example.com/?d=' + data);",
         "go(location = 0 + target);",
+        "go(location = target);",
         "var f = document.createElement('iframe'); f.srcdoc = page;",
         "var f = createElement('iframe');",
         "host.attachShadow({ mode: 'open' }).innerHTML = markup;",
