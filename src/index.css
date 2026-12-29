@@ -2020,27 +2020,9 @@ body > div[id^="dvisual-mermaid-"] {
      on: read, never competing with a curve. */
   opacity: 0.55;
 }
-/* An axis's name, outside the plot (renderPlot.ts). */
 /* The chart is laid out left to right; the words in it keep their own order. */
 .vb-chart svg text {
   unicode-bidi: plaintext;
-}
-.vb-plot-axis-name {
-  max-width: 100%;
-  margin: 0 auto;
-  padding-inline: var(--vb-plot-left, 40px) 20px;
-  font-size: 0.8125rem;
-  line-height: 1.35;
-  font-weight: 500;
-  color: var(--vb-muted);
-}
-.vb-plot-axis-name.is-x {
-  margin-top: -2px;
-  text-align: end;
-}
-.vb-plot-axis-name.is-y {
-  margin-bottom: -10px;
-  text-align: start;
 }
 /* The library draws a curve one pixel wide, as a row of short upright strokes:
    round ends thicken them evenly, on a slope and on the flat alike. */

@@ -168,7 +168,12 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         options[key] = { ...axis, label: undefined };
         const line = document.createElement('div');
         line.className = `vb-plot-axis-name is-${key[0]}`;
-        line.style.width = `${width}px`;
+        // Styled here, not in index.css: only a page with a graph needs it.
+        Object.assign(line.style, {
+            width: `${width}px`, maxWidth: '100%', margin: key === 'xAxis' ? '-2px auto 0' : '0 auto -10px',
+            paddingInline: 'var(--vb-plot-left, 40px) 20px', textAlign: key === 'xAxis' ? 'end' : 'start',
+            fontSize: '0.8125rem', lineHeight: '1.35', fontWeight: '500', color: 'var(--vb-muted)',
+        });
         line.dir = 'ltr';
         // The words keep their own direction: "الزمن (ثانية)" ends in its bracket.
         line.appendChild(document.createElement('bdi')).textContent = name;
