@@ -695,7 +695,9 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
 
     const renderGroup = (group: FeedGroup) => group.type === 'chapter' ? (
         <ChapterGroup
-            key={group.head.key}
+            // Not the head card's key: a new version of part 1 changes it, and the
+            // whole card, the part being read included, was built again.
+            key={group.continued ? group.head.key : `chapter-${group.head.nodeId}`}
             projectColor={group.head.projectColor}
             projectName={group.head.projectName}
             projectId={group.head.projectId}
@@ -832,7 +834,8 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
                     const color = lead.kind === 'flashcard' ? lead.card.project_color : lead.projectColor;
                     return (
                         <CourseBlock
-                            key={`block-${lead.key}`}
+                            // By its course, as a chapter by its topic.
+                            key={`block-${block.continued ? lead.key : block.course}`}
                             name={name}
                             color={color}
                             icon={projects.find(p => p.id === block.course)?.icon}

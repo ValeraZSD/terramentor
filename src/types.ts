@@ -1242,6 +1242,9 @@ export interface FeedLessonCard extends FeedCardCommon {
     saved?: boolean;
     /** When a saved part was first read; null when it never was. */
     readAt?: string | null;
+    /** Set by the page itself (`placeSaved`): this part took the place of the
+     *  version that was on screen. */
+    newVersion?: boolean;
     /** On a topic's first part: the topic before it in the course, when it
      *  has a lesson to read again. */
     previousTopic?: { nodeId: number; title: string };

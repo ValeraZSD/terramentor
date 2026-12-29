@@ -4,7 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 import { k } from '../../i18n';
 import type { PaceVerdict, VerdictBand, WeekSoFar, WorkSeries } from '../../types';
 import { parseDate } from '../../utils/tree';
-import { dateRangeLabel, uiLocale } from '../../utils/locale';
+import { dateRangeLabel, oneStop, shortDay, uiLocale } from '../../utils/locale';
 
 /**
  * One verdict, the same words everywhere it shows: the plan panel, the pill on
@@ -139,22 +139,7 @@ export function perWeek(x: number | null | undefined): number {
     return x > 0 ? Math.max(0.1, Math.round(x * 10) / 10) : Math.round(x * 10) / 10;
 }
 
-/** "Dec 3", the year only when it is not this year. */
-export function shortDay(date: string, today: string): string {
-    const sameYear = date.slice(0, 4) === today.slice(0, 4);
-    return parseDate(date).toLocaleDateString(uiLocale(), {
-        month: 'short', day: 'numeric', timeZone: 'UTC', ...(sameYear ? {} : { year: 'numeric' }),
-    });
-}
-
-/**
- * One full stop where an abbreviated date ends a sentence: German, French,
- * Russian, Ukrainian and Portuguese short months end in their own "." ("bis
- * zum 17. Dez.."). An ellipsis is left alone.
- */
-export function oneStop(sentence: string): string {
-    return sentence.replace(/(?<!\.)\.\.(?!\.)/g, '.');
-}
+export { oneStop, shortDay };
 
 type Num = (value: number, options?: { decimals?: number }) => string;
 const rate = (num: Num, x: number | null | undefined) => {

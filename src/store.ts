@@ -15,6 +15,7 @@ import { outlineReread, rememberNodeText } from './utils/nodeText';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
+import { PLAN_ROWS_MS, planChange, planChangeLine } from './utils/planChange';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
 import { endTalk } from './components/talk/talk';
@@ -1680,7 +1681,8 @@ interface AppState {
     setWorkspaceView: (view: WorkspaceView) => void;
     setExamFocus: (on: boolean) => void;
     setShowScheduleModal: (show: boolean, projectId?: number | null) => void;
-    scheduleProject: (projectId: number, config: ScheduleConfig) => Promise<boolean>;
+    /** `before`: the course's rows before this save, when it began with another write (days off); null when they could not be read. */
+    scheduleProject: (projectId: number, config: ScheduleConfig, before?: Node[] | null) => Promise<boolean>;
     removeSchedule: (projectId: number) => Promise<boolean>;
     loadPaceData: (projectId: number) => Promise<void>;
     showConfirm: (options: ShowConfirmOptions) => Promise<boolean>;
@@ -3991,14 +3993,15 @@ export const useStore = create<AppState>((set, get) => ({
             return;
         }
         // Collapse into an existing floating toast with the identical type + message:
-        // bump its counter, keep the first one's details, and restart its countdown so it
+        // bump its counter and restart its countdown so it
         // lingers while duplicates keep arriving (the component re-blips on the count change).
+        // An error keeps the first one's details; a success says what the newest did.
         const existing = get().toasts.find(t => t.type === type && t.message === message);
         if (existing) {
             set(state => ({
                 toasts: state.toasts.map(t =>
                     t.id === existing.id
-                        ? { ...t, count: t.count + 1, timestamp: Date.now() }
+                        ? { ...t, details: type === 'success' ? details : t.details, count: t.count + 1, timestamp: Date.now() }
                         : t
                 ),
             }));
@@ -4115,8 +4118,10 @@ export const useStore = create<AppState>((set, get) => ({
         if (askedToday && get().feedScope === null && get().feedHeader) await get().loadFeed(null);
     },
 
-    scheduleProject: async (projectId, config) => {
+    scheduleProject: async (projectId, config, before) => {
         try {
+            // Only for the line that says what moved: unread, the plan is saved all the same.
+            const rows = before !== undefined ? before : await (async () => api.getNodes(projectId, PLAN_ROWS_MS))().catch(() => null);
             const result = await api.scheduleProject(projectId, config);
             if (!result.success) { get().addToast('error', i18n.t("Your plan wasn't made"), result.error); return false; }
             // Only a change to the open course outdates the pace on screen.
@@ -4129,7 +4134,8 @@ export const useStore = create<AppState>((set, get) => ({
             await get().loadProjects();
             void refreshFeedHeader();
             if (projectId === get().currentProjectId) await rereadCourse(projectId);
-            get().addToast('success', i18n.t('Plan saved'));
+            const change = rows && result.nodes ? planChange(rows, result.nodes) : null;
+            get().addToast('success', i18n.t('Plan saved'), change ? planChangeLine(change, i18n.t, todayStr(), before !== undefined) : undefined);
             return true;
         } catch (e: any) {
             get().addToast('error', i18n.t("Your plan wasn't made"), e.message);
