@@ -14,7 +14,7 @@ export type FileList = readonly (readonly [hash: string, bytes: number])[];
 export interface FilesHere { left: number; bytes: number; full?: true }
 
 const AT_ONCE = 4;
-/** How long the computer may be silent about one file. */
+/** How long one file may take: this, and its size at 20 KB a second, or a large one over a slow link never arrives. */
 const FILE_MS = 60_000;
 /** So many files it has refused, and it is not the files. */
 const REFUSED = 10;
@@ -120,7 +120,7 @@ export async function fetchFiles(list: FileList, { signal, wanted, onBytes }: { 
             room -= size;
             try {
                 // Not into the browser's own cache too: a course taken off would stay there.
-                const res = await fetch(addressOf(hash), { cache: 'no-store', signal: within(FILE_MS, ended.signal) });
+                const res = await fetch(addressOf(hash), { cache: 'no-store', signal: within(FILE_MS + size / 20, ended.signal) });
                 if (res.status === 404) { gone.add(hash); continue; }
                 if (!res.ok && res.status !== 401 && res.status !== 403 && ++refused < REFUSED) continue;
                 if (!res.ok || res.redirected || /^text\/html/i.test(res.headers.get('content-type') ?? '')) throw new Error(`${hash} did not come`);

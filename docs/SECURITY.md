@@ -851,11 +851,12 @@ These are the edges of what the app can promise, and what to do at each one.
   encrypted, so that they open while the computer cannot be reached. The material you uploaded,
   chats, keys and model connections are not part of a download (`server/offlineCopy.js` lists
   what is). The pictures and sounds are those the course's lessons and cards show, fetched from
-  the computer one at a time through `/api/media`, the route the screens use. The app on a
+  the computer a few at a time through `/api/media`, the route the screens use. The app on a
   phone's Home Screen downloads every active course by itself, unless **Automatic downloads** is
   off in Settings → Library & about → Downloads on that phone. Where the browser says the phone
-  is on mobile data or saving data, that fetches the text and leaves pictures and sounds for
-  later; a browser that does not say (an iPhone's does not) fetches them over any connection.
+  is saving data, no course comes by itself; where it says mobile data, the text comes and the
+  pictures and sounds wait; a browser that does not say (an iPhone's does not) fetches them
+  over any connection.
   With a password set, a device that signs out deletes its downloaded courses, pictures and
   sounds included. One that is signed out from the computer (**Sign out everywhere**, a new
   password, a sign-in that ran out) learns of it when it next reaches the computer: from then on

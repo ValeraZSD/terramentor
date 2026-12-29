@@ -932,6 +932,9 @@ scenario('the pictures and sounds of a course come after its text', async (c) =>
     c.check('a course taken off takes its own, and leaves the shared one', await until(async () => same(await here(), [both])), await here());
     await remove(other);
     c.check('…and with the last course none stays', await until(() => tab.run(async () => !await caches.has('terramentor-media'))), await here());
+    await tab.run(inPage.keep, other.id);
+    await tab.run(() => t.forgetCourses());
+    c.check('signed out: the pictures go too', await until(() => tab.run(async () => !await caches.has('terramentor-media'))), await here());
 });
 
 scenario('a phone that cannot keep one', async (c) => {

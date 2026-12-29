@@ -2,7 +2,7 @@
 // picture or a sound waits where its file has not come to this device (media.ts;
 // server/cardFiles.js, by which the device's own lists leave it out). This is for
 // the cards a page has in hand already.
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { asksWithFile, frontHere } from '../../server/cardFiles.js';
 import type { ReviewQueue } from '../hooks/useReviewQueue';
 import { useServerDown } from '../hooks/useServerDown';
@@ -10,7 +10,7 @@ import type { Flashcard } from '../types';
 import { serverDown } from '../utils/serverReach';
 import { coursesOpen, lacksFiles } from './courses';
 import { useCoursesOpen, useHeld } from './downloads';
-import { filesHere, useFilesHere } from './media';
+import { filesHere, lookForFiles, useFilesHere } from './media';
 
 /** Can it be asked from what is on this device? */
 const askedHere = (card: Flashcard, here: ReadonlySet<string>): boolean => !asksWithFile(card) || frontHere(card.media, hash => here.has(hash));
@@ -45,13 +45,19 @@ export function useAskedNow(): (card: Flashcard) => boolean {
 export function useCardsLeftBehind(queue: ReviewQueue, cards: readonly Flashcard[], busy: boolean, left: (unanswered: number[]) => void): void {
     const away = useOnCopy(), here = useFilesHere();
     const wasHere = useRef(false), shown = useRef<{ index: number; asked: number } | null>(null);
+    // Files may have come since this page last looked: it looks again before it lets a card go.
+    const [looked, setLooked] = useState(false);
+    useEffect(() => {
+        setLooked(false);
+        if (away) void lookForFiles().then(() => setLooked(true));
+    }, [away]);
     useEffect(() => {
         if (!away) { wasHere.current = cards.length > 0; shown.current = null; return; }
         // Turned over, it was seen: also one that an undo brings back.
         if (wasHere.current || queue.flipped) shown.current = { index: queue.index, asked: queue.asked };
         wasHere.current = false;
         if (shown.current?.index !== queue.index || shown.current.asked !== queue.asked) shown.current = null;
-        if (busy) return;
+        if (busy || !looked) return;
         const unanswered = queue.letGo(i => !askedHere(cards[i], here), shown.current?.index ?? null);
         if (unanswered.size) left([...unanswered]);
     });
