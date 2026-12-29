@@ -19,12 +19,12 @@ export const PALETTE_NAMES = Object.freeze([
     'series-1', 'series-2', 'series-3', 'series-4', 'series-5', 'series-6',
 ]);
 
-function themePalette({ bg, fg, muted, border, accentFg, accent2 }) {
+function themePalette(mode, { bg, fg, muted, border, accentFg, accent2 }) {
     const bgRgb = parseColor(bg);
     return Object.freeze({
         bg, fg, muted, border, accent2,
         accent: rgbToHex(ensureContrast(parseColor(accentFg), bgRgb)),
-        series: Object.freeze(SERIES_SEED.map((c) => rgbToHex(ensureContrast(parseColor(c), bgRgb)))),
+        series: Object.freeze(SERIES_SEED[mode].map((c) => rgbToHex(ensureContrast(parseColor(c), bgRgb)))),
     });
 }
 
@@ -32,8 +32,8 @@ function themePalette({ bg, fg, muted, border, accentFg, accent2 }) {
 // when they drift apart): light on `--c-white`, dark on `--c-slate-900`, the
 // same steps VisualPalette reads.
 export const REFERENCE_PALETTES = Object.freeze({
-    light: themePalette({ bg: '#ffffff', fg: '#292929', muted: '#6e6e6e', border: '#e7e7e7', accentFg: '#0369a1', accent2: '#b45309' }),
-    dark: themePalette({ bg: '#171717', fg: '#f4f4f4', muted: '#a2a2a2', border: '#404040', accentFg: '#38bdf8', accent2: '#fbbf24' }),
+    light: themePalette('light', { bg: '#ffffff', fg: '#292929', muted: '#6e6e6e', border: '#e7e7e7', accentFg: '#0369a1', accent2: '#b45309' }),
+    dark: themePalette('dark', { bg: '#171717', fg: '#f4f4f4', muted: '#a2a2a2', border: '#404040', accentFg: '#38bdf8', accent2: '#fbbf24' }),
 });
 
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;

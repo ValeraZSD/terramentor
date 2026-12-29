@@ -31,7 +31,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import type { Domain, PlotEvaluator } from './plotDomain';
 import { formulaTex } from './plotFormula';
-import { areaUnder, coordinateValue, measureValue, onTurn, readTyped, shortOf, shortValue, slopeAt, tooLarge, valueAt, wholeValue, xsAt, type LevelHits, type ReadoutCurve } from './plotReadouts';
+import { areaUnder, coordinateValue, measureValue, onTurn, readTyped, shortOf, shortValue, slopeAt, tooLarge, valueAt, wholeValue, xsAt, type KeyPoints, type LevelHits, type ReadoutCurve } from './plotReadouts';
 import { asksLevel, dipsBelow, startSpan, startX, startY, stepFrom, type PlotWindow } from './plotReadoutSteps';
 
 /** A value the panel asks about, by its box. */
@@ -108,16 +108,33 @@ function Swatch({ color }: { color: string }) {
     return <span aria-hidden="true" className="inline-block w-4 h-[3px] shrink-0 rounded-full" style={{ background: color }} />;
 }
 
+/** Points the spec marked and named: a dot, as the graph draws them. */
+const PointLabel = ({ point }: { point: KeyPoints }) => (
+    <li className="inline-flex min-w-0 items-center gap-2">
+        <span aria-hidden="true" className="inline-flex w-4 shrink-0 justify-center"><span className="size-2 rounded-full" style={{ background: point.color }} /></span>
+        <MathText content={point.name} className="text-balance text-normal" />
+    </li>
+);
+
+/** The key of a graph with no curve to read values off: a circle, or points alone. */
+export const PointKey = ({ points }: { points: KeyPoints[] }) => (
+    <ul className="vb-plot-key mt-2 flex flex-wrap gap-x-5 gap-y-1 py-1 text-sm text-normal">
+        {points.map(p => <PointLabel key={p.index} point={p} />)}
+    </ul>
+);
+
 function CurveLabel({ curve, decimalComma }: { curve: ReadoutCurve; decimalComma: boolean }) {
     const tex = useMemo(() => formulaTex(curve.fn, { decimalComma }), [curve.fn, decimalComma]);
+    const long = curve.fn.length > 28;
     return (
         // The name and the formula may part across two lines; neither breaks
-        // inside itself ("y =" alone over "x² − 4" reads as two things).
+        // inside itself ("y =" alone over "x² − 4" reads as two things), unless
+        // the formula is longer than a phone is wide: that one breaks at its signs.
         <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-2">
             {curve.name && <MathText content={curve.name} className="text-normal" />}
             {tex
-                ? <MathText content={`$${tex}$`} inline className="whitespace-nowrap text-secondary" />
-                : <code className="whitespace-nowrap font-mono text-xs text-secondary">y = {curve.fn}</code>}
+                ? <MathText content={`$${tex}$`} inline className={`${long ? '' : 'whitespace-nowrap '}text-secondary`} />
+                : <code className={`${long ? 'break-all' : 'whitespace-nowrap'} font-mono text-xs text-secondary`}>y = {curve.fn}</code>}
         </span>
     );
 }
@@ -162,8 +179,9 @@ const tab = (label: string) => <span className="whitespace-nowrap">{label}</span
 
 const NO_ESCAPE = { interpolation: { escapeValue: false } };
 
-export default function PlotReadoutPanel({ curves, evaluate, controller }: {
+export default function PlotReadoutPanel({ curves, points, evaluate, controller }: {
     curves: ReadoutCurve[];
+    points: KeyPoints[];
     evaluate: PlotEvaluator;
     controller: ReadoutController;
 }) {
@@ -598,6 +616,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                                 <CurveLabel curve={c} decimalComma={decimalComma} />
                             </li>
                         ))}
+                        {points.map(p => <PointLabel key={p.index} point={p} />)}
                     </ul>
                 )}
                 {open
@@ -645,6 +664,11 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                             );
                         })}
                     </table>
+                    {points.length > 0 && (
+                        <ul className="flex flex-wrap gap-x-5 gap-y-1 border-t border-line py-2">
+                            {points.map(p => <PointLabel key={p.index} point={p} />)}
+                        </ul>
+                    )}
                     {/* A wave's answers go on past the window: many of them say which stretch of x they are from. */}
                     {question === 'x' && rows.some(r => r.hits && !r.hits.outside && (r.hits.more || r.hits.xs.length > 2)) && (
                         <p className="mt-1 text-sm text-muted" data-span><Var>x</Var>{' '}{range(xText(view.x[0]), xText(view.x[1]))}</p>
