@@ -18,7 +18,7 @@
  */
 import { create } from 'zustand';
 import { api, type AIProjectProgress, type CourseLook, type CreationTrack, type ShapeBy, type SizeChoice } from '../../api';
-import type { AITaskSummary, StagedDocument } from '../../types';
+import type { AITaskSummary, PartsQuestion, StagedDocument } from '../../types';
 import type { FailureFacts } from '../../utils/failureCause';
 import i18n from '../../i18n';
 import { storedError } from '../../utils/serverText';
@@ -102,6 +102,8 @@ export interface CreationRun {
     /** Parts of the files the goal did not ask for; null until the outline came in
      *  a stream of this session (after a reload the course's row has them). */
     leftOut: string[] | null;
+    /** The run waits for the learner to say which parts to teach (PartsQuestion.tsx). */
+    question: PartsQuestion | null;
     log: LogEntry[];
     model: string;
     summary: string;
@@ -217,18 +219,41 @@ function newRun(key: string, input: CreationInput, over: Partial<CreationRun> = 
         status: 'starting', phase: '', messageKey: null, params: null,
         currentCategory: null, currentElement: null, currentSubElement: null,
         queuePosition: null, track: null, trackAt: Date.now(),
-        tree: [], shape: null, shapeBy: null, sizeChoice: null, topicsWritten: null, leftOut: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
+        tree: [], shape: null, shapeBy: null, sizeChoice: null, topicsWritten: null, leftOut: null, question: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
         error: null, errorKey: null, errorParams: null, failure: null, startedAt: Date.now(), finishedAt: null,
         attempt: 0, inputKnown: true, outlineRead: true,
         ...over,
     };
 }
 
+/** A run that starts to wait for an answer says so to a learner who is not on its screen, where the question opens by itself. */
+function tellQuestion(key: string, question: PartsQuestion | null | undefined) {
+    const { runs, viewing } = useCreationRuns.getState();
+    if (!question || viewing === key || runs[key]?.question?.id === question.id) return;
+    useStore.getState().addToast('info', i18n.t("Which parts should it teach?"), runs[key]?.name, { label: i18n.t("Choose parts"), run: () => openCreationRun(key) });
+}
+
+/** The learner's answer. Rejects when the run no longer waits for it. */
+export async function answerParts(key: string, questionId: string, picked: string[]) {
+    await api.answerCreationParts(useCreationRuns.getState().runs[key]?.runId ?? '', questionId, picked);
+    patch(key, run => (run.question?.id === questionId ? { question: null } : {}));
+}
+
+/** The ticks as they stand, which the run takes when no answer comes. */
+export async function draftParts(key: string, questionId: string, picked: string[]) {
+    patch(key, run => (run.question?.id === questionId ? { question: { ...run.question, picked } } : {}));
+    await api.answerCreationParts(useCreationRuns.getState().runs[key]?.runId ?? '', questionId, picked, true);
+}
+
 /** Fold one stream frame into the run: the same code for every run. */
 function applyFrame(key: string, f: AIProjectProgress) {
     const now = Date.now();
+    tellQuestion(key, f.question);
+    // Its course can be changed once it is there (CourseParts.tsx).
+    if (f.answered === false) useStore.getState().addToast('info', i18n.t("No answer came, so the app chose the parts"), i18n.t("You can change them when the course is ready."));
     patch(key, run => {
         const next: Partial<CreationRun> = { phase: f.phase || run.phase };
+        if (f.phase) next.question = f.question ?? null;
         if (run.status === 'starting') next.status = 'live';
         if (f.runId && !run.runId) next.runId = f.runId;
         // A continuation's stream names its own task, replacing the stopped attempt's.
@@ -342,7 +367,7 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
         ...(said ?? {}),
         tree: status === 'complete' ? markAllCreated(run.tree) : status === 'cancelled' ? markStoppedAsCancelled(run.tree) : markStoppedAsFailed(run.tree),
         log: settleLog(run.log, status === 'complete' ? 'success' : status === 'cancelled' ? 'warning' : 'error'),
-        queuePosition: null,
+        queuePosition: null, question: null,
     }));
     controllers.delete(key);
     const run = useCreationRuns.getState().runs[key];
@@ -786,6 +811,7 @@ function reconcileShapeLog(log: LogEntry[], g: Snapshot): LogEntry[] {
 
 function applySnapshot(key: string, g: Snapshot) {
     const now = Date.now();
+    tellQuestion(key, g.question);
     patch(key, run => ({
         runId: g.runId,
         taskId: g.taskId ?? run.taskId,
@@ -809,6 +835,7 @@ function applySnapshot(key: string, g: Snapshot) {
         sizeChoice: g.sizeChoice ?? run.sizeChoice,
         topicsWritten: g.topicsWritten ?? run.topicsWritten,
         leftOut: g.leftOut ?? run.leftOut,
+        question: g.question ?? null,
         log: reconcileShapeLog(run.log, g),
         // No course yet: nothing to read, and what the plan brings is new.
         outlineRead: run.outlineRead || !(g.projectId ?? run.projectId),

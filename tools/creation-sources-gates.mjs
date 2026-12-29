@@ -37,6 +37,7 @@ import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { bundleTs } from './lib/bundleTs.mjs';
 
 const B = new URL('../server/', import.meta.url).href;
 
@@ -44,6 +45,7 @@ const scratch = mkdtempSync(join(tmpdir(), 'creation-sources-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.DATA_DIR = scratch;
+process.env.CREATION_ANSWER_MS = '3000';
 
 let pass = 0, fail = 0;
 const ok = (label, cond, extra = '') => {
@@ -158,9 +160,11 @@ let identityMode = 'keep';
 const AI_GOAL = 'Learn only how to prepare the soil and how to harvest.';
 /** What the plan names in "left_out", by the start of its title; null: no such field. */
 let leaves = null;
+/** ...and in "unsure", the same way. */
+let doubts = [];
 /** Once a plan leaves parts out, the later answers cite those too: Part II and what is in it. */
 let partTwo = [];
-let shortFails = false;
+let shortFails = false, planFails = false;
 const strays = () => (leaves ? partTwo : []);
 const stage = (system) =>
     system.includes('review the name and description') ? 'identity'
@@ -190,6 +194,7 @@ function answer(st, system, user) {
     if (st === 'thinking') return 'Plan: soil, then sowing, then harvest.';
     if (st === 'summary') return 'A course on growing vegetables in a small kitchen garden.';
     if (st === 'categories') {
+        if (planFails) return null;
         if (!sourced) return JSON.stringify({ categories: [{ title: 'Phase 1: Basics', description: 'First things' }] });
         // Part I and Part III claimed; Part II and the exam left out on purpose,
         // for the repair to place. The Preface is front matter: listed in
@@ -202,7 +207,7 @@ function answer(st, system, user) {
         return JSON.stringify({ categories: [
             { title: 'Soil', description: 'What soil is', sections: [part('Part I ')] },
             { title: 'Harvest', description: 'Picking and storing', sections: [`§${part('Part III')}`] },
-        ], skip: [`§${part('Preface')}`], ...(leaves && { left_out: leaves.map(part) }) });
+        ], skip: [`§${part('Preface')}`], ...(leaves && { left_out: leaves.map(part), unsure: doubts.map(part) }) });
     }
     if (st === 'elements') {
         const chapters = sourced ? indented(user, 2) : [];
@@ -246,8 +251,8 @@ function answer(st, system, user) {
         if (shortFails) return null;
         // One topic per numbered chapter it is shown.
         const listed = [...user.matchAll(/^\s*§(\d+) (.+?)(?: \(pp?\. [^)]*\))?$/gm)].map(m => ({ id: Number(m[1]), title: m[2] }));
-        const out = leaves && listed.find(x => x.title.startsWith('Part II '));
-        return JSON.stringify({ name: 'Garden', description: 'Grow things.', ...(out && { left_out: [out.id] }),
+        const out = leaves && system.includes('left_out') && listed.find(x => x.title.startsWith('Part II '));
+        return JSON.stringify({ name: 'Garden', description: 'Grow things.', ...(out && { left_out: [out.id], unsure: doubts.length ? [out.id] : [] }),
             topics: listed.filter(x => /^\d\.\d/.test(x.title) && !(out && x.title.startsWith('2.')))
                 .map(x => ({ title: x.title.replace(/^[\d.]+\s*/, ''), description: 'This.', sections: [x.id] })) });
     }
@@ -302,15 +307,26 @@ const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-async function create(payload) {
+/** `onAsk` hears the frame of a run that asks which parts to teach, while it waits. */
+async function create(payload, onAsk = null) {
     bodies.length = 0;
     const res = await fetch(`${base}/api/ai/create-project`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
     });
     if (!res.ok) return { status: res.status, frames: [], bodies: [] };
     const frames = [];
-    const text = await res.text();
-    for (const line of text.split('\n\n')) if (line.startsWith('data: ')) frames.push(JSON.parse(line.slice(6)));
+    let text = '';
+    const decoder = new TextDecoder();
+    for await (const chunk of res.body) {
+        const lines = (text + decoder.decode(chunk, { stream: true })).split('\n\n');
+        text = lines.pop();
+        for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const frame = JSON.parse(line.slice(6));
+            frames.push(frame);
+            if (frame.question) await onAsk?.(frame);
+        }
+    }
     const done = frames.find(f => f.phase === 'complete');
     const id = done?.projectId ?? frames.find(f => f.projectId)?.projectId;
     const row = id ? db.prepare('SELECT * FROM projects WHERE id = ?').get(id) : null;
@@ -691,14 +707,87 @@ part2 = await made('', 'I want to learn only the soil and the harvest');
 ok('...but a wish typed as the name does', !part2.sowing && part2.stored === '["Part II Sowing"]', JSON.stringify(part2));
 identityMode = 'keep';
 
-// ---- changing which parts a finished course teaches ------------------------------
-console.log('\n=== changing the parts after creation ===');
 const api = async (path, body) => {
     const res = await fetch(`${base}/api/${path}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { http: res.status, ...(await res.json()) };
 };
 const unitsOf = (got, title) => got.files[0].parts.find(p => p.title.startsWith(title)).units;
 const holds = (got, title) => unitsOf(got, title).every(u => got.picked.includes(u));
+
+// ---- a goal that leaves the choice open: the learner is asked ---------------------
+console.log('\n=== the plan is not sure which parts the goal means ===');
+/** Creates the course, answering its question with what `pick` returns; no `pick`, no answer. */
+const askedFor = async (pick, more = {}) => {
+    const seen = {};
+    s = await dropFiles([['kitchen-garden.pdf', BOOK, 'application/pdf']]);
+    r = await create({ name: 'Garden', description: 'What a balcony gardener needs', content_language: 'en', documentIds: [s.json.documents[0].id], ...more }, async (f) => {
+        seen.q = f.question;
+        seen.status = (await api('ai/creation-status')).generations.find(g => g.runId === f.runId);
+        const send = (picked) => api('ai/creation-parts', { runId: f.runId, questionId: f.question.id, picked });
+        seen.none = (await send([])).http;
+        const picked = pick && await pick(f.question, f.runId);
+        if (picked) seen.http = [(await send(picked)).http, (await send(picked)).http];
+    });
+    const asks = r.frames.filter(f => f.question).length;
+    return { ...seen, asks, plans: r.bodies.filter(b => b.stage === 'categories').length, answered: r.frames.find(f => f.phase === 'parts_chosen')?.answered, sowing: !!r.row && sowing(r.row.id), left: r.row?.left_out ?? null };
+};
+const says = (a) => JSON.stringify({ ...a, status: a.status?.phase, q: a.q?.picked });
+leaves = ['Part II '];
+let ask = await askedFor((q) => q.picked);
+ok('a plan that is sure asks nothing', ask.asks === 0 && ask.left === '["Part II Sowing"]', says(ask));
+doubts = ['Part II '];
+ask = await askedFor((q) => [...q.picked, ...unitsOf(q, 'Part II ')]);
+ok('one that is not shows the parts with its own choice ticked, and marks the part in doubt', ask.asks === 1 && holds(ask.q, 'Part I ') && holds(ask.q, 'Part III') && !holds(ask.q, 'Part II ')
+    && JSON.stringify(ask.q.files[0].parts.filter(p => p.unsure).map(p => p.title)) === '["Part II Sowing"]', JSON.stringify(ask.q));
+ok('...a page opened meanwhile gets the same question', ask.status?.question?.id === ask.q.id && ask.status.track.paused === true, says(ask));
+ok('...no part at all is refused, and so is a second answer', ask.none === 400 && JSON.stringify(ask.http) === '[200,409]', says(ask));
+ok('a part the learner adds is taught, and nothing is called left out', !!r.done && ask.sowing && ask.left === null && ask.plans === 2 && ask.answered === true, says(ask));
+ask = await askedFor((q) => q.picked);
+ok('the choice as it was shown needs no second plan', !!r.done && ask.plans === 1 && !ask.sowing && ask.left === '["Part II Sowing"]', says(ask));
+ask = await askedFor((q) => [...unitsOf(q, 'Part I '), ...unitsOf(q, '2.1')]);
+const pagesIn = db.prepare('SELECT DISTINCT s.page_from AS a FROM node_sources s JOIN nodes n ON n.id = s.node_id WHERE n.project_id = ? ORDER BY 1').pluck().all(r.row.id);
+ok('one chapter of a part is taught from its own pages, and the rest is left out by name', JSON.stringify(pagesIn) === '[3,4,5,7]'
+    && ask.left === JSON.stringify(['2.2 Transplanting', FORGED_TITLE.replace(/\n/g, ' ')]), JSON.stringify([pagesIn, ask.left]));
+ask = await askedFor(null);
+ok('with no answer in time the run goes on with its own choice', !!r.done && ask.asks === 1 && ask.answered === false && ask.plans === 1 && ask.left === '["Part II Sowing"]', says(ask));
+ask = await askedFor((q, runId) => api('ai/creation-parts', { runId, questionId: q.id, picked: unitsOf(q, 'Part II '), draft: true }).then(() => null));
+ok('...or with the ticks changed but never sent', !!r.done && ask.answered === true && ask.plans === 2 && ask.sowing && ask.left.includes('Part I Soil'), says(ask));
+ask = await askedFor((q) => { planFails = true; return [...q.picked, ...unitsOf(q, 'Part II ')]; });
+planFails = false;
+const resumed = await (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: r.row.id }) })).text();
+ok('a run that failed after the answer is continued with it, not asked again', !r.done && !ask.sowing && !resumed.includes('"question":{') && sowing(r.row.id), says(ask));
+ask = await askedFor((q) => { shortFails = planFails = true; return unitsOf(q, 'Part II '); }, { size: 'short' });
+shortFails = planFails = false;
+const { readCreationContext, saveNotes } = await import(`${B}creationContext.js`);
+const answers = [readCreationContext(r.row.id).picked];
+saveNotes(r.row.id, { name: 'Garden', goal: 'Another goal', asked: '', notes: '' });
+answers.push(readCreationContext(r.row.id).picked);
+ok('an answer from before the course was made is kept, for its own goal alone', answers[0]?.length > 0 && answers[1] === null, JSON.stringify(answers));
+const mod = await bundleTs('src/components/creation/unsureParts.ts', scratch, { what: 'the unsure parts apart', needs: ['splitUnsure'] });
+if (mod) {
+    const nested = ask.q.files.map(f => ({ ...f, parts: f.parts.map(p => ({ ...p, unsure: p.title.startsWith('2.2') || p.title.startsWith('Part III') })) }));
+    const { unsure, rest, within } = mod.splitUnsure(nested);
+    const units = (parts) => new Set(parts.flatMap(p => p.units));
+    const [a, b, all] = [units(unsure), units(rest[0].parts), units(nested[0].parts)];
+    ok('the unsure parts stand apart, each box in one place, a chapter with the part it is from', a.size + b.size === all.size && [...a].every(u => !b.has(u))
+        && unsure[0].title.startsWith('2.2') && unsure[0].depth === 0 && within.get(unsure[0]) === '2 Seeds' && rest[0].parts.some(p => p.title === 'Part II Sowing'), JSON.stringify([unsure, rest]));
+    const row = (title, depth, ...u) => ({ title, depth, units: u, unsure: title === '2' });
+    const [f] = mod.splitUnsure([{ documentId: 1, title: 'Book', parts: [row('1', 0, 'a', 'b'), row('1.1', 1, 'a'), row('1.2', 1, 'b'), row('2', 0, 'b')] }]).rest;
+    ok('...and a page two parts share stays with the chapter left behind', JSON.stringify(f.parts.map(p => p.units.join(''))) === '["ab","a","b"]', JSON.stringify(f));
+}
+let stopped = 0;
+ask = await askedFor((q, runId) => { stopped = Date.now(); return api('ai/cancel-creation', { runId }).then(() => null); });
+ok('Stop ends a run that waits for the answer, at once', Date.now() - stopped < 1500 && !r.done && r.frames.some(f => f.phase === 'cancelled') && ask.answered === undefined, says(ask));
+ask = await askedFor((q) => [...q.picked, ...unitsOf(q, 'Part II ')], { size: 'short' });
+ok('a short course asks too, and is written again from what was picked', r.done?.shape === 'short' && ask.asks === 1 && ask.sowing && ask.left === null && r.bodies.filter(b => b.stage === 'short').length === 2, says(ask));
+ask = await askedFor((q) => { shortFails = true; return [...unitsOf(q, 'Part I '), ...unitsOf(q, 'Part II ')]; }, { size: 'short' });
+shortFails = false;
+ok('...and one that then has to be written in phases does not ask again', !!r.done && ask.asks === 1 && ask.sowing && ask.left === JSON.stringify([FORGED_TITLE.replace(/\n/g, ' ')]), says(ask));
+leaves = null;
+doubts = [];
+
+// ---- changing which parts a finished course teaches ------------------------------
+console.log('\n=== changing the parts after creation ===');
 leaves = ['Part II '];
 await made('Only the soil and the harvest, nothing else.', 'Garden', TITLED);
 leaves = null;

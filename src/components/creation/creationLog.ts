@@ -45,6 +45,7 @@ export const SERVER_CREATION_MESSAGE_KEYS = [
     k("Choosing the course size"),
     k("Writing the topics"),
     k("Waiting for another course to be written"),
+    k("Which parts should it teach?"),
 ];
 
 // ACTIVITY LOG
@@ -256,6 +257,19 @@ export function eventToLogEntry(event: any): LogEntry | null {
             } else {
                 message = i18n.t("Writing the topics");
                 status = 'running';
+            }
+            break;
+
+        // The run waits for the learner, or went on without them.
+        case 'choosing_parts':
+        case 'parts_chosen':
+            id = 'parts';
+            if (phase === 'choosing_parts') {
+                message = i18n.t("Which parts should it teach?");
+                status = 'running';
+            } else {
+                message = event.answered ? i18n.t("You chose the parts") : i18n.t("No answer came, so the app chose the parts");
+                status = event.answered ? 'success' : 'warning';
             }
             break;
 
