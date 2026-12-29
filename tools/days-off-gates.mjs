@@ -747,7 +747,7 @@ section('without the files of the cards');
     db.prepare("UPDATE flashcards SET next_review = ?, front = CASE WHEN id % 16 = 0 THEN front ELSE '' END").run(at('2026-08-01'));
     setSettingValue('catch_up', JSON.stringify({ gap: LAST, from: TODAY, perDay: 5, chosen: true }));
     goTo('2026-08-09');
-    (await import('../server/cardFiles.js')).filesStayBehind();
+    db.function('files_here', media => 0); (await import('../server/cardFiles.js')).filesStayBehind(() => false);
     const { plan, waiting } = cu.reviewGate(); check('a new pile that is mostly pictures starts the catch-up anew: it does not end it', plan?.from === '2026-08-09' && waiting > 0 && waiting < 20, { plan, waiting });
 }
 
