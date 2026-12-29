@@ -125,7 +125,7 @@ const stubs = {
             export const useStore = Object.assign((sel) => sel(state), { getState: () => state });
             export const isDarkTheme = () => false;
             export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
-    api: `export const api = {
+    api: `export const newAttemptId = () => 'attempt'; export const api = {
             authorVisual: async (kind, brief, opts = {}) => {
                 globalThis.__author.calls.push({ kind, opts: { ...opts } });
                 if (globalThis.__author.gate) await globalThis.__author.gate;

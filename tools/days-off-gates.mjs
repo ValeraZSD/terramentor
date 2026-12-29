@@ -27,6 +27,7 @@ const check = (label, cond, extra = '') => {
     if (cond) { pass++; console.log(`  ok    ${label}`); }
     else { fail++; console.log(`  FAIL  ${label}${extra !== '' ? ` — ${typeof extra === 'string' ? extra : JSON.stringify(extra)}` : ''}`); }
 };
+const same = (label, got, want) => check(label, JSON.stringify(got) === JSON.stringify(want), [got, want]);
 const section = (s) => console.log(`\n--- ${s} ---`);
 
 const DAY = 86_400_000;
@@ -539,6 +540,70 @@ section('studied on a day off, a day off beside a chosen pace, more than a share
     due(12, '2026-08-14');
     for (const d of [11, 12, 13, 14]) insLog.run(pile[76], at(`2026-08-${d}`));
     check('…unless it had caught up: an ordinary day, new cards and all', cu.catchUpView() === null && dueList().length === 12 && !cu.newCardsWait(), plan());
+
+    // A phone counts by itself from one list (GET /api/due-times): the reviews due by
+    // then, no more than that day asks for. Nothing is studied meanwhile.
+    const { dueTimes, reviewStart } = await import('../server/dueTimes.js');
+    const { buildTodayData: todayNow } = await import('../server/today.js');
+    const phone = (list, when) => {
+        const s = RealDate.parse(when) / 1000, k = Math.round((RealDate.parse(when.slice(0, 10)) - RealDate.parse(list.topics.from)) / DAY);
+        const sum = list.due.filter(([m]) => m <= s).reduce((n, [, c]) => n + c, list.owed);
+        const most = list.topics.reviews[k];
+        return most < 0 ? sum : Math.min(sum, most);
+    };
+    /** What a phone that last heard the app on `from` says on each of `days` at noon, beside what the app says then. */
+    const both = (days) => {
+        const list = dueTimes();
+        const says = days.map((d) => phone(list, at(d)));
+        return [says, days.map((d) => { goTo(d); return todayNow({ decayDays: 14 }).totals.dueFlashcards; })];
+    };
+    const agrees = (label, [says, app], want) => check(label, JSON.stringify(says) === JSON.stringify(app) && JSON.stringify(says) === JSON.stringify(want), [says, app]);
+    const studiedUntil = (day) => { for (let d = 1; d <= 9; d++) insLog.run(pile[75], at(plus(day, -d))); };
+
+    start(12, '2026-08-05');
+    studiedUntil('2026-08-11');
+    goTo('2026-08-11');
+    agrees('a phone without a day off: all that is due', both(['2026-08-11', '2026-08-12']), [12, 12]);
+    goTo('2026-08-11');
+    off.addDaysOff('2026-08-12', '2026-08-13', '2026-08-11');
+    agrees('two days off ahead: none on them, all of it after', both(['2026-08-11', '2026-08-12', '2026-08-13', '2026-08-14']), [12, 0, 0, 12]);
+    goTo('2026-08-12');
+    same('on a day off the review screen names the first day back', reviewStart().next, '2026-08-14T00:00:00.000Z');
+    put.run(at('2026-08-13'), at('2026-06-01'), 5, 3, pile[0]);
+    for (const id of pile.slice(1, 12)) put.run(at('2026-12-20'), at('2026-06-01'), 5, 3, id);
+    same('…also for a card that comes due on one', reviewStart().next, '2026-08-14T00:00:00.000Z');
+    put.run(at('2026-08-14', 9), at('2026-06-01'), 5, 3, pile[0]);
+    same('…and a later card keeps its own time', reviewStart().next, at('2026-08-14', 9));
+
+    start(70, '2026-08-05');
+    studiedUntil('2026-08-11');
+    goTo('2026-08-11');
+    off.addDaysOff('2026-08-11', '2026-08-12', '2026-08-11');
+    const [piled, app] = both(['2026-08-11', '2026-08-12', '2026-08-13']);
+    check('a pile after days off: the first day back asks for a share, on the phone too', piled.join() === app.join() && piled[0] === 0 && piled[2] > 0 && piled[2] < 70, [piled, app]);
+
+    // Nobody planned to be away: the third day without study makes the next one the first day back.
+    start(70, '2026-08-05');
+    insLog.run(pile[75], at('2026-08-09'));
+    goTo('2026-08-11');
+    const [alone, meanwhile] = both(['2026-08-11', '2026-08-12', '2026-08-13', '2026-08-14']);
+    check('days away without a plan: the pile until then, and a share from the fourth day on', alone.join() === meanwhile.join() && alone[1] === 70 && alone[2] > 0 && alone[2] < 70, [alone, meanwhile]);
+
+    start(70, '2026-08-05');
+    insLog.run(pile[75], at('2026-08-01'));
+    goTo('2026-08-11');
+    const asked = todayNow({ decayDays: 14 }).totals.dueFlashcards;
+    agrees('while catching up: the day\'s share, today and tomorrow', both(['2026-08-11', '2026-08-12']), [asked, asked]);
+    goTo('2026-08-11');
+    const some = dueList().slice(0, 5);
+    for (const r of some) reviewed(r.id, at('2026-08-11', 11), at('2026-12-20'));
+    same('…five of them done: five fewer today', phone(dueTimes(), at('2026-08-11')), asked - 5);
+    reviewed(some[0].id, at('2026-08-11', 11), at('2026-08-11', 11.9));
+    same('…one due once more comes beside it', [phone(dueTimes(), at('2026-08-11')), dueList().length], [asked - 4, asked - 4]);
+    for (const r of dueList()) reviewed(r.id, at('2026-08-11', 11), at('2026-12-20'));
+    same('…the share done: none now, and the next ones tomorrow', [phone(dueTimes(), at('2026-08-11')), reviewStart().owed, reviewStart().next], [0, 0, '2026-08-12T00:00:00.000Z']);
+    cu.moreToday();
+    same('…"Do more today" gives the phone more too', phone(dueTimes(), at('2026-08-11')), dueList().length);
 
     db.prepare('DELETE FROM review_log').run();
     for (const r of logs) back.run(r.card_id, r.reviewed_at, r.rating, r.state_before);
