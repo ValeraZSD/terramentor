@@ -293,16 +293,30 @@ export function reportedLine(t: (s: string) => string, target: Pick<ItemReportTa
  * The copy that goes to whoever runs this deployment, where somebody takes
  * reports (`clientExtension.reportTo`): the notice that says so, and its send.
  * Both hold the item as the learner sees it, never a key they have not seen,
- * so without the item there is neither.
+ * so without the item, or its words (a card that is only a picture), there is
+ * neither. A copy that was taken stays taken: a second press sends again only
+ * what changed since, and is never told that nothing went.
  */
 export function useReportCopy(target: ItemReportTarget | null, { reason, note, withKey, model }: {
     reason: ReportReason; note: string | null; withKey: boolean; model: string | null;
 }): { notice: ReactNode; send: () => Promise<boolean> } {
     const [id] = useState(newAttemptId);
+    const taken = useRef<string | null>(null);
     const { reportTo } = clientExtension;
-    if (!reportTo || !target?.item) return { notice: null, send: async () => false };
-    const report: SentReport = { id, kind: target.kind, reason, note, text: reportText(target, withKey), model };
-    return { notice: <reportTo.Notice report={report} />, send: () => reportTo.send(report) };
+    const text = target?.item ? reportText(target, withKey) : '';
+    if (!reportTo || !target || !text) return { notice: null, send: async () => false };
+    const report: SentReport = { id, kind: target.kind, reason, note, text, model };
+    const send = async () => {
+        const said = JSON.stringify([reason, note, text]);
+        if (taken.current === said) return true;
+        try {
+            if (await reportTo.send(report)) taken.current = said;
+        } catch (err) {
+            if (taken.current === null) throw err;
+        }
+        return taken.current !== null;
+    };
+    return { notice: <reportTo.Notice report={report} />, send };
 }
 
 /** Why a press left no report; `copied`: the copy went out, and only the filing may have failed. */
@@ -358,24 +372,25 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
         if (failed) scrollIntoViewWithin(failedLine.current, { boundary: failedLine.current?.closest<HTMLElement>('[role="dialog"]') ?? null, padding: 16 });
     }, [failed]);
 
-    const [asked, setAsked] = useState(!!visual);
+    const [loading, setLoading] = useState<'asked' | 'failed' | null>(visual ? null : 'asked');
+    const [attempt, setAttempt] = useState(0);
     useEffect(() => {
         if (itemRef.startsWith('vis:')) return;
         let live = true;
+        setLoading('asked');
         api.itemReportTarget(itemRef)
-            .then(tg => { if (live) setTarget(tg); })
-            .catch(() => { /* the dialog works without the preview */ })
-            .finally(() => { if (live) setAsked(true); });
+            .then(tg => { if (live) { setTarget(tg); setLoading(null); } })
+            .catch(() => { if (live) setLoading('failed'); });
         return () => { live = false; };
-    }, [itemRef]);
+    }, [itemRef, attempt]);
 
     const testing = kind === 'question' || kind === 'probe';
     const copy = useReportCopy(target, {
         reason, note: note.trim() || null, withKey: testing ? answered : !hideKey, model: writer?.model ?? null,
     });
-    // Where a copy goes out, Report waits for the item: pressed sooner it would
-    // file the report without the notice, and without the copy.
-    const waiting = !!clientExtension.reportTo && !asked;
+    // The dialog works without the item. Where a copy goes out it waits for it:
+    // pressed sooner, Report would file without the notice and without the copy.
+    const waiting = !!clientExtension.reportTo && loading !== null;
 
     const send = async () => {
         setBusy(true);
@@ -430,6 +445,12 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
                 )}
                 {/* Above the form: the foot of the dialog is below the fold on a small phone. */}
                 {copy.notice}
+                {waiting && loading === 'failed' && (
+                    <div className="flex flex-wrap items-center gap-3">
+                        <p role="alert" className="text-help text-danger">{t("Couldn't load this item.")}</p>
+                        <Button size="sm" variant="neutral" onClick={() => setAttempt(n => n + 1)}>{t('Try again')}</Button>
+                    </div>
+                )}
                 <fieldset>
                     <legend className="mb-2 text-help font-medium text-strong">{t("What's wrong with it?")}</legend>
                     <div className="space-y-1">

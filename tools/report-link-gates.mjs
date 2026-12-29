@@ -397,10 +397,11 @@ if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
     await close(m);
     m = await open();
     await act(() => land.no()); await settle();
-    ok('an item that did not load holds no report back', button('Report')?.disabled === false && !notice());
-    await press(button('Report'));
-    ok('…which is filed with no copy, as nothing said there was one', said() === 'file', said());
-    await m.unmount();
+    ok('an item that did not load: it says so, and nothing is filed without a copy', button('Report')?.disabled === true && !notice() && doc.body.textContent.includes("Couldn't load this item."));
+    await press(button('Try again'));
+    await act(() => land.ok()); await settle();
+    ok('…asked again, the notice comes and Report opens', button('Report')?.disabled === false && !!notice() && !button('Try again'));
+    await close(m);
     globalThis.__api.itemReportTarget = targetOf;
 
     m = await open();
@@ -439,6 +440,14 @@ if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
     m = await open();
     await press(button('Report'));
     ok('a copy sent and a filing that failed: it says the report was sent', said() === 'send,file' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
+    // Again, with nobody answering: the first copy is still there.
+    refuse = new Error('down');
+    await press(button('Report'));
+    ok('…pressed again it is not sent twice, and still says so', said() === 'send,file,file' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
+    await press([...doc.querySelectorAll('[role="dialog"] input[type="radio"]')].find(r => r.value === 'offensive'));
+    await press(button('Report'));
+    ok('…changed, and the second copy fails: the first one went all the same', said() === 'send,file,file,send,file' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
+    refuse = null;
     await close(m);
     taken = false;
     m = await open();
@@ -446,6 +455,15 @@ if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
     ok('no copy taken and a filing that failed: nothing was changed', doc.body.textContent.includes(NOTHING) && !doc.body.textContent.includes(SENT), said());
     await close(m);
     filing = null; taken = true;
+
+    // A card that is only a picture, not turned over: no words to send.
+    globalThis.__api.itemReportTarget = (ref) => Promise.resolve({ ref, item: { front: '', back: 'Mitochondrion' }, kind: 'card', canRewrite: false, report: null });
+    m = await open({ hideKey: true });
+    ok('an item with no words on screen promises no copy', !notice() && button('Report')?.disabled === false);
+    await press(button('Report'));
+    ok('…and is filed without one', said() === 'file', said());
+    await m.unmount();
+    globalThis.__api.itemReportTarget = targetOf;
 
     // The report the assistant prepared: the same notice, the same copy.
     const prepared = async () => {
