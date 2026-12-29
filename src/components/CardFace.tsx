@@ -14,6 +14,7 @@ import { lineKey, parseSpeechMarks } from '../../server/speechMarks.js';
 import { isPhotoPromptCard } from '../utils/photoCard';
 import { parseCovers } from '../utils/covers';
 import CoverFace from './covers/CoverFace';
+import { PhotoCredit } from './TopicPhoto';
 
 interface Props {
     front: string;
@@ -314,6 +315,12 @@ function WordsFace({ front, back, extra, extraFront, flipped, media, say, autoPl
                 so only they stop propagation (see CardMedia); an image is inert
                 and clicking it should flip like any other part of the card. */}
             <MediaRegion media={sideMedia.filter(m => !onBoth.includes(m))} placed={placed} size={size} fit={inList} title={photoTitle} />
+            {/* Who spoke a person's recording: under the answer, as a photo's credit is. */}
+            {flipped && !inList && [...sideAudio, ...questionAudio].filter(c => c.credit).map(c => (
+                <div key={`by:${c.hash}`} data-read-skip onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') e.stopPropagation(); }} className="w-fit max-w-full text-caption text-muted" dir="auto">
+                    <PhotoCredit photo={c.credit!} recording />
+                </div>
+            ))}
         </div>
         </CardAudioProvider>
     );

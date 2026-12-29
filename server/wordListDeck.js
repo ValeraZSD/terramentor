@@ -4,6 +4,13 @@
 // The learner's own words are written at once, in one transaction: every row
 // with a translation becomes a card. This needs no model.
 //
+// Every card of a list with a known language says which of its lines a voice
+// reads (`flashcards.say`, server/speechMarks.js): the word and its example,
+// never the meaning. This writer knows which field is in which language, so no
+// model is asked, and two languages in one script are told apart. A single word
+// of a list the assistant chose also gets a person's recording where Wikimedia
+// Commons has one (server/wordRecordings.js).
+//
 // A model adds, afterwards as a background task and only once checked: an
 // example sentence for each card that has none, and a translation for each row
 // that gave only a word (it becomes a card only when its translation passes).
@@ -48,7 +55,9 @@ import { getLanguage } from './language.js';
 import { clearProjectSetting, readProjectSetting, writeProjectSetting } from './projectSettings.js';
 import { k, KeyedError } from './clientError.js';
 import * as tasks from './tasks.js';
-import { chooseWords, ownedWords, wordKey } from './wordChoice.js';
+import { BRACKETS, chooseWords, ownedWords, wordKey } from './wordChoice.js';
+import { addRecordings } from './wordRecordings.js';
+import { normalizeSpeechMarks, speechMarksColumn } from './speechMarks.js';
 import { BY_APP, softDelete } from './softDelete.js';
 import { scheduleNodeSync } from './nodeEmbeddings.js';
 import { DECK_PHOTO_MAX, parseWordList, WORD_ABOUT_MAX, wordAskCount, WORD_LIST_MAX_CHARS, WORD_FIELD_MAX } from '../src/utils/wordList.ts';
@@ -77,6 +86,15 @@ const stmts = {};
 const stmt = (name, sql) => (stmts[name] ??= db.prepare(sql));
 const liveProject = () => stmt('liveProject', 'SELECT 1 FROM live_projects projects WHERE id = ?');
 const projectRow = () => stmt('projectRow', 'SELECT name, color FROM live_projects projects WHERE id = ?');
+
+/** The `say` of a card of this list: its word and its example, as the learned language's voice reads them. */
+function marksOf({ front, back, extra }, language) {
+    if (!language) return null;
+    const raw = [front, ...String(extra ?? '').split('\n')].filter(line => line.trim()).map(line => ({
+        at: line, text: line.replace(BRACKETS, ' ').replace(/\s+/g, ' ').replace(/ ([.,!?;:])/g, '$1').trim(),
+    }));
+    return speechMarksColumn(normalizeSpeechMarks(raw, { front, back, extra }, language).marks);
+}
 
 function readPending(projectId) {
     const raw = readProjectSetting(PENDING_PREFIX, projectId);
@@ -135,7 +153,8 @@ export function wordListStatus(projectId) {
     return {
         words,
         sentences,
-        ...(p.subject ? { subject: true, photos: sentences + (p.pictures === 'front' ? words : 0) } : {}),
+        // With a photo as the question a card not written yet is one that waits for its photo.
+        ...(p.subject ? { subject: true, photos: sentences + (p.pictures === 'front' ? words : 0), unwritten: p.pictures === 'front' ? 0 : words } : {}),
         running,
         held: !!p.paused || p.items.every(it => it.parked),
     };
@@ -238,7 +257,7 @@ export function createWordListDeck({
         'INSERT INTO projects (name, description, color, icon, position, kind, learning_language) VALUES (?, ?, ?, ?, ?, ?, ?)');
     const insertNode = stmt('insertNode',
         'INSERT INTO nodes (project_id, parent_id, title, description, position, role) VALUES (?, ?, ?, ?, ?, ?)');
-    const insertCard = stmt('insertListCard', 'INSERT INTO flashcards (node_id, front, back, extra) VALUES (?, ?, ?, ?)');
+    const insertCard = stmt('insertListCard', 'INSERT INTO flashcards (node_id, front, back, extra, say) VALUES (?, ?, ?, ?, ?)');
 
     const run = db.transaction(() => {
         const pos = stmt('nextPos', 'SELECT COALESCE(MAX(position), -1) + 1 AS p FROM live_projects projects').get().p;
@@ -257,7 +276,8 @@ export function createWordListDeck({
         for (const c of cards) {
             const nodeId = nodeOf.get(c);
             if (c.translation) {
-                const cardId = Number(insertCard.run(nodeId, c.word, c.translation, c.example || null).lastInsertRowid);
+                const cardId = Number(insertCard.run(nodeId, c.word, c.translation, c.example || null,
+                    marksOf({ front: c.word, back: c.translation, extra: c.example }, learning)).lastInsertRowid);
                 written++;
                 if (withExamples && !c.example) items.push({ cardId, nodeId, word: c.word, translation: c.translation });
             } else {
@@ -542,26 +562,28 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
     // 3. Write. Per item, what passed is written; what was disputed is left
     // out and counted; what came back unusable or got no verdict is retried
     // (`retry`), never shown unchecked.
-    const counts = { cards: 0, examples: 0, translationsLeftOut: 0, examplesLeftOut: eLeft.size, duplicates: 0, retry: [], disputed: [] };
+    const counts = { cards: 0, examples: 0, translationsLeftOut: 0, examplesLeftOut: eLeft.size, duplicates: 0, retry: [], disputed: [], made: [] };
     if (!liveProject().get(projectId)) return { projectGone: true };
-    const insert = stmt('insert', 'INSERT INTO flashcards (node_id, front, back, extra, generated_by) VALUES (?, ?, ?, ?, ?)');
+    const insert = stmt('insert', 'INSERT INTO flashcards (node_id, front, back, extra, say, generated_by) VALUES (?, ?, ?, ?, ?, ?)');
     // Only while the card still says the meaning the sentence was checked
     // against: a back the learner edited meanwhile drops the sentence (asking
     // again would check it against the old meaning held in the pending row).
-    const update = stmt('update', 'UPDATE flashcards SET extra = ?, generated_by = ? WHERE id = ? AND extra IS NULL AND back = ?');
+    const update = stmt('update', 'UPDATE flashcards SET extra = ?, say = ?, generated_by = ? WHERE id = ? AND extra IS NULL AND back = ?');
+    const frontOf = stmt('frontOf', 'SELECT front FROM flashcards /* with deleted */ WHERE id = ?').pluck();
+    const marks = (front, back, extra) => marksOf({ front, back, extra }, pending.wordLanguage);
     const liveNode = stmt('liveNode', 'SELECT 1 FROM live_nodes nodes WHERE id = ?');
     // The same word and meaning already a card of this deck (the list held
     // the word twice, once with a meaning): not written again.
-    const sameCard = stmt('sameCard', `SELECT f.id, f.extra FROM live_flashcards f JOIN live_nodes nodes ON nodes.id = f.node_id
+    const sameCard = stmt('sameCard', `SELECT f.id, f.front, f.back, f.extra FROM live_flashcards f JOIN live_nodes nodes ON nodes.id = f.node_id
         WHERE nodes.project_id = ? AND f.front = ? AND lower(f.back) = lower(?) LIMIT 1`);
-    const addExtra = stmt('addExtra', 'UPDATE flashcards SET extra = ? WHERE id = ? AND extra IS NULL');
+    const addExtra = stmt('addExtra', 'UPDATE flashcards SET extra = ?, say = ? WHERE id = ? AND extra IS NULL');
     db.transaction(() => {
         for (const d of drafts) {
             const exampleOk = ePassed.has(d);
             // A sentence still owed: wanted, not written, not disputed.
             const exampleOwed = d.wantsExample && !exampleOk && !eLeft.has(d);
             if (d.it.cardId) {
-                if (exampleOk && update.run(d.example.plain, stampWith(['extra']), d.it.cardId, d.translation).changes) counts.examples++;
+                if (exampleOk && update.run(d.example.plain, marks(frontOf.get(d.it.cardId), d.translation, d.example.plain), stampWith(['extra']), d.it.cardId, d.translation).changes) counts.examples++;
                 else if (exampleOwed) counts.retry.push(owed(d, d.it));
                 continue;
             }
@@ -573,14 +595,15 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
             const twin = sameCard.get(projectId, d.it.word, d.translation);
             if (twin) {
                 // The list's own sentence still reaches the card that has none.
-                if (d.it.example && twin.extra == null) addExtra.run(d.it.example, twin.id);
+                if (d.it.example && twin.extra == null) addExtra.run(d.it.example, marks(twin.front, twin.back, d.it.example), twin.id);
                 counts.duplicates++;
                 continue;
             }
             const extra = exampleOk ? d.example.plain : (d.it.example || null);
-            const cardId = Number(insert.run(d.it.nodeId, d.it.word, d.translation, extra,
+            const cardId = Number(insert.run(d.it.nodeId, d.it.word, d.translation, extra, marks(d.it.word, d.translation, extra),
                 stampWith([...(pending.chosen ? ['front'] : []), 'back', ...(exampleOk ? ['extra'] : [])])).lastInsertRowid);
             counts.cards++;
+            counts.made.push({ cardId, front: d.it.word });
             if (exampleOk) counts.examples++;
             // The card is in; its sentence is asked for again on the next round.
             else if (exampleOwed) {
@@ -710,6 +733,9 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
     const total = queue.length;
     let later = [];
     let kept = [];
+    // Recordings are looked for beside the writing, one batch after the other.
+    const heard = { added: 0 };
+    let recording = Promise.resolve();
     try {
         while (queue.length) {
             const batch = nextBatch(queue, pending);
@@ -752,6 +778,10 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
             });
             if (c.projectGone || !next) return result;
             result.cards += c.cards;
+            // Words nobody pasted are a list the assistant proposed, whose card says recordings are looked for.
+            if (pending.chosen && !pending.subject && c.made?.length) {
+                recording = recording.then(() => addRecordings(projectId, c.made, pending.wordLanguage, { signal, state: heard }));
+            }
             result.examples += c.examples;
             result.translationsLeftOut += c.translationsLeftOut;
             result.examplesLeftOut += c.examplesLeftOut;
@@ -772,6 +802,9 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
         }
         // A model that failed for good leaves the rest pending for the next start.
         throw err;
+    } finally {
+        // A stop ends it at once; it never throws.
+        await recording;
     }
     // Not one chosen word passed: an empty deck is nothing to keep.
     if (pending.chosen && !result.cards && !hasWork(readPending(projectId)) && liveProject().get(projectId)) {

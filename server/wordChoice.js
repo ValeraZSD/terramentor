@@ -44,7 +44,7 @@ const ELIDED = { fr: /^[ld]['’]\s*/u, it: /^(?:l|un)['’]\s*/u };
 // Arabic and Hebrew signs over and under the letters, written or not at will;
 // the Hebrew hyphen (U+05BE) between them is not one.
 const VOWEL_MARKS = /[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g;
-const BRACKETS = /\s*[([（【][^)\]）】]*[)\]）】]/g;
+export const BRACKETS = /\s*[([（【][^)\]）】]*[)\]）】]/g;
 
 /**
  * One entry as it is compared: '' when nothing of it is a word.
@@ -59,6 +59,20 @@ export function wordKey(text, language) {
     if (ARTICLES[language]) bare = bare.replace(new RegExp(`^(?:${ARTICLES[language]}) (?=\\S)`, 'u'), '');
     if (bare) s = bare;
     return s;
+}
+
+/**
+ * The one word a card's front asks about, as it is written: without its article
+ * or a note in brackets. Null for more than one word.
+ * @param {unknown} text
+ * @param {string} language
+ */
+export function bareWord(text, language) {
+    let s = String(text ?? '').normalize('NFC').replace(BRACKETS, ' ').replace(/\s+/g, ' ')
+        .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}\p{M}]+$/gu, '');
+    if (ELIDED[language]) s = s.replace(new RegExp(ELIDED[language].source, 'iu'), '');
+    if (ARTICLES[language]) s = s.replace(new RegExp(`^(?:${ARTICLES[language]}) (?=\\S)`, 'iu'), '');
+    return s && !/[\s,;/]/.test(s) ? s : null;
 }
 
 /**
