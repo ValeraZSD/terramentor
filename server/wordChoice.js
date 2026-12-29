@@ -44,7 +44,7 @@ const ELIDED = { fr: /^[ld]['’]\s*/u, it: /^(?:l|un)['’]\s*/u };
 // Arabic and Hebrew signs over and under the letters, written or not at will;
 // the Hebrew hyphen (U+05BE) between them is not one.
 const VOWEL_MARKS = /[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g;
-const BRACKETS = /\s*[([（【][^)\]）】]*[)\]）】]/g;
+export const BRACKETS = /\s*[([（【][^)\]）】]*[)\]）】]/g;
 
 /**
  * One entry as it is compared: '' when nothing of it is a word.
@@ -59,6 +59,45 @@ export function wordKey(text, language) {
     if (ARTICLES[language]) bare = bare.replace(new RegExp(`^(?:${ARTICLES[language]}) (?=\\S)`, 'u'), '');
     if (bare) s = bare;
     return s;
+}
+
+/**
+ * The one word a card's front asks about, as it is written: without its article
+ * or a note in brackets. Null for more than one word.
+ * @param {unknown} text
+ * @param {string} language
+ */
+export function bareWord(text, language) {
+    let s = String(text ?? '').normalize('NFC').replace(BRACKETS, ' ').replace(/\s+/g, ' ')
+        .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}\p{M}]+$/gu, '');
+    if (ELIDED[language]) s = s.replace(new RegExp(ELIDED[language].source, 'iu'), '');
+    if (ARTICLES[language]) s = s.replace(new RegExp(`^(?:${ARTICLES[language]}) (?=\\S)`, 'iu'), '');
+    return s && !/[\s,;/]/.test(s) ? s : null;
+}
+
+/**
+ * A card's stored media after its front was edited. A recording the archive gave
+ * for the old word goes, and stays where the word is still the same ("huis"
+ * for "het huis") or the front was emptied, which makes the sound the question.
+ * A deck's own clips carry no credit and are left alone.
+ * @param {string} raw the `media` column @param {unknown} was @param {unknown} now @param {string} language
+ * @returns {string | null}
+ */
+export function mediaAfterEdit(raw, was, now, language) {
+    let media;
+    try { media = JSON.parse(raw); } catch { return raw; }
+    if (!Array.isArray(media?.front)) return raw;
+    const blank = !String(now ?? '').trim();
+    const word = bareWord(now, language);
+    const front = media.front.flatMap((/** @type {any} */ m) => {
+        if (m?.kind !== 'audio' || !m.credit || m.at !== was) return [m];
+        // Anki brings a recording back without its word: the old front has it.
+        const said = m.say ?? bareWord(was, language);
+        if (!said) return [m];
+        if (blank) return [{ ...m, at: '', say: said }];
+        return word?.toLocaleLowerCase() === said.toLocaleLowerCase() ? [{ ...m, at: now }] : [];
+    });
+    return front.length || media.back?.length ? JSON.stringify({ ...media, front }) : null;
 }
 
 /**

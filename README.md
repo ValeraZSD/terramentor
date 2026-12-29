@@ -212,6 +212,8 @@ course's topics while it is drafted, photos from Wikimedia Commons for the topic
 looking, and a topic's links read when its lessons are written (all three on by default, three
 switches in Settings → AI & Models), and the search terms the assistant writes when an answer
 needs something looked up or a photo shown (on in a new library, one switch in Settings → Web & research).
+When you press Make the deck on a deck the assistant proposed, its words are looked up on Wikimedia
+Commons for photos or recordings.
 Talk with the tutor and the screen teacher, off until you turn them on, connect to Google with your own Gemini key. [SECURITY.md](docs/SECURITY.md) lists every outbound connection.
 
 ## Accessibility
@@ -285,7 +287,8 @@ links to its own source under Settings → Library & about → About.
 **What you make is yours.** The licence covers the app's code, not what you make with it. Your
 courses, cards and notes, and the files you export (`.studyvault`, JSON, `.apkg`), belong to you:
 keep them, share them or sell them, on any terms you choose. Material you brought in from someone
-else (a book, class notes, a deck) keeps its own owner and licence, and text a model wrote falls
+else (a book, class notes, a deck) keeps its own owner and licence, a photo or recording from
+Wikimedia Commons keeps its author's licence and credit, and text a model wrote falls
 under your model provider's terms and your country's copyright law. You may say a course was made
 with Terramentor; you may not sell it as an official Terramentor course or use the name and logo as
 its brand ([TRADEMARKS.md](TRADEMARKS.md)).

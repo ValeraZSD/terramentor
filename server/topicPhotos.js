@@ -60,14 +60,14 @@ const stmt = statementCache();
 
 export const PHOTO_SETTING = 'creation_find_photos';
 export const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
-const API_HOST = 'commons.wikimedia.org';
+export const API_HOST = 'commons.wikimedia.org';
 /** The longest source address a course file may carry (curriculumSchema.js `httpsUrl`). */
-const SOURCE_MAX = 600;
+export const SOURCE_MAX = 600;
 /**
  * Where the archive serves a file: the upload host or the thumbnail host;
  * either may answer or redirect.
  */
-const FILE_HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
+export const FILE_HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
 /** One of the thumbnail widths Wikimedia keeps rendered; any other width is
  *  a new rendering on their servers and is answered 429. */
 export const PHOTO_WIDTH = 960;
@@ -177,7 +177,7 @@ export function authorOf(meta) {
     return /^(undefined|null|nan)?$/i.test(name) ? null : name;
 }
 
-const httpsOn = (raw, hosts) => {
+export const httpsOn = (raw, hosts) => {
     try {
         const u = new URL(String(raw).replace(/^\/\//, 'https://'));
         // `host`, not `hostname`: an address with a port of its own is not
@@ -317,8 +317,10 @@ const onArchive = (next) => next.protocol === 'https:' && !next.username && !nex
  * by then sends nothing more (`ArchiveOff`). `patient: false` stops at the first
  * "slow down", for a caller with another way to ask; `patient: 'archive'` only
  * where the search alone is full.
+ * @param {string} url
+ * @param {{ signal?: AbortSignal, read: string, stats: any, maxBytes?: number, mayAsk?: () => boolean, patient?: boolean | string, lane?: (task: () => Promise<any>) => Promise<any> }} how
  */
-async function archiveRequest(url, { signal, read, stats, mayAsk, patient = true, lane = queue }) {
+export async function archiveRequest(url, { signal, read, stats, maxBytes = PHOTO_BYTES, mayAsk, patient = true, lane = queue }) {
     const attempts = patient ? 2 : 1;
     for (let attempt = 0; attempt < attempts; attempt++) {
         // Stopped already: take no place in the queue, which would hold the next job up.
@@ -330,7 +332,7 @@ async function archiveRequest(url, { signal, read, stats, mayAsk, patient = true
             let connected = false;
             const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
             const res = await fetchImpl(url, {
-                headers: { 'User-Agent': commonsUserAgent(), 'Api-User-Agent': commonsUserAgent(), Accept: read === 'json' ? 'application/json' : 'image/*' },
+                headers: { 'User-Agent': commonsUserAgent(), 'Api-User-Agent': commonsUserAgent(), Accept: read === 'json' ? 'application/json' : read === 'audio' ? 'audio/*' : 'image/*' },
                 allowRedirect: onArchive,
                 beforeConnect: () => {
                     if (mayAsk && !mayAsk()) {
@@ -358,14 +360,14 @@ async function archiveRequest(url, { signal, read, stats, mayAsk, patient = true
                 return { json };
             }
             const len = Number(res.headers.get('content-length'));
-            if (len > PHOTO_BYTES) {
+            if (len > maxBytes) {
                 await res.body?.cancel?.().catch(() => { });
-                throw new Error('the photo is larger than the app keeps');
+                throw new Error('the file is larger than the app keeps');
             }
             // Bounded while it streams: a body with no length is cut off at
             // the cap instead of being read whole first.
-            const buf = Buffer.from(await boundedResponse(res, { bodyBytes: PHOTO_BYTES }).arrayBuffer());
-            if (buf.length > PHOTO_BYTES) throw new Error('the photo is larger than the app keeps');
+            const buf = Buffer.from(await boundedResponse(res, { bodyBytes: maxBytes }).arrayBuffer());
+            if (buf.length > maxBytes) throw new Error('the file is larger than the app keeps');
             return { buf };
         }));
         if (!out.busy) return out;
