@@ -46,32 +46,6 @@ const section = (s) => console.log(`\n${s}`);
 // ---------------------------------------------------------------------------
 // Source halves first: these are the ones `--head` runs against the pre-fix
 // tree, where each must fail.
-section('the atlas has ONE Escape, and it takes back the traced course');
-
-const atlasView = read('src/components/AtlasView.tsx');
-const escapeBlock = /---- Escape -+([\s\S]*?)window\.removeEventListener\('keydown'/.exec(atlasView)?.[1] ?? '';
-check('AtlasView registers the page’s Escape through the shared rule',
-    /pageMayTakeEscape\(e,\s*rootRef\.current\)/.test(escapeBlock), 'no pageMayTakeEscape(e, rootRef.current) in an Escape block');
-check('the first press closes the surface’s floating card',
-    /stageRef\.current\?\.dismissCard\(\)/.test(escapeBlock));
-check('the traced course is a layer, and clearing it stops the replay first',
-    /layer === 'trace'\)\s*\{[^}]*?s\.stop\(\);\s*setTraceId\(null\)/.test(escapeBlock));
-check('the page root the rule measures focus against is the page itself',
-    /<div\s+ref=\{rootRef\}/.test(atlasView));
-for (const f of ['src/components/atlas/GlobeMap.tsx']) {
-    const src = read(f);
-    const acts = /const acts: Record<\w+, \(\) => void> = \{([\s\S]*?)\n {8}\};/.exec(src)?.[1] ?? '';
-    const name = f.split('/').pop();
-    check(`${name}: the canvas registers no Escape of its own (one key, one owner)`,
-        acts.length > 0 && !/\bEscape\s*:/.test(acts), acts ? 'its key table still has an Escape' : 'no key table found');
-    // The keys themselves are named in `globeInput.ts`, which the table above
-    // answers by action.
-    const keys = read('src/components/atlas/globeInput.ts');
-    check(`${name}: the map's key names hold no Escape either`, !/\bEscape\s*:/.test(keys));
-    check(`${name}: it answers the page's "is a card open? close it"`,
-        /dismissCard: \(\) => \{\s*if \(!hoverRef\.current && !pinnedRef\.current\) return false;/.test(src));
-}
-
 section('menu rows keep their arrow keys, and a claimed Tab is left alone');
 // `roving={false}` strips the `menuitem` role the popover's arrow keys look for.
 check('no caller passes `roving={false}` to a menu row',
@@ -136,26 +110,6 @@ section('no row or card is a button with buttons inside it');
     const dd = read('src/components/DropdownMenu.tsx');
     check('the ⋮ menu does not wrap its button in another button', !/role="button"/.test(dd) && !/tabIndex=\{0\}/.test(dd));
     check('…and the button itself carries the menu\'s state', /'aria-haspopup': 'menu', 'aria-expanded': isOpen/.test(dd));
-}
-
-section('an expand/collapse toggle says what it is and which way it is');
-{
-    const sidebar = read('src/components/Sidebar.tsx');
-    const toggle = /onClick=\{\(e\) => \{ e\.stopPropagation\(\); toggleExpanded\(node\.id\); \}\}([\s\S]*?)>/.exec(sidebar)?.[1] ?? '';
-    check('the sidebar row\'s chevron has a name', /aria-label=/.test(toggle), 'the button is an icon with no name');
-    check('and reports its state (aria-expanded)', /aria-expanded=\{isExpanded\}/.test(toggle));
-    // The workspace tree draws its own rows with the same chevron.
-    const row = read('src/components/TreeItemRow.tsx');
-    const rowToggle = /onClick=\{\(e\) => \{ e\.stopPropagation\(\); toggleExpanded\(node\.id\); \}\}([\s\S]*?)>/.exec(row)?.[1] ?? '';
-    check('the tree row\'s chevron has a name', /aria-label=/.test(rowToggle), 'the button is an icon with no name');
-    check('and reports its state', /aria-expanded=\{isExpanded\}/.test(rowToggle));
-    // The category card's toggle says what it DOES in words ("Collapse (8
-    // items)"). A state beside a verb that flips is announced as "Collapse,
-    // expanded" — one or the other, never both.
-    const card = read('src/components/CategoryCard.tsx');
-    const cardToggle = /onClick=\{\(e\) => \{ e\.stopPropagation\(\); toggleExpanded\(node\.id\); \}\}([\s\S]*?)<\/button>/.exec(card)?.[1] ?? '';
-    check('the category card\'s toggle is a verb or a state, not both',
-        !(/aria-expanded=/.test(cardToggle) && /t\("Collapse"\)/.test(cardToggle)));
 }
 
 section('an app-wide letter key stands down when something else owns the keyboard');

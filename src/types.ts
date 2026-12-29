@@ -2915,6 +2915,8 @@ export interface SearchProjectResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 
@@ -2929,11 +2931,14 @@ export interface SearchNodeResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 
 export interface SearchResourceResult {
     type: 'resource';
+    resourceId: number;
     projectId: number;
     projectName?: string;
     projectColor?: string;
@@ -2945,6 +2950,8 @@ export interface SearchResourceResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 
@@ -2959,6 +2966,8 @@ export interface SearchDocumentResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 
