@@ -1382,8 +1382,12 @@ export interface FeedQuestionCard extends FeedCardCommon {
     feedItemId: number | null;
     question: QuizQuestion;
     source: 'generated' | 'saved';
-    /** Drawn by Practice on a finished or skipped topic. */
+    /** Drawn by Practice: on a finished or skipped topic, or from a course's weakest topics. */
     practice?: boolean;
+    /** One of a set that mixes topics: a card of its own, which names its topic once it is answered. */
+    mixed?: boolean;
+    /** Its topic's Overview, offered under a miss; `writtenBy` when a model wrote it. */
+    overview?: { markdown: string; writtenBy?: { model: string | null } };
 }
 
 export interface FeedFlashcardCard {
@@ -2198,18 +2202,19 @@ export interface PlacementHeadStart {
 
 
 /**
- * THREE SCOPES, ONE STREAM — mirrors `composeFeed` in server/feed.js.
+ * FOUR SCOPES, ONE STREAM — mirrors `composeFeed` in server/feed.js.
  * `null` is the whole library (the home feed); `project` is one course, read
  * by the same urgency rules; `node` is one topic or section, schedule
- * ignored. It lives here rather than in the store so `api.ts` can name it
+ * ignored; `practice` is saved questions from a course's weakest topics,
+ * under one section or (null) anywhere in it. It lives here rather than in the store so `api.ts` can name it
  * without importing the store back.
  */
-export type FeedScope = { kind: 'project' | 'node'; id: number } | null;
+export type FeedScope = { kind: 'project' | 'node'; id: number } | { kind: 'practice'; id: number; section: number | null } | null;
 /** Scopes are compared by KEY, never by identity — a fresh object is a
  *  different object, and a slow load for an old scope must not land on a new one. */
-export const scopeKey = (s: FeedScope): string => (s ? `${s.kind}:${s.id}` : '');
-/** Practice pressed `rounds` times on a finished topic's own page. */
-export type FeedPractice = { nodeId: number; rounds: number };
+export const scopeKey = (s: FeedScope): string => (!s ? '' : s.kind === 'practice' ? `practice:${s.id}:${s.section ?? 0}` : `${s.kind}:${s.id}`);
+/** Practice pressed `rounds` times on a finished topic's own page; with no topic, on the page of a course's weakest topics. */
+export type FeedPractice = { nodeId: number | null; rounds: number };
 
 export interface FeedResponse {
     date: string;
@@ -2234,6 +2239,8 @@ export interface FeedResponse {
     courseNext?: Record<number, CourseNext>;
     /** On a topic's own page: its cards, and how many of them the day's limits kept off it. At the end of a course's stream: the same for its first topic with cards waiting. */
     topicCards?: TopicCards | null;
+    /** On practice of a course's weakest topics: what it practises, and how many questions another round could ask. */
+    weakest?: WeakestTopics & { left: number };
 }
 
 /** The cards of the topic being studied (`topicCardsLeft`, server/feed.js). */
@@ -2771,11 +2778,11 @@ export interface DashboardFlashcardDeck {
     weakCount: number;
 }
 
-export interface DashboardWeakTopic {
-    node_id: number;
-    title: string;
-    avg_score: number;
-    attempt_count: number;
+/** A course's weakest group of topics, to practise (server/weakest.js). `section` null: the whole course. */
+export interface WeakestTopics {
+    section: number | null;
+    title: string | null;
+    topics: { nodeId: number; title: string }[];
 }
 
 export interface DashboardQuizAttempt {
@@ -2866,11 +2873,12 @@ export interface DashboardData {
     quizSummary: {
         totalQuizzes: number;
         averageScore: number | null;
-        weakTopics: DashboardWeakTopic[];
         recentAttempts: DashboardQuizAttempt[];
     };
     insights: string | null;
     pace: PaceData | null;
+    /** Null while no two topics of a section are both answered and weak. */
+    weakest: WeakestTopics | null;
     stats: {
         totalNodes: number;
         completedNodes: number;
