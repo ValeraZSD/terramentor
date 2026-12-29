@@ -1,6 +1,7 @@
 // /api/today: the home page's data, the day's ledger and one sitting from it.
 // (The assistant's chat is in routes/chat.js.)
 import { buildTodayActivity, buildTodayData } from '../today.js';
+import { dueTimes, reviewStart } from '../dueTimes.js';
 import { getGateConfig } from '../settingsStore.js';
 import { getSittingReview } from '../sittingReview.js';
 import { routeTable } from './routeTable.js';
@@ -11,6 +12,24 @@ const app = routeTable('today');
 app.get('/api/today', (req, res) => {
     try {
         res.json(buildTodayData({ decayDays: getGateConfig().decayDays }));
+    } catch (err) {
+        res.status(500).json(errorBody(err));
+    }
+});
+
+// When reviews come due, for a phone's reminder and widget, and what the
+// all-courses review screen opens with (server/dueTimes.js).
+app.get('/api/due-times', (req, res) => {
+    try {
+        res.json(dueTimes());
+    } catch (err) {
+        res.status(500).json(errorBody(err));
+    }
+});
+
+app.get('/api/review', (req, res) => {
+    try {
+        res.json(reviewStart());
     } catch (err) {
         res.status(500).json(errorBody(err));
     }

@@ -17,7 +17,8 @@ const HELD = new Set(['paused', 'waiting']);
 const NOT_PHOTO_CARD = 'f.photo_uuid IS NULL';
 import { getGhostQuestions } from './dailyPlan.js';
 import { getNodeMasteryDetail, checkMasteryEligibility, updateMasteryFromAttempt, recordOnce } from './mastery.js';
-import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER } from './today.js';
+import { OPEN_LEAF, OPEN_WORK_LEAF, PLANNED_WORK, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER, dueReviewCounts } from './today.js';
+import { getOrderedLeaves } from './promptContext.js';
 import { hasPhaseSql } from './creationState.js';
 import { sanitizeQuestionMedia } from './agentic.js';
 import { GUESS_BY_FORMAT, normalizeQuestionFormat } from './answerFormats.js';
@@ -30,6 +31,7 @@ import { projectTeaches } from './nodeRole.js';
 import { IN_DAY, studyDay, studyToday } from './studyDay.js';
 import { refreshTopicDates } from './topicDates.js';
 import { drawFromNode, parseSavedKey, logAsked, bankPartLookup } from './questionLog.js';
+import { weakestRound } from './weakest.js';
 import { feedAnswerIsProof, feedBankQuestion, bankRefOfFeedKey } from './questionTrust.js';
 import { HELP, logAnswers, readTiming, verdictOfResult } from './answerLog.js';
 import { measureAnswer } from './answerMeasures.js';
@@ -706,11 +708,15 @@ let nextTopicStmt = null;
  * practice: on a finished topic's page, `{ nodeId, rounds }` after the learner
  *   pressed Practice `rounds` times: that many rounds of the topic's own bank,
  *   less what the page already holds of it.
+ * weakest: with `projectId`, practice from that course's weakest topics
+ *   (server/weakest.js): `{ section, rounds }`, the section they are under
+ *   (null: the whole course) and how many rounds the learner asked for.
  * newVersionOf: `(nodeId) => 'writing' | 'failed' | null` for a finished
  *   topic's new version (`feedGen.newVersionState`); without it, a version
  *   asked for counts as being written.
  */
-export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, nextLessonOf = null, updates = false, now = new Date(), courses = [], practice = null, newVersionOf = null } = {}) {
+export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, nextLessonOf = null, updates = false, now = new Date(), courses = [], practice = null, weakest = null, newVersionOf = null } = {}) {
+    if (weakest) return weakestPage(projectId, weakest, excludeKeys, gate);
     // The learner's day as the instants it spans: every "today" counter below
     // counts what was stamped inside it (server/studyDay.js).
     const day = studyDay();
@@ -718,7 +724,8 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     const fs = getFeedSettings();
     // Three scopes, one stream: everything (no argument) by urgency; a PROJECT
     // the same way for one course; a TOPIC reads what the learner pointed at,
-    // schedule ignored. A new way to start learning is a new scope here, never
+    // schedule ignored. (A fourth, practice of the weakest topics, holds only
+    // saved questions: `weakestPage`.) A new way to start learning is a new scope here, never
     // a second composer.
     const scoped = Number.isInteger(nodeId) && nodeId > 0;
     const projectScope = !scoped && Number.isInteger(projectId) && projectId > 0 ? projectId : null;
@@ -818,12 +825,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // Who wrote that reading, for its 'Written by AI' mark: `{ model }` when a
     // model wrote the Overview or a Material note (`generated_by` covers a row's
     // description; the `notes` column is the learner's), else null. A blank
-    // stamp is none; a stamp is `aiProvenance()` JSON or a bare id.
-    const stampedModel = (s) => {
-        let v = s.trim();
-        if (v.startsWith('{')) { try { v = JSON.parse(v)?.model; } catch { v = null; } }
-        return typeof v === 'string' && v.trim() ? v.trim() : null;
-    };
+    // stamp is none.
     const overviewWriterOf = (f) => {
         const stamps = [];
         if (f.description?.trim()) stamps.push(nodeStampStmt.get(f.nodeId)?.generated_by);
@@ -1712,6 +1714,49 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     return { items, exhausted, topics: topicUuids(items), transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null, topicCards };
 }
 
+/** The model named by a row's `generated_by`: `aiProvenance()` JSON or a bare id. */
+function stampedModel(s) {
+    let v = s.trim();
+    if (v.startsWith('{')) { try { v = JSON.parse(v)?.model; } catch { v = null; } }
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+}
+
+/**
+ * A page of practice from a course's weakest topics: saved questions only, in
+ * one mixed set. A whole round fits any page, so the page is always the last
+ * one until the learner asks for another round. Each question brings its topic's
+ * Overview, offered under a miss: no model is needed to read it.
+ */
+function weakestPage(projectId, { section = null, rounds = 1 }, excludeKeys, gate) {
+    const held = new Set();
+    for (const key of excludeKeys) {
+        const s = parseSavedKey(key);
+        if (s) held.add(`${s.quizId}:${s.index}`);
+    }
+    const course = db.prepare('SELECT id, name, color FROM live_projects WHERE id = ?').get(projectId);
+    const { questions, left, title, topics } = weakestRound(projectId, { section, rounds, held, gate });
+    const topicRow = db.prepare('SELECT description, generated_by FROM live_nodes nodes WHERE id = ?');
+    const overviewOf = (nodeId) => {
+        const { description, generated_by: stamp } = topicRow.get(nodeId) ?? {};
+        if (!description?.trim()) return {};
+        return { overview: { markdown: description.trim(), ...(stamp?.trim() ? { writtenBy: { model: stampedModel(stamp) } } : {}) } };
+    };
+    const items = questions.map(({ quizId, index, question, nodeId, nodeTitle }) => ({
+        key: `savedq-${quizId}-${index}`, kind: 'question', feedItemId: null,
+        nodeId, projectId, projectName: course?.name, projectColor: course?.color, nodeTitle,
+        question,
+        source: 'saved',
+        practice: true,
+        mixed: true,
+        ...overviewOf(nodeId),
+    }));
+    return {
+        items, exhausted: true, topics: topicUuids(items), transfers: {}, placements: {},
+        lessonWrite: null, lessonWrites: {}, courseNext: {}, capacity: null, topicCards: null,
+        weakest: { section, title, topics, left },
+    };
+}
+
 /** The uuid of every topic on the page, by number: an answer kept by a page with no connection names its topic by both (server/answerTime.js). */
 function topicUuids(items) {
     const uuidOf = db.prepare('SELECT uuid FROM live_nodes nodes WHERE id = ?').pluck();
@@ -1719,7 +1764,27 @@ function topicUuids(items) {
     return Object.fromEntries([...ids].map(id => [id, uuidOf.get(id)]));
 }
 
-/** Slim header for the feed shell: today's activity, catch-up state, deadline chip. */
+/**
+ * The topics the plan has for today, course by course, each course in the order
+ * it is taught. As many as `/api/today` counts and as a phone's reminder and
+ * widget say (`topicsPlanned`, dueTimes.js), so the page they open names them.
+ */
+function topicsToday(today) {
+    const rows = db.prepare(`
+        SELECT n.id AS nodeId, n.title, n.project_id AS projectId, p.name AS project
+        FROM plan_nodes n
+        ${ACTIVE_PROJECT_JOIN}
+        WHERE ${PLANNED_WORK} AND n.scheduled_start <= ? AND n.scheduled_end >= ?
+        ORDER BY p.position ASC, p.created_at ASC, p.id ASC
+    `).all(today, today);
+    const courses = Map.groupBy(rows, r => r.projectId);
+    return [...courses].flatMap(([projectId, topics]) => {
+        const place = new Map(getOrderedLeaves(projectId).map((leaf, i) => [leaf.id, i]));
+        return topics.sort((a, b) => place.get(a.nodeId) - place.get(b.nodeId));
+    });
+}
+
+/** Slim header for the feed shell: today's activity, today's topics, catch-up state, deadline chip. */
 /**
  * @param {{ capacity?: ReturnType<typeof libraryCapacity>|null, plan?: boolean }} [opts]
  *   `capacity`: the library's week when the caller has it. `plan: false` returns the
@@ -1830,8 +1895,9 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
         }
     }
 
+    const reviews = dueReviewCounts().reduce((n, course) => n + course.count, 0);
     // `away`: Today has a card about a day off or a catch-up (`GET /api/breaks`).
-    return { date: today, stats, catchUp, deadline, away: newCardsWait() };
+    return { date: today, stats, topics: topicsToday(today), reviews, catchUp, deadline, away: newCardsWait() };
 }
 
 /**

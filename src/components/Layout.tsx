@@ -262,10 +262,13 @@ export default function Layout({ children }: { children: ReactNode }) {
         // a browser-history rewind. Walking `history.go(-1)` here retraced every
         // node the user had visited inside the project one entry at a time, so a
         // single click rarely escaped the project. Instead: an open node detail
-        // closes back to the workspace list; a bare workspace exits to the
+        // closes back to the workspace list; practice of the weakest topics to
+        // the course page that offers it; a bare workspace exits to the
         // projects grid. Predictable regardless of how deep the history stack is.
         if (view === 'workspace') {
+            const { workspaceView, setWorkspaceView } = useStore.getState();
             if (selectedNodeId != null) selectNode(null);
+            else if (workspaceView === 'practice') setWorkspaceView('dashboard');
             else closeProject();
             return;
         }
@@ -302,7 +305,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     const place = view === 'workspace' ? currentProject?.name
         : view === 'settings' ? t("Settings")
             : view === 'teacher' ? t("Screen teacher")
-                : globalTabs.find((g) => g.key === view)?.label;
+                : view === 'review' ? t("Review")
+                    : globalTabs.find((g) => g.key === view)?.label;
     const mainRef = useRef<HTMLElement | null>(null);
     // A new page says where it is: the tab title, one polite announcement (a
     // client-side route change is silent to a screen reader otherwise), and
@@ -557,12 +561,12 @@ export default function Layout({ children }: { children: ReactNode }) {
                             )}
                         </nav>
                     ) : (
-                        // The Settings screen carries its own h1 (like Atlas and Schedule);
-                        // naming it here as well put the word on screen twice, so the
+                        // Settings, the screen teacher and Review carry their own h1;
+                        // naming them here as well put the word on screen twice, so the
                         // header holds only the back arrow there.
-                        view === 'settings' ? null : (
-                            <h1 title={view === 'workspace' ? currentProject?.name : undefined} dir="auto" className="min-w-0 own-text text-body font-semibold leading-tight text-strong line-clamp-2 break-words">
-                                {view === 'workspace' && currentProject?.name}
+                        view !== 'workspace' ? null : (
+                            <h1 title={currentProject?.name} dir="auto" className="min-w-0 own-text text-body font-semibold leading-tight text-strong line-clamp-2 break-words">
+                                {currentProject?.name}
                             </h1>
                         )
                     )}

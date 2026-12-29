@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
-import { AlertTriangle, Check, Code2, Copy, Download, Loader2, Maximize2, MessageSquareWarning, Minimize2, MoreHorizontal, Brush, Hourglass, PenLine, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Check, Code2, Copy, Download, Flag, Loader2, Maximize2, MessageSquareWarning, Minimize2, MoreHorizontal, Brush, Hourglass, PenLine, Wrench, X } from 'lucide-react';
 import { isQuestionSurface, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
-import { isVisualBrief, isUndrawnError, type UndrawnReason, isConnectionFailure } from './resolveBrief';
+import { isVisualBrief, isUndrawnError, type UndrawnReason, isConnectionFailure, waitsForPermission } from './resolveBrief';
 import { buildSignal, buildWatchChange, NOTHING_WATCHED, type BuildWatched } from './buildWatch';
 import { visualOrigin } from '../../utils/taskPlace';
 import { readVisualPalette } from './palette';
@@ -27,6 +27,9 @@ import { useWordsFit } from '../../hooks/useWordsFit';
 import { announce } from '../../utils/a11y';
 import { motionReduced } from '../../utils/accessibility';
 import { scrolledFromStart } from '../../utils/direction';
+import { ReportedNote, ReportItemDialog } from '../ui/ReportItem';
+import { useItemReports, useReportOn } from '../../utils/itemReportStore';
+import { visualRef } from '../../utils/itemReports';
 import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
 import ScrollMeter from './ScrollMeter';
 import { percent } from '../../utils/percent';
@@ -576,7 +579,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // output (the effect re-runs on repairedCode). One shot per source; on a
     // repeat failure we fall through to the error card. Manual retries reset the
     // guard so the button can try again.
-    const runRepair = (badCode: string, message: string) => {
+    const runRepair = (badCode: string, message: string, unasked = false) => {
         repairTriedRef.current = true;
         // A rebuild still running is superseded: stop listening to it, or its
         // end would clear the busy state while this repair runs on. Its task is
@@ -599,7 +602,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         api.repairVisual(kind, badCode, message, controller.signal, p => {
             if (controller.signal.aborted) return;
             setRepairProgress(p);
-        }, undefined, id => { repairTaskRef.current = id; taskId = id; }, originRef.current)
+        }, undefined, id => { repairTaskRef.current = id; taskId = id; }, originRef.current, unasked)
             .then(async ({ code: fixed }) => {
                 if (stale()) return;
                 const trimmed = (fixed || '').trim();
@@ -637,7 +640,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 if (isConnectionFailure(e)) {
                     // The rebuild is a background task and runs on; the same
                     // request re-POSTed joins it (dedupe) and replays.
-                    resumeRef.current = () => runRepair(badCode, message);
+                    resumeRef.current = () => runRepair(badCode, message, unasked);
                     setError(tr(STILL_FIXING));
                     return;
                 }
@@ -837,7 +840,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     setReviseNote(tr("The connection dropped. The rebuild carries on on the server and is picked up when you come back."));
                     return;
                 }
-                setReviseNote('The rebuild could not be reached. Your note was saved.');
+                setReviseNote(waitsForPermission(e) ? tr("Your note was saved.") : tr("The rebuild could not be reached. Your note was saved."));
             })
             .finally(() => {
                 if (repairAbortRef.current === controller) { repairAbortRef.current = null; repairTaskRef.current = null; }
@@ -1148,7 +1151,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 }).then(broken => {
                     if (cancelled) return;
                     setAppFault(broken);
-                    if (!broken && mayRepair) runRepair(activeCode, message);
+                    if (!broken && mayRepair) runRepair(activeCode, message, true);
                     else setStatus('error');
                 });
             });
@@ -1209,6 +1212,20 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const twinId = `visual-twin-${blockId}`;
     const sourceVisible = showSource || status === 'error';
 
+    // Reported, the drawing is not shown: its card is the title and the way back.
+    // In a question it stays: the question is still asked, and asks about it.
+    // By the source, never by a repair of it: a repair is written anew on the
+    // next visit unless the host stores it, and then it is the source. A
+    // redraw of the same source keeps the report it had.
+    const [drawnSource, setDrawnSource] = useState<string | null>(null);
+    useEffect(() => { if (status !== 'pending') setDrawnSource(status === 'ok' ? debouncedCode : null); }, [status, debouncedCode]);
+    const reportable = !live && (status === 'ok' || (status === 'pending' && drawnSource === debouncedCode));
+    const reportRef = useMemo(() => (reportable ? visualRef(kind, debouncedCode) : null), [reportable, kind, debouncedCode]);
+    const report = useReportOn(reportRef);
+    const [reportOpen, setReportOpen] = useState(false);
+    const [reportedHere, setReportedHere] = useState(false);
+    useEffect(() => { if (reportRef) void useItemReports.getState().load([reportRef]); }, [reportRef]);
+
     // Save: a GIF of an animation, a PNG of anything still, bare or on a
     // captioned card. Only once something has rendered — there is nothing to
     // save before that, and nothing to save from an iframe (p5, widget), whose
@@ -1243,14 +1260,26 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         </div>
     );
 
+    // Beside the drawing's own card, which stays mounted and hidden, so Undo
+    // shows it again without drawing it again.
+    const keptForQuestion = isQuestionSurface(surface);
+    const reportedNote = report && <ReportedNote report={report} takeFocus={reportedHere} onUndone={() => setReportedHere(false)} />;
+    const reportedCard = report && !keptForQuestion && (
+        <div className="visual-block relative my-4 flex flex-wrap items-center justify-between gap-x-3 rounded-lg border border-line bg-inset ps-4 pe-1.5 py-1.5 text-xs">
+            <span className="text-secondary">{label}</span>
+            {reportedNote}
+        </div>
+    );
+
     return (<>
+        {reportedCard}
         {full && <div aria-hidden="true" className="my-4" style={{ height: fullFrom }} />}
         {/* `relative`: the text twin is `sr-only` (absolute) and must be placed
             against this card, which clips it; otherwise it lands at the foot of
             whatever scrolls the card and makes the page taller than the window. */}
         <div
             ref={wrapperRef}
-            className={`visual-block ${full ? 'visual-block-full outline-none' : 'relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700'}`}
+            className={`visual-block ${reportedCard ? 'hidden' : ''} ${full ? 'visual-block-full outline-none' : 'relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700'}`}
             {...(full ? { role: 'dialog', tabIndex: -1, 'aria-modal': true, 'aria-label': twin.title || label } : {})}
         >
             {ghost(rowGhostRef, label)}
@@ -1340,7 +1369,22 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     {/* A brief is words, and so may a widget's source be: that is no code. */}
                     {sourceIsBrief || kind === 'widget' ? tr("Copy") : tr("Copy code")}
                 </MenuItem>
+                {reportable && !report && (
+                    <MenuItem icon={<Flag className="w-4 h-4" />} onSelect={fromMenu(() => setReportOpen(true))}>
+                        {tr("Report this drawing")}
+                    </MenuItem>
+                )}
             </MenuPopover>
+            {reportOpen && reportRef && (
+                <ReportItemDialog
+                    itemRef={reportRef}
+                    surface={surface?.startsWith('assistant') ? 'assistant' : 'topic'}
+                    writer={null}
+                    visual={{ kind, code: debouncedCode, nodeId, messageId }}
+                    onClose={() => setReportOpen(false)}
+                    onReported={() => { setReportOpen(false); setReportedHere(true); }}
+                />
+            )}
 
             <ExportVisualModal
                 open={exportOpen}
@@ -1530,6 +1574,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 <ScrollMeter stageRef={containerRef} on={status === 'ok'} />
             </div>
             {status === 'ok' && twinHasBody(twin) && <TwinText id={twinId} twin={twin} />}
+            {reportedNote && keptForQuestion && (
+                <div className="flex justify-end border-t border-line px-4 py-1">{reportedNote}</div>
+            )}
 
             {/* A brief (or a widget spec) that is not built. Not an error and
                 not styled as one: while the reply is live this is the NORMAL

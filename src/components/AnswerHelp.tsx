@@ -55,7 +55,8 @@ export default function AnswerHelp({ nodeId, nodeTitle, question, correctAnswer,
 
     return (
         <div className="mt-3">
-            <div className="flex flex-wrap items-center gap-1">
+            {/* Pulled out by the buttons' own padding: their icons start where the text above does. */}
+            <div className="flex flex-wrap items-center gap-1 -mx-3">
                 {!explanation && (
                     <Button
                         variant="quiet"
