@@ -71,8 +71,8 @@ const HOME_ENDS = [
     k("That's everything for now — come back later or open a course to go deeper."),
     k("That's everything for now from the courses on this device. Your other courses are on your computer."),
 ];
-/** The notice of a day off ends the stream in its own words. */
-const ENDED = [...HOME_ENDS, 'Nothing is planned and your reviews wait.'];
+/** The notices of a day off and of cards that wait for the computer end the stream in their own words. */
+const ENDED = [...HOME_ENDS, 'Nothing is planned and your reviews wait.', 'Cards that ask with a picture or a sound wait for your computer.'];
 
 /**
  * ONE STREAM, FOUR SCOPES — the same component draws all of them, because
