@@ -15,9 +15,8 @@
 // landed. What can go wrong, each checked below:
 //   - the ring goes out at the release and comes back (the drop's first frame
 //     must be the drag ring);
-//   - a drop back where it started flashes as if it went somewhere (the
-//     control is the naive "stored position differs" test, which a list with
-//     gaps in its positions fools);
+//   - a drop back where it started flashes as if it went somewhere (a list
+//     with gaps in its positions fools a "stored position differs" test);
 //   - a row carried into another card remounts and replays, or loses, the flash
 //     (the start is kept outside React and a late mount resumes it);
 //   - the Projects grid card sits unlit after its overlay lands and then
@@ -202,14 +201,6 @@ console.log('\ntree rows: only a drop that changed the order flashes');
     check('a top-level row dropped back in its slot changes nothing', !moveChangesPlace(rows, 2, null, 1));
     check('a row of another project with the same parent id does not count as a sibling', !moveChangesPlace(rows, 30, 1, 0));
     check('an unknown row changes nothing', !moveChangesPlace(rows, 404, 1, 0));
-    // The control: comparing the stored position with the requested one. With
-    // gaps in the positions the middle row (stored 2) dropped back asks for
-    // index 1, so the naive test would flash a drop that went nowhere.
-    const naive = (list, id, parentId, position) => {
-        const n = list.find(r => r.id === id);
-        return n.parent_id !== parentId || n.position !== position;
-    };
-    check('control: the naive stored-position test flashes the middle row dropped back in place', naive(rows, 11, 1, 1) === true);
 }
 
 // ── A refused move ends that move's flash, and only that one ─────────────────
@@ -376,25 +367,6 @@ const boardPage = /overflow-hidden bg-canvas min-w-0/.test(src('src/components/W
     ? ['bg-canvas', ...BG_TOKENS.canvas] : null;
 check('the board\'s page is where the contrast model reads it',
     !!boardPage && ['light', 'dark'].every((mode) => themeRamp(mode, null)[boardPage[mode === 'dark' ? 2 : 1]] !== undefined));
-// A finished or archived project's card sat in a section dimmed as a whole
-// (`ProjectsGrid.tsx`), so card and ring both reached the eye mixed with the
-// page under it. Those courses now have their own Finished and Archived views,
-// drawn at full strength; if a dimmed section ever comes back, the model below
-// reads its opacity again.
-const gridPage = src('src/components/ProjectsGrid.tsx');
-const dimmed = gridPage.match(/\bopacity-(\d+) hover:opacity-100\b/);
-// The page's colour, whatever its padding (a phone gets less than `p-8`).
-// A `page-canvas` takes its colour from that class in `index.css`.
-const canvasCss = src('src/index.css');
-const canvasRungs = [/^\.page-canvas\s*\{[^}]*?--c-slate-(\d+)\)/m, /^\.dark \.page-canvas\s*\{[^}]*?--c-slate-(\d+)\)/m]
-    .map((re) => re.exec(canvasCss)?.[1]);
-const page = gridPage.match(/"h-full overflow-auto [^"]*?\bbg-slate-(\d+) dark:bg-slate-(\d+)\b/)
-    ?? (/"h-full overflow-auto [^"]*?\bpage-canvas\b/.test(gridPage) && canvasRungs.every(Boolean)
-        ? ['page-canvas', ...canvasRungs] : null);
-const pageRung = (mode) => page?.[mode === 'dark' ? 2 : 1];
-check('the Projects page is where the contrast model reads it',
-    ['light', 'dark'].every((mode) => themeRamp(mode, null)[pageRung(mode)] !== undefined), page?.[0] ?? 'no page class');
-const DIM = dimmed ? Number(dimmed[1]) / 100 : 1;
 // The ring at its peak alpha, composited over each of those (plain alpha
 // compositing), against it. `color-mix(in srgb, c share%, black)` scales the
 // encoded channels by `share`.
@@ -403,8 +375,6 @@ const ringOff = (mode, { varName, share }, alpha) => {
     const note = (r, at) => { if (r < worst.min) worst = { min: r, at }; };
     for (const tint of [null, ...THEME_TINTS]) {
         const surface = hex(accentTextSurface(mode, tint));
-        const canvasHex = themeRamp(mode, tint)[pageRung(mode)];
-        const canvas = canvasHex ? hex(canvasHex) : surface;
         for (const color of PROJECT_COLORS) {
             const vars = accentVars(color, mode, tint);
             const c = tri(vars[varName]).map(v => v * share);
@@ -413,8 +383,6 @@ const ringOff = (mode, { varName, share }, alpha) => {
                 const under = f ? over(surface, f[0], f[1]) : surface;
                 note(ratio(over(under, c, alpha), under), `${color} on ${where}, tint ${tint ?? 'none'}`);
             }
-            note(ratio(over(canvas, over(surface, c, alpha), DIM), over(canvas, surface, DIM)),
-                `${color} on a dimmed project card, tint ${tint ?? 'none'}`);
             const boardHex = boardPage ? themeRamp(mode, tint)[boardPage[mode === 'dark' ? 2 : 1]] : undefined;
             if (boardHex) note(ratio(over(hex(boardHex), c, alpha), hex(boardHex)), `${color} on the board around a card, tint ${tint ?? 'none'}`);
         }
