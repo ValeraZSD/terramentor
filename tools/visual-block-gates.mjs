@@ -5,7 +5,7 @@
 //
 // Why this exists: a ```animation brief with no cached drawing threw a plain
 // Error out of resolveVisualSpec, and VisualBlock drew it as the amber
-// "Couldn't render this animation: … Use Fix with AI" card — over the NORMAL
+// "Couldn't draw this: … Use Fix with AI" card — over the NORMAL
 // state of every brief while its reply is still streaming, and of every brief
 // re-read from history. The learner read it as a failure, because it was
 // styled as one. The state is `undrawn` now, with its own calm card, and this
@@ -384,7 +384,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
 // ---- "Fix": a rebuild from the learner's note ------------------------------
 //
 // A rebuild that is cancelled, or brings back the same drawing, leaves the block
-// as it was: a good drawing stays on screen, not behind "Couldn't render:
+// as it was: a good drawing stays on screen, not behind "Couldn't draw this:
 // render failed", and a block that never drew keeps its error card and its Fix
 // with AI instead of being marked drawn with nothing drawn. The footer
 // names the job running NOW, and the panel hands focus back to its button.
@@ -394,7 +394,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     const stage = () => host.querySelector('.visual-block-stage');
     const stageShown = () => !!stage() && !stage().classList.contains('hidden') && !!stage().querySelector('svg[data-drawn]');
     const errorCard = () => /couldn't be drawn/.test(text());
-    const footer = () => text().match(/(Rebuilding|Repairing) graph/)?.[1] ?? null;
+    const footer = () => text().match(/(Rebuilding|Repairing)…/)?.[1] ?? null;
     const typeNote = async (value) => {
         const area = host.querySelector('textarea');
         if (!area) return;

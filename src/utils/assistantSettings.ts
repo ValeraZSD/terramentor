@@ -3,6 +3,7 @@ import { MIN_SPEECH_RATE, MAX_SPEECH_RATE } from './accessibility';
 import i18n, { LANGUAGES, k, languageByName } from '../i18n';
 import { num, NUMBER_STYLES, AUTO as NUMBER_AUTO } from './numberFormat';
 import { parseCssColor } from './color';
+import { percent } from './percent';
 
 /**
  * The assistant's second marker: `[[set:key:value]]`.
@@ -182,7 +183,7 @@ export function settingValueName(key: SettingKey, value: string | number): strin
     if (key === 'theme') return i18n.t(THEME_LABELS[v as ThemeChoice] ?? v);
     if (isChoiceKey(key)) return i18n.t(ownEntry<string>(CHOICE_SETTINGS[key].values, v) ?? v);
     if (isSwitchKey(key)) return v === 'on' ? i18n.t("On") : i18n.t("Off");
-    if (key === 'ui_scale' || key === 'speech_rate') return i18n.t("{{pct}}%", { pct: num(Number(v)) });
+    if (key === 'ui_scale' || key === 'speech_rate') return percent(Number(v));
     if (key === 'number_format') return v === NUMBER_AUTO ? i18n.t("Automatic") : v;
     if (key === 'ui_language') return v === 'auto' ? i18n.t("Automatic") : LANGUAGES.find(l => l.code === v)?.name ?? v;
     const table = key === 'accent_color' ? ACCENT_NAMES : { ...TINT_NAMES, warm: TINT_WORDS.warm };

@@ -51,6 +51,7 @@ import { recordedFrom, undoSettingEdit } from './settingChanges.js';
 import { aiConfigured } from './ai.js';
 import { createAskedDeck, startWordListWork, wordListStatus } from './wordListDeck.js';
 import { scheduleSearchWords } from './searchWords.js';
+import { PICTURE_SIDES } from '../src/utils/wordList.ts';
 
 /** What a saved link's title is cut to. */
 export const LINK_TITLE_MAX = 200;
@@ -348,6 +349,7 @@ function wordListNow(projectId) {
     return {
         live: !!db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId),
         cards, words: left?.words ?? 0, running: !!left?.running, held: !!left?.held, choosing: !!left?.choosing,
+        ...(left?.subject ? { photos: left.photos ?? 0 } : {}),
     };
 }
 
@@ -357,10 +359,11 @@ const lastFrom = (source, kind) => source && db.prepare('SELECT target_id FROM a
  * Make the deck of a proposed word list, on the learner's press, and start the
  * task that chooses its words and writes its cards. The same proposal pressed
  * again (twice, after a reload, on another screen) finds the deck it made for
- * as long as that deck is there. The route has judged both languages.
+ * as long as that deck is there. The route has judged both languages. With no
+ * `wordLanguage` it is a deck on any subject, its cards in `translateTo`.
  */
-export function makeAssistantWordList({ name, about, count, wordLanguage, translateTo, color, source }, { origin } = {}) {
-    const title = projectName(String(name ?? '')) ?? 'Word list';
+export function makeAssistantWordList({ name, about, count, wordLanguage = null, translateTo, pictures = null, besides = null, color, source }, { origin } = {}) {
+    const title = projectName(String(name ?? '')) ?? (wordLanguage ? 'Word list' : 'New deck');
     const from = typeof source === 'string' && source ? source.slice(0, 80) : null;
     const made = db.transaction(() => {
         const before = lastFrom(from, 'word_list');
@@ -368,6 +371,7 @@ export function makeAssistantWordList({ name, about, count, wordLanguage, transl
         if (!aiConfigured()) throw new EditError(409, 'Writing it needs an AI connection.');
         const { projectId } = createAskedDeck({
             name: title, about: String(about ?? '').replace(/\s+/g, ' ').trim(), count, wordLanguage, translateTo,
+            pictures: PICTURE_SIDES.includes(pictures) ? pictures : null, besides: Number.isInteger(besides) ? besides : null,
             color: projectColour(String(color ?? '')) ?? undefined,
         });
         // The name is the model's, like the words.

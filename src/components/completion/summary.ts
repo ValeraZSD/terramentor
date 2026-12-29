@@ -15,6 +15,7 @@
  * than laid out: the grid has to hold two tiles as well as it holds six.
  */
 import type { ProjectCompletion } from '../../types';
+import { percent } from '../../utils/percent';
 
 export interface SummaryStat {
     /** Stable, for keys and for the gate to name a tile without its label. */
@@ -65,7 +66,7 @@ export function completionStats(data: ProjectCompletion, text: SummaryText): Sum
     if (data.time && data.time.totalMs > 0) add('time', true, text.duration(data.time.totalMs, true), sinceLabel(data, text));
     add('reviews', e.reviews > 0, num(e.reviews), t('card reviews', { count: e.reviews }));
     add('answers', e.answers > 0, num(e.answers), t('questions answered', { count: e.answers }));
-    add('accuracy', e.accuracy != null, `${Math.round((e.accuracy ?? 0) * 100)}%`, t('answered correctly'));
+    add('accuracy', e.accuracy != null, percent((e.accuracy ?? 0) * 100), t('answered correctly'));
     // No tile says again what stands beside it: every topic proven is the first
     // tile, and the days studied are in the sentence, so is a run of all of them.
     add('proven', data.mastery.proven > 0 && data.mastery.proven !== topics.completed, num(data.mastery.proven), t('topics proven', { count: data.mastery.proven }));
@@ -91,10 +92,9 @@ export function completionStory({ span, schedule }: Pick<ProjectCompletion, 'spa
     const out: string[] = [];
     if (span) {
         const { calendarDays, studyDays } = span;
-        const values = { days: num(calendarDays), studyDays: num(studyDays) };
         out.push(calendarDays < 2 ? t('Started and finished in one day.')
-            : studyDays >= calendarDays ? t('Studied on every one of {{days}} days.', values)
-                : t('Studied on {{studyDays}} of {{days}} days.', values));
+            : studyDays >= calendarDays ? t('Studied on every one of {{days}} days.', { count: calendarDays, days: num(calendarDays) })
+                : t('Studied on {{studyDays}} of {{days}} days.', { count: calendarDays, days: num(calendarDays), studyDays: num(studyDays) }));
     }
     // Late is stated, never scolded: the date was a plan, and a plan that
     // slipped is the ordinary way a course gets finished at all.

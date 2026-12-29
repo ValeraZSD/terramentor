@@ -90,7 +90,7 @@ const FeedCardShell = forwardRef<HTMLElement, Props>(function FeedCardShell(
                         {(badge || done) && (
                             <div className="ms-auto flex items-center gap-2 shrink-0">
                                 {badge}
-                                {done && <CheckCircle2 className="w-5 h-5 text-emerald-500" aria-label={t("Done")} />}
+                                {done && <CheckCircle2 className="w-5 h-5 text-emerald-500" aria-label={t("Completed")} />}
                             </div>
                         )}
                     </div>

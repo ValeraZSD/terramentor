@@ -6,6 +6,7 @@ import SegmentedControl from '../ui/SegmentedControl';
 import { Explain } from '../ui/Disclosure';
 import { Button } from '../ui/Button';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { percent } from '../../utils/percent';
 
 /** A figure the endpoint does not publish. A dash reads as "nothing here" to
  *  anyone looking at the column and as nothing at all to a screen reader, so the
@@ -184,7 +185,7 @@ export default function ServingEndpointsPicker({
                                                     {ep.completionPrice > 0 ? `$${num(ep.completionPrice, { decimals: 2 })}` : <NotReported label={tr("Not reported")} />}
                                                 </td>
                                                 <td className="py-2 touch:py-3 ps-1.5 text-end align-middle text-sm tabular-nums whitespace-nowrap text-secondary">
-                                                    {ep.uptime !== null ? `${num(Math.round(ep.uptime))}%` : <NotReported label={tr("Not reported")} />}
+                                                    {ep.uptime !== null ? percent(ep.uptime) : <NotReported label={tr("Not reported")} />}
                                                 </td>
                                             </tr>
                                         );

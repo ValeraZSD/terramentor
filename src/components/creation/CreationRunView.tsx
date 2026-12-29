@@ -53,6 +53,7 @@ import { cx } from '../ui/vocabulary';
 import type { GlobeLook } from './CreationGlobe';
 import { ChangeParts, useLeftOut } from './LeftOutParts';
 import { stoppedWords, useRunProgress } from './CreationProgress';
+import PartsQuestion, { untilTime } from './PartsQuestion';
 import RunDetails from './RunDetails';
 import { globeInk } from './globe/globeInk';
 import { foldScene, type PhaseStand, phaseStands, type SceneFrame, type SceneMemory } from './sceneState';
@@ -269,6 +270,10 @@ function RunScreen({ run }: { run: CreationRun }) {
     // ---- leaving
     const [going, setGoing] = useState<Going>('open');
     const [details, setDetails] = useState(false);
+    /** The parts the run asks about, open: by itself once the screen stands there, and from its button. */
+    const [choosing, setChoosing] = useState(true);
+    const { question } = run;
+    useEffect(() => { if (question?.id) setChoosing(true); }, [question?.id]);
     const open = going === 'open';
     const held = open || going === 'pressed';
     const ahead = useRef<{ go: () => void; ready: () => boolean } | null>(null);
@@ -421,6 +426,9 @@ function RunScreen({ run }: { run: CreationRun }) {
     if (run.status === 'complete') {
         now = short ? t("Short course ready") : t("Course fully created!");
         meta = [landed > 0 ? written : null, progress.took].filter(Boolean).join(' · ');
+    } else if (live && question) {
+        now = t("Which parts should it teach?");
+        meta = t("Goes on with the ticked parts at {{time}}", { time: untilTime(question) });
     } else if (live) {
         const building = m.tree.length > 0 && current === 'build';
         now = !building ? (current === 'queued' ? t("Waiting for another course to be written") : label(current, false))
@@ -488,6 +496,9 @@ function RunScreen({ run }: { run: CreationRun }) {
     };
     const studyButton = offersStudy && <Button key="study" {...place(!courseFirst)} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
     const courseButton = offersCourse && <Button key="course" {...place(courseFirst)} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>;
+    // Asked before there is a plan: the button that opens the question stands where Start Studying comes later.
+    const asked = place(true);
+    const askButton = live && question && <Button {...asked} className={cx(asked.className, choosing && 'invisible')} onClick={() => setChoosing(true)}>{t("Choose parts")}</Button>;
     /** Failed with not one part written: there is no half course to open. */
     const nothingMade = run.status === 'error' && !m.tree.length;
     const again = (how: 'primary' | 'plain') => {
@@ -645,9 +656,9 @@ function RunScreen({ run }: { run: CreationRun }) {
                                 ) : null}
                             </div> : (
                                 <div className={cx('grid w-full grid-rows-[repeat(2,minmax(2.75rem,auto))] justify-items-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
-                                    {courseFirst ? [courseButton, studyButton] : [studyButton, courseButton]}
-                                    <Note shown={live && !offersStudy}>{t("You can close this. The creation carries on.")}</Note>
-                                    <Note shown={live && offersStudy}>{t("You can start or close this. The creation carries on.")}</Note>
+                                    {askButton || (courseFirst ? [courseButton, studyButton] : [studyButton, courseButton])}
+                                    <Note shown={live && !offersStudy && !question}>{t("You can close this. The creation carries on.")}</Note>
+                                    <Note shown={live && offersStudy && !question}>{t("You can start or close this. The creation carries on.")}</Note>
                                 </div>
                             )}
                         </div>
@@ -656,6 +667,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             </div>
 
             {details && <RunDetails run={run} onClose={() => setDetails(false)} />}
+            {question && <PartsQuestion key={question.id} runKey={run.key} question={question} isOpen={choosing && open && covered} onClose={() => setChoosing(false)} />}
         </div>
     ), document.body);
 }
