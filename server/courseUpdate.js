@@ -9,7 +9,7 @@ import { importedQuestion, portableQuestion } from './questionTrust.js';
 import { claimUuid } from './courseFiles.js';
 import { BY_APP, revive, softDelete } from './softDelete.js';
 import { k } from './clientError.js';
-import { marksStillTrue, parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
+import { dropStaleVoice, marksStillTrue, parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
 import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
 import { statementCache } from './statements.js';
 import { parseJsonOrNull } from './jsonRepair.js';
@@ -587,8 +587,11 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             // (the learner kept their own wording, took the file's marks): keep
             // only the marks true of the card as it now reads.
             if (['front', 'back', 'extra', 'extra_front', 'say'].some(f => f in o.fields)) {
-                const row = prep(`SELECT f.front, f.back, f.extra, f.extra_front, f.say, p.learning_language FROM live_flashcards f
+                const row = prep(`SELECT f.front, f.back, f.extra, f.extra_front, f.say, f.media, p.learning_language FROM live_flashcards f
                     JOIN live_nodes n ON n.id = f.node_id JOIN live_projects p ON p.id = n.project_id WHERE f.id = ?`).get(o.id);
+                // A server voice's sound of a line the card no longer has goes.
+                const media = row && dropStaleVoice(row.media, row);
+                if (row && media !== row.media) prep('UPDATE flashcards SET media = ? WHERE id = ?').run(media, o.id);
                 if (row?.say != null) {
                     const kept = marksStillTrue(row.say, row, row.learning_language);
                     if (kept !== row.say) prep('UPDATE flashcards SET say = ? WHERE id = ?').run(kept, o.id);

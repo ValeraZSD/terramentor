@@ -291,6 +291,9 @@ export function createWordListDeck({
     });
 
     const { projectId, written, stages, pending } = run();
+    // Nothing for a model to write, or none to write it: no task will reach
+    // the voice, so the cards already here are read now.
+    if (!canStart(pending)) void speakDeck(projectId, learning);
     return {
         projectId,
         name: projectName,
