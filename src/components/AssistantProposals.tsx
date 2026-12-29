@@ -1885,8 +1885,10 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
             : list.choosing ? <ActionState tone="unsure">{t("The cards are not chosen yet.")}</ActionState>
                 : <>
                     {(list.cards > 0 || list.words === 0) && <ActionState tone="done" plain={list.words > 0 || !!list.photos}>{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>}
-                    {list.photos ? <ActionState tone="unsure">{t("{{fmt}} cards wait for a photo.", { count: list.photos, fmt: num(list.photos) })}</ActionState>
-                        : list.words > 0 && <ActionState tone="unsure">{subject ? t("{{fmt}} cards are not written yet.", { count: list.words, fmt: num(list.words) })
+                    {list.photos ? <>
+                        <ActionState tone="unsure">{t("{{fmt}} cards wait for a photo.", { count: list.photos, fmt: num(list.photos) })}</ActionState>
+                        {!!list.unwritten && <ActionState tone="unsure">{t("{{fmt}} cards are not written yet.", { count: list.unwritten, fmt: num(list.unwritten) })}</ActionState>}
+                    </> : list.words > 0 && <ActionState tone="unsure">{subject ? t("{{fmt}} cards are not written yet.", { count: list.words, fmt: num(list.words) })
                             : t("{{fmt}} words do not have a card yet.", { count: list.words, fmt: num(list.words) })}</ActionState>}
                 </>
         : !ready ? <ActionState plain>{t("Writing it needs an AI connection.")}</ActionState>
@@ -1913,7 +1915,8 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
                 {proposal.about && <p dir="auto" className="text-help leading-6 text-normal break-words">{proposal.about.charAt(0).toUpperCase() + proposal.about.slice(1)}</p>}
                 {!deck && !declined && !ended && (!subject || subject.pictures || proposal.count >= most) && (
                     <p className="text-help text-muted">
-                        {!subject ? t("Leaves out the words you already have.") : subject.pictures === 'front' ? t("Free photos from Wikimedia Commons, with their authors named. A card with no sure photo is left out.")
+                        {!subject ? t("Leaves out the words you already have. Looks up each word on Wikimedia Commons for a person's recording. Your device's voice reads the rest, if it knows the language.")
+                            : subject.pictures === 'front' ? t("Free photos from Wikimedia Commons, with their authors named. A card with no sure photo is left out.")
                             : subject.pictures && t("Free photos from Wikimedia Commons, with their authors named. A card with no sure photo stays without one.")}
                         {proposal.count >= most && <> {subject ? t("At most {{max}} cards at a time.", { max: num(most) }) : t("A list holds at most {{max}} words.", { max: num(most) })}</>}
                     </p>

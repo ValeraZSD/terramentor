@@ -376,8 +376,11 @@ on sync, and the architecture has to make that claim *checkable* (see [SECURITY.
   from its topic's links (setting `lesson_reads_links`), the web lookups an answer
   makes when that switch is on (plus any hosted search engine you saved a key
   for), Wikimedia Commons for photos of a topic learned by sight (while a course is
-  created, setting `creation_find_photos`, and when you press Look again; and for
-  an assistant answer's photo lookup while the web lookups switch is on), Google's
+  created, setting `creation_find_photos`, and when you press Find photos or Look again; when you press Search for a picture
+  to make cards from; for
+  an assistant answer's photo lookup while the web lookups switch is on; and, when you
+  press Make the deck on a deck the assistant proposed, its photos or the recordings of
+  its words), Google's
   Gemini Live during a talk with the tutor or a screen-teacher session, the update
   check when you ask for one or turn the automatic check on, and on
   the desktop app the update download when you press the update button. With sync

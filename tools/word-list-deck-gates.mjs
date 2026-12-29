@@ -503,6 +503,7 @@ check('...and on a deck with nothing waiting it is a 404', none.status === 404);
 
 // ---------------------------------------------------------------------------
 console.log('\n--- 6. a list asked for in a chat ---');
+const { setPhotoFetchForTest } = await import(new URL('server/topicPhotos.js', root).href); setPhotoFetchForTest(async () => Response.json({})); // an asked list looks for recordings: never the real archive
 const { WORD_ASK_MAX } = reader;
 const { softDelete } = await import(new URL('server/softDelete.js', root).href);
 const setWords = (...rounds) => { chooses = rounds; chooseFrom = prompts.choose.length; };
@@ -727,20 +728,29 @@ check('a cancel before the run started leaves no deck either', !isLive(queuedAsk
 
 // ---------------------------------------------------------------------------
 console.log('\n--- 7. a deck on any subject ---');
-const { setPhotoFetchForTest } = await import(new URL('server/topicPhotos.js', root).href);
 // The archive: what it says of its photo of each thing. It files the wren's search under another bird.
 const FILES = { 'Turdus merula': 'Turdus merula male.jpg', 'Pica pica': 'Pica pica in Utrecht.jpg', 'Troglodytes troglodytes': 'Garden bird.jpg', 'Corvus corax': 'Corvus corax.jpg', France: 'France, Paris.jpg', Spain: 'Spain, Madrid.jpg' };
-let archive = 'up', searches = [];
+let archive = 'up', searches = [], onSearch = null, text = (value) => ({ value });
+const SPOKEN = { 'Nl-raam.ogg': ['cc0', 'Ann Lee'], 'Nl-dak.ogg': ['cc-by-sa-4.0', 'Ann Lee'], 'Nl-zolder.ogg': ['gfdl', 'Ann Lee'], 'LL-Q7411 (nld)-Bo Ek-trap.wav': ['cc0', 'Speaker: Bo Ek Recorder: Bo Ek'], 'LL-Q7411 (nld)-Bo Ek-boter-stroop.wav': ['cc0', 'Bo Ek'], 'Nl-kelder.ogg': ['cc0', 'Ann Lee', 9] }; // recordings: under the usual file name, or Lingua Libre's
+function recordings(u) {
+    const word = /intitle:"([^"]+)"$/.exec(u.searchParams.get('gsrsearch') ?? '')?.[1];
+    searches.push(word ?? u.searchParams.get('titles')), onSearch?.();
+    const titles = word ? Object.keys(SPOKEN).filter(t => t.startsWith('LL-') && t.endsWith(`${word}.wav`)) : u.searchParams.get('titles').split('|').map(t => t.slice(5)).filter(t => SPOKEN[t]);
+    return Response.json({ query: { pages: titles.map(t => ({ title: `File:${t}`, videoinfo: [{ ...(u.searchParams.get('viprop').includes('size') && { duration: SPOKEN[t][2] ?? 1.2 }), descriptionurl: `https://commons.wikimedia.org/wiki/File:${t.replace(/ /g, '_')}`, mime: 'audio/wav',
+        derivatives: [{ type: 'audio/mpeg', src: `https://upload.wikimedia.org/wikipedia/commons/transcoded/a/ab/x/x.mp3?f=${encodeURIComponent(t)}` }],
+        extmetadata: { License: text(SPOKEN[t][0]), Artist: text(SPOKEN[t][1]) } }] })) } });
+}
 setPhotoFetchForTest(async (url) => {
     const u = new URL(url);
     if (archive === 'away') throw new Error('offline');
+    if (u.pathname.endsWith('.mp3')) return new Response(Buffer.from(`ID3${u.search}`.padEnd(64, ' ')), { headers: { 'content-type': 'audio/mpeg' } });
+    if (u.searchParams.has('titles') || u.searchParams.get('gsrsearch')?.startsWith('filetype:audio')) return recordings(u);
     if (u.hostname !== 'commons.wikimedia.org') return new Response(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 0x11, 8, 2, 0x58, 3, 0xc0, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]), Buffer.from(u.pathname)]), { headers: { 'content-type': 'image/jpeg' } });
     const byTitle = u.searchParams.has('gpssearch');
     const q = (u.searchParams.get('gpssearch') ?? u.searchParams.get('gsrsearch')).replace(/ filetype:.*$/, ''), file = FILES[q]?.replace(/ /g, '_');
     searches.push(q);
     if (archive === 'refuses') return Response.json({ error: { code: 'cirrussearch-regex-syntax-error' } });
     if (archive === 'full' && (!byTitle || q === 'Pica pica')) return Response.json({ error: { code: 'cirrussearch-too-busy-error' } });
-    const text = (value) => ({ value });
     return Response.json({ query: { pages: file ? [{ title: `File:${FILES[q]}`, index: 1, imageinfo: [{
         url: `https://upload.wikimedia.org/wikipedia/commons/a/ab/${file}`, descriptionurl: `https://commons.wikimedia.org/wiki/File:${file}`,
         thumburl: `https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/${file}/960px-${file}`, thumbwidth: 960, thumbheight: 600, width: 1600, height: 1000, mime: 'image/jpeg',
@@ -753,6 +763,7 @@ const askDeck = async (things, over = {}) => {
     await waitIdle();
     return res.body?.projectId;
 };
+const askWords = (name, ...words) => askDeck(words, { subject: undefined, about: undefined, name });
 const named = (...names) => names.map(name => ({ name }));
 const cardsIn = (id) => db.prepare('SELECT f.front, f.back, f.extra, f.media, f.generated_by FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').all(id)
     .map(c => ({ ...c, media: JSON.parse(c.media ?? 'null') }));
@@ -801,12 +812,12 @@ archive = 'up';
 for (const id of [waitingBack, waitingFront]) { await call('POST', `/api/projects/${id}/deck/word-list/continue`); await waitIdle(); }
 check('...and Continue brings them, on the cards that were there', cardsIn(waitingBack).length === 1 && !!cardsIn(waitingBack)[0].media && cardsIn(waitingFront).length === 2 && [waitingBack, waitingFront].every(id => deck.wordListStatus(id) === null));
 
-const carry = async (from, to, field) => {
+const carry = async (from, to, field, source = birds, media = null) => {
     const body = new FormData();
-    body.append(field, new Blob([await (await fetch(`${base}/api/export/${birds}/${from}`)).arrayBuffer()]), `birds.${from}`);
+    body.append(field, new Blob([await (await fetch(`${base}/api/export/${source}/${from}`)).arrayBuffer()]), `birds.${from}`);
     const got = await (await fetch(`${base}${to}`, { method: 'POST', body })).json();
     const id = got.stagingId ? (await call('POST', '/api/import/anki/commit', { stagingId: got.stagingId })).body?.projectId : got.projectId ?? got.id;
-    return cardsIn(id).map(c => [c.front, c.back, c.media?.back.map(m => m.credit)]);
+    return media ? db.prepare(media).pluck().all(id).map(m => JSON.parse(m ?? 'null')) : cardsIn(id).map(c => [c.front, c.back, c.media?.back.map(m => m.credit)]);
 };
 const kept = [['', 'Blackbird', [credit]], ['', 'Magpie', [cardsIn(birds)[1]?.media.back[0].credit]]];
 for (const [what, ...way] of [['a course file', 'bundle', '/api/import/bundle', 'bundle'], ['Anki and back', 'anki', '/api/import/anki/inspect', 'deck']]) {
@@ -816,6 +827,37 @@ for (const [what, ...way] of [['a course file', 'bundle', '/api/import/bundle', 
 const wrongPhoto = `card:${db.prepare('SELECT f.id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? LIMIT 1').pluck().get(waitingFront)}`;
 const reported = await call('POST', '/api/item-reports', { ref: wrongPhoto, reason: 'wrong', surface: 'review' });
 check('a wrong photo is reported and its card goes, with no new version offered: it has no words to write again', reported.status === 201 && cardsIn(waitingFront).length === 1 && reported.body.report.canRewrite === false, JSON.stringify(reported.body));
+
+// ---- a deck of words: what each line says, and a person's recording of a single word ----
+const sayOf = (id) => db.prepare('SELECT f.front, f.say, f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').all(id)
+    .map(c => ({ front: c.front, say: JSON.parse(c.say ?? 'null')?.map(m => m.text) ?? null, clips: JSON.parse(c.media ?? 'null')?.front.map(m => [m.kind, m.at, m.say, m.credit?.author]) ?? null }));
+const spoken = await askWords('Table', 'het dak', 'de trap', 'de zolder', 'stroop', 'tot ziens', 'de kelder');
+const clip = (front, word, who) => [['audio', front, word, who]];
+const [dak, trap, zolder, stroop, ziens, kelder] = sayOf(spoken);
+check('every card of an asked list marks what it says: the word, and its example sentence', sayOf(spoken).every(c => c.say?.length === 2 && c.say[0] === c.front && c.say[1].includes(c.front)), JSON.stringify(sayOf(spoken)));
+check('a single word gets a person\'s recording of it, its article left out: by its usual file name, or else from Lingua Libre', same(dak.clips, clip('het dak', 'dak', 'Ann Lee')) && same(trap.clips, clip('de trap', 'trap', 'Bo Ek')), JSON.stringify([dak, trap]));
+check('...none under a licence the app does not take, none of another word that ends alike, none longer than a word takes, none asked for two words', !zolder.clips && !stroop.clips && !kelder.clips && !ziens.clips && !searches.some(q => /ziens/.test(q)), JSON.stringify([zolder, stroop, kelder, ziens, searches]));
+const carriedSay = await carry('anki', '/api/import/anki/inspect', 'deck', spoken, 'SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id');
+check('...and who spoke, the licence and the page go along through Anki and back', same(carriedSay.map(m => m?.front[0]?.credit), db.prepare('SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').pluck().all(spoken).map(m => JSON.parse(m ?? 'null')?.front[0].credit)), JSON.stringify(carriedSay));
+for (const [was, now] of [['het dak', 'dak'], ['de trap', 'de ladder'], ['dak', '']]) await call('PUT', `/api/ai/flashcards/${db.prepare('SELECT f.id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.front = ?').pluck().get(spoken, was)}`, { front: now });
+check('a corrected word loses the recording of the old one, and keeps it where the word is the same or the sound becomes the question', same(sayOf(spoken).slice(0, 2).map(c => c.clips), [clip('', 'dak', 'Ann Lee'), null]), JSON.stringify(sayOf(spoken).slice(0, 2)));
+onSearch = () => { if (searches.length > 1) throw new Error('timed out'); };
+check('a search that gets no answer keeps the recordings found before it', same(sayOf(await askWords('Half', 'het raam', 'de deur')).map(c => c.clips), [clip('het raam', 'raam', 'Ann Lee'), null]), JSON.stringify(searches));
+onSearch = () => db.prepare('UPDATE projects SET deleted_at = ? WHERE id = (SELECT MAX(id) FROM projects)').run(new Date().toISOString());
+await askWords('Gone', 'de stoel', 'de tafel', 'de kast');
+check('a deck deleted while recordings are looked for asks for nothing more', searches.length === 1 && !(onSearch = null), JSON.stringify(searches));
+searches = [];
+const pasted = deck.createWordListDeck({ name: 'Pasted', wordLanguage: 'nl', text: 'het huis (the house)\thouse\tHet huis is groot (big).', examples: false });
+check('a pasted list marks the learned words only, and asks the archive nothing', same(sayOf(pasted.projectId), [{ front: 'het huis (the house)', say: ['het huis', 'Het huis is groot .'.replace(' .', '.')], clips: null }]) && !searches.length, JSON.stringify(sayOf(pasted.projectId)));
+archive = 'away';
+const unheard = await askWords('Lamp', 'de lamp');
+check('with the archive away the words are written all the same, with no recording', same(sayOf(unheard).map(c => [c.front, c.clips]), [['de lamp', null]]) && deck.wordListStatus(unheard) === null, JSON.stringify(sayOf(unheard)));
+archive = 'up';
+const stopped = deck.createAskedDeck({ name: 'Stopped', count: 30, translateTo: 'en', pictures: 'back' }).projectId;
+const row = (pictures) => db.prepare("UPDATE settings SET value = ? WHERE key = 'word_list_pending_' || (SELECT uuid FROM projects WHERE id = ?)")
+    .run(JSON.stringify({ subject: true, pictures, want: 30, made: 1, paused: true, items: [{ cardId: 1, word: 'a' }, { cardId: null, word: 'b' }] }), stopped) && deck.wordListStatus(stopped);
+check('a stopped deck says which cards wait for a photo and which are not written: two counts with photos on the answer, one with a photo as the question',
+    same([row('back'), row('front')].map(s => [s.photos, s.unwritten]), [[1, 1], [2, 0]]), JSON.stringify([row('back'), row('front')]));
 server.close();
 
 // ---------------------------------------------------------------------------
