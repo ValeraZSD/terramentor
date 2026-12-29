@@ -170,7 +170,7 @@ export default function TracePanel({
                 tr("Nothing proven in this course yet")
             ) : step == null ? (
                 <>
-                    {tr("{{proven}} proven", { proven: num(steps) })}
+                    {tr("{{proven}} proven", { count: steps, proven: num(steps) })}
                     {/* The bar already ends on "Last <date>"; the same date
                         twice in one panel is one too many. */}
                     {!timeline && trace.points.get(trace.journey[steps - 1])?.topic.completedAt
@@ -357,7 +357,7 @@ export default function TracePanel({
                 // The path is shorter than the course's proven count and the
                 // learner is owed the reason rather than left to notice it.
                 <p className="px-1 pt-1 text-2xs leading-tight text-slate-500 dark:text-slate-400">
-                    {tr("{{undated}} proven with no date, so not on the path", { undated: num(trace.undated) })}
+                    {tr("{{undated}} proven with no date, so not on the path", { count: trace.undated, undated: num(trace.undated) })}
                 </p>
             )}
         </div>

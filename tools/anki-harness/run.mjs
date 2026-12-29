@@ -210,7 +210,7 @@ check('the button carries the number', !!commit, true);
 check('it is in the pinned footer, outside the scroll',
     commit.closest('div.shrink-0.border-t') !== null && commit.closest('.overscroll-contain') === null, true);
 check('the undo promise is made before the click',
-    text().includes('You can undo it in one click'), true);
+    text().includes('You can undo it afterwards'), true);
 const wait = () => new Promise(r => setTimeout(r, 20));
 globalThis.__commitFails = true;
 click(commit);

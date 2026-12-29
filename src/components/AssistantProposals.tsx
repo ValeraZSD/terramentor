@@ -835,7 +835,7 @@ export function TopicChangeProposals({ topics, labels, turnKey }: { topics: Topi
 type OutlineOutcome = { state: 'applied' | 'undone'; editId: number; steps: OutlineStep[]; kept?: string[] };
 const outlineOutcomes = new Map<string, OutlineOutcome>();
 
-const HELD_STATUS: Record<string, string> = { in_progress: k("Started"), completed: k("Done"), skipped: k("Skipped") };
+const HELD_STATUS: Record<string, string> = { in_progress: k("Started"), completed: k("Completed"), skipped: k("Skipped") };
 
 /** What a topic holds of the learner's, in words: "Started · 3 cards met · Your notes". */
 function heldWords(t: TFunction, num: (n: number) => string, f: OutlineFacts | undefined): string | null {
