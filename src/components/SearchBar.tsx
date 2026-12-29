@@ -367,7 +367,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         return [
             ...(searchResults.projects.length ? searchResults.projects : quick('project')),
             ...(searchResults.nodes.length
-                ? [...searchResults.nodes, ...quickNotes].sort((a, b) => (b.score || 0) - (a.score || 0) || byTitle(a.title, b.title))
+                ? [...searchResults.nodes, ...quickNotes].sort((a, b) => Number('fuzzy' in a) - Number('fuzzy' in b) || (b.score || 0) - (a.score || 0) || byTitle(a.title, b.title))
                 : quick('node')),
             ...searchResults.resources,
             ...searchResults.documents,

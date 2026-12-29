@@ -122,6 +122,9 @@ check('a search in one course stays in it', titles(searchAll('energy', { project
     check('a misspelt word\'s result says it is a near-miss', [near?.title, near?.fuzzy], ['Quokka diet', true]);
     db.prepare('UPDATE nodes SET notes = ? WHERE id = ?').run('seen: quoll', topic(small, 'Quol'));
     check('… and one whose notes hold the word as typed does not', searchAll('quoll', { near: small }).nodes.map(r => [r.title, !!r.fuzzy])[0], ['Quol', false]);
+    db.prepare('UPDATE nodes SET notes = ? WHERE id = ?').run('a quoll at dusk', topic(small, 'Night walk'));
+    for (let i = 0; i < 12; i++) topic(big, `Quol ${i}`);
+    check('… nor is it left out for a longer list of near-misses', titles(searchAll('quoll', { limit: 10 })).includes('Night walk'), true);
     // One long file has a piece for every place; the short one is still found.
     const long = file(big, null, 'Reader', 'wombat habits', 'ready'), short = file(null, topic(small, 'Burrows'), 'Wombat sheet', 'nothing else', 'ready');
     file(big, null, 'Wombat scan', '', 'failed');

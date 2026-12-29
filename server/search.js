@@ -649,7 +649,7 @@ const chunkTextStmt = db.prepare('SELECT content FROM document_chunks WHERE id =
 const likeDocumentsStmt = db.prepare(`
     SELECT id AS document_id, NULL AS chunk FROM live_documents WHERE content LIKE ? ESCAPE '!'
 `);
-const documentStartStmt = db.prepare('SELECT SUBSTR(content, 1, 200) FROM live_documents WHERE id = ?').pluck();
+const documentTextStmt = db.prepare('SELECT content FROM live_documents WHERE id = ?').pluck();
 
 function matchedChunks(tokens) {
     try {
@@ -694,7 +694,7 @@ function searchDocuments(tokens, words, { projectId, near, limit }) {
 
     return share([...found.values()], near, limit).map(({ row: r, chunk, ...hit }) => {
         const project = projectMeta(pCache, r.project_id);
-        const text = hit.matchField === 'title' ? '' : (chunk ? chunkTextStmt.get(chunk) : documentStartStmt.get(r.id)) ?? '';
+        const text = hit.matchField === 'title' ? '' : (chunk ? chunkTextStmt.get(chunk) : documentTextStmt.get(r.id)) ?? '';
         const snippet = snippetOf(text, tokens, 150);
         return {
             type: 'document',
@@ -729,7 +729,8 @@ function rankAndSlice(rows, words, fieldsFn, mapFn, { near = null, limit }, titl
         scored.push({ row, result, title: titleOf(row) || '' });
     }
 
-    scored.sort((a, b) => b.result.score - a.result.score || byTitle(a.title, b.title));
+    // A near-miss stands under every real match, so a course's share is not spent on it first.
+    scored.sort((a, b) => Number(a.result.fuzzy) - Number(b.result.fuzzy) || b.result.score - a.result.score || byTitle(a.title, b.title));
 
     return share(scored, near, limit).map(({ row, result }) => {
         const item = mapFn(row, result);

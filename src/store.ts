@@ -856,9 +856,9 @@ let searchSeq = 0;
  *  or open a study scope on the page after it (A → B → A included, where the
  *  project id alone says the stale continuation is still current). */
 let routeSeq = 0;
-/** Reads of a topic's links, numbered, and the newest one shown: a slower
+/** Reads of a topic's links, numbered, and the one last shown: a slower
  *  answer to an earlier read of the same topic does not replace it. */
-let resourceReads = 0, resourcesShown = 0;
+let resourceReads = 0, resourcesShown = { nodeId: 0, read: 0 };
 /** Which loadPaceData call is the newest. A save or a removal bumps it too, so
  *  a pace answer asked for before the plan changed is not drawn after it. */
 let paceSeq = 0;
@@ -3915,8 +3915,8 @@ export const useStore = create<AppState>((set, get) => ({
     loadResources: async (nodeId) => {
         const read = ++resourceReads;
         const resources = await api.getResources(nodeId);
-        if (get().selectedNodeId !== nodeId || read < resourcesShown) return;
-        resourcesShown = read;
+        if (get().selectedNodeId !== nodeId || (resourcesShown.nodeId === nodeId && read < resourcesShown.read)) return;
+        resourcesShown = { nodeId, read };
         set({ resources });
     },
 
