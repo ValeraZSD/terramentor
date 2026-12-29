@@ -11,7 +11,7 @@ import type { Project } from '../types';
 import { isHomeScreenApp } from '../utils/homeScreen';
 import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { isWrittenInPhases } from '../utils/tree';
-import { heldCourses, listKnown, onCoursesChange, signedIn, type NotKept } from './courses';
+import { filledSize, heldCourses, listKnown, onCoursesChange, signedIn, type NotKept } from './courses';
 import { canDownload, downloadOf, isQuiet, startDownload, stopDownload } from './downloads';
 
 const RECORD = 'terramentor.keepAll';
@@ -136,7 +136,9 @@ export function useToCome(): number[] {
 async function roomLeft(): Promise<boolean> {
     try {
         const { quota, usage } = await navigator.storage.estimate();
-        return quota === undefined || usage === undefined || quota - usage >= HEADROOM;
+        return quota === undefined || usage === undefined || quota - usage >= HEADROOM
+            // It goes as soon as an answer or a course has no room.
+            || quota - usage + await filledSize() >= HEADROOM;
     } catch { return true; }
 }
 
