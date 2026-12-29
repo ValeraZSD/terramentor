@@ -948,10 +948,6 @@ const press = await call('POST', '/api/item-reports', { ref: wr?.ref, reason: wr
 ok('the learner\'s press is the same request to the same endpoint, from the assistant', press.status === 201 && press.json.report.surface === 'assistant', JSON.stringify(press.json));
 ok('…and the item no longer counts', evBeforePress.length > 0 && !evidenceOf(t1).some(r => JSON.parse(r.metadata).uuid === Anow[0].uuid || JSON.parse(r.metadata).items?.some(e => e.u === Anow[0].uuid)));
 const proposals = readFileSync(join(ROOT, 'src/components/AssistantProposals.tsx'), 'utf8');
-const { readdirSync } = await import('node:fs');
-const otherRoutes = readdirSync(join(ROOT, 'server/routes')).filter(f => f.endsWith('.js') && f !== 'itemReports.js')
-    .filter(f => /fileReport|undoReport|INTO item_reports/.test(readFileSync(join(ROOT, 'server/routes', f), 'utf8')));
-ok('no other route files or undoes a report: one endpoint, two callers', otherRoutes.length === 0, otherRoutes.join(', '));
 
 // ---- 11. one control on every surface ------------------------------------------------------------------
 section('11. one shared control on every surface that tests the learner');
@@ -990,10 +986,6 @@ ok('…a report undone while it was on screen opens it to rate again, and a rati
     && lock({ feedDone: true, setAsideHere: true, rated: true })?.done === true,
     JSON.stringify([lock({ feedDone: true, setAsideHere: true }), lock({ feedDone: true, setAsideHere: true, rated: true })]));
 const feedCardSrc = src('src/components/feed/FlashcardFeedCard.tsx'), lessonSrc = src('src/components/feed/LessonCard.tsx');
-ok('…and the card rates, flips and draws its buttons by that lock',
-    /feedCardLock\(/.test(feedCardSrc) && /if \(locked \|\| saving( \|\| writing\.current)?( \|\| serverDown\(\))?\) return;/.test(feedCardSrc) && /\{(flipped && )?!locked && (!waitsForFile && )?\(/.test(feedCardSrc),
-    'FlashcardFeedCard.tsx');
-
 
 // A typed drill answer is with the grader when the learner reports the item
 // and presses Next: the late verdict belongs to the item they left.

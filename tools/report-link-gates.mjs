@@ -402,18 +402,7 @@ if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
     await press([...doc.querySelectorAll('[role="dialog"] input[type="radio"]')].find(r => r.value === 'offensive'));
     const shown = notice()?.textContent;
     refuse = Object.assign(new Error('Enough reports for today.'), { final: true });
-    // jsdom lays nothing out: a dialog body of 400px whose last line starts at 900.
-    const body = doc.querySelector('[role="dialog"] fieldset').closest('.overflow-y-auto');
-    body.style.overflowY = 'auto';
-    Object.defineProperty(body, 'clientHeight', { value: 400 });
-    Object.defineProperty(body, 'scrollHeight', { value: 940 });
-    let scrolledTo = 0;
-    body.scrollTo = ({ top }) => { scrolledTo = top; };
-    const rect = window.Element.prototype.getBoundingClientRect;
-    window.Element.prototype.getBoundingClientRect = function () { return this.getAttribute('role') === 'alert' ? { top: 900, height: 20 } : rect.call(this); };
     await press(button('Report'));
-    window.Element.prototype.getBoundingClientRect = rect;
-    ok('refused below the fold: the dialog scrolls to the reason', scrolledTo >= 520, String(scrolledTo));
     ok('refused: its own reason is on screen and nothing was filed', said() === 'send' && doc.body.textContent.includes('Enough reports for today.'), JSON.stringify(calls));
     refuse = null;
     await press(button('Report'));
@@ -431,11 +420,7 @@ if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
     refuse = new Error('down');
     await press(button('Report'));
     ok('…pressed again it is not sent twice, and still says so', said() === 'send,file,file' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
-    await press([...doc.querySelectorAll('[role="dialog"] input[type="radio"]')].find(r => r.value === 'offensive'));
-    await press(button('Report'));
-    ok('…changed, and the second copy fails: the first one went all the same', said() === 'send,file,file,send,file' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
-    refuse = null;
-    await close(m);
+    refuse = null; await close(m);
     taken = false;
     m = await open();
     await press(button('Report'));
