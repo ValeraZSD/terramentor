@@ -87,9 +87,12 @@ Cards come in a few kinds:
 - **Checkpoint**: the end of a topic, where you can complete it or take its mastery check.
 
 Overdue work is served first. After three days or more away, or after days off, a large pile of
-reviews is spread over the coming days by itself: each day asks for the oldest cards first, and new
-cards wait until the pile is done. You can choose how fast. You can also enter days off, such as
-a holiday: no topic is planned on them, and reviews wait.
+reviews is spread over the coming days by itself: each day's share holds the cards that have waited
+longest, and new cards wait until the pile is done. You can choose how fast. This starts when the
+app can reach your computer, not on a phone that studies its downloaded courses alone.
+
+You can also enter days off, such as a holiday. Reviews wait on those days, and topics are planned
+around them, unless they cover every study day a course has left before its deadline.
 
 A topic learned by looking (a style of building, a bird, a painter's work) comes with real photos
 from Wikimedia Commons, each with its author and licence, shown in its lessons. The course's
