@@ -6,7 +6,7 @@ export interface TalkSessionState {
     /** Numbers every state the talk makes, so one that arrives after a newer one is not taken. */
     seq: number;
     state: 'connecting' | 'live' | 'paused' | 'ended';
-    /** Why it is paused (`learner`, `quiet`, `limit`) or ended (`learner`, `page-gone`, `elsewhere`, `labs-off`, `engine`, `engine-error`, `shutdown`). */
+    /** Why it is paused (`learner`, `quiet`, `limit`) or ended (`learner`, `tutor` after a goodbye, `page-gone`, `elsewhere`, `labs-off`, `engine`, `engine-error`, `shutdown`). */
     why: string;
     /** Counts the pauses; sound names the one it was captured in, and the server refuses any from before the newest. */
     epoch: number;

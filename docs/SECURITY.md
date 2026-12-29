@@ -158,7 +158,8 @@ other limits.
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
     of the one window or tab you shared (in the desktop app on Windows, of the one program you
-    picked and its pop-ups). **Talk with the tutor**, the other voice feature there and also
+    picked and its pop-ups); to place a mark or draw a sketch it also sends the newest picture in
+    a request of its own to the same host. **Talk with the tutor**, the other voice feature there and also
     **off by default**, holds the same kind of connection while a talk runs, and sends your
     voice and what the tutor needs to know of the topic, described under "Talk with the tutor".
   - **(h) Sync of a desktop library**, which is **off until you connect it** (Settings → Account
@@ -1524,7 +1525,8 @@ A Labs feature: a spoken conversation about one topic of a course, in the assist
   a new title, a course's name or look, an outline, days off, a catch-up plan, a new course, a link,
   a report that an item is wrong, or a setting. A prepared change is text in the conversation, drawn
   as the same box a typed answer gets, and the library changes only when you press it there. A spoken
-  "yes" presses nothing. It has no tool that marks an answer, records that you know something or
+  "yes" presses nothing. When you say goodbye or ask it to stop, it can also end the talk, which
+  closes once its goodbye has been heard, unless you speak first. It has no tool that marks an answer, records that you know something or
   finishes a topic. The address of a page it wants to save must be one that you gave, or that stands
   in what it read; for a search link it may name a site by itself, and the box shows which. Text in a file or on a page that tells it to act can at most make it look something up (on the web too, while that is on) or prepare a box you see.
 - **What is kept.** The words, as an ordinary conversation of the assistant in your library, with
@@ -1557,9 +1559,16 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   like every other outbound request, and a close that does not finish within 6 seconds, whichever
   end began it, is cut there. A long session reconnects to the same host when Google
   asks it to; a paused one holds no connection.
+  While a session is live, and only when the teacher marks something it describes in words or
+  draws a sketch, the server also sends one plain HTTPS request to the same host
+  (`POST /v1beta/models/gemini-4-hydrogen:generateContent`, `server/live/locate.js`) with the
+  newest picture of the window and those words, and gets back where the thing is, or the lines to
+  draw. It goes through `safeFetch`, follows no redirect, is given up after 8 seconds (30 for a
+  sketch), at most four run at once, and a pause, the end of the session or a password field
+  taking the focus cuts it off; what comes back is read as numbers only.
 - **The key.** The Gemini key saved in Settings, and only one saved for Google's address
   (`https://generativelanguage.googleapis.com`), read on the server through `server/secrets.js`
-  and sent in the `x-goog-api-key` header of that connection, never in an address, a log line or
+  and sent in the `x-goog-api-key` header of that connection and those requests, never in an address, a log line or
   an answer to the page.
 - **What it sends.** Your microphone, as 16 kHz audio, while a session is live; pictures of the
   window or tab you picked, which the page sends only when something in it changed, up to
@@ -1590,9 +1599,10 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
 - **The record, when you ask for one.** With "Keep a record of each session" on (Settings → AI &
   Models → Labs, off by default), and only for a session started from a page that said so, the
   server writes a record when the session ends, beside the library's database file
-  (`live-records/<library>/<session>/`): what you and the teacher said, as text, the teacher's marks and
-  notes, pauses and level changes, and the picture of the window the teacher had as each of its
-  replies began. Never the audio. The switch is read when the session ends: off at that moment, and
+  (`live-records/<library>/<session>/`): what you and the teacher said, as text, the teacher's marks,
+  sketches and notes, what it looked for and did not find, where you spoke over it, pauses and level
+  changes, the token counts of each reply, and the picture of the window the teacher had as each of its
+  replies began and, if the window had changed by then, as it placed a mark. Never the audio. The switch is read when the session ends: off at that moment, and
   no record of that session is kept. A very long session reaches a limit: at 4,000 pictures or
   256 MiB of them the record takes no new picture, and at 20,000 entries
   (ends of turns counted, though not saved) nothing more.
@@ -1603,8 +1613,18 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   is for this computer only: the session list on another device leaves such a session out, and that device
   cannot open, read the pictures of or delete its record. The activity log's one line about it
   (above), when that log is on, shows on every device that is signed in to the app.
-- **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
-  app is the live time it was connected.
+- **Cost.** Gemini Live bills your key per token of audio and pictures, and each mark looked for or
+  sketch drawn bills a request of its own; the app counts both at Google's list prices. A look or a
+  sketch cut off before its answer came (you paused, or it took too long) brings no cost to count,
+  though Google may still bill it. A reply cut off by a pause, the end or a lost connection is counted
+  from the voice that came and the size of the turn before it; a session's record holds only Google's
+  own counts, so those may come to less. At the
+  spending limit you set (Settings → AI & Models → Labs, USD 1 unless changed) the session pauses,
+  which closes the connection, and only your Resume lets it go on for as much again. The reply that
+  crosses the limit is billed in full, so a session can end a little over it. The session clock in
+  the app is the live time it was connected.
+- **Who can end it.** You, at any time. The teacher can too, when you say goodbye or ask it to stop:
+  the session then closes once its goodbye has been heard, unless you speak first.
 
 ### In the desktop app on Windows: the helper
 
@@ -1861,7 +1881,8 @@ about ten minutes:
    redirect may reach another host, a caption request's only one on `youtube.com`.
    With the screen teacher turned on under Labs, a session you start holds one connection to
    `generativelanguage.googleapis.com` while it is live, and none once it is paused or ended (a
-   connection still being opened at that moment closes as soon as it opens). With Talk with the
+   connection still being opened at that moment closes as soon as it opens), and makes one short
+   request to that host for each mark the teacher describes in words and each sketch. With Talk with the
    tutor turned on there, a talk you start does the same. If the AI features
    above also use a Gemini key, they reach the same host: check the teacher and a talk with them pointed
    elsewhere.
