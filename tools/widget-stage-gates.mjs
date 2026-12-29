@@ -68,8 +68,8 @@ section('what a build may import');
     check('words in a comment, a text, a pattern or on the page are not imports', !unknown.length && /China/.test(html), unknown.join(' '));
     const other = refused(doc('<script type="module">import x from "lodash"; x();</script>'));
     check('a library the frame does not have is refused, and the answer names the ones it has', /"lodash"/.test(other) && STAGE_LIBRARIES.every((l) => other.includes(l)), other);
-    const plain = finalizeWidgetHtml(doc('<p title="<textarea>">x</p><script type="text/javascript">const o={if(){return 8}},v=o.if()/2;import * as d3 from "d3"; d3.select("body");const r=/ok/;</script>'));
-    check('a script that imports is made a module', /<script type="module">const o/.test(plain), plain.slice(0, 160));
+    const plain = finalizeWidgetHtml(doc('<p title="<textarea>">x</p><script data-type="widget" title="type=x" type="text/javascript">const o={if(){return 8}},v=o.if()/2;import * as d3 from "d3"; d3.select("body");const r=/ok/;</script>'));
+    check('a script that imports is made a module', /<script data-type="widget" title="type=x" type="module">const o/.test(plain), plain.slice(0, 160));
     const linked = finalizeWidgetHtml(doc('<script>for(let i=0;i<link.length;i++){if(i>2)break;}</script>', '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css"><script type="importmap">{"imports":{"three":"https://x.y/three.js"}}</script>'));
     check('a stylesheet link and an import map of its own are dropped, not a reason to build again, and a script is left whole', !/<link rel|importmap/.test(linked) && linked.includes('i<link.length;i++){if(i>2)break;}'), linked);
     const { system } = widgetCompilePrompt('Title: x');
@@ -135,8 +135,8 @@ async function inBrowser() {
         await send('Page.navigate', { url: site.url });
         for (let i = 0; ; i++) { await sleep(100); if (await evaluate('window.__ready === true').catch(() => false)) break; if (i > 100) throw new Error('the page did not load'); }
         // First: a page that has drawn 3D once is not asked again whether it can.
-        await evaluate(`window.__stored = { [${JSON.stringify(SPEC)}]: ${JSON.stringify(markStageBuild(good("throw new Error('no webgl');")))} }; window.__ctx = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = () => null`);
-        check('where 3D cannot be drawn, a build that needs it is not sent back as broken', /NOWEBGL/.test(await evaluate(`window.__render(${JSON.stringify(SPEC)}, 700)`)) && (await evaluate('window.__calls')).every((c) => c[1].cacheOnly), JSON.stringify(await evaluate('window.__calls')).slice(0, 300));
+        await evaluate(`window.__stored = { [${JSON.stringify(SPEC)}]: ${JSON.stringify(markStageBuild(good("if(!c.getContext('webgl2'))throw new Error('no context');")))} }; window.__ctx = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = () => null`);
+        check('where 3D cannot be drawn, a build that needs it is not sent back as broken, and another fault keeps its own words', /NOWEBGL/.test(await evaluate(`window.__render(${JSON.stringify(SPEC)}, 700)`)) && (await evaluate('window.__calls')).every((c) => c[1].cacheOnly) && !/NOWEBGL/.test(JSON.stringify(await run(good("throw new Error('a fault in the webgl page');"), 'quick'))), JSON.stringify(await evaluate('window.__calls')).slice(0, 300));
         await evaluate(`HTMLCanvasElement.prototype.getContext = window.__ctx; window.__stored = {}`);
 
         section('the stage a build stands on');

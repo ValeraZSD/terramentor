@@ -175,7 +175,7 @@ export function buildWidgetDoc(html: string, token: string, opts: { probe: boole
     return `<!doctype html><html><head>${inject}</head>${html.replace(/^﻿/, '')}${tail}`;
 }
 
-type SandboxMessage = { __widget?: string; type?: string; message?: string; h?: number; notes?: ProbeNote[]; picture?: string; response?: unknown; measures?: Record<string, unknown> | null };
+type SandboxMessage = { __widget?: string; type?: string; message?: string; no3d?: boolean; h?: number; notes?: ProbeNote[]; picture?: string; response?: unknown; measures?: Record<string, unknown> | null };
 
 /** A widget's attempts sent on per mount, and the least time between two (ms): a build that posts in a loop is cut off. */
 const ATTEMPTS_PER_MOUNT = 50;
@@ -238,13 +238,14 @@ export async function probeWidget(html: string, palette: VisualPalette, probeKin
         const onAbort = () => finish(() => reject(signal?.reason));
         const onMessage = (e: MessageEvent<SandboxMessage>) => {
             if (!e.data || e.data.__widget !== token || e.source !== probe.contentWindow) return;
-            const { type, h, notes, picture, message } = e.data;
+            const { type, h, notes, picture, message, no3d } = e.data;
             if (type === 'narrow') probe.style.width = '360px';
             else if (type === 'alive') { if (Date.now() - opened < STAGE_PROBE_MAX_MS) again(timeout); }
             else if (type === 'ok') finish(() => resolve({ h: h || 380, notes: notes ?? [], picture: picture ?? '' }));
             else if (type === 'error') {
-                const no3d = stage && /webgl|["']three\b/i.test(html) && webgl2Missing();
-                finish(() => reject(new Error(no3d ? NO_WEBGL : message || 'the widget failed to run.')));
+                // It asked for 3D and got none, on a device that has none. What a worker asked for is not seen.
+                const asked = no3d || (stage && /OffscreenCanvas|transferControlToOffscreen/.test(html) && /webgl/i.test(html));
+                finish(() => reject(new Error(asked && webgl2Missing() ? NO_WEBGL : message || 'the widget failed to run.')));
             }
         };
         const giveUp = () => (stage && document.visibilityState === 'hidden'

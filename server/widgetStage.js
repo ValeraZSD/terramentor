@@ -175,6 +175,18 @@ export function stageModuleName(specifier) {
 export const scriptOpenings = () => /<!--(?:-?>|[\s\S]*?(?:-->|$))|<(textarea|title|style)\b[^<>]{0,2000}(?<!\/)>[\s\S]*?(?:<\/\1\b|$)|(?<script><script\b[^<>]{0,2000}>)|<[a-z][^<>"']{0,500}(?:(?:"[^"]{0,2000}"|'[^']{0,2000}')[^<>"']{0,500}){1,60}>/gi;
 
 /**
+ * The `type` a script's opening tag gives, and where it stands in the tag.
+ * Attributes are read whole: `data-type`, or a value that says `type=`, is not it.
+ * @param {string} tag
+ */
+export function scriptType(tag) {
+    for (const m of tag.matchAll(/(?<=[\s"'/])([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g)) {
+        if (m[1].toLowerCase() === 'type') return { value: (m[2] ?? m[3] ?? m[4] ?? '').trim(), from: m.index, to: m.index + m[0].length };
+    }
+    return null;
+}
+
+/**
  * The document with every import written by the name the frame knows, and what
  * it imports. `unknown` names what the frame does not have.
  * @param {string} html
@@ -197,12 +209,12 @@ export function stageImports(html) {
         if (end === undefined) break;
         opening.lastIndex = end;
         // A shader or data kept in a script tag is not code of the page's.
-        const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1] ?? '';
-        if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/i.test(type)) continue;
+        const type = scriptType(tag);
+        if (type?.value && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/i.test(type.value)) continue;
         const code = html.slice(start, end);
         const { names, module } = importsIn(code);
         // A script that imports runs only as a module, whether or not it says so.
-        out += html.slice(done, open.index) + (!module ? tag : type ? tag.replace(/\btype\s*=\s*["']?[^"'\s>]+["']?/i, 'type="module"') : `${tag.slice(0, -1)} type="module">`);
+        out += html.slice(done, open.index) + (!module ? tag : type ? `${tag.slice(0, type.from)}type="module"${tag.slice(type.to)}` : `${tag.slice(0, -1)} type="module">`);
         done = start;
         for (const { from, to } of names) {
             const spec = code.slice(from, to);

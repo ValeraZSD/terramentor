@@ -157,6 +157,7 @@ const probeJs = (probe: StageProbe) => `
     var getContext=HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext=function(type,attrs){
         var gl=/webgl/.test(type),c=getContext.call(this,type,gl?Object.assign({},attrs,{preserveDrawingBuffer:true}):attrs);
+        if(gl&&!c)no3d=true;
         if(gl&&c&&contexts.indexOf(c)<0)contexts.push(c);
         return c;
     };
@@ -281,11 +282,11 @@ export function buildStageDoc(
     });
     const script = (code: string) => `<script>${code}</scr` + 'ipt>';
     const harness = `(function(){
-    var TOKEN=${JSON.stringify(token)},reported=false${probe ? '' : ",doing=''"};
+    var TOKEN=${JSON.stringify(token)},reported=false,no3d=false${probe ? '' : ",doing=''"};
     // Read before the build runs: a script of its own may call something parent.
     var host=window.parent;
     function send(type,extra){try{host.postMessage(Object.assign({__widget:TOKEN,type:type},extra||{}),'*');}catch(e){}}
-    function fail(msg){if(!reported){reported=true;send('error',{message:doing+String(msg)});}}
+    function fail(msg){if(!reported){reported=true;send('error',{message:doing+String(msg),no3d:no3d});}}
     window.onerror=function(msg){
         // The browser's own note that a layout is still settling, not a fault.
         if(/ResizeObserver loop/.test(msg))return true;

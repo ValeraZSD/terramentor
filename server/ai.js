@@ -29,7 +29,7 @@ import { DECK_PHOTO_MAX, WORD_ASK_DEFAULT, WORD_ASK_MAX } from '../src/utils/wor
 import { LANGUAGES } from './languageCatalog.js';
 import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
-import { STAGE_LIBRARIES, THREE_ADDONS, markStageBuild, scriptOpenings, stageImports } from './widgetStage.js';
+import { STAGE_LIBRARIES, THREE_ADDONS, markStageBuild, scriptOpenings, scriptType, stageImports } from './widgetStage.js';
 import { isSceneCode } from './scene3dCheck.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
@@ -3655,14 +3655,8 @@ const WIDGET_HTML_MAX_BYTES = 300_000;
  * @param {string} html
  */
 function withoutLinks(html) {
-    const markup = (/** @type {string} */ part) => {
-        // Until nothing changes: a cut can join two halves into another such tag.
-        for (let before = ''; before !== part;) {
-            before = part;
-            part = part.replace(/<link\b[^>]{0,2000}>/gi, '');
-        }
-        return part;
-    };
+    // A space in its place: two halves around a cut never join into another such tag.
+    const markup = (/** @type {string} */ part) => part.replace(/<link\b[^>]{0,2000}>/gi, ' ');
     const opening = scriptOpenings();
     const closing = /<\/script\b[^>]{0,200}>/gi;
     let out = '';
@@ -3673,7 +3667,7 @@ function withoutLinks(html) {
         if (!closing.exec(html)) break;
         out += markup(html.slice(done, open.index));
         done = opening.lastIndex = closing.lastIndex;
-        if (!/\btype\s*=\s*["']?importmap\b/i.test(open[0])) out += html.slice(open.index, done);
+        out += scriptType(open[0])?.value.toLowerCase() === 'importmap' ? ' ' : html.slice(open.index, done);
     }
     return out + markup(html.slice(done));
 }

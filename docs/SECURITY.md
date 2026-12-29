@@ -644,8 +644,9 @@ other limits.
   world map) are bundled into the app at build time and written into the frame's document; the
   frame loads nothing from an address to get them. For a widget that uses modules or a worker,
   the frame's policy also allows scripts from `blob:`, code the document already holds; a worker
-  started that way inherits the same policy, and an import of any other library is refused
-  before the widget is stored (`server/widgetStage.js`).
+  started that way inherits the same policy, and a widget that names any other library in an
+  import is refused before it is stored (`server/widgetStage.js`). A name the code only makes up
+  while it runs is refused by the policy.
   The frame loads `/sandbox.html` (`server/sandboxFrame.js`), served with a policy of its own,
   and the page posts the sketch or widget document into it: a frame built from `srcdoc` would
   inherit the page's `script-src 'self'` and could not run the inline script it is made of.
