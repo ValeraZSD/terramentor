@@ -1242,6 +1242,9 @@ export interface FeedLessonCard extends FeedCardCommon {
     saved?: boolean;
     /** When a saved part was first read; null when it never was. */
     readAt?: string | null;
+    /** Set by the page itself (`placeSaved`): this part took the place of the
+     *  version that was on screen. */
+    newVersion?: boolean;
     /** On a topic's first part: the topic before it in the course, when it
      *  has a lesson to read again. */
     previousTopic?: { nodeId: number; title: string };
@@ -2907,6 +2910,8 @@ export interface SearchProjectResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 
@@ -2921,11 +2926,14 @@ export interface SearchNodeResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 
 export interface SearchResourceResult {
     type: 'resource';
+    resourceId: number;
     projectId: number;
     projectName?: string;
     projectColor?: string;
@@ -2937,6 +2945,8 @@ export interface SearchResourceResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 
@@ -2951,6 +2961,8 @@ export interface SearchDocumentResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 

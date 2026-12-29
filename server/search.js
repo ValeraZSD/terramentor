@@ -256,18 +256,21 @@ function matchTokensInField(tokens, field) {
 // Score a single entity against a multi-token query
 // fields: { fieldName: searchField(fieldValue), ... }, in the order a tie goes
 // to the first
-// Returns { score, bestField, matchType } or null
+// Returns { score, bestField, matchType, fuzzy } or null; `fuzzy` when no field
+// holds the words as they were typed
 //
 
 function scoreEntity(tokens, fields) {
     let bestScore = 0;
     let bestField = null;
     let bestType = null;
+    let fuzzy = true;
 
     for (const [name, field] of Object.entries(fields)) {
         if (field == null) continue;
         const m = matchTokensInField(tokens, field);
         if (!m) continue;
+        if (!isFuzzy(m)) fuzzy = false;
         const weight = FIELD_WEIGHTS[name] ?? 1.0;
         const scored = m.score * weight;
         if (scored > bestScore) {
@@ -278,7 +281,7 @@ function scoreEntity(tokens, fields) {
     }
 
     if (bestScore === 0) return null;
-    return { score: bestScore, bestField, matchType: bestType };
+    return { score: bestScore, bestField, matchType: bestType, fuzzy };
 }
 
 //
@@ -322,7 +325,11 @@ function findMatchRanges(query, text) {
  * @param {string} query  - Raw search string
  * @param {object} opts
  *   projectId {number|null} - Scope to one project
- *   limit     {number}      - Max results per category (default 10)
+ *   near      {number|null} - The course the learner is in: its results come
+ *                             first, the rest of the library's after (`share`)
+ *   limit     {number}      - Max results per category (default 10; with
+ *                             `near`, up to half as many more)
+ * A result found only by a near-miss (a misspelt word) has `fuzzy: true`.
  * @returns {{ projects:[], nodes:[], resources:[], documents:[] }}
  */
 export function searchAll(query, opts = {}) {
@@ -330,16 +337,17 @@ export function searchAll(query, opts = {}) {
     // that is not the app's own model (an outside agent, server/agentReads.js):
     // not shown, and not ranked on either, or a hit on a word found only in the
     // notes would still say what they contain.
-    const { projectId = null, limit = 10, notes = true } = opts;
+    const { projectId = null, near = null, limit = 10, notes = true } = opts;
+    const scope = { projectId, near, limit };
     const tokens = extractWords(query);
     if (tokens.length === 0) return emptyResult();
     const words = tokens.map(prepareToken);
 
     return {
         projects: searchProjects(words, limit),
-        nodes: searchNodes(tokens, words, projectId, limit, notes),
-        resources: searchResources(tokens, words, projectId, limit),
-        documents: searchDocuments(tokens, projectId, limit),
+        nodes: searchNodes(tokens, words, scope, notes),
+        resources: searchResources(tokens, words, scope),
+        documents: searchDocuments(tokens, words, scope),
     };
 }
 
@@ -414,7 +422,7 @@ function searchProjects(words, limit) {
         matchField: null,
         snippet: '',
         matchRanges: [],
-    }), limit, r => r.name);
+    }), { limit }, r => r.name);
 }
 
 // The text the library search ranks, read once and kept while the library
@@ -452,6 +460,16 @@ const corpusResourcesStmt = db.prepare(`
     JOIN live_nodes n ON n.id = r.node_id
     ORDER BY r.id
 `);
+// A file's name and course; its text is searched in the index. One attached to a
+// topic alone belongs to that topic's course. A file that could not be read has
+// no text to open, and one of no course has no page to open on.
+const corpusDocumentsStmt = db.prepare(`
+    SELECT d.id, d.title, d.node_id, COALESCE(d.project_id, n.project_id) AS project_id
+    FROM live_documents d
+    LEFT JOIN live_nodes n ON n.id = d.node_id
+    WHERE d.status IS NOT 'failed' AND COALESCE(d.project_id, n.project_id) IS NOT NULL
+    ORDER BY d.id
+`);
 // A topic's own text, for the snippet of one that made the cut.
 const nodeTextStmt = db.prepare('SELECT title, description, notes FROM live_nodes WHERE id = ?');
 
@@ -474,6 +492,7 @@ function readCorpus(stamp) {
         resources: corpusResourcesStmt.all().map(r => ({
             ...r, fields: { title: searchField(r.title), url: searchField(r.url) },
         })),
+        documents: corpusDocumentsStmt.all().map(r => ({ ...r, fields: { title: searchField(r.title) } })),
     };
 }
 
@@ -499,11 +518,78 @@ export function searchCorpusBuilds() {
     return corpusBuilds;
 }
 
+// Scripts written without spaces between words.
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/**
+ * Where in `lower` the most of `tokens` stand within `reach` characters, the
+ * first such place. A word is looked for at the start of words, and inside
+ * them only where none starts with it ("art" is not found in "start") or its
+ * script has no spaces.
+ */
+function bestPlace(lower, tokens, reach) {
+    const spots = tokens.map(t => {
+        const starts = [...lower.matchAll(new RegExp(`${UNSPACED.test(t) ? '' : '(?<![\\p{L}\\p{M}\\p{N}])'}${t}`, 'gu'))].map(m => m.index);
+        return starts.length ? starts : [lower.indexOf(t)].filter(i => i >= 0);
+    });
+    const next = spots.map(() => 0);
+    let best = 0, most = 0;
+    for (const at of [...new Set(spots.flat())].sort((a, b) => a - b)) {
+        const together = spots.filter((places, i) => {
+            while (places[next[i]] < at) next[i]++;
+            return places[next[i]] < at + reach;
+        }).length;
+        if (together > most) { best = at; most = together; }
+        if (most === tokens.length) break;
+    }
+    return best;
+}
+
+/**
+ * A result's line of text: `length` characters of `text` around the first
+ * place its words stand together, from the start when that is near it.
+ */
+function snippetOf(text, tokens, length) {
+    const lower = text.toLowerCase();
+    // Lowering can change a text's length (İ): its places are not the text's then.
+    const first = lower.length === text.length ? bestPlace(lower, tokens, length / 2) : 0;
+    let start = 0;
+    if (first > length / 3) {
+        // From the start of a word, a few words before.
+        const gap = text.slice(first - 40, first).search(/\s/);
+        start = gap < 0 ? first : first - 40 + gap + 1;
+    }
+    let end = start + length;
+    if (end < text.length) {
+        // To the end of a word, unless the last one fills the line (a script without spaces).
+        // A word longer than 60 (an address) is cut, and the found one is never left out.
+        const back = Math.max(end - 60, first);
+        const cut = text.slice(back, end + 1).search(/\s\S*$/);
+        if (cut >= 0) end = back + cut;
+    }
+    return `${start ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`.replace(/\n/g, ' ');
+}
+
+const isFuzzy = ({ matchType }) => matchType === 'trigram' || matchType === 'levenshtein';
+
+/**
+ * The `limit` best of `rows` (best first, `row.project_id` each). With `near`,
+ * that course's rows first, as many as a search of it alone would show, and
+ * the others after: they fill the places it leaves, and are sure of half as
+ * many more, so a big course cannot push them out.
+ */
+function share(rows, near, limit) {
+    if (!near) return rows.slice(0, limit);
+    const here = [], others = [];
+    for (const hit of rows) (hit.row.project_id === near ? here : others).push(hit);
+    return [...here.slice(0, limit), ...others.slice(0, Math.max(Math.ceil(limit / 2), limit - here.length))];
+}
+
 const inScope = (rows, projectId) => (projectId ? rows.filter(r => r.project_id === Number(projectId)) : rows);
 
-function searchNodes(tokens, words, projectId, limit, withNotes = true) {
+function searchNodes(tokens, words, scope, withNotes = true) {
     const pCache = new Map();
-    const rows = inScope(searchCorpus().nodes, projectId);
+    const rows = inScope(searchCorpus().nodes, scope.projectId);
 
     const searched = withNotes
         ? (r) => r.fields
@@ -512,7 +598,7 @@ function searchNodes(tokens, words, projectId, limit, withNotes = true) {
         const project = projectMeta(pCache, r.project_id);
         const snippet = bestField === 'title'
             ? ''
-            : (nodeTextStmt.get(r.id)?.[bestField] ?? '').slice(0, 120).replace(/\n/g, ' ');
+            : snippetOf(nodeTextStmt.get(r.id)?.[bestField] ?? '', tokens, 120);
         const matchRanges = findMatchRanges(tokens.join(' '), snippet || r.title);
 
         return {
@@ -527,14 +613,14 @@ function searchNodes(tokens, words, projectId, limit, withNotes = true) {
             snippet,
             matchRanges,
         };
-    }, limit);
+    }, scope);
     for (const item of top) item.status = leafStatusStmt.get(item.nodeId)?.status ?? item.status;
     return top;
 }
 
-function searchResources(tokens, words, projectId, limit) {
+function searchResources(tokens, words, scope) {
     const pCache = new Map();
-    const rows = inScope(searchCorpus().resources, projectId);
+    const rows = inScope(searchCorpus().resources, scope.projectId);
 
     return rankAndSlice(rows, words, r => r.fields, r => {
         const project = projectMeta(pCache, r.project_id);
@@ -543,6 +629,7 @@ function searchResources(tokens, words, projectId, limit) {
             projectId: r.project_id,
             projectName: project?.name,
             projectColor: project?.color,
+            resourceId: r.id,
             nodeId: r.node_id,
             nodeTitle: r.node_title,
             title: r.title,
@@ -552,72 +639,64 @@ function searchResources(tokens, words, projectId, limit) {
             snippet: '',
             matchRanges: findMatchRanges(tokens.join(' '), r.title),
         };
-    }, limit);
+    }, scope);
 }
 
-function searchDocuments(tokens, projectId, limit) {
-    const pCache = new Map();
-    const queryStr = tokens.join(' ');
+// Every matching piece of a file, best first: its id and its file's, no text.
+// Prepared at the first search: a build without FTS5 has no such table.
+let matchedChunksStmt;
+const chunkTextStmt = db.prepare('SELECT content FROM document_chunks WHERE id = ?').pluck();
+const likeDocumentsStmt = db.prepare(`
+    SELECT id AS document_id, NULL AS chunk FROM live_documents WHERE content LIKE ? ESCAPE '!'
+`);
+const documentTextStmt = db.prepare('SELECT content FROM live_documents WHERE id = ?').pluck();
 
-    let rows;
+function matchedChunks(tokens) {
     try {
-        const ftsQuery = tokens.map(t => `${t}*`).join(' ');
-        if (projectId) {
-            rows = db.prepare(`
-                SELECT d.id, d.title, d.node_id, d.project_id,
-                       dc.content as snippet
-                FROM documents_fts fts
-                JOIN document_chunks dc ON dc.id = fts.rowid
-                JOIN live_documents d ON d.id = dc.document_id
-                WHERE documents_fts MATCH ?
-                  AND d.project_id = ?
-                ORDER BY rank
-                LIMIT ?
-            `).all(ftsQuery, projectId, limit * 3);
-        } else {
-            rows = db.prepare(`
-                SELECT d.id, d.title, d.node_id, d.project_id,
-                       dc.content as snippet
-                FROM documents_fts fts
-                JOIN document_chunks dc ON dc.id = fts.rowid
-                JOIN live_documents d ON d.id = dc.document_id
-                WHERE documents_fts MATCH ?
-                ORDER BY rank
-                LIMIT ?
-            `).all(ftsQuery, limit * 3);
-        }
+        matchedChunksStmt ??= db.prepare(`
+            SELECT dc.document_id, dc.id AS chunk
+            FROM documents_fts fts
+            JOIN document_chunks dc ON dc.id = fts.rowid
+            WHERE documents_fts MATCH ?
+            ORDER BY rank
+        `);
+        return matchedChunksStmt.all(tokens.map(t => `${t}*`).join(' '));
     } catch {
         // FTS5 not available — fallback to LIKE
-        const likeQuery = `%${queryStr}%`;
-        if (projectId) {
-            rows = db.prepare(`
-                SELECT d.id, d.title, d.node_id, d.project_id,
-                       SUBSTR(d.content, 1, 200) as snippet
-                FROM live_documents d
-                WHERE d.project_id = ?
-                  AND (d.title LIKE ? OR d.content LIKE ?)
-                LIMIT ?
-            `).all(projectId, likeQuery, likeQuery, limit);
-        } else {
-            rows = db.prepare(`
-                SELECT d.id, d.title, d.node_id, d.project_id,
-                       SUBSTR(d.content, 1, 200) as snippet
-                FROM live_documents d
-                WHERE d.title LIKE ? OR d.content LIKE ?
-                LIMIT ?
-            `).all(likeQuery, likeQuery, limit);
-        }
+        return likeDocumentsStmt.all(`%${tokens.join(' ').replace(/[!%_]/g, '!$&')}%`);
     }
+}
 
-    // Deduplicate by document id (multiple chunks may match)
-    const seen = new Set();
-    const results = [];
-    for (const r of rows) {
-        if (seen.has(r.id)) continue;
-        seen.add(r.id);
+/**
+ * Files by name and by text. A file whose name holds the words ranks with the
+ * topics and links named so; one found in its text comes after those, in the
+ * index's order; one whose name is only a near-miss comes last.
+ */
+function searchDocuments(tokens, words, { projectId, near, limit }) {
+    const pCache = new Map();
+    const files = new Map(inScope(searchCorpus().documents, projectId).map(r => [r.id, r]));
+    if (files.size === 0) return [];
 
+    const named = [], misspelt = [];
+    for (const row of files.values()) {
+        const m = scoreEntity(words, row.fields);
+        if (!m) continue;
+        if (m.fuzzy) misspelt.push({ row, score: m.score * 0.25, matchField: 'title', fuzzy: true });
+        else named.push({ row, score: m.score, matchField: 'title' });
+    }
+    const best = (a, b) => b.score - a.score || byTitle(a.row.title, b.row.title);
+    const found = new Map(named.sort(best).map(hit => [hit.row.id, hit]));
+    for (const { document_id: id, chunk } of matchedChunks(tokens)) {
+        // The index ranks pieces, so a long file has many: its best one counts.
+        if (files.has(id) && !found.has(id)) found.set(id, { row: files.get(id), score: 0.5, matchField: 'content', chunk });
+    }
+    for (const hit of misspelt.sort(best)) if (!found.has(hit.row.id)) found.set(hit.row.id, hit);
+
+    return share([...found.values()], near, limit).map(({ row: r, chunk, ...hit }) => {
         const project = projectMeta(pCache, r.project_id);
-        results.push({
+        const text = hit.matchField === 'title' ? '' : (chunk ? chunkTextStmt.get(chunk) : documentTextStmt.get(r.id)) ?? '';
+        const snippet = snippetOf(text, tokens, 150);
+        return {
             type: 'document',
             projectId: r.project_id,
             projectName: project?.name,
@@ -625,14 +704,11 @@ function searchDocuments(tokens, projectId, limit) {
             documentId: r.id,
             nodeId: r.node_id,
             title: r.title,
-            matchField: 'content',
-            snippet: (r.snippet || '').slice(0, 150).replace(/\n/g, ' '),
-            matchRanges: findMatchRanges(queryStr, (r.snippet || '').slice(0, 150)),
-            score: 0.5, // FTS5 already ranked these
-        });
-    }
-
-    return results.slice(0, limit);
+            snippet,
+            matchRanges: findMatchRanges(tokens.join(' '), snippet || r.title),
+            ...hit,
+        };
+    });
 }
 
 // `localeCompare` with no arguments, as one reusable collator: the same order, without building one per comparison.
@@ -640,11 +716,11 @@ const byTitle = new Intl.Collator().compare;
 
 /**
  * The `limit` best rows, each made into a result by `mapFn(row, score)`. Ties go by
- * `titleOf` (the result's own title). Only the rows kept are mapped: a short
+ * `titleOf` (the result's own title). `near`: see `share`. Only the rows kept are mapped: a short
  * query ("en") matches most of the library, and each result costs a snippet,
  * highlight ranges and a project lookup.
  */
-function rankAndSlice(rows, words, fieldsFn, mapFn, limit, titleOf = r => r.title) {
+function rankAndSlice(rows, words, fieldsFn, mapFn, { near = null, limit }, titleOf = r => r.title) {
     const scored = [];
 
     for (const row of rows) {
@@ -653,12 +729,14 @@ function rankAndSlice(rows, words, fieldsFn, mapFn, limit, titleOf = r => r.titl
         scored.push({ row, result, title: titleOf(row) || '' });
     }
 
-    scored.sort((a, b) => b.result.score - a.result.score || byTitle(a.title, b.title));
+    // A near-miss stands under every real match, so a course's share is not spent on it first.
+    scored.sort((a, b) => Number(a.result.fuzzy) - Number(b.result.fuzzy) || b.result.score - a.result.score || byTitle(a.title, b.title));
 
-    return scored.slice(0, limit).map(({ row, result }) => {
+    return share(scored, near, limit).map(({ row, result }) => {
         const item = mapFn(row, result);
         item.score = result.score;
         item.matchField = item.matchField || result.bestField;
+        if (result.fuzzy) item.fuzzy = true;
         return item;
     });
 }
