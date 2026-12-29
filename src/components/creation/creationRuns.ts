@@ -17,7 +17,7 @@
  * never guessed from the project row.
  */
 import { create } from 'zustand';
-import { api, type AIProjectProgress, type CreationTrack, type ShapeBy, type SizeChoice } from '../../api';
+import { api, type AIProjectProgress, type CourseLook, type CreationTrack, type ShapeBy, type SizeChoice } from '../../api';
 import type { AITaskSummary, PartsQuestion, StagedDocument } from '../../types';
 import type { FailureFacts } from '../../utils/failureCause';
 import i18n from '../../i18n';
@@ -59,6 +59,9 @@ export interface CreationInput {
     size?: SizeChoice;
     /** The form's Deadline row, YYYY-MM-DD; absent or '' = none. */
     deadline?: string;
+    /** The title the app picked the icon and colour for, '' when it has not yet;
+     *  absent when they are the learner's own (useCourseLook). */
+    lookFor?: string;
 }
 
 export interface CreationRun {
@@ -388,15 +391,42 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
 
 // ---- starting and stopping -------------------------------------------------
 
-/** Start a creation. Returns at once with the run's key; the stream runs here. */
-export function startCreationRun(input: CreationInput): string {
+/** Start a creation. Returns at once with the run's key; the stream runs here.
+ *  `coming` is a look the form had asked for and did not have yet when Create was pressed, with the title it is for. */
+export function startCreationRun(input: CreationInput, coming: Promise<CourseLook & { lookFor: string } | null> | null = null): string {
     const key = `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     useCreationRuns.setState(s => ({
         runs: { ...s.runs, [key]: newRun(key, input) },
         order: [...s.order, key],
     }));
     void consume(key, freshStream(input));
+    void coming?.then(look => {
+        const made = { icon: input.icon, color: input.color };
+        if (!look || !useCreationRuns.getState().runs[key] || changedByHand(key, made)) return;
+        looks.set(key, { look, made });
+        patch(key, run => ({ color: look.color, input: { ...run.input, ...look } }));
+        wearLook(key);
+    });
     return key;
+}
+
+/** Looks that came after Create, each until its course exists to wear it, beside the look it was made with. */
+const looks = new Map<string, { look: CourseLook; made: CourseLook }>();
+/** The run's course was given another look since it was made: that one stays. */
+function changedByHand(key: string, made: CourseLook) {
+    const id = useCreationRuns.getState().runs[key]?.projectId;
+    const now = id ? useStore.getState().projects.find(p => p.id === id) : undefined;
+    return !!now && (now.icon !== made.icon || now.color?.toLowerCase() !== made.color.toLowerCase());
+}
+function wearLook(key: string) {
+    const late = looks.get(key);
+    const id = useCreationRuns.getState().runs[key]?.projectId;
+    if (!late || !id) return;
+    const { look, made } = late;
+    looks.delete(key);
+    if (changedByHand(key, made)) return;
+    api.updateProject(id, { icon: look.icon, color: look.color })
+        .then(() => useStore.getState().loadProjects({ silent: true }), () => { /* it keeps the look it was made with */ });
 }
 
 type Stream = (signal: AbortSignal) => AsyncGenerator<AIProjectProgress>;
@@ -420,6 +450,7 @@ async function consume(key: string, open: Stream) {
             if (frame.phase === 'error' && !frame.runId && useCreationRuns.getState().runs[key]?.runId) break;
             applyFrame(key, frame);
             const run = useCreationRuns.getState().runs[key];
+            wearLook(key);
             if (!listed && run?.projectId) {
                 listed = true;
                 useStore.getState().loadProjects({ silent: true });
@@ -583,6 +614,7 @@ export function retryCreationRun(key: string) {
     forgetSavedLog(run.runId);
     treeSig.delete(key);
     thinkingVersion.delete(key);
+    looks.delete(key);
     const { input, taskId } = run;
     // Sent again: the form does not offer the same course a second time. A
     // draft from another run stays.
@@ -612,6 +644,7 @@ export function dismissCreationRun(key: string) {
     forgetSavedLog(run.runId);
     treeSig.delete(key);
     thinkingVersion.delete(key);
+    looks.delete(key);
     useCreationRuns.setState(s => {
         const runs = { ...s.runs };
         delete runs[key];
@@ -791,6 +824,7 @@ function applySnapshot(key: string, g: Snapshot) {
         // No course yet: nothing to read, and what the plan brings is new.
         outlineRead: run.outlineRead || !(g.projectId ?? run.projectId),
     }));
+    wearLook(key);
     if (thinkingVersion.get(key) !== g.thinkingVersion) {
         thinkingVersion.set(key, g.thinkingVersion);
         patch(key, () => ({ thinking: g.thinking || '' }));
