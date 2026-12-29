@@ -324,7 +324,8 @@ function findMatchRanges(query, text) {
  *   projectId {number|null} - Scope to one project
  *   near      {number|null} - The course the learner is in: its results come
  *                             first, the rest of the library's after (`share`)
- *   limit     {number}      - Max results per category (default 10)
+ *   limit     {number}      - Max results per category (default 10; with
+ *                             `near`, up to half as many more)
  * A result found only by a near-miss (a misspelt word) has `fuzzy: true`.
  * @returns {{ projects:[], nodes:[], resources:[], documents:[] }}
  */
@@ -536,16 +537,15 @@ const isFuzzy = ({ matchType }) => matchType === 'trigram' || matchType === 'lev
 
 /**
  * The `limit` best of `rows` (best first, `row.project_id` each). With `near`,
- * that course's rows first and the others after, each side sure of half the
- * places: a big course cannot push the others out, nor they it. A side that
- * does not fill its half leaves the rest to the other.
+ * that course's rows first, as many as a search of it alone would show, and
+ * the others after: they fill the places it leaves, and are sure of half as
+ * many more, so a big course cannot push them out.
  */
 function share(rows, near, limit) {
     if (!near) return rows.slice(0, limit);
     const here = [], others = [];
     for (const hit of rows) (hit.row.project_id === near ? here : others).push(hit);
-    const places = Math.min(here.length, Math.max(Math.ceil(limit / 2), limit - others.length));
-    return [...here.slice(0, places), ...others.slice(0, limit - places)];
+    return [...here.slice(0, limit), ...others.slice(0, Math.max(Math.ceil(limit / 2), limit - here.length))];
 }
 
 const inScope = (rows, projectId) => (projectId ? rows.filter(r => r.project_id === Number(projectId)) : rows);
