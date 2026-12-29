@@ -27,6 +27,7 @@ import { useSiblingMove, useSidewaysInGrid } from '../hooks/useDragA11y';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDropFlash } from '../hooks/useDropFlash';
+import { flashAdded } from '../utils/dropFlash';
 import { countsInCards } from '../utils/projectShape';
 import { listStartRow } from '../utils/defaultExpansion';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
@@ -141,6 +142,7 @@ export default function CategoryCard({ node, words, rows, rowDrag, rowTarget, dr
     openForNow(node.id, created?.id ?? null);
     setShowAddModal(false);
     setNewItemTitle('');
+    if (created) flashAdded(created.id);
   };
 
   const handleDelete = async () => {

@@ -1091,7 +1091,7 @@ export const api = {
     purgeDeleted: (table: DeletedItem['table'], id: number) => request<{ removed: boolean }>(`/deleted/${table}/${id}`, { method: 'DELETE' }),
 
     // Nodes
-    getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`)
+    getNodes: (projectId: number, timeout?: number) => request<Node[]>(`/projects/${projectId}/nodes`, timeout ? { timeout } : undefined)
         .then((nodes) => { for (const n of nodes) noteTopic(n.id, n.uuid); return nodes; }),
     /** The rows by name only, for the creation screen's tree. */
     getNodeTitles: (projectId: number) => request<NodeTitle[]>(`/projects/${projectId}/nodes?shape=titles`),
@@ -2557,7 +2557,7 @@ export const api = {
 
     // Full extracted text of one document, for the "view extracted text" preview.
     getDocumentText: (id: number) =>
-        request<{ title: string; status?: string; error?: string | null; char_count: number; content: string }>(
+        request<{ title: string; status?: string; error?: string | null; original?: boolean; char_count: number; content: string }>(
             `/documents/${id}/text`
         ),
 
@@ -2759,9 +2759,10 @@ export const api = {
     },
 
     // Unified Search
-    search: (query: string, options?: { projectId?: number; limit?: number; lang?: string }) => {
+    search: (query: string, options?: { near?: number; limit?: number; lang?: string }) => {
         const params = new URLSearchParams({ q: query });
-        if (options?.projectId) params.set('projectId', String(options.projectId));
+        // The open course: the whole library is searched, its results come first.
+        if (options?.near) params.set('near', String(options.near));
         if (options?.limit) params.set('limit', String(options.limit));
         // The UI language: settings are matched by their names in it and in English.
         if (options?.lang) params.set('lang', options.lang);

@@ -15,6 +15,7 @@ import { outlineReread, rememberNodeText } from './utils/nodeText';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
+import { PLAN_ROWS_MS, planChange, planChangeLine } from './utils/planChange';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
 import { endTalk } from './components/talk/talk';
@@ -839,6 +840,15 @@ const writeWelcomeCache = (done: boolean) => {
 const FEED_PULL_MIN_MS = 4000;
 const admitFeedPull = pullGate(FEED_PULL_MIN_MS);
 
+/** What a pressed search result names beyond its page. */
+export type SearchTarget =
+    | { kind: 'document'; id: number; title: string; projectId: number; words: string }
+    | { kind: 'resource'; id: number; nodeId: number };
+
+/** The course on screen, or null: Settings keeps the last one loaded under it. */
+export const openCourse = (s: { view: string; currentProjectId: number | null }) =>
+    s.view === 'workspace' ? s.currentProjectId : null;
+
 /** Which performSearch call is the newest; an older answer is dropped. */
 let searchSeq = 0;
 /** Which applyRoute call is the newest. Every route bumps it — Settings and the
@@ -847,6 +857,9 @@ let searchSeq = 0;
  *  or open a study scope on the page after it (A → B → A included, where the
  *  project id alone says the stale continuation is still current). */
 let routeSeq = 0;
+/** Reads of a topic's links, numbered, and the one last shown: a slower
+ *  answer to an earlier read of the same topic does not replace it. */
+let resourceReads = 0, resourcesShown = { nodeId: 0, read: 0 };
 /** Which loadPaceData call is the newest. A save or a removal bumps it too, so
  *  a pace answer asked for before the plan changed is not drawn after it. */
 let paceSeq = 0;
@@ -1458,6 +1471,10 @@ interface AppState {
     assistantOpen: boolean;
     assistantPrefill: string | null;
     assistantPrefillSends: boolean;
+    /** The file or link a pressed search result names, which its address alone
+     *  cannot: the page it leads to opens or shows it once, then clears this. */
+    searchTarget: SearchTarget | null;
+    setSearchTarget: (target: SearchTarget | null) => void;
     openAssistant: (prefill?: string, how?: { send?: boolean }) => void;
     closeAssistant: () => void;
     /** Read-and-clear, so re-opening the drawer doesn't refill an old question. */
@@ -1664,7 +1681,8 @@ interface AppState {
     setWorkspaceView: (view: WorkspaceView) => void;
     setExamFocus: (on: boolean) => void;
     setShowScheduleModal: (show: boolean, projectId?: number | null) => void;
-    scheduleProject: (projectId: number, config: ScheduleConfig) => Promise<boolean>;
+    /** `before`: the course's rows before this save, when it began with another write (days off); null when they could not be read. */
+    scheduleProject: (projectId: number, config: ScheduleConfig, before?: Node[] | null) => Promise<boolean>;
     removeSchedule: (projectId: number) => Promise<boolean>;
     loadPaceData: (projectId: number) => Promise<void>;
     showConfirm: (options: ShowConfirmOptions) => Promise<boolean>;
@@ -1908,6 +1926,17 @@ export const useStore = create<AppState>((set, get) => ({
     feedScope: null,
     studyNodeId: null,
     _navigate: null,
+    searchTarget: null,
+    setSearchTarget: (target) => {
+        set({ searchTarget: target });
+        // Its topic is open already, so no route loads the links: one added
+        // elsewhere is read now, and one deleted since is given up.
+        const missing = () => target?.kind === 'resource' && get().selectedNodeId === target.nodeId && !get().resources.some(r => r.id === target.id);
+        if (target?.kind !== 'resource' || !missing()) return;
+        void get().loadResources(target.nodeId).catch(() => { /* given up below */ }).then(() => {
+            if (get().searchTarget === target && missing()) set({ searchTarget: null });
+        });
+    },
     assistantOpen: false,
     assistantPrefill: null,
     assistantPrefillSends: false,
@@ -3439,10 +3468,7 @@ export const useStore = create<AppState>((set, get) => ({
         // Fallback (router not yet wired): select directly.
         if (id != null) get().revealNode(id);
         set({ selectedNodeId: id, focusedNodeId: id, resources: [] });
-        if (id) {
-            const resources = await api.getResources(id);
-            if (get().selectedNodeId === id) set({ resources });
-        }
+        if (id) await get().loadResources(id);
     },
 
     loadProjectData: async (id) => {
@@ -3520,6 +3546,11 @@ export const useStore = create<AppState>((set, get) => ({
 
     applyRoute: async ({ view, projectId = null, workspaceView = 'dashboard', nodeId = null }) => {
         const route = ++routeSeq;
+        // A pressed search result is for the page it leads to. Any other page
+        // drops it, or it would open there on a later visit.
+        const target = get().searchTarget;
+        if (target && !(view === 'workspace' && (target.kind === 'document'
+            ? projectId === target.projectId && workspaceView === 'vault' : workspaceView === 'tree' && nodeId === target.nodeId))) set({ searchTarget: null });
         // SETTINGS: render as an overlay; leave any loaded project intact so
         // returning to it is instant (no reload).
         if (view === 'settings') {
@@ -3586,9 +3617,11 @@ export const useStore = create<AppState>((set, get) => ({
             set({ selectedNodeId: nodeId, focusedNodeId: nodeId, resources: [] });
             get().revealNode(nodeId);
             try {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
+                await get().loadResources(nodeId);
             } catch { /* resource load is best-effort */ }
+            // The link was deleted since the search, or the list did not load.
+            const wanted = get().searchTarget;
+            if (route === routeSeq && wanted?.kind === 'resource' && wanted.nodeId === nodeId && !get().resources.some(r => r.id === wanted.id)) set({ searchTarget: null });
         }
     },
 
@@ -3882,17 +3915,17 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     loadResources: async (nodeId) => {
+        const read = ++resourceReads;
         const resources = await api.getResources(nodeId);
-        if (get().selectedNodeId === nodeId) set({ resources });
+        if (get().selectedNodeId !== nodeId || (resourcesShown.nodeId === nodeId && read < resourcesShown.read)) return;
+        resourcesShown = { nodeId, read };
+        set({ resources });
     },
 
     createResource: async (resData) => {
         try {
             await api.createResource(resData);
-            if (resData.node_id) {
-                const resources = await api.getResources(resData.node_id);
-                if (get().selectedNodeId === resData.node_id) set({ resources });
-            }
+            if (resData.node_id) await get().loadResources(resData.node_id);
             get().addToast('success', i18n.t('Resource added'));
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't added"), e.message);
@@ -3903,10 +3936,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.updateResource(id, updates);
             const nodeId = get().selectedNodeId;
-            if (nodeId) {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
-            }
+            if (nodeId) await get().loadResources(nodeId);
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't changed"), e.message);
         }
@@ -3916,10 +3946,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.deleteResource(id);
             const nodeId = get().selectedNodeId;
-            if (nodeId) {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
-            }
+            if (nodeId) await get().loadResources(nodeId);
             get().addToast('success', i18n.t('Resource deleted'));
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't deleted"), e.message);
@@ -3930,10 +3957,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.reorderResources(resourceIds);
             const nodeId = get().selectedNodeId;
-            if (nodeId) {
-                const resources = await api.getResources(nodeId);
-                if (get().selectedNodeId === nodeId) set({ resources });
-            }
+            if (nodeId) await get().loadResources(nodeId);
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't moved"), e.message);
         }
@@ -3969,14 +3993,15 @@ export const useStore = create<AppState>((set, get) => ({
             return;
         }
         // Collapse into an existing floating toast with the identical type + message:
-        // bump its counter, keep the first one's details, and restart its countdown so it
+        // bump its counter and restart its countdown so it
         // lingers while duplicates keep arriving (the component re-blips on the count change).
+        // An error keeps the first one's details; a success says what the newest did.
         const existing = get().toasts.find(t => t.type === type && t.message === message);
         if (existing) {
             set(state => ({
                 toasts: state.toasts.map(t =>
                     t.id === existing.id
-                        ? { ...t, count: t.count + 1, timestamp: Date.now() }
+                        ? { ...t, details: type === 'success' ? details : t.details, count: t.count + 1, timestamp: Date.now() }
                         : t
                 ),
             }));
@@ -4040,10 +4065,9 @@ export const useStore = create<AppState>((set, get) => ({
         const seq = ++searchSeq;
 
         try {
-            const currentProjectId = get().currentProjectId;
             const results = await api.search(trimmed, {
-                projectId: currentProjectId || undefined,
-                limit: 8,
+                near: openCourse(get()) ?? undefined,
+                limit: 10,
                 lang: i18n.language,
             });
             if (seq !== searchSeq) return;
@@ -4094,8 +4118,10 @@ export const useStore = create<AppState>((set, get) => ({
         if (askedToday && get().feedScope === null && get().feedHeader) await get().loadFeed(null);
     },
 
-    scheduleProject: async (projectId, config) => {
+    scheduleProject: async (projectId, config, before) => {
         try {
+            // Only for the line that says what moved: unread, the plan is saved all the same.
+            const rows = before !== undefined ? before : await (async () => api.getNodes(projectId, PLAN_ROWS_MS))().catch(() => null);
             const result = await api.scheduleProject(projectId, config);
             if (!result.success) { get().addToast('error', i18n.t("Your plan wasn't made"), result.error); return false; }
             // Only a change to the open course outdates the pace on screen.
@@ -4108,7 +4134,8 @@ export const useStore = create<AppState>((set, get) => ({
             await get().loadProjects();
             void refreshFeedHeader();
             if (projectId === get().currentProjectId) await rereadCourse(projectId);
-            get().addToast('success', i18n.t('Plan saved'));
+            const change = rows && result.nodes ? planChange(rows, result.nodes) : null;
+            get().addToast('success', i18n.t('Plan saved'), change ? planChangeLine(change, i18n.t, todayStr(), before !== undefined) : undefined);
             return true;
         } catch (e: any) {
             get().addToast('error', i18n.t("Your plan wasn't made"), e.message);

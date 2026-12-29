@@ -260,6 +260,16 @@ label(cylinder({r: 0.3, h: 5, at: [-0.7, 0, 0], color: 'green'}), 'adenine');
 label(cylinder({r: 0.3, h: 5, at: [0, 0, 0], color: '${second}'}), 'thymine');
 label(cylinder({r: 0.3, h: 5, at: [0.7, 0, 0], color: 'grey'}), 'sugar-phosphate backbone');
 views({'Side': [0, 0, 1]});`;
+// Six names, two parts sharing one, colours repeated: numbers on a phone.
+const NUMBERED = `title('Many parts');
+['nucleus', 'nucleolus', 'Golgi apparatus', 'smooth endoplasmic reticulum', 'lysosome', 'centriole', 'lysosome'].forEach((n, i) => label(sphere({r: 0.4, at: [i - 3, i % 2, 0], color: i % 2 ? 'green' : 'red'}), n));
+views({'Side': [0, 0, 1]});`;
+// A named part before an unnamed wall, a point beside a post: the dot is on its part, the words run outward.
+const BEFOREWALL = (color) => `title('In front');
+box({size: [3.2, 1.6, 0.1], at: [0, -1, -1], color: 'red'}); cylinder({r: 0.4, h: 2, at: [0, 1, 0], color: 'orange'});
+label(box({size: [0.8, 0.5, 0.3], at: [0, -1, 0], color: '${color}'}), 'Stack');
+label([0.8, 1.2, 0], 'groove');
+views({'Side': [0, 0, 1]});`;
 // Atoms named by their symbols, each in its own colour: short names stay on
 // their parts on a phone, as a molecule is drawn.
 const ATOMS = `title('Three atoms');
@@ -311,6 +321,17 @@ scene.add(w);
 const a = sphere({r: 0.5, at: [0, 0, 0], color: 'orange'});
 label(a, 'Behind a hand-built wall');
 views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
+// Shapes of the drawing's own, in the kit's materials and by hand: all solid parts take the light and its shadow.
+const MADE = `title('A turned vase');
+const vase = solid(new THREE.LatheGeometry([[0, 0], [0.8, 0.1], [0.5, 1.4], [0.7, 2]].map((p) => new THREE.Vector2(p[0], p[1])), 48), {color: '#c8763c', finish: 'glossy'});
+const lamp = sphere({r: 0.3, at: [1.6, 1.6, 0], color: 'yellow', finish: 'glow'});
+const ghost = sphere({r: 0.5, at: [-1.6, 0.5, 0], finish: 'glass'});
+const hand = new THREE.Mesh(new THREE.BoxGeometry(3, 0.1, 3), new THREE.MeshStandardMaterial({color: 0x888888}));
+scene.add(hand); label(vase, 'Vase'); label(lamp, 'Lamp'); label([0, 1, 0], 'Middle');
+onFrame((t) => { lamp.position.y = 1.6 + Math.sin(t);
+    caption([vase.material.clearcoat === 1, lamp.material.emissive.r > 0, ghost.material.opacity < 0.5, vase.castShadow, hand.receiveShadow, !ghost.castShadow].join());
+});
+views({'Front': [0, 0.4, 1], 'Above': [0, 1, 0.01]});`;
 // A moon's unlit half and a part the drawer called black.
 const NIGHT = `title('The unlit half');
 sphere({r: 1, at: [-1.2, 0, 0], color: 'night'});
@@ -855,8 +876,7 @@ async function inBrowser(browserPath, threeCode) {
                 p1.changed > 0.01 && after.views.join() === 'Front,Above*');
             keep(`water-720-${theme}-above`, await shot(b.frame));
             if (!dark) {
-                // From the keyboard as a reader gets there: Tab from the page
-                // lands on the stage, the frame's first stop.
+                // From the keyboard as a reader gets there: Tab lands on the stage, the frame's first stop.
                 const key = async (k, code, vk) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk }); };
                 await evaluate(`document.activeElement && document.activeElement.blur && document.activeElement.blur()`);
                 await key('Tab', 'Tab', 9);
@@ -1141,13 +1161,39 @@ loop(4); onFrame((t) => { th.material.color.copy(a.material.color); th.position.
             check(`a part repainted by onFrame into another's colour brings the names back onto the model (${k.items.length} in a key; ${k.onModel} on the model)`, k.items.length === 0 && k.onModel === 3);
         } else check(`a part repainted by onFrame on a 300px card draws (${r})`, false);
         await open();
+        r = await draw(NUMBERED, { width: 300, dark: true, still: true });
+        const nums = r === 'ok' ? await (await frame())("[...document.querySelectorAll('.s3-label span')].map((s) => s.textContent).join(',') + ' / ' + [...document.querySelectorAll('#s3-key span')].map((s) => s.textContent).join(',')") : r;
+        check(`many names on parts that share colours are numbers on the model and a list under it (${nums})`,
+            nums === '1,2,3,4,5,6,5 / 1nucleus,2nucleolus,3Golgi apparatus,4smooth endoplasmic reticulum,5lysosome,6centriole');
+        const front = [];
+        for (const color of ['blue', 'green']) {
+            await open();
+            r = await draw(BEFOREWALL(color), { width: 300, dark: true, still: true });
+            if (r !== 'ok') break;
+            const run = await frame();
+            const at = await run(`(() => { const st = document.getElementById('s3-stage').getBoundingClientRect();
+                return [...document.querySelectorAll('.s3-label')].map((l) => { const d = l.querySelector('i').getBoundingClientRect(), w = l.querySelector('span').getBoundingClientRect();
+                    return { l: d.left - st.left, r: d.right - st.left, t: d.top - st.top, b: d.bottom - st.top, words: (w.left + w.right) / 2 - st.left }; }); })()`);
+            await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
+            front.push({ at, png: await shot((await boxes(run)).stage) });
+        }
+        const onOwn = front.length === 2 ? (await differIn(front[0].png, front[1].png, [front[0].at[0]]))[0] : 0;
+        check(`a part before a wall has its dot on itself, not on the wall (${r}; ${onOwn} px of it)`, onOwn >= 40);
+        check('...and words at a point right of the middle run to the right', front.length === 2 && front[0].at[1].words > front[0].at[1].r);
+        await open();
         r = await draw(ATOMS, { width: 300, dark: true, still: true });
         if (r === 'ok') {
             const k = await keyFacts(await frame());
             check(`atoms named by short symbols keep their names on them (${k.items.length} in a key; ${k.onModel} on the model)`, k.items.length === 0 && k.onModel === 3);
         } else check(`three named atoms on a 300px card draw (${r})`, false);
-        // The unlit half of a moon is dark on every page: drawn in the
-        // page's ink it turned white on a dark page and read as the lit half.
+        await open();
+        r = await draw(MADE, { width: 640, dark: false, still: true });
+        const made = r === 'ok' ? await (await frame())("document.getElementById('s3-caption').textContent") : r;
+        check(`a lathe, a glowing lamp, glass and a hand-made table take their material and the shadow (${made})`, made === 'true,true,true,true,true,true');
+        const dots = r === 'ok' ? await (await frame())("[...document.querySelectorAll('.s3-label i')].map((d) => Math.round(d.getBoundingClientRect().top))") : [];
+        check(`a vase turned up from its foot is named at its middle, not its foot (${dots.join()})`, Math.abs(dots[0] - dots[2]) < 25);
+        if (r === 'ok') keep('made-640', await shot((await boxes(await frame())).frame));
+        // Drawn in the page's ink, a moon's unlit half was white on a dark page and read as the lit one.
         await open();
         r = await draw(NIGHT, { width: 300, dark: true, still: true });
         check(`a night side and a black part draw (${r})`, r === 'ok');
@@ -1212,10 +1258,8 @@ loop(4); onFrame((t) => { th.material.color.copy(a.material.color); th.position.
             await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
             return { drawn, span: (await pixels(await shot(b.stage))).span, seen };
         };
-        // An attacker flying in from 6 units off and a leaving atom flying 6
-        // the other way: framed round the flight, the molecule stood a
-        // quarter of a 640 stage high and a sixth of a phone's, in an empty
-        // band. A wide, flat model gets a shorter stage instead.
+        // Framed round the flight of an attacker and a leaving atom, the molecule stood a
+        // sixth of a phone's stage high. A wide, flat model gets a shorter stage instead.
         for (const width of [640, 300]) {
             await open();
             const drawn = await draw(STRIP_SCENE(6), { width, dark: true, still: true });
@@ -1239,6 +1283,8 @@ loop(4); onFrame((t) => { th.material.color.copy(a.material.color); th.position.
         const ring = await spanOf(RING, 'ring-640-dark');
         check(`a ring of balls seen from a corner draws (${ring.drawn})`, ring.drawn === 'ok');
         check(`...and is framed round the balls, not round the corners of its box (${pct(ring.span)} of the width)`, ring.span >= 0.8);
+        const bowl = await spanOf(`title('Bowl'); for (const half of [0, 1]) solid(new THREE.SphereGeometry(2, 48, 24, half * Math.PI, Math.PI, Math.PI / 2, Math.PI / 2), {color: 'red'}); views({'Side': [0, 0.1, 1]});`);
+        check(`a cut sphere is framed as what is left of it (${bowl.drawn}; ${pct(bowl.span)} of the width)`, bowl.span >= 0.8);
         const bareOrbit = await spanOf(TILT(false)), farAxis = await spanOf(TILT(true), 'tilt-640-dark');
         check(`an orbit with and without its axis drawn far into space draws (${bareOrbit.drawn}, ${farAxis.drawn})`, bareOrbit.drawn === 'ok' && farAxis.drawn === 'ok');
         check(`...and the far line leaves the orbit its size (${pct(farAxis.span)} of the width with it, ${pct(bareOrbit.span)} without)`,

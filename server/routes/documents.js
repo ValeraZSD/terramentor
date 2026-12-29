@@ -402,7 +402,7 @@ app.post('/api/documents/passage', (req, res) => {
 // Full extracted text of one document, for the vault's "view extracted text"
 // preview.
 app.get('/api/documents/:id/text', (req, res) => {
-    const doc = db.prepare('SELECT title, content, status, error, error_key, error_params FROM live_documents documents WHERE id = ?').get(req.params.id);
+    const doc = db.prepare('SELECT title, content, status, file_hash, error, error_key, error_params FROM live_documents documents WHERE id = ?').get(req.params.id);
     if (!doc) return res.status(404).json(keyed('Document not found'));
     const { error, messageKey, params } = storedReason(doc);
     res.json({
@@ -411,6 +411,7 @@ app.get('/api/documents/:id/text', (req, res) => {
         error,
         ...(messageKey ? { messageKey } : {}),
         ...(params ? { params } : {}),
+        original: !!doc.file_hash && doc.status !== 'failed',
         char_count: doc.content ? doc.content.length : 0,
         content: doc.content || '',
     });

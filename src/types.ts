@@ -52,7 +52,7 @@ export interface DeckData {
     /** A deck made from a word list, while words still wait for a meaning
      *  (`words`, not cards yet) or cards for a sentence (`sentences`), or
      *  while its words are still to be chosen (`choosing`). */
-    wordList?: { words: number; sentences: number; running: boolean; held: boolean; choosing?: boolean; subject?: boolean; photos?: number; modelReady: boolean };
+    wordList?: { words: number; sentences: number; running: boolean; held: boolean; choosing?: boolean; subject?: boolean; photos?: number; unwritten?: number; modelReady: boolean };
 }
 
 /** GET /api/projects/:id/deck/retention-forecast: answers a day each target would ask for. */
@@ -609,6 +609,8 @@ export interface AssistantWordListState {
     running: boolean;
     /** Of a deck on any subject: how many of its cards still wait for a photo. */
     photos?: number;
+    /** Of such a deck: how many are not written yet, beside those that wait. */
+    unwritten?: number;
     /** It waits for the learner: stopped by them, or asked for too often. */
     held: boolean;
     /** Its words are not chosen yet; neither running nor held, choosing them failed. */
@@ -1240,6 +1242,9 @@ export interface FeedLessonCard extends FeedCardCommon {
     saved?: boolean;
     /** When a saved part was first read; null when it never was. */
     readAt?: string | null;
+    /** Set by the page itself (`placeSaved`): this part took the place of the
+     *  version that was on screen. */
+    newVersion?: boolean;
     /** On a topic's first part: the topic before it in the course, when it
      *  has a lesson to read again. */
     previousTopic?: { nodeId: number; title: string };
@@ -2905,6 +2910,8 @@ export interface SearchProjectResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 
@@ -2919,11 +2926,14 @@ export interface SearchNodeResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 
 export interface SearchResourceResult {
     type: 'resource';
+    resourceId: number;
     projectId: number;
     projectName?: string;
     projectColor?: string;
@@ -2935,6 +2945,8 @@ export interface SearchResourceResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 
@@ -2949,6 +2961,8 @@ export interface SearchDocumentResult {
     matchField: string;
     snippet: string;
     matchRanges: SearchMatchRange[];
+    /** Found only by a near-miss (a misspelt word). */
+    fuzzy?: boolean;
     score: number;
 }
 
