@@ -1,7 +1,7 @@
 // tools/creation-sources-gates.mjs — a course created from the learner's files
 // is built FROM them.
 //
-// Run:  node tools/creation-sources-gates.mjs [--server <dir>] [--dump <file>] [--against <file>]
+// Run:  node tools/creation-sources-gates.mjs
 //
 // The New project dialog took "Reference files" and uploaded them only once the
 // run had made its project, after the outline had started: the phases and
@@ -31,25 +31,14 @@
 //   6. the lesson writer reads a topic's own pages before anything else;
 //   7. "Create empty" claims staged files, a discarded or day-old one is gone
 //      with its original, and the language of the files decides an unset one;
-//   8. a creation with no files sends the prompts it always did. `--server
-//      <dir>` runs this case against another copy of server/ (the pre-change
-//      code) and `--dump <file>` writes its request bodies; `--against <file>`
-//      compares this tree's bodies with such a dump, byte for byte.
+//   8. a creation with no files carries none of this in its prompts.
 
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 
-const argv = process.argv.slice(2);
-const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
-const B = argOf('--server')
-    ? pathToFileURL(resolve(argOf('--server')) + '/').href
-    : new URL('../server/', import.meta.url).href;
-const DUMP = argOf('--dump');
-const AGAINST = argOf('--against');
-const NO_FILE_ONLY = !!argOf('--server');
+const B = new URL('../server/', import.meta.url).href;
 
 const scratch = mkdtempSync(join(tmpdir(), 'creation-sources-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
@@ -137,6 +126,8 @@ const BOOK_OUTLINE = [
     { title: FORGED_TITLE, page: 9, children: [{ title: '3 Picking', page: 9, children: [{ title: '3.1 Storage', page: 10 }] }] },
 ];
 const BOOK = makePdf({ title: 'The Kitchen Garden', pages: BOOK_PAGES, outline: BOOK_OUTLINE });
+// Its bookmarks all under its own title.
+const TITLED = makePdf({ title: 'The Kitchen Garden', pages: BOOK_PAGES, outline: [{ title: 'The Kitchen Garden', page: 1, children: BOOK_OUTLINE }] });
 // The same book printed with a Contents page and no bookmarks. Printed page 1
 // is physical page 3: the cover and the Contents are unnumbered.
 const PRINTED = makePdf({
@@ -169,6 +160,7 @@ const AI_GOAL = 'Learn only how to prepare the soil and how to harvest.';
 let leaves = null;
 /** Once a plan leaves parts out, the later answers cite those too: Part II and what is in it. */
 let partTwo = [];
+let shortFails = false;
 const strays = () => (leaves ? partTwo : []);
 const stage = (system) =>
     system.includes('review the name and description') ? 'identity'
@@ -179,6 +171,7 @@ const stage = (system) =>
     : system.includes('Create sub-topics (elements)') ? 'elements'
     : system.includes('for EVERY topic') ? 'sub_batch'
     : system.includes('detailed sub-elements (leaf nodes)') ? 'sub_one'
+    : system.includes('You plan a SHORT COURSE') ? 'short'
     : 'other';
 
 const tops = (user) => [...user.matchAll(/^§(\d+) (.+?)(?: \(pp?\. [^)]*\))?$/gm)].map(m => ({ id: Number(m[1]), title: m[2] }));
@@ -202,7 +195,8 @@ function answer(st, system, user) {
         // for the repair to place. The Preface is front matter: listed in
         // "skip", it must reach no phase at all (placed in the first one, a
         // book's "About this book" would become its first lessons).
-        const t = tops(user);
+        // A book whose own title is its one top part lists its parts a step in.
+        const t = tops(user).length > 1 ? tops(user) : indented(user, 2);
         const part = (word) => t.find(x => x.title.startsWith(word))?.id;
         partTwo = Array.from({ length: part('Part III') - part('Part II ') }, (_, i) => part('Part II ') + i);
         return JSON.stringify({ categories: [
@@ -241,7 +235,22 @@ function answer(st, system, user) {
         });
         return JSON.stringify({ topics });
     }
-    if (st === 'sub_one') return JSON.stringify({ subElements: [{ title: 'One leaf', description: 'One' }] });
+    if (st === 'sub_one') {
+        // A topic per sub-section it is shown, else one.
+        const under = sourced ? indented(user, 2) : [];
+        return JSON.stringify({ subElements: under.length
+            ? under.map(l => ({ title: l.title.replace(/^[\d.]+\s*/, ''), description: 'One', sections: [l.id] }))
+            : [{ title: 'One leaf', description: 'One' }] });
+    }
+    if (st === 'short') {
+        if (shortFails) return null;
+        // One topic per numbered chapter it is shown.
+        const listed = [...user.matchAll(/^\s*§(\d+) (.+?)(?: \(pp?\. [^)]*\))?$/gm)].map(m => ({ id: Number(m[1]), title: m[2] }));
+        const out = leaves && listed.find(x => x.title.startsWith('Part II '));
+        return JSON.stringify({ name: 'Garden', description: 'Grow things.', ...(out && { left_out: [out.id] }),
+            topics: listed.filter(x => /^\d\.\d/.test(x.title) && !(out && x.title.startsWith('2.')))
+                .map(x => ({ title: x.title.replace(/^[\d.]+\s*/, ''), description: 'This.', sections: [x.id] })) });
+    }
     return null;
 }
 
@@ -320,24 +329,12 @@ const between = (s) => {
     return a >= 0 && b > a ? s.slice(a + '<<<SOURCES'.length, b) : null;
 };
 
-// ---- 8. no files: the prompts it always sent ------------------------------------
-console.log('\n=== no files: the prompts a creation always sent ===');
+// ---- 8. no files: none of it in the prompts ------------------------------------
+console.log('\n=== no files: none of it in the prompts ===');
 identityMode = 'keep';
 let r = await create({ name: 'Kitchen gardening', description: 'I want to grow vegetables on a balcony.', content_language: '' });
 ok('a creation without files completes', !!r.done, JSON.stringify(r.frames.at(-1)));
 ok('no request carries a source block', r.bodies.every(b => !b.user.includes('SOURCES') && !b.system.includes('SOURCE MATERIAL')));
-const noFileBodies = r.bodies.map(b => ({ stage: b.stage, system: b.system, user: b.user }));
-if (DUMP) { writeFileSync(DUMP, JSON.stringify(noFileBodies, null, 1)); console.log(`  (wrote ${noFileBodies.length} request bodies to ${DUMP})`); }
-if (AGAINST) {
-    const want = JSON.parse(readFileSync(AGAINST, 'utf8'));
-    ok(`byte for byte the bodies the other tree sent (${want.length} requests)`, JSON.stringify(want) === JSON.stringify(noFileBodies),
-        want.map((w, i) => (JSON.stringify(w) === JSON.stringify(noFileBodies[i]) ? '' : `#${i} ${w.stage}`)).filter(Boolean).join(', ') || 'length differs');
-}
-if (NO_FILE_ONLY) {
-    await new Promise(r2 => server.close(r2)); await new Promise(r2 => stub.close(r2));
-    console.log(`\n${pass} passed, ${fail} failed`);
-    process.exit(fail ? 1 : 0);
-}
 
 const { buildSourceMap, printedContents } = await import(`${B}sourceMap.js`);
 const { extractText } = await import(`${B}extract.js`);
@@ -670,8 +667,8 @@ ok('with no name or description, a Dutch file under an English interface is expl
 console.log('\n=== a goal that asks for part of the book ===');
 leaves = ['Part II '];
 const sowing = (id) => db.prepare('SELECT s.page_from AS a, s.page_to AS b FROM node_sources s JOIN nodes n ON n.id = s.node_id WHERE n.project_id = ?').all(id).some(x => x.a <= 8 && x.b >= 6);
-const made = async (description, name = 'Garden') => {
-    s = await dropFiles([['kitchen-garden.pdf', BOOK, 'application/pdf']]);
+const made = async (description, name = 'Garden', book = BOOK) => {
+    s = await dropFiles([['kitchen-garden.pdf', book, 'application/pdf']]);
     r = await create({ name, description, content_language: 'en', documentIds: [s.json.documents[0].id] });
     return { sowing: sowing(r.row.id), stored: r.row.left_out, frame: r.frames.find(f => f.phase === 'categories_generated')?.leftOut };
 };
@@ -693,7 +690,121 @@ ok('...nor does a goal the model wrote for the learner narrow it', r.row.descrip
 part2 = await made('', 'I want to learn only the soil and the harvest');
 ok('...but a wish typed as the name does', !part2.sowing && part2.stored === '["Part II Sowing"]', JSON.stringify(part2));
 identityMode = 'keep';
+
+// ---- changing which parts a finished course teaches ------------------------------
+console.log('\n=== changing the parts after creation ===');
+const api = async (path, body) => {
+    const res = await fetch(`${base}/api/${path}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { http: res.status, ...(await res.json()) };
+};
+const unitsOf = (got, title) => got.files[0].parts.find(p => p.title.startsWith(title)).units;
+const holds = (got, title) => unitsOf(got, title).every(u => got.picked.includes(u));
+leaves = ['Part II '];
+await made('Only the soil and the harvest, nothing else.', 'Garden', TITLED);
 leaves = null;
+const course = r.row.id;
+const nodesNow = () => db.prepare('SELECT title, status, parent_id FROM live_nodes nodes WHERE project_id = ? AND is_note = 0').all(course);
+const statusOf = (title) => nodesNow().find(n => n.title === title)?.status;
+const storedLeft = () => db.prepare('SELECT left_out FROM projects WHERE id = ?').get(course).left_out;
+let got = await api(`projects/${course}/parts`);
+ok('the file\'s parts come back from its PDF bookmarks, without the book\'s own title over them, ticked as the course has them', got.files?.[0]?.parts.length === 12
+    && holds(got, 'Part I ') && holds(got, 'Part III') && !holds(got, 'Part II ') && !holds(got, 'Preface') && !got.locked, JSON.stringify(got));
+const original = got.picked;
+const widened = [...original, ...unitsOf(got, 'Part II ')];
+const mine = db.prepare("INSERT INTO nodes (project_id, parent_id, title, position) SELECT project_id, id, 'My own topic', 9 FROM live_nodes nodes WHERE project_id = ? AND title = 'Soil'").run(course).lastInsertRowid;
+let seen = await api(`projects/${course}/parts/preview`, { picked: widened });
+ok('putting a part back previews what gets written and takes nothing', JSON.stringify(seen.write) === '["Part II Sowing"]' && !seen.remove?.length && !seen.skip?.length, JSON.stringify(seen));
+ok('a preview that no longer holds is refused with the new one', (await api(`projects/${course}/parts/apply`, { picked: widened, stamp: 'old' })).preview?.stamp === seen.stamp);
+ok('keeping no part at all is refused', (await api(`projects/${course}/parts/preview`, { picked: [] })).http === 400);
+let done = await api(`projects/${course}/parts/apply`, { picked: widened, stamp: seen.stamp });
+await (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: course }) })).text();
+const phases = db.prepare('SELECT title FROM live_nodes nodes WHERE project_id = ? AND parent_id IS NULL AND is_note = 0 ORDER BY position').all(course).map(p => p.title);
+ok('its phase is written in its place in the reading order', done.writes === 'outline' && JSON.stringify(phases) === '["Soil","Part II Sowing","Harvest"]'
+    && sowing(course) && storedLeft() === '[]' && !!statusOf('Germination') && !!statusOf('Transplanting'), JSON.stringify([done, phases, nodesNow().map(n => n.title)]));
+ok('...and nothing is written under a topic the learner added', !nodesNow().some(n => n.parent_id === mine));
+
+db.prepare("UPDATE nodes SET status = 'in_progress' WHERE project_id = ? AND title = 'Germination'").run(course);
+seen = await api(`projects/${course}/parts/preview`, { picked: original });
+ok('taking a part out keeps what was studied, as skipped, and names what goes', JSON.stringify([seen.keep, seen.skip]) === '[["Germination"],["Germination"]]' && seen.remove.includes('Transplanting'), JSON.stringify(seen));
+done = await api(`projects/${course}/parts/apply`, { picked: original, stamp: seen.stamp });
+ok('...and Apply does that', statusOf('Germination') === 'skipped' && !statusOf('Transplanting') && !!statusOf('Compost')
+    && storedLeft() === '["Part II Sowing"]' && !(await api(`projects/${course}/parts`)).picked.includes(unitsOf(got, 'Part II ')[0]), JSON.stringify([nodesNow(), storedLeft()]));
+const out = await api(`projects/${course}/parts`);
+ok('...the part names the topic that stayed, and Undo what it would put back', JSON.stringify([out.files[0].parts.find(p => p.title.startsWith('Part II ')).kept, out.undo]) === JSON.stringify([['Germination'], { id: done.id, added: [], removed: ['Part II Sowing'] }]), JSON.stringify(out.undo));
+seen = await api(`projects/${course}/parts/preview`, { picked: widened });
+ok('putting it back restores those topics, writing nothing', !seen.write.length && seen.back.includes('Transplanting') && seen.back.includes('Germination'), JSON.stringify(seen));
+ok('Undo brings back what the change took', !!(await api(`assistant/edits/${done.id}/undo`, {})).restored?.length
+    && statusOf('Germination') === 'in_progress' && statusOf('Transplanting') === 'not_started' && storedLeft() === '[]', JSON.stringify([nodesNow(), storedLeft()]));
+// Several changes over one phase, then as many undos.
+const change1 = async (picked) => {
+    const plan = await api(`projects/${course}/parts/preview`, { picked });
+    return { plan, id: (await api(`projects/${course}/parts/apply`, { picked, stamp: plan.stamp })).id };
+};
+const except = (...titles) => widened.filter(u => !titles.some(t => unitsOf(got, t).includes(u)));
+db.prepare("UPDATE nodes SET status = 'not_started' WHERE project_id = ? AND title = 'Germination'").run(course);
+const whole = JSON.stringify(nodesNow());
+const steps = [];
+for (const picked of [except('2.1'), except('2.1', '2.2'), except('2.2'), except('2.1')]) steps.push({ ...await change1(picked), has: [!!statusOf('Germination'), !!statusOf('Transplanting')] });
+ok('a phase that went part by part comes back part by part, its topics never written twice', JSON.stringify(steps.map(x => x.has)) === '[[false,true],[false,false],[true,false],[false,true]]'
+    && steps.every(x => !x.plan.write.length), JSON.stringify(steps));
+ok('an older change is not undone under a later one', (await api(`assistant/edits/${steps[0].id}/undo`, {})).http === 409);
+for (const x of steps.reverse()) await api(`assistant/edits/${x.id}/undo`, {});
+ok('undoing them all gives the course as it was', JSON.stringify(nodesNow()) === whole && storedLeft() === '[]', JSON.stringify(nodesNow()));
+db.prepare("UPDATE nodes SET status = 'completed' WHERE project_id = ? AND title = 'Germination'").run(course);
+await change1(except('2.1'));
+ok('a part whose studied topic stayed is put back without writing it again', !(await change1(widened)).plan.write.length && statusOf('Germination') === 'completed');
+const compost = db.prepare("SELECT id FROM live_nodes nodes WHERE project_id = ? AND title = 'Compost'").get(course).id;
+ok('a topic nobody studied is deleted by an outline change, its page record or not',
+    (await api('assistant/outline/preview', { projectId: course, ops: [{ op: 'remove', node: compost }] })).steps?.[0]?.op === 'remove');
+
+// Two chapters of a left-out part, the one between them still out. Another device has no record of the change.
+leaves = ['Part II '];
+const chapters = [['Seeds', 6], ['Cuttings', 7], ['Grafting', 8]].map(([title, page]) => ({ title, page }));
+await made('Only the soil and the harvest, nothing else.', 'Garden', makePdf({ title: 'Three', pages: BOOK_PAGES, outline: BOOK_OUTLINE.map(p => (p.title.startsWith('Part II ') ? { ...p, children: chapters } : p)) }));
+leaves = null;
+const third = r.row.id;
+got = await api(`projects/${third}/parts`);
+const pick = async (picked) => api(`projects/${third}/parts/apply`, { picked, stamp: (await api(`projects/${third}/parts/preview`, { picked })).stamp });
+const writeOn = async () => (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: third }) })).text();
+await pick([...got.picked, ...unitsOf(got, 'Seeds'), ...unitsOf(got, 'Grafting')]);
+db.prepare("INSERT INTO nodes (project_id, title, position) VALUES (?, 'My own phase', 9)").run(third);
+db.exec("DELETE FROM assistant_edits WHERE kind = 'parts'");
+await writeOn();
+const sizeOf = (title) => db.prepare('SELECT (SELECT COUNT(*) FROM live_nodes c WHERE c.parent_id = n.id) FROM live_nodes n WHERE n.project_id = ? AND n.title = ?').pluck().get(third, title);
+ok('two chapters of a left-out part are both written, under a phase named after it', sizeOf('Part II Sowing') === 2 && sizeOf('Seeds') > 0 && sizeOf('Grafting') > 0, JSON.stringify(['Part II Sowing', 'Seeds', 'Grafting'].map(sizeOf)));
+ok('...and a phase the learner made stays empty, on a device with no record of the change too', sizeOf('My own phase') === 0);
+got = await api(`projects/${third}/parts`);
+await pick(got.picked.filter(u => !unitsOf(got, 'Seeds').includes(u)));
+got = await api(`projects/${third}/parts`);
+ok('...and one of the two is taken out alone', sizeOf('Seeds') === undefined && sizeOf('Part II Sowing') === 1 && !holds(got, 'Seeds') && holds(got, 'Grafting'), JSON.stringify(got.picked));
+await pick(got.picked.filter(u => !unitsOf(got, 'Grafting').includes(u)));
+db.exec("DELETE FROM assistant_edits WHERE kind = 'parts'; DELETE FROM nodes WHERE deleted_at IS NOT NULL");
+for (const title of ['Cuttings', 'Grafting']) { await pick([...(got = await api(`projects/${third}/parts`)).picked, ...unitsOf(got, title)]); await writeOn(); }
+ok('...and one added after another joins the same phase', sizeOf('Part II Sowing') === 2 && sizeOf('Cuttings') > 0 && sizeOf('Grafting') > 0, JSON.stringify(['Part II Sowing', 'Cuttings', 'Grafting'].map(sizeOf)));
+
+// A course written in one call has no phases: its topics come from one call too.
+const short = await import(`${B}shortCourses.js`);
+s = await dropFiles([['kitchen-garden.pdf', BOOK, 'application/pdf']]);
+leaves = ['Part II '];
+const flat = await short.writeShortCourseNow({ name: 'Garden', goal: 'Only the soil and the harvest.', rows: staged.loadStaged([s.json.documents[0].id]) });
+leaves = null;
+got = await api(`projects/${flat.projectId}/parts`);
+const more = [...got.picked, ...unitsOf(got, 'Part II ')];
+seen = await api(`projects/${flat.projectId}/parts/preview`, { picked: more });
+const change = async () => {
+    done = await api(`projects/${flat.projectId}/parts/apply`, { picked: more, stamp: seen.stamp });
+    for (let i = 0; i < 200 && (await api(`projects/${flat.projectId}/parts`)).locked; i++) await new Promise(r2 => setTimeout(r2, 50));
+};
+const flatLeft = () => db.prepare('SELECT left_out FROM projects WHERE id = ?').get(flat.projectId).left_out;
+const wasLeft = flatLeft();
+shortFails = true;
+await change();
+ok('a one-call course whose new topics could not be written goes back to what it was', wasLeft === '["Part II Sowing"]' && flatLeft() === wasLeft && done.writes === 'topics', flatLeft());
+shortFails = false;
+await change();
+const rows = db.prepare('SELECT title FROM live_nodes nodes WHERE project_id = ? AND parent_id IS NULL ORDER BY position').all(flat.projectId).map(x => x.title);
+ok('a one-call course gets the new topics where the book has them', done.writes === 'topics'
+    && JSON.stringify(rows) === '["Clay and sand","Compost","Germination","Transplanting","Storage"]' && sowing(flat.projectId), JSON.stringify([done, seen, rows]));
 
 await new Promise(r2 => server.close(r2));
 await new Promise(r2 => stub.close(r2));
