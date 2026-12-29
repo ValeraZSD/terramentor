@@ -556,7 +556,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                     onChange={e => setQuery(e.target.value)}
                                     onKeyDown={handleKeyDown}
                                     placeholder={tr("Search…")}
-                                    className="flex-1 bg-transparent text-slate-900 dark:text-white placeholder-slate-400 outline-none text-base"
+                                    className="flex-1 min-w-0 bg-transparent text-slate-900 dark:text-white placeholder-slate-400 outline-none text-base"
                                     autoComplete="off"
                                     autoCorrect="off"
                                     autoCapitalize="off"
