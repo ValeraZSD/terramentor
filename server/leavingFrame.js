@@ -10,7 +10,7 @@
  * @type {[RegExp, string][]}
  */
 export const LEAVING_FRAME = [
-    [/(?<![\w$.])(?:window|self|top|parent|document|globalThis|frames)\s*\.\s*location\b|(?<![\w$.-])location\s*\.\s*(?:href|assign|replace)\b|(?<![\w$.-]|(?:var|let|const)\s+)location\s*=(?!=|\s*\d+\s*[,)])/,
+    [/(?<![\w$.])(?:window|self|top|parent|document|globalThis|frames)\s*\.\s*location\b|(?<![\w$.-])location\s*\.\s*(?:href|assign|replace)\b|(?<![\w$.-]|(?:var|let|const)\s+)(?!location\s*=\s*\d+\s*[,)](?<=layout\s*\([^()]{0,99}[,)]))location\s*=(?!=)/,
         'a navigation (location) — a visual never leaves its frame'],
     [/\b(?:webkit)?RTC(?:PeerConnection|DataChannel)\b/, 'a WebRTC connection — a visual never opens a connection'],
     [/\bsendBeacon\b/, 'navigator.sendBeacon — a visual never sends anything out'],
