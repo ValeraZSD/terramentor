@@ -5,11 +5,12 @@
  *
  * Not the boundary: `frame-src` and the frame's first script
  * (src/components/visuals/sandboxLockdown.ts) stop these in the browser. This
- * catches plain spellings early.
+ * catches plain spellings early. `layout(location = 0)` in a WebGL2 shader
+ * numbers an input or output and is no navigation.
  * @type {[RegExp, string][]}
  */
 export const LEAVING_FRAME = [
-    [/(?<![\w$.])(?:window|self|top|parent|document|globalThis|frames)\s*\.\s*location\b|(?<![\w$.-])location\s*\.\s*(?:href|assign|replace)\b|(?<![\w$.-]|(?:var|let|const)\s+)location\s*=(?!=)/,
+    [/(?<![\w$.])(?:window|self|top|parent|document|globalThis|frames)\s*\.\s*location\b|(?<![\w$.-])location\s*\.\s*(?:href|assign|replace)\b|(?<![\w$.-]|(?:var|let|const)\s+)location\s*=(?!=|\s*\d+\s*[,)])/,
         'a navigation (location) — a visual never leaves its frame'],
     [/\b(?:webkit)?RTC(?:PeerConnection|DataChannel)\b/, 'a WebRTC connection — a visual never opens a connection'],
     [/\bsendBeacon\b/, 'navigator.sendBeacon — a visual never sends anything out'],
