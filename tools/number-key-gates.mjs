@@ -361,7 +361,7 @@ for (const [given, key] of [['m = 0.75', '0.75'], ['3.430', '3.43'], ['0.5', '1/
     check(`"${given}" for "${key}" still goes to the grader`, sameUpToFiller(given, key) === false);
 }
 const box = { type: 'numeric', question: SPEED, correct_answer: '3.43', unit: 'm/s', tolerance: 0.005 };
-for (const [given, want] of [['3.43', true], ['3,43', true], ['3.43 m/s', true], ['24/7', true], ['3.4', false], ['3.44', false], ['v = 3.43', false]]) {
+for (const [given, want] of [['3.43', true], ['3,43', true], ['3.43 m/s', true], ['24/7', true], ['3.4', false], ['3.44', false], ['v = 3.43', true], ['v = 3.44', false]]) {
     check(`the number box marks "${given}" ${want ? 'right' : 'wrong'}`, gradeLocally(box, given) === want);
 }
 
