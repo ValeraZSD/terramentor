@@ -6,6 +6,12 @@ declare module 'virtual:runner-worker' {
     export default source;
 }
 
+/** A library for a widget's frame, as one classic script (tools/vite-plugin-stage.mjs). */
+declare module 'virtual:stage/*' {
+    const source: string;
+    export default source;
+}
+
 /** three.js as one classic script, for the 3D scene frame (tools/vite-plugin-three.mjs). */
 declare module 'virtual:three-classic' {
     const source: string;
