@@ -8,6 +8,7 @@ import { Button, IconButton } from './ui/Button';
 import ActionLine from './ui/ActionLine';
 import { cx } from './ui/vocabulary';
 import { isSentence, plainReason } from '../utils/failureText';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 
 /** A reason this short is said on the toast itself. Longer, or a list of
  *  lines, it waits behind a press. */
@@ -47,6 +48,7 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
 }) {
     const { t: tr } = useTranslation();
     const { reason, more } = secondLine(toast);
+    const phone = useMediaQuery('(max-width: 639px)');
     // It came with a reason nobody could read: the way on is said instead,
     // unless the title is a whole sentence, which says it already.
     const unread = toast.type === 'error' && more && !plainReason(toast.details) && !isSentence(toast.message);
@@ -78,8 +80,17 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
         // The opaque base under the card: the dark tints are translucent, and a toast sits
         // over the header, whose labels would otherwise show through it.
         // With an action it is at least 20rem wide: at the width of two short words, the
-        // action would not fit beside them.
-        <div className={cx('animate-slide-in rounded-xl bg-white dark:bg-slate-900', toast.action && 'min-w-[min(20rem,calc(100vw-2rem))]')} role={toast.type === 'error' ? 'alert' : 'status'}>
+        // action would not fit beside them. A success's second line keeps to 19rem: in a
+        // 1280 px window the card stays clear of an open dialog's close button. On a phone
+        // no width does, so it stands above the dialog's Save row instead. In a `style`:
+        // every page load would fetch classes that only this card uses.
+        <div
+            className={cx('animate-slide-in rounded-xl bg-white dark:bg-slate-900', toast.action && 'min-w-[min(20rem,calc(100vw-2rem))]')}
+            style={toast.action || toast.type !== 'success' || !reason ? undefined
+                : phone ? { position: 'fixed', insetInline: '1.5rem', bottom: 'calc(8rem + var(--safe-bottom))' }
+                    : { maxWidth: '19rem', marginInlineStart: 'auto' }}
+            role={toast.type === 'error' ? 'alert' : 'status'}
+        >
             <div
                 onMouseEnter={() => { hover.current = true; sync(); }}
                 onMouseLeave={() => { hover.current = false; sync(); }}

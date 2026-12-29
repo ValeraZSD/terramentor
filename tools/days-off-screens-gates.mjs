@@ -16,6 +16,7 @@
 //   5. The assistant's proposals: nothing is written before the press, Undo
 //      takes back exactly that, and old dates or a pace already in force offer
 //      no press.
+//   6. A lesson part written again leaves the next one on the page.
 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -118,9 +119,10 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
             if (dates.first) state.breaks.push({ id: 7, ...dates });
         }
         else if (method === 'DELETE') state.breaks = state.breaks.filter(b => b.id !== parseInt(path.split('/').at(-1)));
+        if (path === '/projects/5/schedule') return answer({ success: true, nodes: state.planned });
         if (path === '/feed/header') return answer(header);
         if (/^\/feed(\?|$)/.test(path)) return answer({ date: day(0), header: { ...header, away: !!(state.current || state.catchUp) }, items: state.feed ?? [], exhausted: true });
-        return answer(path.startsWith('/breaks') ? state : []);
+        return answer(path.startsWith('/breaks') ? state : path === '/projects/5/nodes' ? state.rows?.shift() ?? [] : []);
     };
     // The code of the stream's cards waits for the fonts of its formulas: here that goes wrong.
     if (noCards) Object.defineProperty(w.document, 'fonts', { value: { get load() { throw new Error('gone'); } } });
@@ -273,9 +275,9 @@ section('3. Settings');
     await p.press('Add days off');
     check('the new row takes the focus', p.focused().type === 'date' && p.focused() === p.el.querySelector('input'));
     check('nothing to save without dates', p.named('Save').disabled);
-    await p.fill(0, day(5));
-    check('one date alone: it asks for both', p.text().includes('Choose a first and a last day') && p.named('Save').disabled, p.text());
     await p.fill(1, day(3));
+    check('one date alone: it asks for both', p.text().includes('Choose a first and a last day') && p.named('Save').disabled, p.text());
+    await p.fill(0, day(5));
     check('the last before the first: it says so', p.text().includes('The last day is before the first day') && p.named('Save').disabled, p.text());
     await p.fill(0, day(2)); await p.fill(1, day(11));
     check('what the dates do is said before Save, and nothing is written', p.text().includes('195') && p.text().includes('10 days off') && !p.writes.length, [p.text(), p.writes]);
@@ -294,7 +296,8 @@ section('3. Settings');
     await no.press('Add days off'); await no.fill(0, day(2)); await no.fill(1, day(4));
     check('refused dates say why and cannot be saved', no.el.querySelector('[aria-live]')?.textContent.includes('already days off') && no.named('Save').disabled, no.text());
     const taken = await page('DaysOffSettings', { active: true }, { refuse: 'taken', data: { breaks: [{ id: 1, first: day(1), last: day(3) }], current: null, catchUp: null } });
-    await taken.press('Add days off'); await taken.fill(0, day(2)); await taken.fill(1, day(4));
+    await taken.press('Add days off'); await taken.fill(0, day(2)); await taken.fill(0, day(3));
+    check('a first day alone is one day off: the last day follows it', [...taken.el.querySelectorAll('input')].map(i => i.value).join() === [day(3), day(3)].join(), taken.text());
     const stuck = taken.named('Save').disabled;
     await taken.press('Remove days off');
     check('the days in the way taken out: Save is free again', stuck && !taken.named('Save').disabled, taken.text());
@@ -323,8 +326,8 @@ section('3. Settings');
     check('…and with a new row open, to its first date', both.focused() === both.el.querySelector('input'), both.focused()?.tagName);
     both.close();
     const typed = await page('DaysOffSettings', { active: true }, { refuse: 'Choose a first and a last day.' });
-    await typed.press('Add days off'); await typed.fill(1, day(4)); await typed.fill(0, `0002${day(2).slice(4)}`);
-    check('a year half typed is asked about nowhere and called wrong nowhere', !typed.reads.some(r => r.includes('preview')) && !typed.text().includes('Choose a first') && typed.named('Save').disabled, [typed.reads, typed.text()]);
+    await typed.press('Add days off'); await typed.fill(0, `0002${day(2).slice(4)}`); const alone = typed.text(); await typed.fill(1, day(4));
+    check('a year half typed is asked about nowhere and called wrong nowhere', !typed.reads.some(r => r.includes('preview')) && !`${alone}${typed.text()}`.includes('Choose a first') && typed.named('Save').disabled, [typed.reads, typed.text()]);
     typed.close();
     const course = { projectId: 5, name: 'Dutch', unit: 'topics', before: 3, after: 4, best: 6, deadline: day(60) };
     for (const [label, fits, says] of [['every date holds: it says so', true, true], ['too early to tell: it promises nothing', null, false]]) {
@@ -347,9 +350,9 @@ section('4. In a course’s plan');
     p.named('Remove days off').focus();
     await p.press('Remove days off');
     check('a row taken out: the keyboard goes to "Add days off"', p.focused() === p.named('Add days off'), p.focused()?.tagName);
-    await p.press('Add days off'); await p.fillOff(0, day(3));
+    await p.press('Add days off'); await p.fillOff(1, day(6));
     check('half a row stops Save', p.named('Save').disabled, p.text().slice(-300));
-    await p.fillOff(1, day(6));
+    await p.fillOff(0, day(3));
     check('new days are looked at without the ones taken out', p.reads.at(-1).includes('without=1') && !p.named('Save').disabled, p.reads.at(-1));
     p.state.refuseWrite = 'No room';
     await p.press('Save');
@@ -360,9 +363,22 @@ section('4. In a course’s plan');
     check('Save takes out the one removed and adds the new one in one write, nothing else', JSON.stringify(p.writes) === JSON.stringify([`POST /breaks ${JSON.stringify({ first: day(3), last: day(6), without: [1] })}`]), p.writes);
     p.close();
     const gone = await open();
+    // Only 3 and 4 moved: 1 holds them, 2 is a note, 5 is done, 6 stays.
+    const rows = (a, b) => [[1, null, a], [2, 1, a, { is_note: 1 }], [3, 1, a], [4, 1, b], [5, 1, b, { status: 'completed' }], [6, 1, day(9)]].map(([id, parent_id, scheduled_end, more]) => ({ id, parent_id, scheduled_end, status: 'not_started', ...more }));
+    gone.state.rows = [rows(day(2), day(5)), rows(day(3), day(12))];
     await gone.press('Remove days off'); await gone.press('Save');
     check('one taken out and none added: that alone is sent', String(gone.writes) === 'POST /breaks {"without":[1]}', gone.writes);
+    const said = gone.useStore.getState().toasts.at(-1);
+    check('the toast says how many topics moved in this course and its new last day', said?.message === 'Plan saved' && /^2 topics moved in this course\. .*Jun 22/.test(said.details), said);
     gone.close();
+    const both = await open();
+    // The days off move topic 3, the new end date topic 4: read once more in between, the line would say one.
+    both.state.rows = [rows(day(2), day(5)), rows(day(3), day(5))];
+    both.state.planned = rows(day(3), day(12));
+    await both.press('Remove days off'); await both.fill(1, day(50)); await both.press('Save');
+    const once = both.useStore.getState().toasts.filter(t => t.message === 'Plan saved');
+    check('dates and days off saved together: one line counts what both moved', both.writes.map(w => w.split(' ')[1]).join() === '/breaks,/projects/5/schedule' && once.length === 1 && /^2 topics moved in this course\. .*Jun 22/.test(once[0].details), [both.writes, once]);
+    both.close();
 }
 
 section('5. What the assistant proposes');
@@ -427,6 +443,16 @@ section('5. What the assistant proposes');
     const none = await page('BreakProposals', { breaks: [], catchUps: [10] });
     check('nothing to catch up: no box', none.el.textContent === '', none.text());
     none.close();
+}
+
+section('6. A lesson part written again');
+{
+    const part = (key, partIndex) => ({ key, kind: 'lesson', saved: true, nodeId: 1, nodeTitle: 'Light', projectId: 1, projectName: 'Optics', partIndex, partCount: 2, markdown: `Text ${key}.`, degraded: false, source: 'generated', done: true });
+    const reading = await page('FeedScreen', {}, { store: { feedScope: null, feedHeader: header, projects: [], projectsLoaded: true, feedLoading: false, feedCards: [part('a', 1), part('b', 2)] } });
+    const second = [...reading.el.querySelectorAll('.chapter-section')].at(-1);
+    reading.act(() => reading.useStore.setState({ feedCards: [part('c', 1), part('b', 2)] }));
+    check('a new version of part 1 leaves part 2 on the page', second?.isConnected && reading.text().includes('Text c'), reading.text());
+    reading.close();
 }
 
 console.log(`\ndays-off-screens-gates: ${pass} passed, ${fail} failed`);

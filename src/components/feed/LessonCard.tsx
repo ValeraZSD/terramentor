@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import ReadAloudButton from '../ui/ReadAloudButton';
 import ReadingLine from '../ui/ReadingLine';
 import { explainRegion } from '../../utils/lessonSelection';
@@ -16,6 +16,7 @@ import { Explain } from '../ui/Disclosure';
 import { Button } from '../ui/Button';
 import ReportItem, { FLAG_FLOAT, FLAG_FLOAT_SM, ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
+import { flashElement } from '../../utils/flash';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { useReportOn, useSetAside } from '../../utils/itemReportStore';
 import { useKeptFeedAnswer } from '../../utils/keptAnswers';
@@ -205,6 +206,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     const label = card.partCount > 1
         ? t("Part {{n}} of {{total}}", { n: card.partIndex, total: card.partCount })
         : card.degraded ? t("Topic overview") : null;
+    const newVersion = card.newVersion ? t("New version") : null;
 
     // A save that fails opens the card again (the store takes `done` back), so
     // this same button is the retry, with the same attempt id. The stream moves
@@ -265,10 +267,25 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     // A kept part of a finished topic is read again, never asked about first.
     const asking = !done && !card.saved && (card.preQuestions?.length ?? 0) > 0;
     const studyNode = useStore(s => s.studyNode);
-    const readOn = card.saved && card.readAt
+    // A new version stands as read since the old one was; that day was the old text's.
+    const readOn = card.saved && card.readAt && !card.newVersion
         ? new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(card.readAt))
         : null;
     const articleRef = useRef<HTMLElement>(null);
+    // A new version took the old one's place, maybe above or below what is
+    // being read: the ring waits until the part is well in view, and nothing
+    // scrolls to it.
+    useEffect(() => {
+        const part = card.newVersion ? articleRef.current?.closest<HTMLElement>('.chapter-section') : null;
+        if (!part) return;
+        const seen = new IntersectionObserver((entries) => {
+            if (!entries.some(e => e.isIntersecting)) return;
+            seen.disconnect();
+            flashElement(part);
+        }, { rootMargin: '-25% 0px' });
+        seen.observe(part);
+        return () => seen.disconnect();
+    }, [card.newVersion]);
     // To the top of this part inside whatever scrolls it (the page on a phone).
     const toTop = () => {
         const el = articleRef.current;
@@ -317,19 +334,19 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 </Button>
             )}
             {offerEarlier && <EarlierParts card={card} />}
-            {(label || heading) && (
+            {(label || newVersion || heading) && (
                 // The flag floats in the corner: as a column, read aloud and
                 // the flag narrowed every line of a long heading.
                 <div className="mb-3 flow-root">
                     {/* Over a label, the flag takes the label's line alone, so the
                         heading below keeps the full width. */}
-                    {flag && <div className={label ? FLAG_FLOAT_SM : FLAG_FLOAT}>{flag}</div>}
+                    {flag && <div className={label || newVersion ? FLAG_FLOAT_SM : FLAG_FLOAT}>{flag}</div>}
                     <div>
                         {/* Body-adjacent size, not small print: at text-2xs a
                             learner read "Part 1 of 2" past and took the end of
                             part 1 for the end of the lesson. */}
-                        {label && (
-                            <p className="text-sm font-semibold text-accent-fg">{label}</p>
+                        {(label || newVersion) && (
+                            <p className="text-sm font-semibold text-accent-fg">{[label, newVersion].filter(Boolean).join(' · ')}</p>
                         )}
                         {heading && (
                             <Heading className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-white leading-snug">
@@ -346,7 +363,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             {/* With no heading row the flag floats in the text's top-right
                 corner, so it does not take a line of its own. */}
             <div className="flow-root">
-            {!(label || heading) && flag && <div className={FLAG_FLOAT}>{flag}</div>}
+            {!(label || newVersion || heading) && flag && <div className={FLAG_FLOAT}>{flag}</div>}
             {/* Said before the lesson, not after it: a learner who has already
                 copied a step down does not re-read it for a footnote. */}
             {card.checkFault && (

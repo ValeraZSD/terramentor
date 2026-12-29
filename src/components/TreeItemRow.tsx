@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { FOCUS_RING } from './ui/vocabulary';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -9,6 +9,8 @@ import DropdownMenu from './DropdownMenu';
 import Modal from './Modal';
 import { ownPress, type FlatItem } from '../utils/treeDnd';
 import { useDropFlash } from '../hooks/useDropFlash';
+import { flashAdded } from '../utils/dropFlash';
+import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { useSiblingMove } from '../hooks/useDragA11y';
 import { useDeleteRow } from '../hooks/useDeleteRow';
 import {
@@ -65,6 +67,15 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: node.id, data: { kind: 'row', cardId } });
     const style = { transform: CSS.Translate.toString(transform), transition };
     const flash = useDropFlash(`node:${node.id}`);
+    // What was just added or dropped is brought into view in this card's own
+    // list, never by moving the page: a new topic goes last, and in an open
+    // phase that is below the list's edge.
+    const rowRef = useRef<HTMLDivElement | null>(null);
+    const flashing = flash != null;
+    useLayoutEffect(() => {
+        const row = rowRef.current;
+        if (flashing) scrollIntoViewWithin(row, { boundary: row?.closest<HTMLElement>('[data-category-id]') ?? null, padding: 8 });
+    }, [flashing]);
 
     // Two different questions: `hasChildren` drives the expand chevron (notes
     // are children you still want to unfold), while leafness — the status
@@ -108,6 +119,7 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
         openForNow(node.id, created?.id ?? null);
         setShowAddModal(false);
         setNewTitle('');
+        if (created) flashAdded(created.id);
     };
 
     const getStatusIcon = () => {
@@ -169,7 +181,7 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
     return (
         <>
             <div
-                ref={setNodeRef}
+                ref={(el) => { setNodeRef(el); rowRef.current = el; }}
                 style={{ ...style, ...flash?.style, paddingInlineStart: `calc(min(${displayDepth} * var(--row-indent-outline), max(0px, 100% - var(--row-outline-reserve))) + var(--row-outline-start))` }}
                 {...rowDrag}
                 data-depth={displayDepth}
