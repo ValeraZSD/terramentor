@@ -1710,8 +1710,8 @@ const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const toastClock = new Map<string, { left: number; since: number | null }>();
 /** True while a held no-answer toast is shown after its probe found the computer there, or one about kept answers (`sayOfAnswers`). */
 let toastAsIs = false;
-/** What is said of kept answers takes as long to read as an error, whichever it is; one with a button is read, then reached for. */
-const toastDuration = (type: Toast['type'], action?: Toast['action']) => (type === 'error' || action || toastAsIs ? TOAST_ERROR_DURATION : TOAST_DURATION);
+/** What is said of kept answers takes as long to read as an error, whichever it is. */
+const toastDuration = (type: Toast['type']) => (type === 'error' || toastAsIs ? TOAST_ERROR_DURATION : TOAST_DURATION);
 function armToast(id: string, ms: number, expire: () => void, held = false) {
     const prev = toastTimers.get(id);
     if (prev) clearTimeout(prev);
@@ -1800,8 +1800,8 @@ const COURSE_MOVED = {
     completed: k('"{{name}}" moved to Finished'),
     archived: k('"{{name}}" moved to Archived'),
 };
-/** What a course's card shows, so a change to it needs no notice. */
-const ON_THE_CARD = ['name', 'description', 'icon', 'color'];
+/** What a course's card shows, so a change to it needs no notice; a status it already had changed nothing. */
+const ON_THE_CARD = ['name', 'description', 'icon', 'color', 'status'];
 
 /**
  * What a change to a course did. One that moved it to another view took its
@@ -4040,13 +4040,13 @@ export const useStore = create<AppState>((set, get) => ({
             }));
             // A duplicate arriving under the pointer restarts the clock, but does not start it.
             const held = toastClock.get(existing.id)?.since === null;
-            armToast(existing.id, toastDuration(type, action), () => { get().removeToast(existing.id); }, held);
+            armToast(existing.id, toastDuration(type),() => { get().removeToast(existing.id); }, held);
             return;
         }
         const id = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
         const toast: Toast = { id, type, message, details, timestamp: Date.now(), count: 1 };
         set(state => ({ toasts: [...state.toasts, toast] }));
-        armToast(id, toastDuration(type, action), () => { get().removeToast(id); });
+        armToast(id, toastDuration(type),() => { get().removeToast(id); });
     },
 
     removeToast: (id) => {

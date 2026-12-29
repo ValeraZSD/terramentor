@@ -28,8 +28,7 @@
 //   7. a deck on any subject, with photos from a stand-in archive on the
 //      question or the answer: which photo is taken, what no photo or no
 //      archive leaves, and its credit through a course file and Anki;
-//   8. the ```words and ```deck blocks, read by the page and the server;
-//   9. the ways into the word-list dialog.
+//   8. the ```words and ```deck blocks, read by the page and the server.
 
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';

@@ -250,8 +250,9 @@ const bodies = [];
 let shortAnswer = 'four';
 // A promise the stub waits on before answering a short-course call: the gate
 // acts on the course while its one call is out.
-let hold = null;
+let hold = null, asked = 0;
 const stub = createServer((req, res) => {
+    if (req.url === '/page') asked++;
     let raw = '';
     req.on('data', c => { raw += c; });
     req.on('end', async () => {
@@ -421,7 +422,7 @@ for (const p of ['robot', 'login']) unnamed.push(await titleOf(`https://money.ex
 ok('…a page that fails, asks for a sign-in or checks for robots names nothing', unnamed.every(t => t === ''), unnamed);
 ok('…and a video is named by its own title', await titleOf('https://youtu.be/dQw4w9WgXcQ') === 'How lenses bend light');
 reader.setReaderFetchForTest(null);
-ok('…nor is an address on this machine asked for its title', await titleOf(`http://127.0.0.1:${stub.address().port}/`) === '');
+ok('…nor is an address on this machine asked for its title', await titleOf(`http://127.0.0.1:${stub.address().port}/page`) === '' && asked === 0, asked);
 r = await read('http://127.0.0.1:9/notes');
 const r2 = await read('http://localhost/admin');
 ok('an address on this machine is refused by netSafety, never fetched', r.ok === false && r.reason === 'refused' && r2.ok === false && r2.reason === 'refused', [r, r2]);

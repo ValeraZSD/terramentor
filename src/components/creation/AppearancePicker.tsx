@@ -68,7 +68,7 @@ export default function AppearancePicker({ icon, color, glow, disabled = false, 
                 disabled={disabled}
                 onClick={() => show(!open)}
                 icon={(
-                    <span className="relative flex h-7 w-7 items-center justify-center rounded-md text-white transition-colors duration-500" style={tile}>
+                    <span className={`relative flex h-7 w-7 items-center justify-center rounded-md text-white transition-colors duration-500 ${disabled ? 'opacity-45' : ''}`} style={tile}>
                         {fresh && <span key={`glow-${glow}`} className="look-glow" style={light} aria-hidden="true" />}
                         <span key={glow} className={fresh ? 'look-pop' : undefined}>
                             <ProjectIcon icon={icon} className="h-4 w-4" />

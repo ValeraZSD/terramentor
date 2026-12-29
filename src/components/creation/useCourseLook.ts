@@ -77,10 +77,11 @@ export function useCourseLook({ start, chosen, pickedFor, subject, shown, settle
     };
     /** The form opens for another deck: its first look, as if nothing was asked or chosen. */
     const restart = useCallback((first: CourseLook) => {
+        // First: an answer the last deck still waits for is not stopped.
+        forget();
         handed.current = false;
         own.current = false;
         lookFor.current = '';
-        forget();
         setLook(first);
     }, [forget]);
     /** For the run that starts now: the title the app picked the look for (''

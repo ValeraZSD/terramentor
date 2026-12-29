@@ -84,6 +84,7 @@ export default function WordListModal() {
         session.current++;
         setName(''); setText(''); setWordLanguage(''); setExamples(true);
         setError(null); setBusy(false);
+        fileName.current = '';
     };
 
     const readFile = async (file: File) => {
