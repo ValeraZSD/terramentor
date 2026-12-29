@@ -309,13 +309,12 @@ export function correctVerdict(question: Pick<QuizQuestion, 'type' | 'correct_an
 const SCIENTIFIC = /[×x*]\s*10\s*(?:\^|\*\*)?\s*([-+]?\d+)/i;
 
 /**
- * Read a number the way a learner actually types one, or null.
+ * Read a number as a stored key writes it, or null. What a learner types is
+ * read by `typedNumber` (server/typedNumber.js, which both sides import).
  *
  * The mirror of `parseNumber` in `server/answerFormats.js` — that file carries
  * the reasoning for every rule here, and `answer-format-gates.mjs` runs both
- * against one table of written answers, because the client grades the feed and
- * the quiz while the server grades the placement probe, and `0,5` must mean the
- * same number on both.
+ * against one table, because `0,5` must mean the same number on both.
  *
  * Deliberately no lookbehind: this ships to browsers, and Safari only grew it
  * in 16.4 — a regex the parser cannot compile takes the whole bundle down, not
