@@ -3532,3 +3532,19 @@ export interface ServeProblem {
     link?: string;
     reason?: string;
 }
+
+/** The parts of a course's files (server/courseParts.js). */
+export interface CoursePart { title: string; depth: number; from: number | null; to: number | null; units: string[]; /** Topics still here though their part is out. */ kept: string[] }
+export interface CourseParts {
+    files: { documentId: number; title: string; parts: CoursePart[] }[];
+    /** The units the course teaches now. */
+    picked: string[];
+    /** Left-out titles no file holds any more. */
+    missing: string[];
+    locked: 'writing' | 'unfinished' | null;
+    ai: boolean;
+    /** The last change still undoable, with the parts it added and removed. */
+    undo: { id: number; added: string[]; removed: string[] } | null;
+}
+/** `add`: the parts ticked now; of those, `write` are still to be written and `back` names the topics an earlier change took out. `keep`: the learner's own; of those, `skip` get marked Skipped. */
+export interface CoursePartsPlan { add: string[]; write: string[]; back: string[]; remove: string[]; /** How many topics each of `remove` stands for. */ removeTopics: number[]; cards: number; keep: string[]; skip: string[]; stamp: string; ai?: boolean }

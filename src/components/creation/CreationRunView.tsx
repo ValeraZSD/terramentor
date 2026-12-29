@@ -51,8 +51,7 @@ import OwnLine from '../ui/OwnLine';
 import ProgressBar from '../ui/ProgressBar';
 import { cx } from '../ui/vocabulary';
 import type { GlobeLook } from './CreationGlobe';
-import { listFormat } from '../../utils/locale';
-import { useLeftOut } from './LeftOutParts';
+import { ChangeParts, useLeftOut } from './LeftOutParts';
 import { stoppedWords, useRunProgress } from './CreationProgress';
 import RunDetails from './RunDetails';
 import { globeInk } from './globe/globeInk';
@@ -612,7 +611,13 @@ function RunScreen({ run }: { run: CreationRun }) {
                                     {leftOut.length > 0 && (
                                         // Named here, since the way on goes past the Outline, which lists them all. From the
                                         // plan on: a line that came with the end would push the button away.
-                                        <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: listFormat(leftOut.map(isolate)) })}</p>
+                                        <>
+                                            <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: leftOut.map(isolate).join('\u00a0· ') })}</p>
+                                            {/* Its room is kept while the course is made: it comes when nothing may move any more. */}
+                                            <div className="mt-2 flex min-h-8 justify-center touch:min-h-11">
+                                                {atEnd && run.projectId != null && <ChangeParts projectId={run.projectId} look={{ style: chip.style, className: hover }} />}
+                                            </div>
+                                        </>
                                     )}
                                 </>
                             )}

@@ -141,7 +141,7 @@ export default function RunDetails({ run, onClose }: { run: CreationRun; onClose
                 {view === 'outline' && (
                     <div className="space-y-4">
                         {summary && <p className="text-body text-secondary">{summary}</p>}
-                        <LeftOutParts titles={leftOut} />
+                        <LeftOutParts titles={leftOut} projectId={run.status === 'complete' ? run.projectId : undefined} />
                         <LiveStructureTree tree={run.tree} activeNodeKey={activeNodeKey} follow={follow} live={live} />
                     </div>
                 )}

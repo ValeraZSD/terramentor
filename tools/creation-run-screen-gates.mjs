@@ -113,6 +113,18 @@ section('the parts a goal leaves out of the files are named with the phases');
     check('the run holds them', JSON.stringify(run?.leftOut) === '["Sound","Light"]', JSON.stringify(run?.leftOut));
 }
 
+section('the parts of a finished course are changed');
+{
+    const { key } = await play([...written, { phase: 'complete', projectId: 7 }]);
+    globalThis.__nodes = async () => [{ id: 1, parent_id: null, title: 'Optics', position: 0 }, { id: 2, parent_id: 1, title: 'Lenses', position: 0 }];
+    await client.redrawFinishedRuns(7);
+    globalThis.__nodes = null;
+    check('its finished screen draws the course as it is now', runOf(key).tree.map(n => n.title).join() === 'Optics', runOf(key).tree.map(n => n.title).join());
+    client.continueCreationForProject(7, 'Waves course', '#3366cc', true);
+    check('a change pressed for in a form leaves that form in front', client.useCreationRuns.getState().viewing === null);
+    client.useCreationRuns.setState({ runs: {}, order: [], viewing: null });
+}
+
 section('a run that was stopped keeps the topics it never started pending');
 {
     const run = await play([...written, { phase: 'cancelled', runId: 'r1' }]);
@@ -490,7 +502,7 @@ if (!HEAD) {
     const mountStubs = {
         'react-i18next': `const t = ${"(s, o) => s.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : ''))"}; export const useTranslation = () => ({ t, i18n: { language: 'en' } });`,
         store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast(kind, text) { globalThis.__toasts.push(text); } };
-            export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light'; export const DEFAULT_THEME_TINT = '#fff';`,
+            export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const refreshCourse = async () => {}; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light'; export const DEFAULT_THEME_TINT = '#fff';`,
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
         api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); }, getEmbeddingStatus: async (opts = {}) => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused, probe: opts.probe === false ? null : await (globalThis.__probes++, globalThis.__probe ?? { ok: true }) }) }; export const newAttemptId = () => "a";',
         // The globe draws on a canvas jsdom does not have: here it says back what a case tells it to, once a frame.
@@ -627,7 +639,7 @@ if (!HEAD) {
     check('...and is once it is down', has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
     check('...and says so to a screen reader', announced() === 'Course fully created!', announced());
     await patchRun({ leftOut: ['Sound', 'Light'] });
-    check('...with the parts of the files it leaves out, by name', has('Not in this course: \u2068Sound\u2069 and \u2068Light\u2069'), dialog().textContent);
+    check('...with the parts of the files it leaves out, by name', has('Not in this course: \u2068Sound\u2069\u00a0· \u2068Light\u2069'), dialog().textContent);
     await show({ tree: course(3) }, { lesson: true, landed: 3 });
     await patchRun({ status: 'complete', tree: course(4) });
     await elapse(40);
