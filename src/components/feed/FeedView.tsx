@@ -969,7 +969,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
 function PracticeHeader({ section }: { section?: string | null }) {
     const { t } = useTranslation();
     return (
-        <div className="max-w-2xl mx-auto px-4">
+        <div className="w-full max-w-2xl mx-auto px-4">
             <div className="pt-gutter pb-2">
                 <h1 className="text-heading font-semibold text-strong">{t("Practise your weakest topics")}</h1>
                 {section && <p className="text-help text-secondary"><OwnLine>{section}</OwnLine></p>}
