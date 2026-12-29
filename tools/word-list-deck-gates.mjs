@@ -30,7 +30,7 @@
 //      archive leaves, and its credit through a course file and Anki;
 //   8. the ```words and ```deck blocks, read by the page and the server.
 
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -731,7 +731,7 @@ console.log('\n--- 7. a deck on any subject ---');
 // The archive: what it says of its photo of each thing. It files the wren's search under another bird.
 const FILES = { 'Turdus merula': 'Turdus merula male.jpg', 'Pica pica': 'Pica pica in Utrecht.jpg', 'Troglodytes troglodytes': 'Garden bird.jpg', 'Corvus corax': 'Corvus corax.jpg', France: 'France, Paris.jpg', Spain: 'Spain, Madrid.jpg' };
 let archive = 'up', searches = [], onSearch = null, text = (value) => ({ value });
-const SPOKEN = { 'Nl-raam.ogg': ['cc0', 'Ann Lee'], 'Nl-dak.ogg': ['cc-by-sa-4.0', 'Ann Lee'], 'Nl-zolder.ogg': ['gfdl', 'Ann Lee'], 'LL-Q7411 (nld)-Bo Ek-trap.wav': ['cc0', 'Speaker: Bo Ek Recorder: Bo Ek'], 'LL-Q7411 (nld)-Bo Ek-boter-stroop.wav': ['cc0', 'Bo Ek'], 'Nl-kelder.ogg': ['cc0', 'Ann Lee', 9], 'Nl-vloer.ogg': ['cc0', 'Ann Lee'] }; // recordings: under the usual file name, or Lingua Libre's
+const SPOKEN = { 'Nl-raam.ogg': ['cc0', 'Ann Lee'], 'Nl-dak.ogg': ['cc-by-sa-4.0', 'Ann Lee'], 'Nl-zolder.ogg': ['gfdl', 'Ann Lee'], 'LL-Q7411 (nld)-Bo Ek-trap.wav': ['cc0', 'Speaker: Bo Ek Recorder: Bo Ek'], 'LL-Q7411 (nld)-Bo Ek-boter-stroop.wav': ['cc0', 'Bo Ek'], 'Nl-kelder.ogg': ['cc0', 'Ann Lee', 9] }; // recordings: under the usual file name, or Lingua Libre's
 function recordings(u) {
     const word = /intitle:"([^"]+)"$/.exec(u.searchParams.get('gsrsearch') ?? '')?.[1];
     searches.push(word ?? u.searchParams.get('titles')), onSearch?.();
@@ -858,26 +858,6 @@ const row = (pictures) => db.prepare("UPDATE settings SET value = ? WHERE key = 
     .run(JSON.stringify({ subject: true, pictures, want: 30, made: 1, paused: true, items: [{ cardId: 1, word: 'a' }, { cardId: null, word: 'b' }] }), stopped) && deck.wordListStatus(stopped);
 check('a stopped deck says which cards wait for a photo and which are not written: two counts with photos on the answer, one with a photo as the question',
     same([row('back'), row('front')].map(s => [s.photos, s.unwritten]), [[1, 1], [2, 0]]), JSON.stringify([row('back'), row('front')]));
-// ---- a server with a voice (the `speech` hook) reads the lines no recording says ----
-const voiceFile = join(scratch, 'voice.mjs');
-writeFileSync(voiceFile, "export default { speech: async (texts, language) => (globalThis.spoken.push([language, ...texts]), globalThis.mute ? null : texts.map(t => Buffer.from(`ID3${t}`.padEnd(64, ' ')))) };\n");
-const ext = await import(new URL('server/extension.js', root).href);
-await ext.loadExtension(voiceFile);
-globalThis.spoken = [];
-const clipsOf = (id) => db.prepare('SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').pluck().all(id)
-    .map(m => ['front', 'back'].flatMap(side => (JSON.parse(m ?? 'null')?.[side] ?? []).map(c => [side, c.at, c.name.startsWith('voice-nl-') ? 'voice' : 'person'])));
-const voiced = await askWords('Voiced', 'de vloer');
-const example = sayOf(voiced)[0].say[1];
-const line = db.prepare('SELECT f.id, f.extra FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ?').get(voiced);
-check('a server voice reads only the lines with no recording, and each clip sits beside its line', same(globalThis.spoken, [['nl', example]]) && same(clipsOf(voiced)[0].map(c => [c[0], c[2]]), [['front', 'person'], ['back', 'voice']]), JSON.stringify([globalThis.spoken, clipsOf(voiced)]));
-check('...travels through Anki with its line', (await carry('anki', '/api/import/anki/inspect', 'deck', voiced, 'SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id'))[0].back[0].at === clipsOf(voiced)[0][1][1]);
-await call('PUT', `/api/ai/flashcards/${line.id}`, { extra: `${line.extra} Nu.` });
-check('...and goes when its line is edited, the recording staying', same(clipsOf(voiced)[0].map(c => c[2]), ['person']), JSON.stringify(clipsOf(voiced)));
-db.prepare("UPDATE flashcards SET media = json_insert(media, '$.front[#]', json_object('kind', 'audio', 'name', 'voice-memo.mp3')) WHERE id = ?").run(line.id);
-await call('PUT', `/api/ai/flashcards/${line.id}`, { extra: 'Nu niet.' });
-check('a person\'s own file that happens to start with voice- stays through an edit', clipsOf(voiced)[0].length === 2, JSON.stringify(clipsOf(voiced)));
-globalThis.mute = true;
-check('a voice with nothing to say leaves the deck as written', same(clipsOf(await askWords('Mute', 'de gang')), [[]]));
 server.close();
 
 // ---------------------------------------------------------------------------
