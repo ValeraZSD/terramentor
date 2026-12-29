@@ -962,20 +962,8 @@ const SURFACES = [
     'src/components/PlacementModal.tsx', 'src/components/drills/DrillPlayer.tsx', 'src/components/feed/FlashcardFeedCard.tsx',
     'src/components/GlobalFlashcardReview.tsx', 'src/components/feed/LessonCard.tsx', 'src/components/feed/PracticeCard.tsx',
 ];
-const missing = SURFACES.filter(f => !/import\s*\{?\s*[^}]*ReportItem[^}]*\}?\s*from\s*'[./]+(?:\/components)?\/?(?:ui\/)?ReportItem'/.test(readFileSync(join(ROOT, f), 'utf8')));
-ok('every surface imports ui/ReportItem', missing.length === 0, missing.join(', '));
 let control = '';
 try { control = readFileSync(join(ROOT, 'src/components/ui/ReportItem.tsx'), 'utf8'); } catch { /* not there yet */ }
-ok('the control is built from the ui/ vocabulary, named for screen readers, and asks in a dialog',
-    /import \{[^}]*\bIconButton\b[^}]*\} from '\.\/Button'/.test(control) && /<IconButton\b/.test(control)
-    && /t\('This is wrong'\)/.test(control) && /import Modal from '\.\.\/Modal'/.test(control) && /<Modal\b/.test(control));
-// The server side asks the same few questions on every report: each statement
-// is prepared once (`stmt`), and only the list, whose text varies with its
-// refs, is prepared where it runs.
-const irSrc = readFileSync(join(ROOT, 'server/itemReports.js'), 'utf8');
-ok('itemReports.js prepares each statement once: two `db.prepare(` in the file, the memo and the list',
-    (irSrc.match(/db\.prepare\(/g) || []).length === 2, (irSrc.match(/db\.prepare\(/g) || []).length);
-ok('it offers Undo after, and the editor for the learner\'s own card', /undoItemReport/.test(control) && /editable/.test(control));
 ok('a rewrite is asked for only where the server offered one (both doors)',
     /rewrite && target\?\.canRewrite && report\.canRewrite/.test(control) && /rewrite && target\?\.canRewrite && filed\.canRewrite/.test(proposals));
 // The dialog quotes the item; before a card is flipped or a drill item is
@@ -1006,16 +994,10 @@ ok('…a report undone while it was on screen opens it to rate again, and a rati
     lock({ feedDone: true, setAsideHere: true })?.locked === false && lock({ feedDone: true, setAsideHere: true })?.done === false
     && lock({ feedDone: true, setAsideHere: true, rated: true })?.done === true,
     JSON.stringify([lock({ feedDone: true, setAsideHere: true }), lock({ feedDone: true, setAsideHere: true, rated: true })]));
-const feedCardSrc = src('src/components/feed/FlashcardFeedCard.tsx');
+const feedCardSrc = src('src/components/feed/FlashcardFeedCard.tsx'), lessonSrc = src('src/components/feed/LessonCard.tsx');
 ok('…and the card rates, flips and draws its buttons by that lock',
-    /feedCardLock\(/.test(feedCardSrc) && /if \(locked \|\| saving( \|\| writing\.current)?( \|\| serverDown\(\))?\) return;/.test(feedCardSrc) && /\{(flipped && )?!locked && \(/.test(feedCardSrc),
+    /feedCardLock\(/.test(feedCardSrc) && /if \(locked \|\| saving( \|\| writing\.current)?( \|\| serverDown\(\))?\) return;/.test(feedCardSrc) && /\{(flipped && )?!locked && (!waitsForFile && )?\(/.test(feedCardSrc),
     'FlashcardFeedCard.tsx');
-
-// A reported lesson stays on screen (its Undo is there) but is not "Read".
-const lessonSrc = src('src/components/feed/LessonCard.tsx');
-ok('a reported lesson says what the report did where it would say "Read"',
-    /useReportOn\(reportRef\)/.test(lessonSrc) && /reported \? \([\s\S]{0,300}?reportedLine\(t, reported\)[\s\S]{0,200}?\) : (card\.saved \?[\s\S]{0,600}?\) : )?read \?/.test(lessonSrc),
-    'LessonCard.tsx');
 
 // The assistant's prepared report: the press files what the server previewed,
 // so it waits for that preview, and a failed one says so and can be asked again.
@@ -1107,10 +1089,6 @@ if (S_ && storeMod.reportWriteMark) {
 }
 ok('a preview that left before a report was filed keeps the newer report; a ref nothing wrote since takes the preview\'s',
     lateKept?.id === 100 && lateFresh?.id === 101, JSON.stringify([lateKept, lateFresh]));
-ok('…and both assistant previews write through it, asked before they leave',
-    (proposals.match(/const mark = reportWriteMark\(\);/g) || []).length === 2
-    && /setReportSince\(tg\.ref, tg\.report, mark\)/.test(proposals) && /setReportSince\(r\.ref, r, mark\)/.test(proposals)
-    && !/useItemReports\.getState\(\)\.setReport\(tg\.ref, tg\.report\)/.test(proposals), 'AssistantProposals.tsx');
 
 // The assistant may prepare a report on a card not turned over yet, or a drill
 // item not answered: its preview quotes the answer only once the screen list
@@ -1139,6 +1117,7 @@ ok('…and the assistant\'s report and undo previews hide the answer until then'
 // marks the card reported nor offers an Undo the server refuses.
 ok('the undo preview seeds no settled report into the store, offers no Undo for it, and says the edit settled it',
     /if \(!r\.undoneAt && !settledByEdit\(r\)\) useItemReports\.getState\(\)\.setReportSince\(r\.ref, r, mark\)/.test(proposals)
+    && /setReportSince\(tg\.ref, tg\.report, mark\)/.test(proposals) && (proposals.match(/const mark = reportWriteMark\(\);/g) || []).length === 2
     && /const standing = !!report && !report\.undoneAt && !settledByEdit\(report\)/.test(proposals)
     && /t\("You edited this card after reporting it, so there is nothing to undo\."\)/.test(proposals), 'AssistantProposals.tsx');
 

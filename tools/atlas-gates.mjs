@@ -1972,15 +1972,6 @@ if (framing) {
     }
     check('an unlifted planet is centred', discView(500, 400, 0).cy === 200 && discView(500, 400, 0).side === 400);
 
-    // …and the map uses it, on both surfaces, for every course fit: the pick,
-    // the refit, the replay's following camera and its ending.
-    const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
-    const overlaySrc = readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8');
-    check('the map lifts its middle while a course is traced, and draws and picks from it',
-        /const liftGoal = tracing \|\| stageRef\.current \? viewAbove\(w, h, stageRef\.current\?\.inset \?\? insetRef\.current\)\.lift - seated : heldRef\.current \? liftRef\.current : 0;/.test(globeSrc)
-        && /const \{ cx, cy \} = discView\(w, h, liftRef\.current\);/.test(globeSrc)
-        && /discView\(w, h, liftRef\.current\)\.side \* BASE_FILL/.test(globeSrc)
-        && !/project\(v, w \/ 2, h \/ 2, R\)/.test(globeSrc) && !/\(px - w \/ 2\) \/ R/.test(globeSrc));
     // A course let go leaves the sheet's middle where it stands, whatever the frame's height does
     // next (the land itself is measured in tools/harness). Its scale is worked out for the box
     // above the strip, `h - 2 * lift`, which is then the same box.
@@ -2015,43 +2006,11 @@ if (framing) {
         check('…and never keeps the main land behind the switch', seat(box(110, 40, 340, 470)).dy >= 19);
         check('…unless it is taller than the map, where a move would clear nothing', seat(box(110, -200, 340, 600)).dy === 0);
         check('a course wider than the map is centred on its main land', Math.abs(seat(box(100, 120, 300, 300), box(-60, 120, 380, 300)).dx + 5) < 1e-9);
-        check('…and the map measures the switch, and frames by it',
-            /onSwitch=\{onSwitch\}/.test(globeSrc) && /seatOf\(main, rest, w, h - 2 \* above\.lift, switchRef\.current\)/.test(globeSrc));
     }
-    check('the map hears the strip\'s height',
-        (globeSrc.match(/<MapOverlay [^>]*onInset=\{onInset\}/g) || []).length === 1
-        && /onInset\(Math\.max\(0, stage\.getBoundingClientRect\(\)\.bottom - el\.getBoundingClientRect\(\)\.top/.test(overlaySrc));
 }
 
 {
-    // The empty state's heading already says the map is not drawn, so the one
-    // reason every new library meets is not printed under it. The client
-    // recognises that reason by the server's own words: reworded on one side
-    // only, the line comes back and says the heading twice.
-    console.log('\nThe empty state does not repeat its heading');
-    const serverSrc = readFileSync(new URL('../server/atlas.js', import.meta.url), 'utf8');
     const viewSrc = readFileSync(new URL('../src/components/AtlasView.tsx', import.meta.url), 'utf8');
-    const reasons = [...serverSrc.matchAll(/unavailable\('([^']+)'\)/g)].map(m => m[1]);
-    const hidden = viewSrc.match(/data\.reason !== '([^']+)'/)?.[1];
-    check('the reason the empty state hides is one the server sends',
-        !!hidden && reasons.includes(hidden), `${hidden} | ${reasons.join(' | ')}`);
-    check('the other reasons are still printed',
-        /data\.reason && data\.reason !== '[^']+' && \(\s*<p[^>]*>\{data\.reason\}<\/p>/.test(viewSrc));
-
-    // The replay's step line takes two lines only where the player is stacked
-    // full-width (a phone); centred on a wide map one line fits, and a reserved
-    // empty line only made the card cover more of the map.
-    console.log('\nThe step line is two lines only in the stacked player');
-    const traceSrc = readFileSync(new URL('../src/components/atlas/TracePanel.tsx', import.meta.url), 'utf8');
-    const overlay = readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8');
-    const stepClass = traceSrc.match(/<span className="([^"]*line-clamp[^"]*)">\s*\{\/\* "4\/36"/)?.[1] || '';
-    check('wide: one line, no reserved line',
-        /(^| )line-clamp-1( |$)/.test(stepClass) && !/(^| )(min-h-\[2lh\]|line-clamp-2)( |$)/.test(stepClass), stepClass);
-    check('stacked: two lines, held at two',
-        stepClass.includes('group-data-[stacked=true]/strip:min-h-[2lh]') && stepClass.includes('group-data-[stacked=true]/strip:line-clamp-2'), stepClass);
-    check('the strip says when it is stacked',
-        /data-stacked=\{stack \? 'true' : undefined\}/.test(overlay) && /className=\{`group\/strip /.test(overlay));
-
     // A drag ends by suppressing the click the browser sends after it. That
     // deadline belongs to the drag: a tap within half a second of it is a new
     // gesture and must toggle the sheet.

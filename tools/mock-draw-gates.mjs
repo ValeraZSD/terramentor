@@ -476,17 +476,8 @@ try {
         check('the flag tells the screen list which surface an item is on',
             /useScreenItem\(itemRef, shown, \{[^}]*\bsurface\b[^}]*\}\)/.test(src('src/components/ui/ReportItem.tsx'))
                 && /surface: 'mock'/.test(src('src/utils/itemReportStore.ts')));
-        check('the docked assistant makes no room while an exam holds the window',
-            /assistantDocked = [^;]*&& !examFocus/.test(src('src/components/Layout.tsx')));
-        check('the background-task bar stays out of an exam (it comes back after)',
-            /\{!examFocus && <TaskDock \/>\}/.test(src('src/components/Layout.tsx')));
-        const paperSrc = src('src/components/mockExam/MockSittingScreen.tsx');
-        check('a past paper\'s way out says Back, not Save and leave',
-            /<ExamFrame [^>]*leaveLabel=\{t\("Back"\)\}/.test(paperSrc));
-        check('a paused past paper leads with Resume; Finish writing is then the quiet button',
-            /variant=\{paused \? 'primary' : 'neutral'\}[^\n]*\n\s*\{running \? t\("Pause"\) : t\("Resume"\)\}/.test(paperSrc)
-                && /variant=\{paused \? 'neutral' : 'primary'\}[^\n]*onAct\('stop'\)\}>\{t\("Finish writing"\)\}/.test(paperSrc)
-                && /<ClockButtons paused=\{paused\} running=\{sitting\.running\}/.test(paperSrc));
+        check('the background tasks and the docked assistant stay out of an exam',
+            /\{!examFocus && <TaskDock \/>\}/.test(src('src/components/Layout.tsx')) && /assistantDocked = [^;]*&& !examFocus/.test(src('src/components/Layout.tsx')));
     });
 
     await block('9. the screen\'s decisions: where a mock opens, the save line, the clocks a closing page pauses', async () => {

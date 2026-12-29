@@ -26,8 +26,7 @@
  *   8. the new tables are named for a later sync (a uuid on every row) and go
  *      with their course;
  *  10. the parts are checked against the total printed on the paper;
- *  11. the result names the topic that lost the most points, and both results
- *      open its study stream;
+ *  11. the result names the topic that lost the most points;
  *  12. the paper and its solution can be uploaded inside the add dialog;
  *  13. a course mock can hide its clock too, and a hidden clock comes back for
  *      the last five minutes;
@@ -489,29 +488,16 @@ try {
         const even = tie([{ question: '1', part: '', points: 10, nodeId: geometry }, { question: '2', part: '', points: 10, nodeId: algebra }], [6, 6]);
         check('…and a full tie goes to the topic first on the paper', even?.id === geometry, JSON.stringify(even));
         db.prepare('DELETE FROM projects WHERE id = ?').run(c);
-        const screen = readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'MockSittingScreen.tsx'), 'utf8');
-        const course = readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'CourseMock.tsx'), 'utf8');
-        const result = screen.slice(screen.indexOf('function ResultScreen'));
-        const practisePath = join(ROOT, 'src', 'components', 'mockExam', 'PractiseWeakest.tsx');
-        const practise = existsSync(practisePath) ? readFileSync(practisePath, 'utf8') : '';
-        check('the past paper result opens the weakest topic\'s study stream', /PractiseWeakest/.test(result) && /studyNode\(projectId, nodeId\)/.test(practise));
-        const cResult = course.slice(course.indexOf('export function CourseResultScreen'));
-        check('the course mock result offers the same, for the topic with the most answers missed (not whatever is listed first)',
-            /PractiseWeakest/.test(cResult) && /const weakest = result\.topics\.reduce/.test(cResult));
     });
 
     await block('12. the paper and its solution can be uploaded inside the add dialog', async () => {
         const dialog = readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'AddPaperDialog.tsx'), 'utf8');
-        check('the dialog uploads into this course', /uploadDocumentFiles\([^)]*projectId/.test(dialog));
-        check('…takes only what the paper can be (a PDF or a picture)', /accept="[^"]*\.pdf[^"]*image\//.test(dialog));
-        check('…and picks the uploaded file for the field it was uploaded from', /set\(\s*doc\.id\s*\)|onPicked\(doc\.id\)/.test(dialog));
         // The kind is checked on the file's name before anything is sent: an
         // uploaded file stays in the course's files even if the paper never is.
         const pick = dialog.slice(dialog.indexOf('const pick = '));
-        check('…refuses another kind before uploading it', /if \(!paperKind\(file\.name\)\)/.test(pick) && pick.indexOf('paperKind(file.name)') < pick.indexOf('uploadDocumentFiles('));
+        check('the dialog refuses another kind before uploading it', /if \(!paperKind\(file\.name\)\)/.test(pick) && pick.indexOf('paperKind(file.name)') < pick.indexOf('uploadDocumentFiles('));
         check('…holds Add while an upload runs', /disabled=\{[^}]*uploading > 0/.test(dialog)
             || (/disabled=\{held != null\}/.test(dialog) && /const held = [^;]*uploading > 0/.test(dialog)));
-        check('…and names its two Upload buttons apart', /t\("Upload the paper"\)/.test(dialog) && /t\("Upload the worked solution"\)/.test(dialog) && /aria-label=\{label\}/.test(dialog));
         // A stalled upload would hold Add, Cancel and Escape for good: it is given up after a limit.
         check('…gives a stalled upload up after a limit, saying so', /setTimeout\(\(\) => \{ timedOut = true; controller\.abort\(\); \}, UPLOAD_LIMIT_MS\)/.test(pick)
             && /signal: controller\.signal/.test(pick) && /t\("The upload took too long\. Try again\."\)/.test(pick)

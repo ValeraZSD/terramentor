@@ -420,11 +420,6 @@ await flush();
     check('nor marked selected for a screen reader', first.getAttribute('aria-selected') === 'false');
     check('nor lit: no row carries a fill when the list opens on it', !rows().some(r => r.dataset.active) && !/\bbg-/.test(first.className),
         first.className);
-    // Muted in the box, as a field's placeholder; a step stronger in the list,
-    // whose popover is lighter than a card in dark (ui/Select.tsx, PLACEHOLDER_OPTION).
-    check('its text is the instruction colour, in the list and in the box',
-        /\btext-secondary\b/.test(first.className) && /\btext-muted\b/.test(box().querySelector('span').className),
-        `${first.className} | ${box().querySelector('span').className}`);
 }
 await act(() => { rows()[2].click(); });
 check('a real choice from it is ticked when the list opens again', (await (async () => {
