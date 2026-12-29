@@ -262,9 +262,9 @@ ${sceneCsp()}
 <div id="s3-views" role="group" hidden></div>
 </div>
 <script>${SCENE3D_KIT_JS}<\/script>
-<script>
+<script>(function () {
 ${safe(code)}
-<\/script>
+})();<\/script>
 <script>if (window.__s3start) window.__s3start();<\/script>
 </body></html>`;
 }
