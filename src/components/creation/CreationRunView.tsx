@@ -464,9 +464,9 @@ function RunScreen({ run }: { run: CreationRun }) {
 
     const foot = runFoot(run, firstLesson === true);
     const retry = canRetry(run);
-    // Stop, Continue and Try again go when they are pressed.
+    // Stop, Continue, Try again and the buttons for the parts of the files go when they are pressed, or while they have the keyboard.
     // Under the Outline the keyboard is the Outline's.
-    useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot, pictured, narrow]);
+    useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot, pictured, narrow, question?.id, !leftOut.length]);
     // The chips wear the picture's colours, so the pointer shows on them as light, not as another fill.
     const hover = dark ? 'can-hover:hover:brightness-150 active:brightness-200' : 'can-hover:hover:brightness-90 active:brightness-75';
     const plain = { size: 'lg', className: cx(ACTION, hover), style: { background: ink.chip, color: ink.ink } } as const;

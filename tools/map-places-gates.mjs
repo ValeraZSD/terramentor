@@ -553,7 +553,7 @@ const placesOfCourse = (map, course) => {
     const flat = (r) => new Map(r.members.map((m, k) => [m.id, [k / 10 - 0.5, 0]]));
     const land = (id, s, n, course, u) => { const members = Array.from({ length: n }, (_, k) => ({ id: id * 100 + k, project_id: course, vec: Float32Array.from(topicOf(s, 0.1)) })); return { id, key: `key ${id}`, u, labelId: null, labelSize: 0, size: n, members, away: [], off: flat({ members }), loose: new Set() }; };
     const section = (from, s, course, n = 4) => Array.from({ length: n }, (_, k) => ({ id: from + k, project_id: course, vec: Float32Array.from(topicOf(s, 0.1)) }));
-    const grow = async (map, fresh) => (await growMap(map, fresh, { threshold: 0.8, limit: 240, arrange: flat })).map((r, i) => ({ ...r, id: r.id ?? 100 + fresh[0].id + i, key: r.key ?? `key ${fresh[0].id} ${i}` }));
+    const grow = async (map, fresh, early) => (await growMap(map, fresh, { threshold: 0.8, limit: 240, arrange: flat, early })).map((r, i) => ({ ...r, id: r.id ?? 100 + fresh[0].id + i, key: r.key ?? `key ${fresh[0].id} ${i}` }));
     // Three subjects the library knows, each on its own side of the globe. Every section of the new course is
     // about its own subject, and a little more like one of those three than like the section before it.
     const [core, ...known] = [S[0], S[1], S[2], S[3]], at = [[1, 0, 0], [-0.5, 0.87, 0], [-0.5, -0.87, 0]].map(unit);
@@ -613,6 +613,26 @@ const placesOfCourse = (map, course) => {
     check('...and as many of another course waiting on new land do not take it away', guests >= 4 && gap(homeIn(hosting, 1500), host) < 8, `${guests} wait, the course's other land ${gap(homeIn(hosting, 1500), host).toFixed(1)}° away`);
     const stranger = await grow(await grow(library(), section(1500, sectionOf(0), 2)), section(1520, mix([known[2], 1], [S[7], 1.1]), 2, 1));
     check('...but goes where it is much more like the topics', homeIn(stranger, 1520).id === 3);
+
+    // The first topic comes before its course has land. It is like a subject the library knows, and more like its own course.
+    const FIRST = new Set([1600]);
+    const early = (own, id = 1600) => section(id, mix([known[2], 1], [sectionOf(2), own]), 2, 1);
+    const placesOf = (map) => map.filter(r => r.id <= 3).flatMap(r => r.members.filter(m => m.project_id === 1).map(m => `${m.id} ${r.id} ${r.off.get(m.id)}`)).sort().join();
+    const alone = await grow(library(), early(1.4));
+    const lay = homeIn(alone, 1600).id === 3 && !homeIn(alone, 1600).loose.has(1600), stood = placesOf(alone);
+    const home = await grow(alone, section(1610, sectionOf(2), 2), FIRST);
+    check('the first topic of a course being written goes to its course once that has land', lay && homeIn(home, 1600) === homeIn(home, 1610) && !homeIn(home, 1600).loose.has(1600), `land ${homeIn(alone, 1600).id}, ${homeIn(alone, 1600).loose.has(1600) ? 'as a guest' : 'settled'}; then ${homeIn(home, 1600).id} of ${homeIn(home, 1610).id}`);
+    check('...and no topic of another course moves with it', placesOf(home) === stood && stood.split(',').length > 30);
+    const together = await grow(library(), [...early(1.4), ...section(1610, sectionOf(2), 2)]);
+    check('...also when the land comes with it', homeIn(together, 1600) === homeIn(together, 1610));
+    const finished = await grow(await grow(library(), early(1.4)), section(1610, sectionOf(2), 2));
+    check('a topic that did not come during the run stays where it lies', homeIn(finished, 1600).id === 3 && ofCourse(finished, 2).length === 1);
+    const elsewhere = await grow(await grow(library(), early(0.6)), section(1610, sectionOf(2), 2), FIRST);
+    check('...and one that is more like the land it is on', homeIn(elsewhere, 1600).id === 3);
+    const guested = await grow(library(), section(1600, guest, 2, 1));
+    const waited = homeIn(guested, 1600).loose.has(1600) && ofCourse(guested, 2).length === 0;
+    const joined = await grow(guested, section(1610, sectionOf(0), 2), FIRST);
+    check('a topic that waits on another\'s land waits with its own course once that has land', waited && homeIn(joined, 1600) === homeIn(joined, 1610) && homeIn(joined, 1600).loose.has(1600));
     seed = drawn;
 }
 
@@ -854,6 +874,27 @@ console.log('\n--- a library of one course, and one that is being written ---');
     vectorsFor = (input) => input.map((_, index) => ({ index, embedding: topicOf(S[10]) })); const guests = addProject('Guests'), waits = async (...more) => { for (const t of more) db.prepare('INSERT INTO nodes (project_id, title, position) VALUES (?, ?, ?)').run(guests, t, 0); return (await mapArrivals(guests)).nodes.map(n => !!n.waits).join(); }, two = await waits('A', 'B'), three = await waits('C'); db.prepare('UPDATE map_places SET loose = 1 WHERE node_id = (SELECT MAX(id) FROM nodes WHERE project_id = ?)').run(guests); const own = await waits();
     check('a topic on land that is not its own waits, until three alike have theirs', two === 'true,true' && three === 'false,false,false' && own === three, `${two} | ${three} | ${own}`); naming(false); db.prepare("UPDATE settings SET value = ? WHERE key = ?").run('gone:model', 'embedding_space'); const answers = vectorsFor, sent = [], failed = () => db.prepare("SELECT COUNT(*) c FROM node_embeddings e JOIN nodes n ON n.id = e.node_id WHERE e.status != 'indexed' AND n.project_id != ?").get(guests).c, told = listTasks().length; vectorsFor = () => []; await waits('D'); await waits(); const away = `${failed()}, ${listTasks().length - told}`; vectorsFor = (input) => { sent.push(input.join()); return answers(input); }; await waits(); const whole = await buildAtlas();
     check('...a model that is away costs the other courses nothing, and then the new course is first', away === '0, 0' && sent[0] === 'A,B,C,D' && sent.length > 1, JSON.stringify([away, sent[0]])); check('vectors of another model are made anew for the whole library, not for the new course alone', [...only.ids, ...topics].every(id => homeOf(whole, id)), whole.stats.mapped);
+}
+
+{
+    const drawn = seed;
+    // The same through the whole build: the course is marked finished before its last part is on the map.
+    wipe();
+    addCourse('Known', S.slice(0, 4), 8, 0.6);
+    const p = addProject('Early'), own = mix([S[6], 1], [S[3], 0.85]), like = mix([S[3], 1], [own, 1.4]), run = (n) => db.prepare('UPDATE projects SET creation_finished = ? WHERE id = ?').run(n, p);
+    const part = () => Array.from({ length: 4 }, () => addTopic(p, topicOf(own, 0.1)));
+    await buildAtlas(); run(0);
+    const first = addTopic(p, topicOf(like, 0.1)), lay = await buildAtlas(), settledOn = (id) => db.prepare('SELECT loose FROM map_places WHERE node_id = ?').get(id).loose === 0, away = homeOf(lay, first).size === 9 && settledOn(first);
+    // Its last vectors come in two goes, and somebody opens the map before each.
+    const last = Array.from({ length: 4 }, () => addTopic(p, null)); run(1);
+    for (const some of [[], last.slice(0, 2), last.slice(2)]) { for (const id of some) putVector(id, topicOf(own, 0.1)); invalidateAtlas(); await buildAtlas(); }
+    const done = await buildAtlas();
+    check('a topic that came early is with its course after the last part, though the course is finished by then', away && togetherIn(done, [first, ...last]) === 5, `${away}, ${togetherIn(done, [first, ...last])}`);
+    // A finished course that gets more parts is marked as being written again.
+    db.prepare('DELETE FROM nodes WHERE project_id = ?').run(p); db.prepare('DELETE FROM vec_nodes WHERE rowid NOT IN (SELECT id FROM nodes)').run(); run(0);
+    const old = addTopic(p, topicOf(like, 0.1)); await buildAtlas(); run(1); invalidateAtlas(); await buildAtlas(); const lies = settledOn(old); run(0); const more = part(), again = await buildAtlas();
+    check('...and an old topic of a course that gets more parts stays', lies && homeOf(again, old).size === 9 && togetherIn(again, more) === 4 && homeOf(again, more[0]) !== homeOf(again, old), `${lies}, ${homeOf(again, old).size}, ${togetherIn(again, more)}`);
+    seed = drawn;
 }
 
 console.log('\n--- one at a time ---');
