@@ -509,6 +509,10 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     const displayResults = useMemo(() => groups.flatMap(g => g.items), [groups]);
 
     const totalResults = displayResults.length;
+    // Said under the list while this course's matches fill it.
+    const elsewhere = groups.some(g => g.here)
+        ? groups.reduce((n, g) => n + (!g.here && g.type in HERE ? g.items.length : 0), 0)
+        : 0;
 
     // The typed query stays in the box; Retry asks the library again for it.
     const retry = (
@@ -593,14 +597,15 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                     groups.map(({ key, type, here, items }) => {
                                         const catConfig = CATEGORIES.find(c => c.key === type)!;
                                         const CatIcon = catConfig.icon;
-                                        const label = (course !== null && (here ? HERE : ELSEWHERE)[type]) || catConfig.label;
+                                        const half = course !== null && (here ? HERE : ELSEWHERE)[type];
+                                        const label = half ? tr(half) : tr(catConfig.label);
 
                                         return (
                                             <div key={key}>
                                                 <div className={`px-4 py-2 text-xs font-semibold ${catConfig.bg} ${catConfig.color} sticky top-0 z-10`}>
                                                     <span className="flex items-center gap-1.5">
                                                         <CatIcon className="w-3 h-3" />
-                                                        {tr(label)}
+                                                        {label}
                                                         <span className="text-slate-500 dark:text-slate-400 font-normal">({items.length})</span>
                                                     </span>
                                                 </div>
@@ -676,6 +681,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                 <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                                     <span>
                                         {tr("{{totalResults}} results", { count: totalResults, totalResults })}
+                                        {elsewhere > 0 && ` · ${tr("{{n}} in other courses", { n: elsewhere })}`}
                                         {searchLoading && ` ${tr("· searching...")}`}
                                     </span>
                                     <div className={`items-center gap-3 ${hasKeyboard ? 'flex' : 'hidden'}`}>

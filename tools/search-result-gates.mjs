@@ -157,6 +157,7 @@ section('inside a course the whole library is searched, the course first');
     check('this course\'s matches stand first, the others\' after, each under its heading',
         s.groups().join(' | ') === 'Topics in this course > Limits at infinity | Topics in other courses > Limits of sequences | Documents in other courses > Limits.pdf', s.groups().join(' | '));
     check('another course\'s result names its course', s.rowOf('Limits of sequences').textContent.includes('Analysis'));
+    check('the count says how many stand in other courses', s.doc.body.textContent.includes('3 results · 2 in other courses'));
     await s.act(async () => { s.mainButton(s.rowOf('Limits.pdf')).click(); });
     const t = s.target();
     check('a file opens on its course\'s files, with the searched words', s.where() === '/project/2/vault' && t?.kind === 'document' && t.id === 4 && t.words === 'lim', `${s.where()} ${JSON.stringify(t)}`);
