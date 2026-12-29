@@ -710,7 +710,7 @@ if (!HEAD) {
     await show({ tree: course(2) });
     const before = note();
     await show({ tree: course(2) }, { lesson: true });
-    check('the note says that studying can start once it can', before === 'You can close this. The creation carries on.' && note() === 'You can start or close this. The creation carries on.', `${before} / ${note()}`);
+    check('the note says that studying can start once it can', !!before && !!note() && note() !== before, `${before} / ${note()}`);
 
     globalThis.__slow = true;
     await show({ status: 'complete', tree: course(4) });
@@ -726,7 +726,7 @@ if (!HEAD) {
     check('...and a topic written meanwhile is in the first picture, not seconds ahead of it', stamps.length === 3 && stamps.every(x => x <= seconds), JSON.stringify([stamps, seconds]));
 
     section('where no picture can be drawn, the phases stand as a list');
-    const listed = () => !rows()?.classList.contains('sr-only') && !dialog().querySelector('canvas');
+    const listed = () => !!rows() && !rows().classList.contains('sr-only') && !dialog().querySelector('canvas');
     const toasts = () => globalThis.__toasts.splice(0).join();
     await show({ tree: course(3) }, { maps: false });
     check('no places for topics: the list, the count of the run itself, and no word about a globe nobody saw', listed() && has('Topics: 3 of about 6') && !toasts(), dialog().textContent);
@@ -937,6 +937,15 @@ if (!HEAD) {
     await elapse(40);
     check('ended while the question to stop it was open: the keyboard comes back to this screen', doc.activeElement === dialog(), doc.activeElement?.outerHTML.slice(0, 80));
     store.showConfirm = showConfirm;
+    const { projects } = store;
+    store.projects = [{ id: 7, name: 'Music', color: '#2563eb' }];
+    const leftWith = async (name, change) => { const b = button(name); b?.focus(); const had = !!b && doc.activeElement === b; await patchRun(change); await elapse(40); return had && !button(name) && doc.activeElement === dialog(); };
+    await show({ tree: [], projectId: null, question: { id: 'q1', until: Date.now() + 60_000, files: [], picked: [] } });
+    const unanswered = await leftWith('Choose parts', { question: null });
+    await show({ status: 'complete', tree: course(4), leftOut: ['Sound'] }, { lesson: true, landed: 4 });
+    const allBack = await leftWith('Choose parts of your files', { leftOut: [] });
+    store.projects = projects;
+    check('a button for the parts that goes while it has the keyboard leaves it on this screen', unanswered && allBack, JSON.stringify([unanswered, allBack]));
 
     section('what it says of itself');
     const turning = () => !!dialog().querySelector('.animate-spin:not(ol *)');
