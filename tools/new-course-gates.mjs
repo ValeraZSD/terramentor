@@ -44,6 +44,10 @@
 //      Deadline row asks for nothing unless it is used, a length becomes a date,
 //      the size line says what fits, a past date is said and holds Create, and the
 //      date goes to the creation and into the chatbot's prompt;
+//   5b. a look for the title: the model is offered only the hues no course wears,
+//      an answer it was not offered is no look; the window asks once the title is
+//      left, never while it is typed, and never touches a look the learner chose;
+//      an answer that comes after Create reaches the run and its course;
 //   6. the REAL Projects page has no link field and no Short courses heading,
 //      with or without a course made from a link.
 
@@ -100,9 +104,11 @@ let shapeReply = 'short';  // 'short' | 'phased' | 'garbage' | 'fail'
 let shortLeaves = null;    // the short answer's "left_out"; null: no such field; 'shown': every part in the prompt, no topic citing one
 let shortReply = 'good';   // 'good' | 'garbage' | 'two' (two topics, under the floor)
 let onShape = null;        // run while the shape call is answered: another request's work meanwhile
+let lookReply = null;      // the look call's answer; null = that call fails like the rest
 let identityReply = null;  // the identity call's answer; null = that call fails like the rest
 const kindOf = (system) => system.includes('You decide what shape a new course takes') ? 'shape'
     : /SHORT COURSE/.test(system) ? 'short'
+        : system.includes('You choose the icon and the colour of a new course') ? 'look'
         : 'other';
 const stub = createServer((req, res) => {
     let raw = '';
@@ -124,6 +130,8 @@ const stub = createServer((req, res) => {
             content = shapeReply === 'garbage' ? 'Hard to say, it could go either way.' : `\`\`\`json\n{"shape": "${shapeReply}"}\n\`\`\``;
         } else if (kind === 'other' && identityReply && system.includes('You review the name and description a learner typed')) {
             content = identityReply;
+        } else if (kind === 'look' && lookReply) {
+            content = lookReply;
         } else if (kind === 'short' && shortReply === 'garbage') {
             content = 'Here are some thoughts on index funds, in no particular format.';
         } else if (kind === 'short') {
@@ -490,6 +498,8 @@ const discarded = [];  // staged ids let go
 const sent = [];       // creation bodies
 const briefs = [];     // outline-brief bodies
 const dates = [];      // { url, body } of each course update
+const looks = [];      // { about, signal, answer(look) }: the looks asked for
+let createStream = null; // set by a case: what the create route answers, else never
 let aiStatus = null;   // set by a case: /api/ai/status answers it, else never
 const openRouterStarts = []; // OpenRouter sign-ins begun (the page would leave for it)
 w.fetch = (url, init = {}) => {
@@ -523,6 +533,11 @@ w.fetch = (url, init = {}) => {
         const names = [...init.body.getAll('files')].map(f => f.name);
         return Promise.resolve(json({ documents: names.map((n, i) => stagedDoc(`staged-file-${i}`, n.replace(/\.\w+$/, ''))) }));
     }
+    if (/\/api\/ai\/course-look(\?|$)/.test(u)) {
+        const about = JSON.parse(String(init.body || '{}')).name;
+        return new Promise(done => { looks.push({ about, signal: init.signal, answer: (look) => done(json({ look })) }); });
+    }
+    if (/\/api\/ai\/create-project(\?|$)/.test(u) && createStream) { sent.push(JSON.parse(String(init.body || '{}'))); return Promise.resolve(createStream()); }
     if (/\/api\/ai\/create-project(\?|$)/.test(u)) { sent.push(JSON.parse(String(init.body || '{}'))); return new Promise(() => { }); }
     return new Promise(() => { });
 };
@@ -898,6 +913,141 @@ try {
         dates.length === 1 && /\/projects\/77$/.test(dates[0].url) && JSON.stringify(dates[0].body) === JSON.stringify({ start_date: localDay(0), deadline: localDay(14), study_days: '[1,2,3,4,5,6,7]' }), dates);
 } catch (e) {
     ok('the window\'s cases ran to their end', false, e.stack || e.message);
+}
+try { act(() => r?.unmount()); } catch { /* already gone */ }
+
+section('5b. an icon and a colour for the title');
+try {
+    const look = async (name) => (await (await fetch(`${base}/api/ai/course-look`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) })).json()).look;
+    db.prepare("INSERT INTO projects (name, color) VALUES ('Worn', '#22C55E')").run();
+    calls.length = 0;
+    lookReply = '{"icon": "Leaf", "colour": "Sage"}';
+    const leaf = await look('Plant ecology');
+    const offered = calls.find(c => c.kind === 'look')?.system.match(/^Colours: (.*)$/m)?.[1].split(', ') ?? [];
+    ok('a title gets the icon and the palette colour the model named', leaf?.icon === 'leaf' && leaf?.color === '#5dac7a', leaf);
+    ok('a colour another course wears is not offered, nor the greys', offered.includes('Sage') && !offered.some(c => ['Green', 'Silver', 'Slate'].includes(c)), offered);
+    const refused = [];
+    for (const reply of ['{"icon": "leaf", "colour": "Green"}', '{"icon": "unicorn", "colour": "Sage"}', '{"icon": null, "colour": null}', '{"icon": "folder", "colour": "Sage"}', 'A leaf, I think.', null]) {
+        lookReply = reply;
+        refused.push(await look('Plant ecology'));
+    }
+    ok('a worn colour, an icon the app does not have, no subject, no JSON or no answer is no look', refused.every(l => l === null), refused);
+
+    const tile = () => buttonNamed('Icon and colour');
+    const drawn = () => /lucide-([a-z-]+)/.exec(tile()?.querySelector('svg')?.getAttribute('class') || '')?.[1];
+    const glows = () => !!tile()?.querySelector('.look-glow');
+    const answer = async (i, value) => { looks[i].answer(value); await settle(); };
+    const type = async (value) => { await act(async () => { nameField().focus(); }); await fill(nameField(), value); };
+    const leave = async () => { await act(async () => { all().querySelector('textarea').focus(); }); await settle(); };
+    const openForm = async () => {
+        looks.length = 0;
+        await act(async () => { r = mountModal(el, null); });
+        await settle();
+        await click(buttons().find(b => b.textContent.includes('Create a course')));
+    };
+    const LEAF = { icon: 'leaf', color: '#5dac7a' }, ATOM = { icon: 'atom', color: '#8b5cf6' };
+
+    await openForm();
+    await type('Plant ecology');
+    const whileTyped = looks.length;
+    await leave();
+    ok('nothing is asked while the title is typed; leaving it asks once, with the title', whileTyped === 0 && looks.length === 1 && looks[0].about === 'Plant ecology', looks.map(l => l.about));
+    const before = { drawn: drawn(), glows: glows() };
+    await answer(0, LEAF);
+    await act(async () => { await new Promise(done => setTimeout(done, 150)); });
+    ok('the tile takes the look with a glow, and says it', before.drawn === 'folder' && !before.glows && drawn() === 'leaf' && glows() && /Leaf, Sage/.test(all().querySelector('[data-announcer]')?.textContent), [before, drawn(), all().querySelector('[data-announcer]')?.textContent]);
+    await type('Quantum physics');
+    await act(async () => tile().focus());   // past the tile with the keyboard
+    await leave();
+    await press('Back');
+    await answer(1, ATOM);
+    await click(buttons().find(b => b.textContent.includes('Create a course')));
+    ok('a new title gets a new look, and one that comes while the form is away waits to be seen', looks[1]?.about === 'Quantum physics' && drawn() === 'atom' && glows(), [looks.map(l => l.about), drawn(), glows()]);
+    await type('Greek myths');
+    await leave();
+    await click(tile());
+    await answer(2, LEAF);
+    const whileOpen = drawn();
+    await click(tile());
+    await settle();
+    ok('an answer that comes while the picker is open waits for it to close', whileOpen === 'atom' && drawn() === 'leaf', [whileOpen, drawn()]);
+    await type('Greek plays');
+    // A real press blurs the title first and clicks after; Safari's names no button.
+    await act(async () => { tile().dispatchEvent(new w.Event('pointerdown', { bubbles: true })); nameField().blur(); });
+    await settle();
+    await click(tile());
+    await settle();
+    ok('leaving the title for the picker asks nothing', looks.length === 3, looks.map(l => l.about));
+    await click([...all().querySelectorAll('[role="radio"]')].find(b => b.getAttribute('aria-label') === 'Star'));
+    await click(tile());
+    await type('Greek history');
+    await leave();
+    ok('…and an icon the learner picks stays, whatever the title becomes', drawn() === 'star' && looks.length === 3, [drawn(), looks.length]);
+    act(() => r.unmount());
+
+    await openForm();
+    await click(tile());
+    await click([...all().querySelectorAll('[role="radio"]')].find(b => b.getAttribute('aria-label') === 'Mauve'));
+    await click(tile());
+    await type('Greek history');
+    await leave();
+    ok('a colour alone makes the look the learner\'s too', looks.length === 0, looks.map(l => l.about));
+    act(() => r.unmount());
+
+    // The other chatbot's path shows no tile and sends no title of its own.
+    looks.length = 0;
+    await act(async () => { r = mountModal(el, null); });
+    await settle();
+    await click(buttons().find(b => b.textContent.includes('Import a course')));
+    await click(buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')));
+    const subjects = [...all().querySelectorAll('input[type="text"], input:not([type])')];
+    await fill(subjects[0], 'Greek plays');
+    ok('a subject typed for another chatbot asks for no look', subjects[0]?.value === 'Greek plays' && looks.length === 0, [subjects.map(i => i.placeholder), looks.map(l => l.about)]);
+    act(() => r.unmount());
+
+    // Back from a run that made no course: what the app picked is not asked for twice.
+    const back = { name: 'Plant ecology', description: '', ...LEAF, language: '', documents: [], lookFor: 'Plant ecology' };
+    looks.length = 0;
+    await act(async () => { r = mountModal(el, back); });
+    await settle();
+    const same = looks.length;
+    await type('Quantum physics');
+    await leave();
+    ok('a form that comes back keeps the look it was given, and a new title gets a new one', drawn() === 'leaf' && same === 0 && looks.length === 1, [drawn(), same, looks.map(l => l.about)]);
+    act(() => r.unmount());
+
+    // Create pressed before the answer: the run and its course get it.
+    let push;
+    createStream = () => new Response(new ReadableStream({ start(c) { push = (frame) => c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`)); } }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    aiStatus = null;
+    dates.length = 0;
+    await openForm();
+    await type('Plant ecology');
+    await leave();
+    await click(buttons().find(b => b.textContent.trim() === 'Create with AI'));
+    act(() => r.unmount());
+    const early = sent.at(-1);
+    const stopped = looks[0].signal?.aborted;
+    await answer(0, LEAF);
+    push({ phase: 'categories_generated', runId: 'run-1', projectId: 91, categories: [] });
+    await settle();
+    ok('Create before the answer starts at once, and the course gets the look when it exists', early?.icon === 'folder' && stopped === false && dates.length === 1 && /\/projects\/91$/.test(dates[0].url) && JSON.stringify(dates[0].body) === JSON.stringify(LEAF), [early, stopped, dates]);
+
+    // The same, but the course was given a look by hand before the answer came.
+    dates.length = 0;
+    await openForm();
+    await type('Roman roads');
+    await leave();
+    await click(buttons().find(b => b.textContent.trim() === 'Create with AI'));
+    act(() => r.unmount());
+    push({ phase: 'categories_generated', runId: 'run-2', projectId: 92, categories: [] });
+    await settle();
+    await act(async () => { useStore.setState({ projects: [{ id: 92, name: 'Roman roads', icon: 'star', color: '#ef4444', status: 'active' }] }); });
+    await answer(0, LEAF);
+    ok('…but never over a look the course was given by hand meanwhile', looks[0].about === 'Roman roads' && dates.length === 0, dates);
+    createStream = null;
+} catch (e) {
+    ok('the look\'s cases ran to their end', false, e.stack || e.message);
 }
 try { act(() => r?.unmount()); } catch { /* already gone */ }
 
