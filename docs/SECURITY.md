@@ -1303,6 +1303,16 @@ you set it up and under every message box while it is on.
   same rules as your own edits, never the model's word. What it may change without a press is the
   list above, each shown with an Undo.
 
+## The icon and colour of a new course
+
+In the New course window, a title you have finished typing (you leave the field) goes to the
+model you connected, which answers with one of the app's icons and one of its colours
+(`server/courseLook.js`). This happens before you press Create. It sends the title and the
+names of the icons and colours to pick from (the colours no other course of yours has),
+nothing else in the window. With no title typed, the title of the first file or link you added
+is sent as soon as it has been read. Once you have chosen an icon or a colour yourself,
+nothing more is sent for it. With no model connected nothing is sent.
+
 ## Photos for topics learned by sight
 
 A course about telling things apart by how they look (buildings, plants and animals,

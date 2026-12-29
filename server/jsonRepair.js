@@ -67,6 +67,11 @@ export function parseJsonWithRepair(text) {
 // Opens like an object (`{"k"`, `{'k':`, `{k:`), not a TeX group (`{f'(h)}`).
 const OBJECT_OPENING = /^\{\s*(?:"|'[^'\n]*'\s*:|[A-Za-z_]\w*\s*:)/;
 
+/**
+ * @param {any} text
+ * @param {(s: string) => string} [prepare]
+ * @param {(o: any) => boolean} [accept]
+ */
 export function readReplyObject(text, prepare = (s) => s, accept = () => true) {
     const s = String(text ?? '');
     const usable = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
