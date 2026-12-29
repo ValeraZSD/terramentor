@@ -4308,6 +4308,7 @@
   "The app is not sure about these": "Ứng dụng chưa chắc về những phần này",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "Ứng dụng liên tục ước tính mức độ bạn nắm từng chủ đề dựa trên mọi câu trả lời của bạn. Khi đạt mức này, chủ đề được tính là đã kiểm chứng mà không cần bài kiểm tra thành thạo.",
   "The app never offers to move it. Untick it to change the date.": "Ứng dụng sẽ không bao giờ đề xuất dời ngày này. Bỏ chọn để thay đổi ngày.",
+  "The app opens this page once, to name the link by its title.": "Ứng dụng mở trang này một lần để đặt tên liên kết theo tiêu đề trang.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "Ứng dụng đã chọn mô hình này cho điểm cuối của bạn. Chọn mô hình khác trong danh sách để thay đổi.",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "Ứng dụng đọc văn bản, nhưng tệp này không có văn bản đọc được. Hãy thêm tệp PDF, Word, PowerPoint, Excel hoặc tệp văn bản thay thế.",
   "The app started this one by itself, so there is no screen it came from.": "Tác vụ này do ứng dụng tự khởi chạy nên không gắn với màn hình cụ thể nào.",

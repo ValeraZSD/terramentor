@@ -4308,6 +4308,7 @@
   "The app is not sure about these": "แอปไม่แน่ใจเกี่ยวกับส่วนเหล่านี้",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "แอปประเมินอย่างต่อเนื่องจากทุกคำตอบว่าคุณรู้แต่ละหัวข้อดีแค่ไหน เมื่อถึงระดับนี้ หัวข้อจะได้รับการยืนยันโดยไม่ต้องทำแบบวัดความชำนาญ",
   "The app never offers to move it. Untick it to change the date.": "แอปจะไม่เสนอย้ายรายการนี้ ยกเลิกการเลือกเพื่อเปลี่ยนวันที่",
+  "The app opens this page once, to name the link by its title.": "แอปจะเปิดหน้านี้หนึ่งครั้ง เพื่อตั้งชื่อลิงก์ตามชื่อหน้า",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "แอปเลือกรายการนี้ให้ปลายทางของคุณ เลือกรายการอื่นจากรายการเพื่อเปลี่ยน",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "แอปอ่านข้อความ แต่ไฟล์นี้ไม่มีข้อความที่อ่านได้ กรุณาเพิ่มไฟล์ PDF, Word, PowerPoint, Excel หรือไฟล์ข้อความแทน",
   "The app started this one by itself, so there is no screen it came from.": "แอปเริ่มรายการนี้เอง จึงไม่มีหน้าจอต้นทาง",

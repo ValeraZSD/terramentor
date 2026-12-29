@@ -1800,9 +1800,13 @@ const COURSE_MOVED = {
 /** What a course's card shows, so a change to it needs no notice; a status it already had changed nothing. */
 const ON_THE_CARD = ['name', 'description', 'icon', 'color', 'status'];
 
-/** A course as the server saved it. The list may fail to load after: what was saved is known all the same. */
-function showSaved(now: Project) {
-    useStore.setState(s => ({ projects: s.projects.map(p => p.id === now.id ? { ...p, ...now } : p) }));
+/**
+ * What a save wrote, on the course's row. The list may fail to load after: what was saved is known all the same.
+ * Only the fields it wrote: another save may have ended while this one was under way.
+ */
+function showSaved(now: Project, updates: ProjectUpdate) {
+    const saved = Object.fromEntries(Object.entries(now).filter(([field]) => field in updates));
+    useStore.setState(s => ({ projects: s.projects.map(p => p.id === now.id ? sameSource(p, { ...p, ...saved }) : p) }));
 }
 
 /**
@@ -1824,7 +1828,7 @@ function sayCourseChanged(was: Project | undefined, now: Project, updates: Proje
             const course = projects.find(p => p.id === now.id);
             // Moved again since: this press is about the move it stands beside.
             if (course && (course.status ?? 'active') !== to) return;
-            showSaved(await api.updateProject(now.id, { status: from }));
+            showSaved(await api.updateProject(now.id, { status: from }), { status: from });
             await loadProjects({ silent: true });
         } catch (e) {
             addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);
@@ -3693,7 +3697,7 @@ export const useStore = create<AppState>((set, get) => ({
         const was = get().projects.find(p => p.id === id);
         try {
             const now = await api.updateProject(id, updates);
-            showSaved(now);
+            showSaved(now, updates);
             await get().loadProjects();
             sayCourseChanged(was, now, updates);
             return true;

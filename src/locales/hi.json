@@ -4639,6 +4639,7 @@
   "The app is not sure about these": "ऐप को इनके बारे में पक्का नहीं है",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "आपके हर उत्तर के आधार पर ऐप लगातार अनुमान लगाता है कि आपको हर विषय कितना अच्छा आता है। अनुमान इस स्तर तक पहुँचते ही दक्षता जाँच के बिना विषय प्रमाणित हो जाता है।",
   "The app never offers to move it. Untick it to change the date.": "ऐप इसे कभी खिसकाने का सुझाव नहीं देता। तारीख बदलने के लिए इसका निशान हटाएँ।",
+  "The app opens this page once, to name the link by its title.": "ऐप इस पेज को एक बार खोलता है, ताकि लिंक को उसके शीर्षक का नाम दे सके।",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "ऐप ने आपके एंडपॉइंट के लिए यह चुना है। बदलने के लिए सूची में से कोई दूसरा चुनें।",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "ऐप टेक्स्ट पढ़ता है, और इस फ़ाइल में पढ़ने लायक कोई टेक्स्ट नहीं है। इसकी जगह PDF, Word, PowerPoint, Excel या टेक्स्ट फ़ाइल जोड़ें।",
   "The app started this one by itself, so there is no screen it came from.": "ऐप ने इसे खुद शुरू किया था, इसलिए इसके लिए कोई स्क्रीन नहीं है जहाँ से यह आया हो।",

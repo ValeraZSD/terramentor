@@ -5301,6 +5301,7 @@
   "The app is not sure about these": "U těchto si aplikace není jistá",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "Aplikace z každé vaší odpovědi průběžně odhaduje, jak dobře které téma umíte. Po dosažení této hodnoty se téma počítá za ověřené i bez ověření znalostí.",
   "The app never offers to move it. Untick it to change the date.": "Aplikace nikdy nenabídne jeho posunutí. Chcete-li datum změnit, zrušte zaškrtnutí.",
+  "The app opens this page once, to name the link by its title.": "Aplikace tuto stránku jednou otevře, aby odkaz pojmenovala podle jejího názvu.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "Tento model vybrala pro váš koncový bod aplikace. Chcete-li ho změnit, vyberte ze seznamu jiný.",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "Aplikace čte text a v tomto souboru žádný čitelný není. Přidejte místo něj PDF, soubor Word, PowerPoint, Excel nebo textový soubor.",
   "The app started this one by itself, so there is no screen it came from.": "Tuhle úlohu aplikace spustila sama, takže není žádná obrazovka, ze které by vzešla.",

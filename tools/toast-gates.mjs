@@ -256,7 +256,7 @@ section('a course moved to another view says where, by name, and Undo brings it 
     s.w.Headers = Headers;
     s.w.fetch = async (url, init = {}) => {
         const body = init.body ? JSON.parse(init.body) : null;
-        if (body) { wrote.push(body); down ||= downAfter; }
+        if (body) { wrote.push(body); down ||= downAfter; if (downAfter) useStore.setState(s => ({ projects: s.projects.map(p => ({ ...p, name: 'Optics' })) })); }
         else if (down) throw new TypeError('Failed to fetch');
         if (/projects\/7$/.test(url)) row = { ...row, ...body };
         if (/resources$/.test(url) && body) links = [{ id: 3, ...body }];
@@ -291,7 +291,7 @@ section('a course moved to another view says where, by name, and Undo brings it 
     downAfter = true;
     await press('Undo');
     down = downAfter = false;
-    check('an Undo that was saved shows, though the list cannot be read after it', row.status === 'archived' && useStore.getState().projects[0].status === 'archived', JSON.stringify(useStore.getState().projects));
+    check('an Undo that was saved shows, though the list cannot be read after it, and a name saved meanwhile stays', row.status === 'archived' && useStore.getState().projects[0].status === 'archived' && useStore.getState().projects[0].name === 'Optics', JSON.stringify(useStore.getState().projects));
     s.act(() => useStore.setState({ toasts: [] }));
     await change({ name: 'Lenses and light' });
     await change({});

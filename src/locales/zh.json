@@ -4308,6 +4308,7 @@
   "The app is not sure about these": "应用对这些部分不确定",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "应用会根据你的每一次作答，持续估计你对各个主题的掌握程度。估计值达到这里时，无需掌握检验，该主题即算已验证。",
   "The app never offers to move it. Untick it to change the date.": "应用不会建议更改它。取消勾选即可更改日期。",
+  "The app opens this page once, to name the link by its title.": "应用会打开这个网页一次，并用网页标题为链接命名。",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "应用已为你的端点选择了这个模型。要更换，请从列表中选择另一个。",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "应用读取的是文字，而此文件中没有可读取的文字。请改为添加 PDF、Word、PowerPoint、Excel 或文本文件。",
   "The app started this one by itself, so there is no screen it came from.": "这项任务由应用自行启动，因此没有可打开的来源页面。",

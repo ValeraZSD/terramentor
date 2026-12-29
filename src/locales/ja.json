@@ -4308,6 +4308,7 @@
   "The app is not sure about these": "アプリが迷っている部分",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "アプリは、あなたの解答のたびに、各トピックの理解度の推定値を更新しています。推定値がここに達すると、習熟チェックを受けなくてもトピックが証明されます。",
   "The app never offers to move it. Untick it to change the date.": "アプリがこの期日の変更を提案することはありません。変更するにはチェックを外してください。",
+  "The app opens this page once, to name the link by its title.": "アプリはこのページを一度だけ開き、そのタイトルをリンクの名前にします。",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "アプリがこのエンドポイント用にこのモデルを選びました。変更するには一覧から別のモデルを選んでください。",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "アプリはテキストを読み取りますが、このファイルには読み取れるテキストがありません。代わりに PDF、Word、PowerPoint、Excel、テキストファイルを追加してください。",
   "The app started this one by itself, so there is no screen it came from.": "このタスクはアプリが自動で開始したため、開く画面はありません。",

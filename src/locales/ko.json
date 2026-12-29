@@ -4308,6 +4308,7 @@
   "The app is not sure about these": "앱이 확신하지 못하는 부분",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "앱은 답변할 때마다 각 주제를 얼마나 잘 아는지 계속 추정해요. 추정치가 이 값에 도달하면 숙달 점검 없이도 주제가 검증돼요.",
   "The app never offers to move it. Untick it to change the date.": "앱은 이 날짜를 옮기자고 제안하지 않아요. 날짜를 바꾸려면 체크를 해제해 주세요.",
+  "The app opens this page once, to name the link by its title.": "앱이 이 페이지를 한 번 열어, 그 제목으로 링크 이름을 붙여요.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "앱이 엔드포인트에 맞춰 이것을 골랐어요. 바꾸려면 목록에서 다른 항목을 선택해 주세요.",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "앱은 텍스트를 읽는데 이 파일에는 읽을 수 있는 텍스트가 없어요. PDF, Word, PowerPoint, Excel 또는 텍스트 파일을 추가해 주세요.",
   "The app started this one by itself, so there is no screen it came from.": "앱이 이 작업을 스스로 시작해서 연결된 화면이 없어요.",

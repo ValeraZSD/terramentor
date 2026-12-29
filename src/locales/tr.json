@@ -4639,6 +4639,7 @@
   "The app is not sure about these": "Uygulama bunlardan emin değil",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "Uygulama, verdiğiniz her cevaba bakarak her konuyu ne kadar iyi bildiğinizi sürekli tahmin eder. Tahmin bu değere ulaşınca konu, ustalık kontrolü olmadan kanıtlanmış sayılır.",
   "The app never offers to move it. Untick it to change the date.": "Uygulama onu kaydırmayı hiç önermez. Tarihi değiştirmek için işareti kaldırın.",
+  "The app opens this page once, to name the link by its title.": "Uygulama, bağlantıya sayfanın başlığını vermek için bu sayfayı bir kez açar.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "Uygulama bunu uç noktanız için seçti. Değiştirmek için listeden başka birini seçin.",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "Uygulama metin okur ve bu dosyada okuyabileceği bir metin yok. Bunun yerine PDF, Word, PowerPoint, Excel ya da metin dosyası ekleyin.",
   "The app started this one by itself, so there is no screen it came from.": "Uygulama bunu kendiliğinden başlattı, bu yüzden geldiği bir ekran yok.",

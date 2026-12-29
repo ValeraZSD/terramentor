@@ -5963,6 +5963,7 @@
   "The app is not sure about these": "التطبيق غير متأكد من هذه الأجزاء",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "يحتفظ التطبيق بتقدير متجدد لمدى معرفتك بكل موضوع من كل إجابة. وبلوغ هذه النسبة يثبت الموضوع دون اختبار إتقان.",
   "The app never offers to move it. Untick it to change the date.": "لا يقترح التطبيق نقله أبدا. لتغيير التاريخ، يرجى إلغاء تحديده.",
+  "The app opens this page once, to name the link by its title.": "يفتح التطبيق هذه الصفحة مرة واحدة، ليسمي الرابط بعنوانها.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "اختار التطبيق هذا لنقطة الاتصال. يمكن اختيار غيره من القائمة لتغييره.",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "يقرأ التطبيق النصوص، وهذا الملف لا يحتوي على نص يمكنه قراءته. يرجى إضافة ملف PDF أو Word أو PowerPoint أو Excel أو ملف نصي بدلا منه.",
   "The app started this one by itself, so there is no screen it came from.": "بدأ التطبيق هذه المهمة من تلقاء نفسه، لذا لا توجد شاشة جاءت منها.",

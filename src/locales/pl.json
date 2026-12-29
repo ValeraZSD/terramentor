@@ -5301,6 +5301,7 @@
   "The app is not sure about these": "Co do tych aplikacja nie ma pewności",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "Na podstawie każdej twojej odpowiedzi aplikacja na bieżąco szacuje, jak dobrze znasz każdy temat. Gdy oszacowanie osiągnie ten poziom, temat jest potwierdzony bez sprawdzianu opanowania.",
   "The app never offers to move it. Untick it to change the date.": "Aplikacja nigdy nie zaproponuje jej przesunięcia. Odznacz, aby zmienić datę.",
+  "The app opens this page once, to name the link by its title.": "Aplikacja otwiera tę stronę raz, aby nazwać link jej tytułem.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "Aplikacja wybrała ten model dla Twojego punktu końcowego. Wybierz inny z listy, aby go zmienić.",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "Aplikacja czyta tekst, a ten plik nie zawiera tekstu, który da się odczytać. Dodaj zamiast niego plik PDF, Word, PowerPoint, Excel lub tekstowy.",
   "The app started this one by itself, so there is no screen it came from.": "Aplikacja uruchomiła to zadanie sama, więc nie ma ekranu, z którego pochodzi.",

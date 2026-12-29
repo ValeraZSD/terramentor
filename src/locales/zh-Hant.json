@@ -4308,6 +4308,7 @@
   "The app is not sure about these": "應用程式對這些不太確定",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "應用程式會根據你的每次作答，持續估計你對各主題的掌握程度。達到此值即可驗證該主題，不需要精熟檢核。",
   "The app never offers to move it. Untick it to change the date.": "應用程式絕不會主動提議更動它。取消勾選即可變更日期。",
+  "The app opens this page once, to name the link by its title.": "應用程式會開啟這個網頁一次，並以網頁標題為連結命名。",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "應用程式已依你的端點選了這個模型。要更換請從清單中另選。",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "應用程式讀取的是文字，而這個檔案沒有可讀取的文字。請改為新增 PDF、Word、PowerPoint、Excel 或文字檔。",
   "The app started this one by itself, so there is no screen it came from.": "這項任務是應用程式自行啟動的，因此沒有來源畫面。",

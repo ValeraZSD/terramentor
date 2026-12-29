@@ -5301,6 +5301,7 @@
   "The app is not sure about these": "У цих застосунок не впевнений",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "Застосунок враховує кожну вашу відповідь і постійно оцінює, наскільки добре ви знаєте кожну тему. Коли оцінка досягає цього значення, тема вважається підтвердженою без перевірки майстерності.",
   "The app never offers to move it. Untick it to change the date.": "Застосунок ніколи не запропонує її перенести. Зніміть позначку, щоб змінити дату.",
+  "The app opens this page once, to name the link by its title.": "Застосунок один раз відкриє цю сторінку, щоб назвати посилання її заголовком.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "Застосунок вибрав цю модель для вашого сервісу. Щоб змінити її, виберіть іншу зі списку.",
   "The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.": "Застосунок читає текст, а в цьому файлі немає тексту, який він може прочитати. Додайте замість нього файл PDF, Word, PowerPoint, Excel або текстовий.",
   "The app started this one by itself, so there is no screen it came from.": "Це завдання застосунок запустив сам, тож екрана, з якого воно почалося, немає.",
