@@ -188,6 +188,9 @@ function wholeBlock(src, budget) {
 const ONLY_PART = 'says outright that they want only a part of the subject (it names the chapters or topics to be covered, says "only" or "just", or says what to leave out)';
 const NOT_ONLY_PART = 'A reason for learning, a date, a level, an exam on the whole subject, or a topic they find hard or want extra practice in is not that';
 
+/** Which parts are the learner's to decide; `text` is what they are chosen by. */
+const inDoubt = (text) => `"unsure", beside "left_out": usually []. A ${text} that names what it wants or does not want, by chapter number, title or topic, in any language, has settled every part of the files, the neighbours of its topics too: then "unsure" is []. Only a ${text} that leaves the choice to you, because it says who the learner is or what the parts are for ("what a pilot needs"), or uses a word wider or vaguer than the files' own titles, leaves parts in doubt: list the § numbers of those that a teacher who knows the subject could as well have put on the other side, and only those.`;
+
 const TYPED_MAX = 2000;
 /** The learner's own words, apart from the Description, which the app may have written or reworded. */
 const typedBlock = (asked) => `THE LEARNER TYPED: """${defang(asked).slice(0, TYPED_MAX)}"""`;
@@ -208,7 +211,8 @@ export function planBlock(src, { asked = '' } = {}) {
 5. Name each phase after what it teaches, in the files' own terms and notation. A § number is a reference for "sections" and "skip" only: never write one in a title or description.
 6. The "size" is what the files hold: one chapter or an exam sheet is "small", a whole book "full". Phases that would be more than the size allows take several parts each.${asked ? `
 7. Leave parts out ONLY when the text quoted after THE LEARNER TYPED ${ONLY_PART}. Then the phases teach what it asks for, and any part that cannot be followed without; list the § numbers of every other part that teaches the subject in "left_out", beside "skip", and write no phase for them. ${NOT_ONLY_PART}: then "left_out" is []. When you are not sure about a part, teach it. A § number is not the book's own chapter number: find "chapter 8" by the number in its title, or, where titles carry none, by counting the chapters from the first that teaches the subject.
-So the whole answer is { "size": "...", "categories": [ { "title": "...", "description": "...", "sections": [3, 4] } ], "skip": [1, 14], "left_out": [] }, and every phase has its "sections".` : ''}`,
+So the whole answer is { "size": "...", "categories": [ { "title": "...", "description": "...", "sections": [3, 4] } ], "skip": [1, 14], "left_out": [], "unsure": [] }, and every phase has its "sections".
+8. ${inDoubt('text')}` : ''}`,
         user: `${asked ? `\n\n${typedBlock(asked)}` : ''}\n\nSOURCE MATERIAL:${wrap(wholeBlock(src, SOURCE_BUDGET.plan))}`,
     };
 }
@@ -397,7 +401,8 @@ export function shortBlock(src, { goal = '' } = {}) {
     }
     return {
         system: `\n\nSOURCE MATERIAL: the course is built FROM the source in the message between ${OPEN} and ${CLOSE}, every part numbered §1, §2, … Each topic carries "sections": the § numbers of the parts it teaches, e.g. { "title": "...", "description": "...", "sections": [2, 3] }. Together the topics cover what the source teaches, in its order${goal ? ', unless the GOAL narrows it' : ''}; teach what it holds and add nothing it does not. ${FRONT_MATTER_RULE} Use the source's own terms and notation.${goal ? `
-Leave parts out ONLY when the GOAL ${ONLY_PART}. Then the topics teach what it asks for, as few topics as that needs, and the § numbers of every other part that teaches the subject go in "left_out", beside "topics": { "name": "...", "description": "...", "topics": [ ... ], "left_out": [4, 5] }. ${NOT_ONLY_PART}: then "left_out" is []. When you are not sure about a part, teach it.` : ''}`,
+Leave parts out ONLY when the GOAL ${ONLY_PART}. Then the topics teach what it asks for, as few topics as that needs, and the § numbers of every other part that teaches the subject go in "left_out", beside "topics": { "name": "...", "description": "...", "topics": [ ... ], "left_out": [4, 5], "unsure": [] }. ${NOT_ONLY_PART}: then "left_out" is []. When you are not sure about a part, teach it.
+${inDoubt('GOAL')}` : ''}`,
         user: `\n\nSOURCE MATERIAL:${wrap(body)}`,
         ...(shown ? { shown } : {}),
     };
@@ -497,6 +502,13 @@ export function leaveOut(src, claims, leftOut, skip = []) {
  * ones meant when there are enough of them; else each one not claimed itself.
  */
 export function withoutTitled(src, claims, titles) {
+    const out = titledIds(src, claims, titles);
+    const gone = new Set(out.flatMap(id => subtree(src, id)));
+    return leaveOut(src, claims.map(c => c.filter(id => !gone.has(id))), out).claims;
+}
+
+/** The § numbers `titles` names, read the way `withoutTitled` reads them. */
+export function titledIds(src, claims, titles) {
     const trees = (ids) => new Set(ids.flatMap(id => subtree(src, id)));
     const claimed = new Set(claims.flat());
     const reached = trees([...claimed]);
@@ -510,8 +522,7 @@ export function withoutTitled(src, claims, titles) {
         const apart = same.filter(id => !reached.has(id) && !within.has(id));
         return apart.length >= count ? apart : same.filter(id => !claimed.has(id));
     })];
-    const gone = trees(out);
-    return leaveOut(src, claims.map(c => c.filter(id => !gone.has(id))), out).claims;
+    return out;
 }
 
 /**

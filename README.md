@@ -25,7 +25,7 @@ deadline, asks you to prove each topic rather than tick it off, and makes sure y
 you learn. The app is free and needs no account. The model is paid per use under your
 own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your own computer.
 Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
-[pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty languages.
+[pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty-five languages.
 
 ![From an empty library to a marked answer: a short course on standing waves is drafted, its first lesson opens, the lesson's standing-wave animation plays, and a question is answered and marked.](docs/screenshots/hero.webp)
 
@@ -255,7 +255,7 @@ npm run standalone
 ```
 
 Updates, the Docker password and phone access are in [docs/INSTALL.md](docs/INSTALL.md). The
-interface comes in twenty languages, Arabic and Persian right to left ([docs/I18N.md](docs/I18N.md)).
+interface comes in twenty-five languages, Arabic, Persian and Hebrew right to left ([docs/I18N.md](docs/I18N.md)).
 
 ## Documentation
 

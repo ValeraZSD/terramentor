@@ -57,7 +57,7 @@ check('...and French with "je" in it is still French', det('Je veux apprendre la
 check('English -> en', det('I want to learn the basics of organic chemistry') === 'en');
 check('German -> de', det('Ich will Statistik lernen und die Grundlagen verstehen') === 'de');
 check('Japanese kana -> ja', det('プログラミングを学びたいです') === 'ja');
-check('Han only -> zh', det('我想学习线性代数的基础知识') === 'zh');
+check('Han only -> zh, Traditional characters -> zh-Hant', det('我想学习线性代数的基础知识') === 'zh' && det('線性代數') === 'zh-Hant');
 // Persian is written in the Arabic script, so the script alone said Arabic and
 // a Persian learner's course came out in Arabic. The letters each one has and
 // the other lacks decide it.

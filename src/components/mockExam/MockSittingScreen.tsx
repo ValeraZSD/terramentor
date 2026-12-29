@@ -495,7 +495,7 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
         <p className="max-w-sm text-sm text-slate-600 dark:text-slate-300">
             {result.gradeRule || noNTerm ? wholeNTerm(nTermLine()) : t("grade = {{earned}} / {{total}} × {{span}} + {{min}}, the formula printed on the paper.", { earned: fmt(result.earned), total: fmt(result.total), span, min: fmt(paper.gradeMin!) })}
             {(result.gradeRule || noNTerm) && ` ${t("Rounded to one decimal.")}`}
-            {result.passPoints != null && ` ${t("Pass at {{pass}}, which is {{points}} points.", { pass: fmt(paper.passGrade!, { decimals: 1 }), points: fmt(result.passPoints) })}`}
+            {result.passPoints != null && ` ${t("Pass at {{pass}}, which is {{points}} points.", { count: result.passPoints, pass: fmt(paper.passGrade!, { decimals: 1 }), points: fmt(result.passPoints) })}`}
         </p>
     );
 
@@ -517,7 +517,7 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
                         <div>
                             <p className="text-sm text-slate-600 dark:text-slate-300">{noNTerm ? wholeNTerm(t("Grade with N-term {{one}}", { one })) : t("Grade")}</p>
                             <p className="text-5xl font-semibold tabular-nums text-slate-900 dark:text-white">{fmt(result.grade!, { decimals: 1 })}</p>
-                            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t("{{earned}} of {{total}} points", { earned: fmt(result.earned), total: fmt(result.total) })}</p>
+                            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t("{{earned}} of {{total}} points", { count: result.total, earned: fmt(result.earned), total: fmt(result.total) })}</p>
                         </div>
                         {!noNTerm && workedOut}
                     </div>

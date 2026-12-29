@@ -24,10 +24,9 @@ export default function BreakSummary({ preview: { effects, waiting }, today }: {
         // Whole ones, rounded apart: what is asked for is never less than what was done.
         const [need, did] = [Math.ceil(after), Math.floor(best)];
         if (did < 1 || need <= did) return null;
-        const values = { after: num(need), best: num(did) };
         return unit === 'cards'
-            ? t("You would need {{after}} new cards a week. In your best weeks you did {{best}}.", values)
-            : t("You would need {{after}} topics a week. In your best weeks you did {{best}}.", values);
+            ? t("You would need {{after}} new cards a week. In your best weeks you did {{best}}.", { count: need, after: num(need), best: num(did) })
+            : t("You would need {{after}} topics a week. In your best weeks you did {{best}}.", { count: need, after: num(need), best: num(did) });
     };
     if (!late.length && !early.length && !all && !waiting) return null;
     return (

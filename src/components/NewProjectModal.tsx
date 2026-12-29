@@ -34,6 +34,7 @@ import { freeColour } from '../utils/freeColour';
 import { OutlineBriefPanel } from './ExternalAuthoring';
 import type { BriefKept } from './ExternalAuthoring';
 import ProjectImportZone from './ProjectImportZone';
+import { scanLeft } from './ScanReader';
 import SourceFiles, { MAX_SOURCE_FILES, hostOf, linksIn, onlyLinks, usableSource, type SourceFile } from './creation/SourceFiles';
 import { MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
 import { Button } from './ui/Button';
@@ -46,8 +47,9 @@ import { useConfirmDiscard } from '../hooks/useConfirmDiscard';
 import { hasPhysicalKeyboard } from '../utils/platform';
 import { cx, FOCUS_RING } from './ui/vocabulary';
 import { COURSE_DIALOG_SIZE, openCreationRun, startCreationRun, type CreationInput } from './creation/creationRuns';
-import { preloadCreationRunView } from './creation/CreationRunHost';
+import { preloadCreationRunView, prepareCreationGlobe } from './creation/CreationRunHost';
 import AppearancePicker from './creation/AppearancePicker';
+import { useCourseLook } from './creation/useCourseLook';
 import CourseDeadlineField, { deadlineProblem } from './creation/CourseDeadlineField';
 import CourseSizeField from './creation/CourseSizeField';
 import { DEFAULT_PROJECT_ICON } from './ProjectIcon';
@@ -55,7 +57,7 @@ import { useToday } from '../hooks/useToday';
 import { courseTime } from '../../server/courseTime.js';
 import { findLearningLanguage } from '../../server/learningLanguage.js';
 import { catalogLanguage, languagesFromAcceptHeader, resolveCreationLanguage, typedName } from '../../server/creationLanguage.js';
-import type { AIStatus, StagedDocument } from '../types';
+import type { AIStatus, FileScan, StagedDocument } from '../types';
 import { failureText } from '../utils/failureText';
 
 /** Links read at once in one window; the rest wait their turn (see `pumpReads`). */
@@ -204,9 +206,9 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // Colour and icon start as the first palette colour no other project
     // wears (so a library does not turn one purple) and the folder. They are
     // one tile at the start of the Name field (creation/AppearancePicker),
-    // which costs no row and shows what the course will wear.
-    const [newColor, setNewColor] = useState(() => draft?.color || freeColour(projects));
-    const [newIcon, setNewIcon] = useState(() => draft?.icon || DEFAULT_PROJECT_ICON);
+    // which costs no row and shows what the course will wear. Left alone, the
+    // two are chosen from the title (useCourseLook, below).
+    const [firstLook] = useState(() => ({ icon: draft?.icon || DEFAULT_PROJECT_ICON, color: draft?.color || freeColour(projects) }));
     const [newLanguage, setNewLanguage] = useState(draft?.language ?? '');
     // Auto by default: the AI judges the size, as before the row existed.
     const [newSize, setNewSize] = useState<SizeChoice>(draft?.size ?? 'auto');
@@ -230,6 +232,9 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const [files, setFiles] = useState<SourceFile[]>(() => fromDraft(draft?.documents));
     // The name field has been typed in: a file's title never overwrites that.
     const nameTyped = useRef(!!draft?.name);
+    const [nameFocused, setNameFocused] = useState(false);
+    // The tile is being pressed: Safari gives a pressed button no focus, so the blur does not name it.
+    const pressing = useRef(false);
 
     // What a cancel lets go. Set on every render, so it always sees the
     // current list. Not an unmount cleanup: React's development double-mount
@@ -260,10 +265,14 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     useEffect(() => {
         mounted.current = true;
         // Create opens the run's screen over this form: have its code here
-        // before the press, and its picture made ready (see CreationRunHost).
-        const release = preloadCreationRunView();
-        return () => { mounted.current = false; release(); };
+        // before the press (see CreationRunHost).
+        preloadCreationRunView();
+        return () => { mounted.current = false; };
     }, []);
+    // Only where a course is described for the AI: it asks the model for the map.
+    useEffect(() => {
+        if (createMode === 'ai' && !noModel && !paused) prepareCreationGlobe();
+    }, [createMode, noModel, paused]);
     // The learner's profile (Settings → About you): the language it is written
     // in is one of the four that say which language they read best.
     const [profile, setProfile] = useState('');
@@ -397,7 +406,23 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         return wanted.slice(fresh.length);
     }, [pumpReads, addToast, t]);
 
+    // The file as read again does not name its reader; the row still knows it.
+    const withReader = (read: StagedDocument, had: SourceFile['doc']): StagedDocument => (read.ok && read.scan && had?.ok
+        ? { ...read, scan: { ...read.scan, reader: had.scan?.reader } } : read);
+
     const linkFixes = {
+        mayLeave: async () => { const may = await mayLeave(); if (may) onCancel(); return may; },
+        onScan: (key: string, scan: FileScan) => {
+            setFiles(prev => prev.map(f => (f.key === key && f.doc?.ok ? { ...f, doc: { ...f.doc, scan } } : f)));
+        },
+        // Its pages were read: the file again, with its text and chapters.
+        onScanned: (key: string) => {
+            const doc = filesRef.current.find(x => x.key === key)?.doc;
+            if (!doc?.ok) return;
+            void api.getStagedDocument(doc.id).then((read) => {
+                if (mounted.current) setFiles(prev => prev.map(f => (f.key === key ? { ...f, doc: withReader(read, f.doc) } : f)));
+            }).catch((e: unknown) => addToast('error', t("Could not read it"), e instanceof Error ? e.message : undefined));
+        },
         onRetry: (key: string) => {
             const f = filesRef.current.find(x => x.key === key);
             if (f?.url) queueRead(key, { url: f.url });
@@ -427,8 +452,14 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         setFiles(prev => prev.filter(x => x.key !== key));
     };
 
-    const reading = files.some(f => f.status === 'reading');
+    const reading = files.some(f => f.status === 'reading' || (f.doc?.ok && f.doc.scan?.running));
     const usable = files.filter(usableSource);
+    // Scanned pages the course would be made without, said beside the button.
+    const pages = (of: 'waiting' | 'failed') => files.reduce((n, f) => n + (f.doc?.ok && f.doc.scan ? scanLeft(f.doc.scan)[of] : 0), 0);
+    const missingPages = [
+        pages('waiting') && t("{{count}} scanned pages are not read yet.", { count: pages('waiting') }),
+        pages('failed') && t("{{count}} scanned pages could not be read.", { count: pages('failed') }),
+    ].filter(Boolean).join(' ');
     const claimable = files.flatMap(f => (f.doc?.ok ? [f.doc] : []));
     const firstTitle = usable[0]?.doc?.ok ? usable[0].doc.suggestedTitle : '';
     const name = newName.trim();
@@ -440,36 +471,47 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         : reading ? t("Reading your material…")
         // Before the name: an empty name shows, a date that will not do does not.
         : badDate?.said ? t(badDate.text)
-            : !name && !usable.length ? t("Type a name, or add a link or a file, to start.")
+            : !name && !usable.length ? missingPages || t("Type a name, or add a link or a file, to start.")
                 : '';
     // A link pasted into the Name: the learner meant it as material.
     const nameLinks = linksIn(newName);
     const nameIsLink = onlyLinks(newName);
+    // Asked once the title is left, or at once for a title a file brought.
+    const { look, glow, choose, setPicking, handOver } = useCourseLook({
+        start: firstLook,
+        chosen: !!(draft?.icon || draft?.color) && draft?.lookFor === undefined,
+        pickedFor: draft?.lookFor,
+        subject: noModel || paused || nameIsLink ? '' : name || firstTitle,
+        shown: createMode === 'ai',
+        settled: !nameFocused || !nameTyped.current,
+    });
 
     // ONE way to create here, with AI. A course is not built by hand, so the
     // dialog offers no empty-project button. The other doors are Import and
     // another chatbot.
     //
     // Start a creation and hand it to the run store. The run's own screen comes
-    // out of the pressed button over this form, which closes once it is covered
+    // in over this form, which closes once it is covered
     // and opens blank again, so "New course" can start an import or another
     // generation while this one runs. Closing that screen leaves the run going
     // (the task bar has it).
     const handed = useRef(false);
-    const handleCreateWithAI = (button: Element) => {
+    const handleCreateWithAI = () => {
         if (blockedAI || badDate || paused || handed.current) return;
         handed.current = true;
+        const { lookFor, coming } = handOver();
         const key = startCreationRun({
             name,
             description: newDescription,
-            color: newColor,
-            icon: newIcon || 'brain',
+            color: look.color,
+            icon: look.icon,
             language: newLanguage,
             documents: claimable,
             size: newSize,
             deadline,
-        });
-        openCreationRun(key, button, onClose);
+            lookFor,
+        }, coming);
+        openCreationRun(key, onClose);
     };
 
     const bodyRef = useRef<HTMLDivElement>(null);
@@ -552,14 +594,25 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         {/* The tile at the start of the field is the course's
                             icon and colour (creation/AppearancePicker): it sits
                             where the card will show them, beside the name. */}
-                        <div className="relative min-w-0">
-                            <div className="absolute start-1 top-1/2 z-10 -translate-y-1/2 touch:start-0">
-                                <AppearancePicker icon={newIcon} color={newColor} onIcon={setNewIcon} onColor={setNewColor} />
+                        <div
+                            className="relative min-w-0"
+                            // The title is left when focus goes past the tile too: the tile is
+                            // pressed to choose by hand. Another window coming forward blurs the
+                            // field as well, but it is still the active one.
+                            onBlur={e => {
+                                const stays = pressing.current || e.currentTarget.contains(e.relatedTarget) || document.activeElement === e.target;
+                                pressing.current = false;
+                                if (!stays) setNameFocused(false);
+                            }}
+                        >
+                            <div onPointerDown={() => { pressing.current = true; }} onPointerCancel={() => { pressing.current = false; }} className="absolute start-1 top-1/2 z-10 -translate-y-1/2 touch:start-0">
+                                <AppearancePicker icon={look.icon} color={look.color} glow={glow} onIcon={icon => choose({ icon })} onColor={color => choose({ color })} onOpen={open => { pressing.current = false; setNameFocused(false); setPicking(open); }} />
                             </div>
                             <TextInput
                                 id={id}
                                 value={newName}
                                 onChange={e => { nameTyped.current = true; setNewName(e.target.value); }}
+                                onFocus={() => { pressing.current = false; setNameFocused(true); }}
                                 placeholder={firstTitle || t("e.g., Machine Learning, Japanese N3…")}
                                 className="ps-11 touch:ps-12"
                             />
@@ -718,14 +771,14 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         KEEPS its room when there is nothing to say: hidden, it
                         would move the foot's top edge on a phone the moment a
                         file was read. */}
-                    <p className={cx('min-w-0 text-sm text-slate-500 dark:text-slate-400', wide && 'flex-1', !blockedAI && 'invisible')} aria-live="polite">
-                        {blockedAI || t("Type a name, or add a link or a file, to start.")}
+                    <p className={cx('min-w-0 text-sm text-slate-500 dark:text-slate-400', wide && 'flex-1', !blockedAI && !missingPages && 'invisible')} aria-live="polite">
+                        {blockedAI || missingPages || t("Type a name, or add a link or a file, to start.")}
                     </p>
                     {/* Import is the window's other first choice (Back), so the
                         foot holds Create alone. One primary button, and Cancel is the dialog's ✕ (and
                         Escape). Narrow, it takes the full width. */}
                     <div className={cx('flex', wide ? 'shrink-0' : '[&>button]:w-full')}>
-                        <Button variant="primary" onClick={e => handleCreateWithAI(e.currentTarget)} disabled={!!blockedAI || !!badDate || !!paused} title={blockedAI || undefined} icon={<PenLine className="w-4 h-4" />} className="whitespace-nowrap">
+                        <Button variant="primary" onClick={handleCreateWithAI} disabled={!!blockedAI || !!badDate || !!paused} title={blockedAI || undefined} icon={<PenLine className="w-4 h-4" />} className="whitespace-nowrap">
                             {t("Create with AI")}
                         </Button>
                     </div>

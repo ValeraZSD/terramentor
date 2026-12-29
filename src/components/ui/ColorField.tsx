@@ -527,7 +527,7 @@ export default function ColorField({
             aria-invalid={invalid}
             placeholder={resting ? t("No tint") : '#0e7490'}
             className={cx(
-                'w-full min-w-0 font-mono', FIELD_BASE,
+                'w-full min-w-0', !resting && 'font-mono', FIELD_BASE,
                 // `h-full` in a grid cell, so it is exactly as tall as the
                 // eyedropper beside it or the chip row it stands in.
                 // (FIELD_SIZE.md's padding and type, with its fixed `h-10` as a floor.)

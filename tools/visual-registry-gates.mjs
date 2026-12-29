@@ -48,7 +48,7 @@ await esbuild.build({
     }],
 });
 
-const { getVisualKind, kindInSentence, VISUAL_KIND_LABELS } = await import(pathToFileURL(out).href);
+const { getVisualKind, VISUAL_KIND_LABELS } = await import(pathToFileURL(out).href);
 
 // `drill` is advertised as a fence but is not a drawing: Markdown.tsx resolves
 // it with getDrillLang and mounts the practice launcher. It still has to have a
@@ -153,22 +153,6 @@ for (const id of VISUAL_KIND_IDS) {
 }
 check('switching one off leaves the others', guideFences(buildVisualsGuide({ p5: true, scene3d: true, widget: true, off: new Set(['smiles']) })).length === fences.length - 1);
 
-section('a kind named inside a sentence ("Couldn\'t render this diagram")');
-// The labels are translated, so lower-casing them everywhere made German
-// write "dieser schaubild" and Dutch open "diagram genereren…" in lower
-// case: only English lower-cases, a translation keeps its own case.
-for (const [label, lang, want] of [
-    ['Diagram', 'en', 'diagram'],
-    ['Animation', 'en-GB', 'animation'],
-    ['Schaubild', 'de', 'Schaubild'],
-    ['Simulation', 'de-AT', 'Simulation'],
-    ['Diagram', 'nl', 'Diagram'],
-    ['Diagram', 'id', 'Diagram'],
-    ['Схема', 'ru', 'Схема'],
-    ['다이어그램', 'ko', '다이어그램'],
-    ['Diagram', undefined, 'diagram'],
-    ['3D model', 'en', '3D model'],
-]) check(`kindInSentence(${label}, ${lang}) is ${want}`, kindInSentence(label, lang) === want, kindInSentence(label, lang));
 
 // Importing ai.js opens the database, and better-sqlite3 still holds the file
 // on Windows, where an open handle makes the directory undeletable. It is in

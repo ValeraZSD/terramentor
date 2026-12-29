@@ -5,7 +5,7 @@
 // (`mapPlaces.js`: nothing that lay there moves), and come back with the place each has
 // in the course, so that the screen knows which light belongs to which topic.
 //
-// Nothing here runs for a learner who watches another picture: the run itself never
+// Nothing here runs while nobody watches the globe: the run itself never
 // calls it, and its own sweep at the end finds the vectors already made.
 
 import db from './database.js';

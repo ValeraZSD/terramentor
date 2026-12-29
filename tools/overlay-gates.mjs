@@ -6,7 +6,7 @@
 // Why this exists: the archived and completed project grids dim themselves with
 // `opacity-70`. `opacity` (like `transform` and `filter`) makes that element the
 // stacking context of every `position: fixed` descendant, and the whole subtree
-// is composited as one group — so Edit Project, Export and Add material, all
+// is composited as one group — so Edit Project and Export, both
 // written inside a `ProjectCard` in that grid, were painted at 70% alpha with
 // the cards behind them showing through, under later cards. Unusable, and only
 // on archived and completed projects. `Modal` portals to the body now, and this

@@ -31,7 +31,7 @@ const STUBS = {
                 if (opts.picture) window.__picture = opts.picture;
                 if (opts.cacheOnly) return { html: window.__stored?.[spec] || '', before: window.__before };
                 return { html: next(spec), cached: false }; },
-            keepWidgetBuild: async (_spec, html) => { calls.push(['keep', html]); return { kept: true }; },
+            keepWidgetBuild: async (_spec, html, over) => { calls.push(['keep', html, over]); return { kept: true }; },
             reportVisualBuildFailure: async (_k, _s, error) => { calls.push(['failed', error]); return {}; },
             recordWidgetAttempt: async (a) => { calls.push(['attempt', a]); return {}; },
         };`,
