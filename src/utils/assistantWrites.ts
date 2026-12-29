@@ -102,9 +102,9 @@ export function splitChecks(content: string, streaming = false): { body: string;
         return '';
     }).replace(PRACTICE_RE, (_m, pid: string, section?: string) => {
         const projectId = asId(pid);
-        const within = section ? asId(section) : null;
-        // A section that is no id is not the whole course.
-        if (projectId !== null && (within !== null || !section)) practice ??= { projectId, section: within };
+        const within = section === undefined ? null : asId(section);
+        // A section that is empty or no id is not the whole course.
+        if (projectId !== null && (within !== null || section === undefined)) practice ??= { projectId, section: within };
         return '';
     });
     if (streaming) body = body.replace(PARTIAL_MARKER_RE, '');
