@@ -2,8 +2,7 @@
  * The phone's atlas sheet under a finger: two snap points, folded and open,
  * and a handle that is both a button and a grip.
  *
- * Pure, so the rules a thumb meets are pinned by a gate rather than by hand
- * (`tools/atlas-sheet-gates.mjs`): one finger drives a drag and any other is
+ * Pure, with no element in sight: one finger drives a drag and any other is
  * ignored; a drag shorter than the tap slop is a tap; letting go settles on the
  * snap point the finger was flung towards, or on the nearer one after a slow
  * drag; a cancelled drag goes back to where it started and is never a tap.

@@ -19,6 +19,7 @@ import { rangesWithin, sizeByDate } from './courseTime.js';
 import { findResourcesForSubElement, planSectionQueries } from './resourceSearch.js';
 import { buildSourceMap, mapOnText } from './sourceMap.js';
 import { askFirstLessons, FIRST_LESSON_TOPICS, requestNode } from './feedGen.js';
+import { onlyParts, partsLeft } from './fileParts.js';
 import {
     coverTopLevel, creationSources, hasSources, leftOutTitles, phaseBlock, planBlock, sectionRefs, subtree, taughtRefs, topicsBlock,
     withoutSourceRefs,
@@ -106,6 +107,8 @@ function validateCategories(data) {
     out.skip = Array.isArray(data) ? null : (data.skip ?? null);
     // Parts the goal does not ask for (planBlock), the same way.
     out.leftOut = Array.isArray(data) ? null : (data.left_out ?? null);
+    // Parts it could as well have put on the other side.
+    out.unsure = Array.isArray(data) ? null : (data.unsure ?? null);
     // How big the plan judged the course (server/courseSize.js).
     out.size = Array.isArray(data) ? null : (data.size ?? null);
     return out;
@@ -425,6 +428,7 @@ const checkCancelled = (ctx) => { if (ctx.isCancelled()) throw new Error('Cancel
  * Plans the phases in one call; returns them unwritten. With files, each
  * carries its § numbers: every teaching top-level part lands in a phase (a
  * left-out one goes to the neighbouring phase, front or back matter nowhere).
+ * Parts the plan is unsure of are put to the learner (`ctx.choose`).
  */
 export async function planPhases(ctx, { thinkingText = '' } = {}) {
     const { send, src } = ctx;
@@ -455,7 +459,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     // picked in the form wins (courseSize.js), and one too big for the course's
     // date gives way to the largest that fits (courseTime.js).
     ctx.size = sizeByDate(ctx.sizeChoice, readCourseSize(categories.size), ctx.time);
-    const { skip: skipped, leftOut } = categories;
+    const { skip: skipped, leftOut, unsure } = categories;
     // Titles lose their part numbers first, so "X §3" and "X §4" are one title.
     cleanSourceRefs(categories, src);
     categories = keepNew(categories, new Set(), shapeOf(ctx).phases[1]);
@@ -464,6 +468,18 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
         const skip = sectionRefs(skipped, src).filter(id => src.byId.get(id).depth === 0);
         const { claims, leftOut: out } = coverTopLevel(src, categories.map(c => sectionRefs(c.sections, src)), skip,
             ctx.asked ? sectionRefs(leftOut, src) : []);
+        const chosen = ctx.asked ? await ctx.choose?.(src, claims.flat(), out.length ? sectionRefs(unsure, src) : []) : null;
+        if (chosen) {
+            // Planned again from the learner's parts alone. A topic keeps the
+            // numbers they have in the whole files, as a continuation reads them.
+            const { recordSources } = ctx;
+            const only = ctx.src = onlyParts(src, chosen);
+            ctx.recordSources = (id, refs) => recordSources(id, refs?.map(x => only.byId.get(x).was));
+            ctx.asked = '';
+            const planned = await planPhases(ctx);
+            ctx.leftOut = leftOutTitles(src, partsLeft(src, chosen, skip));
+            return planned;
+        }
         categories.forEach((c, i) => { c.sections = claims[i]; });
         ctx.leftOut = leftOutTitles(src, out);
         if (out.length) ctx.taught = claims.flat();
