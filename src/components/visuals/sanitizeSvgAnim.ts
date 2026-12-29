@@ -354,28 +354,27 @@ let idSeq = 0;
  */
 export function ownIds(svg: SVGSVGElement): void {
     const all = [svg, ...Array.from(svg.querySelectorAll('*'))];
-    const own = new Map<string, string>();
-    const tag = `-i${(++idSeq).toString(36)}`;
-    for (const el of all) if (/^[a-z_][\w-]*$/i.test(el.id)) own.set(el.id, el.id + tag);
+    const own = new Set(all.map(el => el.id).filter(id => /^[a-z_\u0080-\uffff][\w.\-\u0080-\uffff]*$/i.test(id)));
     if (!own.size) return;
-    const named = (text: string) => text.replace(/#([a-z_][\w-]*)/gi, (m, id: string) => (own.has(id) ? `#${own.get(id)}` : m));
+    const tag = `-i${(++idSeq).toString(36)}`;
+    // As it is written, in CSS and in begin= too: `gear\.1` is the part "gear.1".
+    const tagged = (written: string) => (own.has(written.replace(/\\(.)/g, '$1')) ? written + tag : written);
+    const inUrls = (text: string) => text.replace(/(url\(\s*["']?#)([^"')\s]+)/gi, (_, open: string, id: string) => open + tagged(id));
+    const inSelectors = (text: string) => text
+        .replace(/#((?:[\w-]|[\u0080-\uffff]|\\.)+)/g, (_, id: string) => `#${tagged(id)}`)
+        .replace(/(\[id=["']?)([^"'\]]+)/gi, (_, open: string, id: string) => open + tagged(id));
     for (const el of all) {
-        for (const attr of Array.from(el.attributes)) {
-            const { name, value } = attr;
-            let next = value;
-            if (name === 'id') next = own.get(value) ?? value;
-            else if (/^aria-(?:labelledby|describedby)$/.test(name)) next = value.split(/\s+/).map(id => own.get(id) ?? id).join(' ');
+        for (const { name, value } of Array.from(el.attributes)) {
+            let next = inUrls(value);
+            if (name === 'id') next = tagged(value);
+            else if (/^aria-(?:labelledby|describedby)$/.test(name)) next = value.split(/\s+/).map(tagged).join(' ');
             // begin="slide.end+0.5s": an animation that waits for another.
-            else if (name === 'begin' || name === 'end') next = value.replace(/([a-z_][\w-]*)(?=\.[a-z])/gi, id => own.get(id) ?? id);
-            // A bare #abc in fill is a colour; a reference is the whole href or sits in url().
-            else if (/href$/.test(name)) next = named(value);
-            else if (value.includes('url(')) next = value.replace(/url\([^)]*\)/gi, named);
+            else if (name === 'begin' || name === 'end') next = value.replace(/((?:[\w-]|[\u0080-\uffff]|\\.)+)(?=\.[a-z])/gi, tagged);
+            else if (/href$/.test(name)) next = value.replace(/^(\s*#)(\S+)/, (_, open: string, id: string) => open + tagged(id));
             if (next !== value) el.setAttribute(name, next);
         }
-        if (el.localName === 'style') {
-            // Selectors, up to each brace, and url() inside the rules.
-            el.textContent = (el.textContent || '').replace(/[^{};]*\{|url\([^)]*\)/gi, named);
-        }
+        // Selectors run up to each brace; a colour or a variable stands inside a rule.
+        if (el.localName === 'style') el.textContent = inUrls((el.textContent || '').replace(/[^{};]*\{/g, inSelectors));
     }
 }
 
