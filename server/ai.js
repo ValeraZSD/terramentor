@@ -3532,7 +3532,7 @@ function readerColourNote(theme, spec = '') {
     if (!spec || /var\(\s*--w-(?:bg|fg|muted|border|accent)|\btheme\s*\.\s*(?:bg|fg|muted|border|accent|dark)\b/.test(spec)) {
         return `The reader was viewing it on a ${dark ? 'DARK' : 'light'} page. If they ask for something to be brighter or more visible, give it more contrast with what stands behind it there, and keep it readable on the other page too.`;
     }
-    return `The reader was viewing it on a ${dark ? 'DARK' : 'light'} page. The app re-maps colours to the reader's theme: near-black (#111111) is the strongest ink on every theme, and white is the PAGE — a white fill is invisible wherever nothing is behind it${dark ? ', and on their dark page it becomes the page colour' : ''}. If they ask for something to be "white", "brighter" or "more visible", give it the strongest ink or a saturated hue, never white or light grey.`;
+    return `The reader was viewing it on a ${dark ? 'DARK' : 'light'} page. The app re-maps colours to the reader's theme: near-black (#111111) is the strongest ink on every theme, and white is the PAGE — a white fill is invisible wherever nothing is behind it${dark ? ', and on their dark page it becomes the page colour' : ''}. If they ask for something to be "white", "brighter" or "more visible", give it the strongest ink or a saturated hue, never white or light grey. That holds only while the drawing names none of the page's own colours: keep it so, whatever the rules above ask for (no var(--w-…), no theme.…).`;
 }
 
 /**
