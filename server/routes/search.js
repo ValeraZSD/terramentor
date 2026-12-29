@@ -28,15 +28,19 @@ const scopeOf = (raw) => {
 };
 
 app.get('/api/search', (req, res) => {
-    const { q, projectId, limit, lang } = req.query;
+    const { q, projectId, near, limit, lang } = req.query;
     const scope = scopeOf(projectId);
     if (scope.bad) return res.status(400).json(apiError('projectId must be a project id'));
+    // The course the learner is in: the whole library is searched, its results first.
+    const course = scopeOf(near);
+    if (course.bad) return res.status(400).json(apiError('near must be a project id'));
     if (!q || typeof q !== 'string' || q.trim().length < 2) {
         return res.json({ projects: [], nodes: [], resources: [], documents: [], settings: [] });
     }
     try {
         const results = searchAll(q, {
             projectId: scope.projectId,
+            near: course.projectId,
             limit: boundedLimit(limit, 10, 50),
         });
         // Settings are the app's, not a project's, so a search inside a project
