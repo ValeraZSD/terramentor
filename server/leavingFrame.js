@@ -6,11 +6,12 @@
  * Not the boundary: `frame-src` and the frame's first script
  * (src/components/visuals/sandboxLockdown.ts) stop these in the browser. This
  * catches plain spellings early. `layout(location = 0)` in a WebGL2 shader
- * numbers an input or output and is no navigation.
+ * numbers an input or output and is no navigation: a shader type and a name
+ * must follow, which no script can say.
  * @type {[RegExp, string][]}
  */
 export const LEAVING_FRAME = [
-    [/(?<![\w$.])(?:window|self|top|parent|document|globalThis|frames)\s*\.\s*location\b|(?<![\w$.-])location\s*\.\s*(?:href|assign|replace)\b|(?<![\w$.-]|(?:var|let|const)\s+)(?!location\s*=\s*\d+\s*(?:,[^()]{0,99})?\)\s*(?:(?:flat|smooth|centroid)\s+)*(?:in|out)\s+\w+\s+\w)location\s*=(?!=)/,
+    [/(?<![\w$.])(?:window|self|top|parent|document|globalThis|frames)\s*\.\s*location\b|(?<![\w$.-])location\s*\.\s*(?:href|assign|replace)\b|(?<![\w$.-]|(?:var|let|const)\s+)(?!location\s*=\s*\d+\s*(?:,[^()]{0,99})?\)\s*(?:(?:flat|smooth|centroid)\s+)*(?:in|out)\s+(?:(?:low|medium|high)p|float|u?int|[iu]?vec[234]|mat[234](?:x[234])?)[ \t]+(?!in(?:stanceof)?\b)\w)location\s*=(?!=)/,
         'a navigation (location) — a visual never leaves its frame'],
     [/\b(?:webkit)?RTC(?:PeerConnection|DataChannel)\b/, 'a WebRTC connection — a visual never opens a connection'],
     [/\bsendBeacon\b/, 'navigator.sendBeacon — a visual never sends anything out'],
