@@ -613,13 +613,13 @@ console.log('\n8. on the page, a new version lands where the old text was');
         const keys = (cards) => cards.map(c => c.key).join(' ');
         const screen = [part('saved-1', 7, 1), part('saved-2', 7, 2), revisit('revisit-7-new', 7), { key: 'checkpoint-7', kind: 'checkpoint', nodeId: 7 }];
         const one = placeSaved(screen, [part('saved-9', 7, 1)]);
-        ok('a new part 1 takes the old part 1\'s place, nothing appended', keys(one.cards) === 'saved-9 saved-2 revisit-7-new checkpoint-7' && one.rest.length === 0, keys(one.cards));
-        const done = placeSaved(one.cards, [part('saved-10', 7, 2), revisit('revisit-7', 7)]);
-        ok('…then part 2, and the card under them goes back to its presses', keys(done.cards) === 'saved-9 saved-10 revisit-7 checkpoint-7', keys(done.cards));
+        ok('a new part 1 takes the old part 1\'s place, nothing appended', keys(one.cards) === 'saved-9 saved-2 revisit-7-new checkpoint-7' && one.rest.length === 0 && one.cards[0].newVersion && !one.cards[1].newVersion, keys(one.cards));
+        const done = placeSaved(one.cards, [part('saved-9', 7, 1), part('saved-10', 7, 2), revisit('revisit-7', 7)]);
+        ok('…then part 2, and the card under them goes back to its presses', keys(done.cards) === 'saved-9 saved-10 revisit-7 checkpoint-7' && done.cards[0].newVersion, keys(done.cards));
         const overview = [part('read-8', 8, 1, { degraded: true }), revisit('revisit-8-new', 8), { key: 'checkpoint-8', kind: 'checkpoint', nodeId: 8 }];
         const first = placeSaved(overview, [part('saved-20', 8, 1), part('saved-21', 8, 2)]);
         ok('a first lesson replaces the Overview, its next part goes above the card under it',
-            keys(first.cards) === 'saved-20 saved-21 revisit-8-new checkpoint-8', keys(first.cards));
+            keys(first.cards) === 'saved-20 saved-21 revisit-8-new checkpoint-8' && !first.cards.some(c => c.newVersion), keys(first.cards));
         const drawn = placeSaved(screen, [q('savedq-3-0', 7), q('savedq-3-1', 7)]);
         ok('Practice questions are left to the chapter\'s placing', drawn.rest.length === 2 && keys(drawn.cards) === keys(screen));
         ok('…which puts them under the card, before the checkpoint',
