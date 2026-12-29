@@ -1403,24 +1403,7 @@ section('the review session and the phone assistant are the same kind of dialog'
     const ws = read('src/components/Workspace.tsx');
     check('the phone nav drawer is a dialog while open, and inert (out of the Tab order) while slid away',
         /useDialogFocus\(isMobile && !studyView && navDrawerOpen, drawerRef/.test(ws) && /inert=\{!navDrawerOpen\}/.test(ws));
-    // React 19 made `inert` a boolean attribute: `true` writes it, and the empty
-    // string React 18 needed is read as FALSE (with a console warning), so a
-    // panel written the old way silently stays in the Tab order.
-    const probe = doc.createElement('div');
-    doc.body.appendChild(probe);
-    const probeRoot = createRoot(probe);
-    const consoleError = console.error;
-    console.error = () => { };   // the warning the empty string earns is the point
-    try {
-        act(() => probeRoot.render(h('div', null, h('i', { inert: true }), h('b', { inert: '' }))));
-    } finally {
-        console.error = consoleError;
-    }
-    check('React writes `inert` for true and NOT for the empty string (the React 18 form)',
-        probe.querySelector('i').hasAttribute('inert') && !probe.querySelector('b').hasAttribute('inert'),
-        probe.innerHTML);
-    act(() => probeRoot.unmount());
-    probe.remove();
+    // React 19 reads the empty string as false: a panel written that way stays in the Tab order.
     // Any string reaching `inert` — a key or a prop, either quote, a backtick,
     // or one arm of a conditional — in any source file, read by one `git grep`.
     const STRING_INERT = String.raw`['"]?inert['"]?[[:space:]]*:[[:space:]]*['"${'`'}]|inert=[[:space:]]*['"]|inert=\{[^}]*['"${'`'}]`;

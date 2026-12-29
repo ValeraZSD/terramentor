@@ -161,12 +161,12 @@ console.log('\n=== create-project refuses a colour or icon the plain create refu
     const raced = await paste('optics.example');
     meanwhile = () => db.prepare("UPDATE resources SET title = 'Mine' WHERE id = ?").run(raced);
     ok('…nor is a name given while the page is read written over', await nameIt(raced) === 'Mine' && asked === 2, asked);
-    setSetting.run('lesson_reads_links', 'false');
-    ok('…and with links switched off in Settings nothing is fetched', await nameIt(await paste('optics.example')) === 'optics.example' && asked === 2, asked);
-    setSetting.run('lesson_reads_links', 'true');
-    setSetting.run('ai_enabled', 'false');
-    ok('…nor with AI features off, when SECURITY.md promises no outbound connection', await nameIt(await paste('optics.example')) === 'optics.example' && asked === 2, asked);
-    setSetting.run('ai_enabled', 'true');
+    // SECURITY.md promises no outbound connection with AI features off.
+    for (const off of ['lesson_reads_links', 'ai_enabled']) {
+        setSetting.run(off, 'false');
+        ok(`…and with ${off} off nothing is fetched`, await nameIt(await paste('optics.example')) === 'optics.example' && asked === 2, asked);
+        setSetting.run(off, 'true');
+    }
     setReaderFetchForTest(null);
 }
 
