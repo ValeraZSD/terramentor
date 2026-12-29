@@ -54,6 +54,8 @@ import {
 } from './utils/pagePattern';
 import { dropRepaint, repaint } from './utils/pagePainter';
 import { taskPlace, placeRoute } from './utils/taskPlace';
+import { useItemReports } from './utils/itemReportStore';
+import { feedRowRef, questionRef } from './utils/itemReports';
 import { mergeTaskList } from './utils/taskList';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
 import { normalizeDrillTimeScale, type DrillTimeScale } from './components/drills/parseDrill';
@@ -1813,9 +1815,10 @@ function lineWithout(projectId: number, { completionPending, completionWaiting }
     return { completionPending: first, completionWaiting: rest };
 }
 
-/** This practice round is the one on the page, with a question still to answer. */
+/** This practice round is the one on the page, with a question still to answer. One reported is not asked any more, as on the page. */
 const midPractice = (state: Pick<AppState, 'feedScope' | 'feedCards' | 'feedDone'>, scope: FeedScope) =>
-    scopeKey(state.feedScope) === scopeKey(scope) && state.feedCards.some(c => c.kind === 'question' && !state.feedDone[c.key]);
+    scopeKey(state.feedScope) === scopeKey(scope) && state.feedCards.some(c => c.kind === 'question' && !state.feedDone[c.key]
+        && useItemReports.getState().byRef[feedRowRef(c.feedItemId) ?? questionRef(c.question) ?? ''] == null);
 
 export const useStore = create<AppState>((set, get) => ({
     view: 'today',
@@ -4558,6 +4561,7 @@ async function readAgain(): Promise<void> {
     // A page of it that is out has its own say about where it came from.
     if (getState().feedLoading) await new Promise<void>((ok) => { const stop = useStore.subscribe((s) => { if (!s.feedLoading) { stop(); ok(); } }); });
     if (!fromHere.feed || serverDown()) return;
-    if (feedOpen) await getState().continueFeed();
+    // A practice round left in the middle is still there on the way back to it.
+    if (feedOpen || getState().feedScope?.kind === 'practice') await getState().continueFeed();
     else await getState().loadFeed(getState().feedScope);
 }

@@ -498,6 +498,13 @@ for (const [what, before, after, whose] of [
     check(`...and what the reader has not seen is ${whose}`, (cards.at(-1).feedTotal === 9) === (whose !== 'its own'), JSON.stringify(cards.at(-1)));
     p.close();
 }
+{
+    const round = (...ids) => json({ items: ids.map(id => ({ ...COMMON, key: `q-${id}`, kind: 'question', mixed: true, feedItemId: id, question: {} })), header: { stats: null }, exhausted: true, lessonWrites: {}, courseNext: {} }), scope = { kind: 'practice', id: 1, section: 2 };
+    const p = page({ routes: { '/api/feed': () => round(23) } }), s = () => p.g.useStore.getState(); p.g.setDeviceReplies((url, init, network) => { if (p.net.mode !== 'gone' || !/\/api\/feed\?/.test(url)) return network(); const res = round(21, 22); res.headers.set('x-study-engine', '1'); return Promise.resolve(res); });
+    await p.goAway(); await p.g.act(async () => { await s().loadFeed(scope); p.g.useStore.setState({ feedDone: { 'q-21': true } }); }); await p.comeBack();
+    check('a practice round left in the middle is whole when the computer is back', ['q-21', 'q-22'].every(k => s().feedCards.some(c => c.key === k)) && s().feedDone['q-21'], JSON.stringify(s().feedCards.map(c => c.key)));
+    p.g.act(() => { p.g.useStore.setState({ view: 'settings', feedCards: s().feedCards.filter(c => c.key !== 'q-23') }); p.g.useItemReports.getState().setReport('fi:22', { id: 1 }); s().practiseWeakest(1, 2); });
+    check('...and one whose last open question was reported is over', s().feedCards.length === 0, JSON.stringify(s().feedCards.map(c => c.key))); p.close(); }
 for (const [what, verdict, theirs, left] of [
     // The computer has the topic finished only once it has the check that finished it here.
     ['passed there too', HERE, { ...COMMON, nodeId: 3, key: 'revisit-3', kind: 'revisit', saved: 1, practice: 0, canWrite: true, writing: false }, ['fi-12', 'revisit-3']],
