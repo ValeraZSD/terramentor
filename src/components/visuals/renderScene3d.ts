@@ -112,7 +112,7 @@ function sceneCss(p: VisualPalette, rootPx: number): string {
         + `.s3-left span{padding:.125rem 1.0625rem .125rem .4375rem}`
         + `.s3-label i{position:absolute;left:5px;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;box-shadow:0 0 0 2px ${p.bg}}`
         + `.s3-left i{left:auto;right:5px;margin:-4px -4px 0 0}`
-        + `.s3-label b{display:none;position:absolute;left:0;top:0;height:1px;margin-top:-.5px;transform-origin:0 50%;background:${p.fg};opacity:.55}`
+        + `.s3-label b{display:none;position:absolute;left:0;top:0;height:1px;margin-top:-.5px;transform-origin:0 50%;background:${p.fg};box-shadow:0 0 0 1px ${p.bg};opacity:.8}`
         + `#s3-turn{position:absolute;left:.5rem;bottom:.5rem;pointer-events:none;font-size:max(12px,.75rem);line-height:1.3;`
         + `padding:.125rem .5rem;border-radius:999px;background:${pillBg};color:${p.muted}}`
         + `#s3-playmotion{position:absolute;right:.5rem;bottom:.5rem;font:inherit;font-size:max(12px,.8125rem);font-weight:500;`
@@ -125,7 +125,7 @@ function sceneCss(p: VisualPalette, rootPx: number): string {
         + `#s3-views{display:flex;gap:2px;padding:.25rem;border-radius:.5rem;background:${track}}`
         // Each button starts from its own name's width: equal thirds cut
         // "Three-quarter" short on a phone while "Side" had room to spare.
-        + `#s3-views button{flex:1 1 auto;min-width:0;min-height:2.5rem;padding:0 .375rem;border:0;border-radius:.375rem;background:transparent;`
+        + `#s3-views button{flex:1 1 auto;min-width:3.25rem;min-height:2.5rem;padding:0 .375rem;border:0;border-radius:.375rem;background:transparent;`
         + `font:inherit;font-size:max(12px,.875rem);font-weight:500;line-height:1.2;color:${p.muted};cursor:pointer;touch-action:manipulation;`
         + `overflow-wrap:break-word}`
         + `@media (hover:hover){#s3-views button:hover{color:${p.fg}}}`

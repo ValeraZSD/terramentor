@@ -1,6 +1,6 @@
 import type { VisualRenderer } from './registry';
-import { sanitizeAnimatedSvg, smallestLabelUnits } from './sanitizeSvgAnim';
-import { legibleStageWidth } from './animationStage';
+import { ownIds, sanitizeAnimatedSvg, scaleLabelSizes, smallestLabelUnits } from './sanitizeSvgAnim';
+import { sceneStage } from './animationStage';
 import { themeSvgColors } from './palette';
 import { resolveVisualSpec } from './resolveBrief';
 import { animationLoopSeconds, fitSvgLabels } from './svgLabelFit';
@@ -66,6 +66,7 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
     // Keep a pristine copy: Replay swaps in a fresh clone, which restarts both
     // SMIL clocks and CSS animations from zero.
     const pristine = sanitizeAnimatedSvg(spec);
+    ownIds(pristine);
     // The model coloured this scene for a page it could not see — almost always
     // white paper, because that is what an SVG defaults to in its training data.
     // On a dark theme a `stroke="#1e293b"` arrow is not faint, it is absent, and
@@ -105,15 +106,17 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
     // `fitSvgLabels` below GROWS the frame to rescue labels that overflow it,
     // so a stage width computed once, from the width before the grow, would
     // quietly stop holding the floor exactly when a scene needs it most.
+    let type = 1;
     const applyLegibleWidth = () => {
-        const viewBox = pristine.getAttribute('viewBox');
-        const intrinsicWidth = viewBox ? parseFloat(viewBox.trim().split(/[\s,]+/)[2]) : NaN;
+        const [, , frameWidth, frameHeight] = (pristine.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(parseFloat);
         const labelled = Array.from(pristine.querySelectorAll('text')).some(t => t.textContent?.trim());
-        stage.style.width = `${legibleStageWidth(intrinsicWidth, labelled ? smallestLabelUnits(pristine) : null, ctx.width)}px`;
+        const next = sceneStage(frameWidth, frameHeight, labelled ? smallestLabelUnits(pristine) / type : null, ctx.width);
+        stage.style.width = `${next.width}px`;
+        for (const svg of [pristine, current]) if (svg) scaleLabelSizes(svg, next.type / type);
+        type = next.type;
     };
-    applyLegibleWidth();
-
     let current: SVGSVGElement | null = null;
+    applyLegibleWidth();
     // Held for the shell's Play (`ctx.still`): drawn, on its poster frame, with
     // the strip's controls waiting under the Play button until the reader starts it.
     let held = !!ctx.still;
