@@ -57,6 +57,7 @@ import { k, KeyedError } from './clientError.js';
 import * as tasks from './tasks.js';
 import { BRACKETS, chooseWords, ownedWords, wordKey } from './wordChoice.js';
 import { addRecordings } from './wordRecordings.js';
+import { speakDeck } from './spokenLines.js';
 import { normalizeSpeechMarks, speechMarksColumn } from './speechMarks.js';
 import { BY_APP, softDelete } from './softDelete.js';
 import { scheduleNodeSync } from './nodeEmbeddings.js';
@@ -290,6 +291,9 @@ export function createWordListDeck({
     });
 
     const { projectId, written, stages, pending } = run();
+    // Nothing for a model to write, or none to write it: no task will reach
+    // the voice, so the cards already here are read now.
+    if (!canStart(pending)) void speakDeck(projectId, learning);
     return {
         projectId,
         name: projectName,
@@ -800,11 +804,20 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
             pauseWordList(projectId);
             return { cancelled: true, ...result };
         }
-        // A model that failed for good leaves the rest pending for the next start.
+        // A model that failed for good leaves the rest pending for the next start;
+        // the cards already written are read without it.
+        void recording.then(() => speakDeck(projectId, pending.wordLanguage, { signal }));
         throw err;
     } finally {
         // A stop ends it at once; it never throws.
         await recording;
+    }
+    // After the recordings: the server's voice reads only what has none.
+    await speakDeck(projectId, pending.wordLanguage, { signal });
+    // Cancelled while it read: what is still owed waits for a Continue, as above.
+    if (signal?.aborted) {
+        pauseWordList(projectId);
+        return { cancelled: true, ...result };
     }
     // Not one chosen word passed: an empty deck is nothing to keep.
     if (pending.chosen && !result.cards && !hasWork(readPending(projectId)) && liveProject().get(projectId)) {
