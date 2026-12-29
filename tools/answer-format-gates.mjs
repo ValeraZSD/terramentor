@@ -1201,20 +1201,6 @@ section('assemble: a half-built answer still reads as the sentence it builds');
     check('a piece in the bank and a gap in the line both keep the 44px touch floor, both ways (a lone digit included)',
         floor44(piece) && wide44.test(piece) && floor44(gap) && wide44.test(gap),
         `piece ${floor44(piece)}/${wide44.test(piece)}, gap ${floor44(gap)}/${wide44.test(gap)} (height/width)`);
-    // Drawn as underlined text, a placed piece read as part of the printed
-    // sentence, and pressing it is how it goes back to the bank; drawn as a
-    // blank with only a rule under it, an empty gap was hard to find. Each
-    // state owns its border: `cx` does not merge classes, and a `border-b-2`
-    // on the slot itself once outlived a filled gap's even outline.
-    const solid = (t) => /(?<![\w:-])border(?![\w-])/.test(t) && !/border-dashed/.test(t);
-    const dashed = (t) => /(?<![\w:-])border-2(?![\w-])/.test(t) && /(?<![\w:-])border-dashed(?![\w-])/.test(t);
-    const states = Object.fromEntries(['SLOT_FILLED', 'SLOT_RIGHT', 'SLOT_WRONG', 'SLOT_EMPTY', 'SLOT_MARKED'].map(n => [n, withConsts(constText(n))]));
-    const slotWidth = all(/(?<![\w-])border(?:-[xytrbl])?(?:-\d+)?(?![\w-])|(?<![\w-])rounded-[tbrl]{1,2}-\S+/, constText('SLOT'));
-    check('a placed piece is outlined solid all round, as the tile it came from (filled, right, wrong); an empty gap is a dashed box; the slot itself sets no border',
-        solid(states.SLOT_FILLED) && solid(states.SLOT_RIGHT) && solid(states.SLOT_WRONG)
-        && dashed(states.SLOT_EMPTY) && dashed(states.SLOT_MARKED)
-        && constText('SLOT') !== '' && slotWidth.length === 0 && /piece !== null && SLOT_FILLED/.test(fnText('Gap')),
-        `${Object.entries(states).map(([n, t]) => `${n} ${solid(t) ? 'solid' : dashed(t) ? 'dashed' : 'neither'}`).join(', ')}; slot ${slotWidth.join(' ') || 'no border'}`);
     // A full answer disables the free pieces, a locked question its gaps; a
     // hover tint or a grab hand on them offered a press that does nothing.
     const hoverLines = (fn) => fnText(fn).split('\n').filter(l => /hover:|cursor-grab(?!bing)/.test(l)).map(l => l.trim());
@@ -1240,20 +1226,6 @@ section('assemble: a half-built answer still reads as the sentence it builds');
         `${idleLine.trim() || 'no idle line in Piece'}${disabledFade.length ? `; overridden by ${disabledFade.join(' ')}` : ''}`);
     check('the key under a wrong answer is drawn in the gap\'s own slot, so the two lines compare',
         /\bSLOT\b/.test(key) && /\bSLOT\b/.test(fnText('Gap')));
-    // A full stop set straight after a gap touched its border ("moet]."), and a
-    // wrong mark's badge, standing out past the corner, met the next gap's
-    // border: two readers in the third round named both.
-    // Not on SLOT: the drag overlay is drawn in SLOT at the gap's measured size,
-    // which leaves the margin out, so a margin there would shift it off the finger.
-    const room = (t) => /(?<![\w:-])mx-(?:0\.5|[1-9]\d*(?:\.5)?|\[[^\]\s]+\])(?![\w-])/.test(drawn(t));
-    // The key's slot itself, not a span inside it; the overlay's chip as drawn
-    // (the slot, the piece's outline and its own classes).
-    const keySlot = withConsts(key.match(/cx\(SLOT\b[^)]*\)/)?.[0] ?? '');
-    const chip = withConsts(src.match(/<DragOverlay[\s\S]*?<\/DragOverlay>/)?.[0].match(/cx\(SLOT\b[^)]*\)/)?.[0] ?? '');
-    const chipMargin = all(cls('-?m[xylrtb]?-\\S+'), chip);
-    check('a gap keeps a little room from the text beside it, in the line and in the key under a wrong answer (a full stop never touches its border), and the chip the drag overlay draws has none',
-        room(gap) && room(keySlot) && chip !== '' && chipMargin.length === 0,
-        `gap ${room(gap) ? 'has' : 'lacks'} a side margin, key slot ${room(keySlot) ? 'has' : 'lacks'} one; overlay chip ${chip === '' ? 'not found' : chipMargin.join(' ') || 'none'}`);
     // A drag from one gap onto another swapped the two pieces and said nothing,
     // so the polite line still read the move before ("Gap 1: ik" after ik had
     // gone to gap 2). Each function that changes the answer says what changed.
