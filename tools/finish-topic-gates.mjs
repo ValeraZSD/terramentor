@@ -107,7 +107,7 @@ const saved = Object.fromEntries(GLOBALS.map(k => [k, Object.getOwnPropertyDescr
 window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
 window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
 window.scrollTo = () => { };
-window.HTMLElement.prototype.scrollIntoView = function () { };
+window.HTMLElement.prototype.scrollIntoView = window.HTMLElement.prototype.scrollBy = function () { };
 // jsdom lays nothing out, so every width is 0 ("not measured"): a section sets
 // `__width` to draw the card at a phone's or a desktop's width.
 Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return g.__width ?? 0; } });
@@ -123,6 +123,10 @@ try {
                 import { useStore } from './src/store';
                 import CheckpointCard from './src/components/feed/CheckpointCard';
                 import MasteryGateModal from './src/components/MasteryGateModal';
+                import { CourseMockScreen } from './src/components/mockExam/CourseMock';
+                import { useItemReports } from './src/utils/itemReportStore';
+                export const mountMock = (el, detail) => mount(el, h(CourseMockScreen, { detail, onChange: () => {}, onLeave: () => {} }));
+                export const report = (ref) => React.act(() => useItemReports.getState().setReport(ref, { ref }));
                 import { MARK, noteSource } from './src/offline/fromDevice';
                 import { noteSilence, noteAnswered } from './src/utils/serverReach';
                 import { writeAnswer, forgetAnswer } from './src/offline/answerStore';
@@ -1357,6 +1361,28 @@ try {
         await settle(50);
         check('...and once it is settled the check is marked', !/Submit mastery check|Which number/.test(el.textContent) && !el.querySelector('input'), (el.textContent || '').slice(0, 200));
     });
+
+    // The mock exam asks the same way, but not about a question reported as wrong.
+    {
+        const sat = harness({ finishMock: () => new Promise(() => { }) });
+        const finished = () => sat.calls.filter(c => c[0] === 'finishMock').length;
+        const el = host();
+        const unmount = app.mountMock(el, {
+            sitting: { id: 5, timeAllowed: 0, running: true, elapsed: 0 }, paper: { id: 1, projectId: 1, source: 'course', title: 'Mock' }, exam: null, result: null,
+            course: { questions: [drawn[0], drawn[1]].map((question, i) => ({ partId: i + 1, n: i + 1, nodeId: 11, ref: `quiz:q${i}`, question, answer: ['1,250', 'A'][i], later: false })), answered: 2, left: 0, later: 0 },
+        });
+        await settle(20);
+        const press = async (label) => { const b = buttonsIn(el).find(x => x.label === label); if (b) await click(b.el); await settle(20); };
+        for (let i = 0; i < 2 && !buttonsIn(el).some(b => b.label === 'Finish the mock'); i++) await press('Next');
+        doc.activeElement?.blur?.();
+        await press('Finish the mock');
+        check('Finish the mock opens the number that reads two ways, its box focused', doc.activeElement?.value === '1,250' && finished() === 0, describe(buttonsIn(el)));
+        await app.report('quiz:q0');
+        await press('Next');
+        await press('Finish the mock');
+        check('...and hands the mock in once that question is reported as wrong', finished() === 1, describe(buttonsIn(el)));
+        unmount(); el.remove();
+    }
 
     // -- a pass the server already completed is not written again ------------------
     // recordMasteryCheck completes the topic in the write that records the pass.
