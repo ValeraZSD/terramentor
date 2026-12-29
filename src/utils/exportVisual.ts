@@ -254,20 +254,23 @@ export function drawAxisNames(el: SVGSVGElement, clone: SVGSVGElement): void {
     for (const name of names) {
         const style = getComputedStyle(name), node = name.querySelector('bdi')?.firstChild;
         const lines: { text: string; left: number; right: number; top: number; bottom: number }[] = [];
-        for (const word of (node?.textContent ?? '').matchAll(/\S+\s*/g)) {
+        // Letter by letter: a Chinese name wraps with no space to part it at.
+        let at = 0;
+        for (const letter of node?.textContent ?? '') {
             const range = document.createRange();
-            range.setStart(node!, word.index);
-            range.setEnd(node!, word.index + word[0].trimEnd().length);
+            range.setStart(node!, at);
+            range.setEnd(node!, at += letter.length);
             const r = range.getBoundingClientRect(), last = lines[lines.length - 1];
-            if (last && r.top < last.bottom - r.height / 2) {
-                last.text += ` ${word[0].trimEnd()}`;
+            if (last && (!letter.trim() || r.top < last.bottom - r.height / 2)) {
+                last.text += letter;
+                if (!letter.trim()) continue;
                 last.left = Math.min(last.left, r.left);
                 last.right = Math.max(last.right, r.right);
-            } else lines.push({ text: word[0].trimEnd(), left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+            } else lines.push({ text: letter, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
         }
         for (const line of lines) {
             const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-            text.textContent = line.text;
+            text.textContent = line.text.trim();
             text.setAttribute('x', String(vb.x + ((line.left + line.right) / 2 - box.left) * k));
             text.setAttribute('y', String(vb.y + ((line.top + line.bottom) / 2 - box.top) * k));
             text.setAttribute('style', `text-anchor:middle;dominant-baseline:central;unicode-bidi:plaintext;fill:${style.color};font:${style.fontWeight} ${parseFloat(style.fontSize) * k}px ${style.fontFamily.replace(/"/g, "'")}`);
@@ -293,8 +296,8 @@ async function pictureOf(el: SVGSVGElement | HTMLCanvasElement, width: number): 
     if (el.classList.contains('function-plot')) {
         const drawn = Array.from(el.querySelectorAll('*')).filter(n => !n.closest(`[${SCREEN_ONLY_ATTR}]`));
         clone.querySelectorAll<SVGElement>('*').forEach((copy, i) => {
-            const { fill, stroke, strokeWidth, strokeLinecap, opacity, fontSize } = getComputedStyle(drawn[i]);
-            Object.assign(copy.style, { fill, stroke, strokeWidth, strokeLinecap, opacity, fontSize });
+            const { fill, stroke, strokeWidth, strokeLinecap, opacity, fontSize, fontFamily } = getComputedStyle(drawn[i]);
+            Object.assign(copy.style, { fill, stroke, strokeWidth, strokeLinecap, opacity, fontSize, fontFamily });
         });
     }
     drawAxisNames(el, clone);
