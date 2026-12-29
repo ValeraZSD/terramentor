@@ -82,7 +82,10 @@ export default function WordListWaiting({ projectId, status, place, cards = 0, o
                             ? t("Writing the cards: {{done}} of {{total}}", { done: fmt(cards), total: fmt(cards + status.words) }) : t("Writing the cards…")}
                     </span>
                 ) : <>{failed ? t("The cards could not be chosen. Nothing is lost.") : status.choosing ? t("The cards are not chosen yet.")
-                    : status.photos ? t("{{fmt}} cards wait for a photo.", { count: status.photos, fmt: fmt(status.photos) }) : status.words > 0
+                    : status.photos ? <>
+                        {t("{{fmt}} cards wait for a photo.", { count: status.photos, fmt: fmt(status.photos) })}
+                        {!!status.unwritten && <> {t("{{fmt}} cards are not written yet.", { count: status.unwritten, fmt: fmt(status.unwritten) })}</>}
+                    </> : status.words > 0
                     ? status.subject ? t("{{fmt}} cards are not written yet.", { count: status.words, fmt: fmt(status.words) }) : t("{{fmt}} words do not have a card yet.", { count: status.words, fmt: fmt(status.words) })
                     : t("{{fmt}} cards wait for an example sentence.", { count: status.sentences, fmt: fmt(status.sentences) })}
                 {!status.modelReady && <> {t("Connect an AI model in Settings to write them.")}</>}</>}
