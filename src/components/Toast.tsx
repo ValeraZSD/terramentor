@@ -79,8 +79,9 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
         // over the header, whose labels would otherwise show through it.
         // With an action it is at least 20rem wide: at the width of two short words, the
         // action would not fit beside them. A success's second line keeps to 19rem: in a
-        // 1280 px window the card stays clear of an open dialog's close button.
-        <div className={cx('animate-slide-in rounded-xl bg-white dark:bg-slate-900', toast.action ? 'min-w-[min(20rem,calc(100vw-2rem))]' : toast.type === 'success' && reason && 'max-w-[19rem] ms-auto')} role={toast.type === 'error' ? 'alert' : 'status'}>
+        // 1280 px window the card stays clear of an open dialog's close button. On a phone
+        // no width does, so it stands above the dialog's Save row instead.
+        <div className={cx('animate-slide-in rounded-xl bg-white dark:bg-slate-900', toast.action ? 'min-w-[min(20rem,calc(100vw-2rem))]' : toast.type === 'success' && reason && 'sm:max-w-[19rem] sm:ms-auto max-sm:fixed max-sm:inset-x-6 max-sm:bottom-[calc(8rem+var(--safe-bottom))]')} role={toast.type === 'error' ? 'alert' : 'status'}>
             <div
                 onMouseEnter={() => { hover.current = true; sync(); }}
                 onMouseLeave={() => { hover.current = false; sync(); }}
