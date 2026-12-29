@@ -104,8 +104,16 @@ function arrowsThrough(group: Element, x: number, y: number, title: Element): nu
     // The group's own arrows, drawn in the same coordinates as its title.
     const arrows = group.closest('.root')?.querySelectorAll<SVGPathElement>(':scope > .edgePaths path') ?? [];
     return Array.from(arrows).filter(path => {
+        // A curve stays inside the box round the points it is written with, and
+        // walking along one is slow: only an arrow that may cross is walked.
+        const at = (path.getAttribute('d') || '').match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/gi)?.map(Number) ?? [];
+        const beside = (from: number, low: number, high: number) => {
+            const side = at.filter((_, i) => i % 2 === from);
+            return !side.length || Math.max(...side) < low || Math.min(...side) > high;
+        };
+        if (beside(0, x, x + w) || beside(1, y, y + h)) return false;
         const length = path.getTotalLength();
-        for (let d = 0; d <= length; d += 4) {
+        for (let d = 0; d <= length; d += 8) {
             const p = path.getPointAtLength(d);
             if (p.x > x && p.x < x + w && p.y > y && p.y < y + h) return true;
         }
