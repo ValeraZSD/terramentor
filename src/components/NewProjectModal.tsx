@@ -601,14 +601,14 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                                 if (!stays) setNameFocused(false);
                             }}
                         >
-                            <div onPointerDown={() => { pressing.current = true; }} className="absolute start-1 top-1/2 z-10 -translate-y-1/2 touch:start-0">
+                            <div onPointerDown={() => { pressing.current = true; }} onPointerCancel={() => { pressing.current = false; }} className="absolute start-1 top-1/2 z-10 -translate-y-1/2 touch:start-0">
                                 <AppearancePicker icon={look.icon} color={look.color} glow={glow} onIcon={icon => choose({ icon })} onColor={color => choose({ color })} onOpen={open => { pressing.current = false; setNameFocused(false); setPicking(open); }} />
                             </div>
                             <TextInput
                                 id={id}
                                 value={newName}
                                 onChange={e => { nameTyped.current = true; setNewName(e.target.value); }}
-                                onFocus={() => setNameFocused(true)}
+                                onFocus={() => { pressing.current = false; setNameFocused(true); }}
                                 placeholder={firstTitle || t("e.g., Machine Learning, Japanese N3…")}
                                 className="ps-11 touch:ps-12"
                             />
