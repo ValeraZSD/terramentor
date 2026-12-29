@@ -94,8 +94,8 @@ async function ask(params, { signal, stats }) {
 }
 
 /**
- * A recording for each of `words` that has one.
- * @param {string[]} words @param {string} language @param {{ signal?: AbortSignal, stats: object }} how
+ * A recording for each of `words` that has one, asked for as long as `live` says the deck is there.
+ * @param {string[]} words @param {string} language @param {{ signal?: AbortSignal, stats: object, live: () => boolean }} how
  */
 async function find(words, language, how) {
     const found = new Map();
@@ -111,6 +111,7 @@ async function find(words, language, how) {
     }
     const iso3 = ISO3[language];
     for (const word of words.filter(w => iso3 && !found.has(w) && !w.includes('"'))) {
+        if (!how.live()) break;
         const pages = await ask({ generator: 'search', gsrsearch: `filetype:audio intitle:"${iso3}" intitle:"${word}"`, gsrnamespace: '6', gsrlimit: '10' }, how);
         const fits = pages.map(recordingOf).flatMap(c => c && isLinguaLibreOf(c.title, iso3, word, c.author) ? [c] : []);
         // The one spelled as the card spells it, where there are two ("Weg" and "weg").
@@ -142,10 +143,13 @@ export async function addRecordings(projectId, cards, language, { signal, state 
         const word = bareWord(c.front, language);
         return word ? [{ ...c, word }] : [];
     });
-    if (!wanted.length || state.silent) return;
+    const live = () => !!stmt('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId);
+    if (!wanted.length || state.silent || !live()) return;
     try {
-        const found = await find([...new Set(wanted.map(c => c.word))], language, { signal, stats });
+        const found = await find([...new Set(wanted.map(c => c.word))], language, { signal, stats, live });
         for (const card of wanted) {
+            // A deck deleted meanwhile asks for nothing more.
+            if (!live()) return;
             const recording = found.get(card.word);
             if (!recording) continue;
             let file;

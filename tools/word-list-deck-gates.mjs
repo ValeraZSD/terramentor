@@ -730,14 +730,14 @@ check('a cancel before the run started leaves no deck either', !isLive(queuedAsk
 console.log('\n--- 7. a deck on any subject ---');
 // The archive: what it says of its photo of each thing. It files the wren's search under another bird.
 const FILES = { 'Turdus merula': 'Turdus merula male.jpg', 'Pica pica': 'Pica pica in Utrecht.jpg', 'Troglodytes troglodytes': 'Garden bird.jpg', 'Corvus corax': 'Corvus corax.jpg', France: 'France, Paris.jpg', Spain: 'Spain, Madrid.jpg' };
-let archive = 'up', searches = [];
+let archive = 'up', searches = [], onSearch = null;
+const text = (value) => ({ value });
 // Recordings: under the usual file name, or one of Lingua Libre's; a word that only ends alike is not the word.
 const SPOKEN = { 'Nl-dak.ogg': ['cc-by-sa-4.0', 'Ann Lee'], 'Nl-zolder.ogg': ['gfdl', 'Ann Lee'], 'LL-Q7411 (nld)-Bo Ek-trap.wav': ['cc0', 'Speaker: Bo Ek Recorder: Bo Ek'], 'LL-Q7411 (nld)-Bo Ek-boter-stroop.wav': ['cc0', 'Bo Ek'], 'Nl-kelder.ogg': ['cc0', 'Ann Lee', 9] };
 function recordings(u) {
     const word = /intitle:"([^"]+)"$/.exec(u.searchParams.get('gsrsearch') ?? '')?.[1];
-    searches.push(word ?? u.searchParams.get('titles'));
+    searches.push(word ?? u.searchParams.get('titles')), onSearch?.();
     const titles = word ? Object.keys(SPOKEN).filter(t => t.startsWith('LL-') && t.endsWith(`${word}.wav`)) : u.searchParams.get('titles').split('|').map(t => t.slice(5)).filter(t => SPOKEN[t]);
-    const text = (value) => ({ value });
     return Response.json({ query: { pages: titles.map(t => ({ title: `File:${t}`, videoinfo: [{ ...(u.searchParams.get('viprop').includes('size') && { duration: SPOKEN[t][2] ?? 1.2 }), descriptionurl: `https://commons.wikimedia.org/wiki/File:${t.replace(/ /g, '_')}`, mime: 'audio/wav',
         derivatives: [{ type: 'audio/mpeg', src: `https://upload.wikimedia.org/wikipedia/commons/transcoded/a/ab/x/x.mp3?f=${encodeURIComponent(t)}` }],
         extmetadata: { License: text(SPOKEN[t][0]), Artist: text(SPOKEN[t][1]) } }] })) } });
@@ -753,7 +753,6 @@ setPhotoFetchForTest(async (url) => {
     searches.push(q);
     if (archive === 'refuses') return Response.json({ error: { code: 'cirrussearch-regex-syntax-error' } });
     if (archive === 'full' && (!byTitle || q === 'Pica pica')) return Response.json({ error: { code: 'cirrussearch-too-busy-error' } });
-    const text = (value) => ({ value });
     return Response.json({ query: { pages: file ? [{ title: `File:${FILES[q]}`, index: 1, imageinfo: [{
         url: `https://upload.wikimedia.org/wikipedia/commons/a/ab/${file}`, descriptionurl: `https://commons.wikimedia.org/wiki/File:${file}`,
         thumburl: `https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/${file}/960px-${file}`, thumbwidth: 960, thumbheight: 600, width: 1600, height: 1000, mime: 'image/jpeg',
@@ -766,6 +765,7 @@ const askDeck = async (things, over = {}) => {
     await waitIdle();
     return res.body?.projectId;
 };
+const askWords = (name, ...words) => askDeck(words, { subject: undefined, about: undefined, name });
 const named = (...names) => names.map(name => ({ name }));
 const cardsIn = (id) => db.prepare('SELECT f.front, f.back, f.extra, f.media, f.generated_by FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').all(id)
     .map(c => ({ ...c, media: JSON.parse(c.media ?? 'null') }));
@@ -833,10 +833,7 @@ check('a wrong photo is reported and its card goes, with no new version offered:
 // ---- a deck of words: what each line says, and a person's recording of a single word ----
 const sayOf = (id) => db.prepare('SELECT f.front, f.say, f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').all(id)
     .map(c => ({ front: c.front, say: JSON.parse(c.say ?? 'null')?.map(m => m.text) ?? null, clips: JSON.parse(c.media ?? 'null')?.front.map(m => [m.kind, m.at, m.say, m.credit?.author]) ?? null }));
-searches = [];
-setWords(['het dak', 'de trap', 'de zolder', 'stroop', 'tot ziens', 'de kelder']);
-const spoken = (await ask({ name: 'Table', count: 6 })).body.projectId;
-await waitIdle();
+const spoken = await askWords('Table', 'het dak', 'de trap', 'de zolder', 'stroop', 'tot ziens', 'de kelder');
 const clip = (front, word, who) => [['audio', front, word, who]];
 const [dak, trap, zolder, stroop, ziens, kelder] = sayOf(spoken);
 check('every card of an asked list marks what it says: the word, and its example sentence', sayOf(spoken).every(c => c.say?.length === 2 && c.say[0] === c.front && c.say[1].includes(c.front)), JSON.stringify(sayOf(spoken)));
@@ -844,13 +841,16 @@ check('a single word gets a person\'s recording of it, its article left out: by 
 check('...none under a licence the app does not take, none of another word that ends alike, none longer than a word takes, none asked for two words', !zolder.clips && !stroop.clips && !kelder.clips && !ziens.clips && !searches.some(q => /ziens/.test(q)), JSON.stringify([zolder, stroop, kelder, ziens, searches]));
 const carriedSay = await carry('anki', '/api/import/anki/inspect', 'deck', spoken, 'SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id');
 check('...and who spoke, the licence and the page go along through Anki and back', same(carriedSay.map(m => m?.front[0]?.credit), db.prepare('SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').pluck().all(spoken).map(m => JSON.parse(m ?? 'null')?.front[0].credit)), JSON.stringify(carriedSay));
+for (const [was, now] of [['het dak', 'dak'], ['de trap', 'de ladder']]) await call('PUT', `/api/ai/flashcards/${db.prepare('SELECT f.id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.front = ?').pluck().get(spoken, was)}`, { front: now });
+check('a corrected word loses the recording of the old one, and keeps it where the word is the same', same(sayOf(spoken).slice(0, 2).map(c => c.clips), [clip('dak', 'dak', 'Ann Lee'), null]), JSON.stringify(sayOf(spoken).slice(0, 2)));
+onSearch = () => db.prepare('UPDATE projects SET deleted_at = ? WHERE id = (SELECT MAX(id) FROM projects)').run(new Date().toISOString());
+await askWords('Gone', 'de stoel', 'de tafel', 'de kast');
+check('a deck deleted while recordings are looked for asks for nothing more', searches.length === 1 && !(onSearch = null), JSON.stringify(searches));
 searches = [];
 const pasted = deck.createWordListDeck({ name: 'Pasted', wordLanguage: 'nl', text: 'het huis (the house)\thouse\tHet huis is groot (big).', examples: false });
 check('a pasted list marks the learned words only, and asks the archive nothing', same(sayOf(pasted.projectId), [{ front: 'het huis (the house)', say: ['het huis', 'Het huis is groot .'.replace(' .', '.')], clips: null }]) && !searches.length, JSON.stringify(sayOf(pasted.projectId)));
 archive = 'away';
-setWords(['de lamp']);
-const unheard = (await ask({ name: 'Lamp', count: 1 })).body.projectId;
-await waitIdle();
+const unheard = await askWords('Lamp', 'de lamp');
 check('with the archive away the words are written all the same, with no recording', same(sayOf(unheard).map(c => [c.front, c.clips]), [['de lamp', null]]) && deck.wordListStatus(unheard) === null, JSON.stringify(sayOf(unheard)));
 archive = 'up';
 const stopped = deck.createAskedDeck({ name: 'Stopped', count: 30, translateTo: 'en', pictures: 'back' }).projectId;
