@@ -87,7 +87,7 @@ function unitOf(rest) {
     const unit = rest.trim();
     if (!unit) return '';
     if (/^(?:e(?!\p{L})|pi(?!\p{L})|π|x ?\d)/iu.test(unit) || /[,;:=<>+±≈?!√∞×]/.test(unit)) return null;
-    if (!/^(?:[\p{L}∆%‰°℃℉$€£¥₽₴₹'’"″′(]|\/ ?\p{L})/u.test(unit)) return null;
+    if (!/^(?:[\p{L}∆%‰°℃℉\p{Sc}'’"″′(]|\/ ?\p{L})/u.test(unit)) return null;
     // The only digits a unit has are its powers: m/s2, m^-3.
     return /\d/.test(unit.replace(/[\p{L})]\^?\(?-?\d{1,2}(?!\d)\)?/gu, '')) ? null : unit;
 }
@@ -122,8 +122,8 @@ export function typedNumber(raw) {
         .replace(/[.,]-+$/, '');
     // "1.250,": a stray comma, or the decimal one with nothing after it. No reader's own mark settles that.
     const unsure = /\.\d{3},$/.test(s);
-    s = s.replace(/[.,;]$/, '');
-    const front = /^([-+]?) ?[$€£¥₽₴₹]? ?([-+]?) ?/.exec(s) ?? ['', '', ''];
+    s = s.replace(/[.,;。।۔]$/, '');
+    const front = /^([-+]?) ?\p{Sc}? ?([-+]?) ?/u.exec(s) ?? ['', '', ''];
     if (front[1] && front[2]) return null;
     s = s.slice(front[0].length);
     const sign = front[1] === '-' || front[2] === '-' ? -1 : 1;
