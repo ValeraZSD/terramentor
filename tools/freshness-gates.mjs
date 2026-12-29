@@ -527,11 +527,11 @@ console.log('\n--- the service worker is a build artefact ----------------------
     {
         /** What a worker makes itself: the kept page, and "no answer". */
         const Answered = class { constructor(body, { headers }) { this.body = body; this.headers = headers; } static error() { return { type: 'error' }; } };
-        const runWorker = ({ open, fetchImpl }) => {
+        const runWorker = ({ open, match, fetchImpl }) => {
             const listeners = {};
             runInNewContext(first.source, {
                 self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
-                caches: { open, keys: async () => [], delete: async () => true },
+                caches: { open, match, keys: async () => [], delete: async () => true },
                 fetch: fetchImpl,
                 AbortController, URL,
                 // A clock ten times fast: a bounded wait of seconds is a few hundred ms here.
@@ -540,7 +540,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             });
             return (path, mode = 'no-cors') => {
                 let answered = Promise.resolve('NOT HANDLED');
-                listeners.fetch({ request: { method: 'GET', mode, url: `http://app.test${path}` }, respondWith: (p) => { answered = p; } });
+                listeners.fetch({ request: { method: 'GET', mode, url: `http://app.test${path}`, headers: new Headers() }, respondWith: (p) => { answered = p; } });
                 return answered;
             };
         };
@@ -629,6 +629,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             check('a computer that is silent: the page comes from the copy', (await within(silent('/', 'navigate'), 1500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
             check('...and so do its boot scripts, without asking for each',
                 [(await within(silent('/boot-guard.js'), 1500))?.body, (await within(silent('/theme-boot.js'), 1500))?.body, asked], ['kept', 'kept', ['/']]);
+            check('...and a picture, from a cache that is slow to open', (await within(runWorker({ match: () => new Promise((r) => setTimeout(r, 300, answer('kept'))), fetchImpl: never })(`/api/media/${'a'.repeat(64)}`), 1500))?.body ?? 'no answer', 'kept');
             let there = false;
             const woken = [];
             const back = runWorker({ open: async () => kept, fetchImpl: async (req) => { woken.push(new URL(req.url).pathname); if (!there) throw new TypeError('Failed to fetch'); return network('fresh')(req); } });

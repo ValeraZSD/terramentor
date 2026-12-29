@@ -916,8 +916,7 @@ scenario('the pictures and sounds of a course come after its text', async (c) =>
     const asked = () => g.log.filter((r) => r.path.startsWith('/api/media/')).map((r) => r.path.slice(-64));
     const both = picture(mine, 0, 'shared'), own = picture(mine, 1, 'of one course');
     picture(other, 0, 'shared');
-    // One the computer has lost: nothing to wait for.
-    mediaStorage.remove(picture(mine, 2, 'lost by the computer'));
+    mediaStorage.remove(picture(mine, 2, 'lost by the computer: nothing to wait for'));
     g.rule = (r) => (r.path.endsWith(own) ? { status: 500, body: '' } : 'pass');
     const kept = await tab.run(inPage.keep, mine.id);
     c.check('one the computer fails to send: the course is kept with the rest, and says that one is to come', kept.id === mine.id && kept.files.left === 1 && same(await here(), [both]), [kept, await here()]);

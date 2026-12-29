@@ -121,8 +121,8 @@ export async function fetchFiles(list: FileList, { signal, wanted, onBytes }: { 
             try {
                 // Not into the browser's own cache too: a course taken off would stay there.
                 const res = await fetch(addressOf(hash), { cache: 'no-store', signal: within(FILE_MS + size * AT_ONCE / 20, ended.signal) });
-                if (res.status === 404) { gone.add(hash); continue; }
-                if (!res.ok && res.status !== 401 && res.status !== 403 && ++refused < REFUSED) continue;
+                if (res.status === 404) { gone.add(hash); room += size; continue; }
+                if (!res.ok && res.status !== 401 && res.status !== 403 && ++refused < REFUSED) { room += size; continue; }
                 if (!res.ok || res.redirected || /^text\/html/i.test(res.headers.get('content-type') ?? '')) throw new Error(`${hash} did not come`);
                 await withRoom(() => cache.put(addressOf(hash), res.clone()));
                 got.add(hash);

@@ -279,15 +279,12 @@ const SILENT_MS = 10_000;
 // player asks for a part of a clip at a time (Safari only so), and is answered
 // with that part.
 async function keptFile(req) {
-    const copy = caches.match(req.url, { cacheName: MEDIA, ignoreVary: true }).catch(() => undefined);
+    const copy = caches.match(req.url, { cacheName: MEDIA, ignoreVary: true }).then((res) => res && partOf(req, res)).catch(() => undefined);
     const here = await within(CACHE_WAIT_MS, copy);
-    if (here) return partOf(req, here);
-    try {
-        return await fetch(req);
-    } catch {
-        const late = await within(ONLY_COPY_WAIT_MS, copy);
-        return late ? partOf(req, late) : Response.error();
-    }
+    if (here) return here;
+    // A copy that comes before the computer's answer is taken: one that is silent keeps `fetch` waiting for long.
+    const sent = fetch(req).catch(async () => (await within(ONLY_COPY_WAIT_MS, copy)) || Response.error());
+    return Promise.race([sent, copy.then((late) => late || sent)]);
 }
 async function partOf(req, res) {
     const asked = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');

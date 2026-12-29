@@ -525,8 +525,8 @@ function bringFiles(uuid: string, { signal, onShare, quiet }: Following = {}): P
             // Stopped on the way: what came is here all the same.
             .catch(async (e) => { await noteFiles(uuid); throw e; });
         await noteFiles(uuid, found);
-        // Taken off meanwhile, with a file or two still on their way.
-        if (!mine()) await alone(sweepFiles);
+        // Taken off meanwhile, or changed, with a file or two still on their way that it no longer has.
+        if (!mine() || heldCourses().find(c => c.uuid === uuid)?.tag !== course.tag) await alone(sweepFiles);
     };
     const pressed = !quiet?.();
     if (pressed) pressing++;
