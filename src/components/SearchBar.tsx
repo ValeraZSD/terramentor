@@ -257,6 +257,17 @@ function ResultItem({
  *  the magnifier is one icon among icons and rests unfilled like them. `field`
  *  fills its place and reads from the start, like the box it opens
  *  (`PhoneSearch`); a phone has no keys, so it draws no keycap. */
+const byTitle = new Intl.Collator().compare;
+
+/** The library's own score for a title holding every word (`matchField` in
+ *  server/search.js): the quick rows stand as its answer will, so the row
+ *  Enter opens does not change when the answer lands. */
+function titleScore(title: string, tokens: string[]): number {
+    const text = title.toLowerCase();
+    const scores: number[] = tokens.map(t => (text === t ? 1 : 0.8 - Math.min(text.indexOf(t) / text.length, 0.4) * 0.1));
+    return scores.reduce((sum, n) => sum + n, 0) / scores.length;
+}
+
 export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolean; bare?: boolean; field?: boolean } = {}) {
     const { t: tr } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
@@ -315,7 +326,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                     matchField: nameMatch ? 'title' : 'description',
                     snippet: descMatch && !nameMatch ? (p.description || '').slice(0, 100) : '',
                     matchRanges: [],
-                    score: nameMatch ? 0.9 : 0.5,
+                    score: nameMatch ? titleScore(p.name, tokens) : 0.5,
                 });
             }
         }
@@ -336,12 +347,12 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                     matchField: 'title',
                     snippet: '',
                     matchRanges: [],
-                    score: 0.85,
+                    score: titleScore(n.title, tokens),
                 });
             }
         }
 
-        return results.sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 15);
+        return results.sort((a, b) => (b.score || 0) - (a.score || 0) || byTitle(a.title, b.title)).slice(0, 15);
     }, [query, projects, nodes]);
 
     // The library's answer replaces the quick matches. It reads a query by its
