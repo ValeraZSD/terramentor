@@ -5,6 +5,7 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { MENU_SURFACE } from '../ui/Popover';
 import { pickDot } from './pickDot';
+import { percent } from '../../utils/percent';
 
 /**
  * How sure the app was about one topic, answer by answer: one line over time,
@@ -166,7 +167,7 @@ export default function EstimateChart({ points, threshold, day, describe }: {
                     <span key={v} aria-hidden="true"
                         className="absolute -translate-y-1/2 text-end text-2xs tabular-nums text-slate-500 dark:text-slate-400"
                         style={{ top: yOf(v), left: 0, width: gutter }}>
-                        {t("{{pct}}%", { pct: pct(v) })}
+                        {percent(v * 100)}
                     </span>
                 ))}
                 {/* At the left end (the newest dot sits at the right one), on

@@ -421,7 +421,7 @@ export default function VaultPanel({
                     ? <Loader2 className="w-5 h-5 text-accent-fg animate-spin" />
                     : <Download className="w-5 h-5 text-slate-400" />}
                 <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                    {uploading ? tr("Processing…") : tr("Drop files or click to upload")}
+                    {uploading ? tr("Processing…") : tr("Choose files, or drop them here")}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
                     {tr("PDF, Office & any text-based file (code, configs…) · used as AI context · up to {{mb}} MB each", { mb: Math.round(MAX_FILE_BYTES / 1024 / 1024) })}

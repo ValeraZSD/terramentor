@@ -507,7 +507,7 @@ clockSince(clockWas);
 section('the tiles and the sentence');
 
 const stub = join(scratch, 'stub.js');
-writeFileSync(stub, 'export const api = { getCompletionScene: (id) => globalThis.__ask.scene(id), getAtlas: () => globalThis.__ask.atlas() };\nexport const k = (s) => s;\nexport const currentLocale = () => "en";\nexport default {};\n');
+writeFileSync(stub, 'export const api = { getCompletionScene: (id) => globalThis.__ask.scene(id), getAtlas: () => globalThis.__ask.atlas() };\nexport const k = (s) => s;\nexport const currentLocale = () => "en";\nexport default { t: (key, vars) => String(key).replace(/{{(\\w+)}}/g, (_, name) => String(vars?.[name])) };\n');
 async function bundleClient(entry) {
     const outfile = join(scratch, entry.replace(/[\\/]/g, '_').replace(/\.tsx?$/, '.mjs'));
     await esbuild.build({

@@ -21,6 +21,7 @@ import Switch from '../ui/Switch';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import { ListRow, ListSection } from '../ui/List';
 import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
+import { percent } from '../../utils/percent';
 
 /** The system's answer to the two questions a choice of "System" defers to,
  *  kept live: the OS setting can change while this page is open. */
@@ -234,7 +235,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                                         value={a11y.speechRate}
                                         onChange={v => void setA11y('speechRate', v)}
                                         label={tr("Reading speed")}
-                                        valueText={`${a11y.speechRate}%`}
+                                        valueText={percent(a11y.speechRate)}
                                         // The row's hint lists the installed
                                         // voices: true of the row, not a
                                         // description of a speed slider.
