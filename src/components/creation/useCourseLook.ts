@@ -11,7 +11,7 @@ import { api, type CourseLook } from '../../api';
 
 interface Asked { subject: string; stop: AbortController; answer: Promise<CourseLook | null>; used: boolean }
 
-export function useCourseLook({ start, chosen, pickedFor, subject, settled }: {
+export function useCourseLook({ start, chosen, pickedFor, subject, shown, settled }: {
     start: CourseLook;
     /** The look came with the form and is the learner's own. */
     chosen: boolean;
@@ -19,7 +19,9 @@ export function useCourseLook({ start, chosen, pickedFor, subject, settled }: {
     pickedFor?: string;
     /** What the course is about: its title, or its first file's. */
     subject: string;
-    /** The title is on screen and is not being typed. */
+    /** The title and its tile are on screen: an answer waits until they are. */
+    shown: boolean;
+    /** The title is not being typed. */
     settled: boolean;
 }) {
     const [look, setLook] = useState(start);
@@ -49,12 +51,12 @@ export function useCourseLook({ start, chosen, pickedFor, subject, settled }: {
         if (own.current) return;
         if (asked.current && asked.current.subject !== subject) forget();
         // Opening the picker leaves the title too, but to choose by hand.
-        if (settled && !picking && subject && !asked.current && subject !== lookFor.current) ask(subject);
-    }, [subject, settled, picking, ask, forget]);
+        if (shown && settled && !picking && subject && !asked.current && subject !== lookFor.current) ask(subject);
+    }, [subject, shown, settled, picking, ask, forget]);
     useEffect(() => forget, [forget]);
 
     useEffect(() => {
-        if (!offer || picking || own.current) return;
+        if (!offer || !shown || picking || own.current) return;
         if (asked.current) {
             asked.current.used = true;
             lookFor.current = asked.current.subject;
@@ -63,7 +65,7 @@ export function useCourseLook({ start, chosen, pickedFor, subject, settled }: {
         if (offer.icon === look.icon && offer.color === look.color) return;
         setLook(offer);
         setGlow(n => n + 1);
-    }, [offer, picking, look]);
+    }, [offer, shown, picking, look]);
 
     const choose = (part: Partial<CourseLook>) => {
         own.current = true;

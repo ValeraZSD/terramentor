@@ -233,7 +233,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // The name field has been typed in: a file's title never overwrites that.
     const nameTyped = useRef(!!draft?.name);
     const [nameFocused, setNameFocused] = useState(false);
-    const tileRef = useRef<HTMLDivElement>(null);
+    // The tile is being pressed: Safari gives a pressed button no focus, so the blur does not name it.
+    const pressing = useRef(false);
 
     // What a cancel lets go. Set on every render, so it always sees the
     // current list. Not an unmount cleanup: React's development double-mount
@@ -477,7 +478,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         chosen: !!(draft?.icon || draft?.color) && draft?.lookFor === undefined,
         pickedFor: draft?.lookFor,
         subject: noModel || paused || nameIsLink ? '' : name || firstTitle,
-        settled: createMode === 'ai' && (!nameFocused || !nameTyped.current),
+        shown: createMode === 'ai',
+        settled: !nameFocused || !nameTyped.current,
     });
 
     // ONE way to create here, with AI. A course is not built by hand, so the
@@ -588,18 +590,25 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         {/* The tile at the start of the field is the course's
                             icon and colour (creation/AppearancePicker): it sits
                             where the card will show them, beside the name. */}
-                        <div className="relative min-w-0">
-                            <div ref={tileRef} className="absolute start-1 top-1/2 z-10 -translate-y-1/2 touch:start-0">
-                                <AppearancePicker icon={look.icon} color={look.color} glow={glow} onIcon={icon => choose({ icon })} onColor={color => choose({ color })} onOpen={open => { setNameFocused(false); setPicking(open); }} />
+                        <div
+                            className="relative min-w-0"
+                            // The title is left when focus goes past the tile too: the tile is
+                            // pressed to choose by hand. Another window coming forward blurs the
+                            // field as well, but it is still the active one.
+                            onBlur={e => {
+                                const stays = pressing.current || e.currentTarget.contains(e.relatedTarget) || document.activeElement === e.target;
+                                pressing.current = false;
+                                if (!stays) setNameFocused(false);
+                            }}
+                        >
+                            <div onPointerDown={() => { pressing.current = true; }} className="absolute start-1 top-1/2 z-10 -translate-y-1/2 touch:start-0">
+                                <AppearancePicker icon={look.icon} color={look.color} glow={glow} onIcon={icon => choose({ icon })} onColor={color => choose({ color })} onOpen={open => { pressing.current = false; setNameFocused(false); setPicking(open); }} />
                             </div>
                             <TextInput
                                 id={id}
                                 value={newName}
                                 onChange={e => { nameTyped.current = true; setNewName(e.target.value); }}
                                 onFocus={() => setNameFocused(true)}
-                                // Another window coming forward blurs the field too, but it is still the active one.
-                                // Pressing the tile takes the focus before the picker opens: that is no title to ask about.
-                                onBlur={e => { if (document.activeElement !== e.currentTarget && !tileRef.current?.contains(e.relatedTarget)) setNameFocused(false); }}
                                 placeholder={firstTitle || t("e.g., Machine Learning, Japanese N3…")}
                                 className="ps-11 touch:ps-12"
                             />

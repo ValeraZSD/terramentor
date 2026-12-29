@@ -957,9 +957,12 @@ try {
     await act(async () => { await new Promise(done => setTimeout(done, 150)); });
     ok('the tile takes the look with a glow, and says it', before.drawn === 'folder' && !before.glows && drawn() === 'leaf' && glows() && /Leaf, Sage/.test(all().querySelector('[data-announcer]')?.textContent), [before, drawn(), all().querySelector('[data-announcer]')?.textContent]);
     await type('Quantum physics');
+    await act(async () => tile().focus());   // past the tile with the keyboard
     await leave();
+    await press('Back');
     await answer(1, ATOM);
-    ok('a new title gets a new look', looks[1]?.about === 'Quantum physics' && drawn() === 'atom', [looks.map(l => l.about), drawn()]);
+    await click(buttons().find(b => b.textContent.includes('Create a course')));
+    ok('a new title gets a new look, and one that comes while the form is away waits to be seen', looks[1]?.about === 'Quantum physics' && drawn() === 'atom' && glows(), [looks.map(l => l.about), drawn(), glows()]);
     await type('Greek myths');
     await leave();
     await click(tile());
@@ -969,8 +972,8 @@ try {
     await settle();
     ok('an answer that comes while the picker is open waits for it to close', whileOpen === 'atom' && drawn() === 'leaf', [whileOpen, drawn()]);
     await type('Greek plays');
-    // A real press takes the focus first, and clicks after.
-    await act(async () => tile().focus());
+    // A real press blurs the title first and clicks after; Safari's names no button.
+    await act(async () => { tile().dispatchEvent(new w.Event('pointerdown', { bubbles: true })); nameField().blur(); });
     await settle();
     await click(tile());
     await settle();
