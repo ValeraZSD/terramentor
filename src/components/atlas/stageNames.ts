@@ -8,6 +8,8 @@ import type { NameLayout } from './topicNames';
 
 interface Point { x: number; y: number }
 
+/** A circle under a name costs so much: it is dimmed there, and looks like one that is missing. */
+const COVERED = 2;
 /** A name stands this far from the circle it is set beside, px. */
 const BESIDE = 9;
 /** So many pixels from the heart weigh as much as one circle covered. */
@@ -41,7 +43,7 @@ export function stageSpot(own: readonly Point[], circles: readonly Point[], layo
     for (const layout of layouts) for (const p of own) for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) {
         const x = p.x + i * (layout.w / 2 + BESIDE), y = p.y + j * (layout.h / 2 + BESIDE);
         const under = circles.filter(c => Math.abs(c.x - x) < layout.w / 2 + BESIDE / 2 && Math.abs(c.y - y) < layout.h / 2 + BESIDE / 2).length;
-        tried.push({ layout, x, y, cost: under + Math.hypot(x - heart.x, y - heart.y) / ASTRAY_PX + (LINES_COST[layout.lines.length - 1] ?? 2) });
+        tried.push({ layout, x, y, cost: under * COVERED + Math.hypot(x - heart.x, y - heart.y) / ASTRAY_PX + (LINES_COST[layout.lines.length - 1] ?? 2) });
     }
     // The ground is the dear question: it is asked only of a place that could still be the best.
     let best: (typeof tried)[number] | null = null, least = Infinity;
