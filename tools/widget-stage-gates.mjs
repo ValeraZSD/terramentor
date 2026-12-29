@@ -230,10 +230,10 @@ async function inBrowser() {
         const said = await until(`/the old one stays/.test(document.getElementById('host').textContent)`);
         const kept = (await calls()).filter((c) => c[0] === 'keep').pop();
         check('a new version that does not run leaves the one on screen, says why, and puts it back', said && await evaluate(frameWas) && kept && !/broken/.test(kept[1]) && /broken/.test(kept[2]), await evaluate(`document.getElementById('host').textContent`));
-        await builds(good('broken();'), good('broken();')); await evaluate(`window.__stored[${JSON.stringify(SPEC)}] = ${JSON.stringify(markStageBuild(good('broken2();')))}`);
-        check('a rebuild from a note that never runs gives back the one that did', await render() === 'ok' && (await calls()).some((c) => c[0] === 'keep' && !/broken/.test(c[1])));
+        await builds(good('broken();'), good('broken();')); await evaluate(`window.__stored[${JSON.stringify(SPEC)}] = ${JSON.stringify(markStageBuild(good('b.onclick=()=>broken2();')))}`);
+        check('a rebuild from a note that fails when it is used gives back the one that did', await render() === 'ok' && (await calls()).some((c) => c[0] === 'keep' && !/broken/.test(c[1])));
         const LEFT = `${SPEC} left`;
-        await evaluate(`window.__stored[${JSON.stringify(LEFT)}] = window.__stored[${JSON.stringify(SPEC)}]; window.__builds[${JSON.stringify(LEFT)}] = window.__builds[${JSON.stringify(SPEC)}]; window.__before = ${JSON.stringify(markStageBuild(good()))}`);
+        await evaluate(`window.__stored[${JSON.stringify(LEFT)}] = ${JSON.stringify(markStageBuild(good('broken2();')))}; window.__builds[${JSON.stringify(LEFT)}] = window.__builds[${JSON.stringify(SPEC)}]; window.__before = ${JSON.stringify(markStageBuild(good()))}`);
         check('… and so does one that was left before its better version was tried', await evaluate(`window.__render(${JSON.stringify(LEFT)}, 700)`) === 'ok');
         await evaluate(`window.__calls.length = 0; window.__look = true`);
         check('… and a page that may only look stores nothing over it', await evaluate(`window.__render(${JSON.stringify(LEFT)}, 700)`) === 'ok' && (await calls()).every((c) => c[0] === 'compile' && c[1].cacheOnly), JSON.stringify(await calls()).slice(0, 300));

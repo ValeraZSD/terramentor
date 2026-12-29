@@ -386,6 +386,7 @@ async function compileVerified(
 /** The builder's or the frame's own words are for the console. */
 const staysAsItWas = (e: unknown) => {
     console.error(e);
+    if (e instanceof Error && e.message === NO_WEBGL) return i18n.t("This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.");
     return i18n.t("It couldn't be rebuilt, so the old one stays. Try again.");
 };
 
@@ -655,9 +656,10 @@ const renderWidget: VisualRenderer = async (el, code, ctx) => {
             return cleanup;
         };
         try {
-            const { h } = await probeWidget(cached.html, ctx.palette, 'quick', ctx.signal);
-            // Rebuilt from a note while the page was open: the one it had stays a press away, as after Improve.
+            // Rebuilt from a note while the page was open: tried as a new build is,
+            // and the one it had stays a press away, as after Improve.
             const had = ranHere.get(spec);
+            const { h } = await probeWidget(cached.html, ctx.palette, had && had.html !== cached.html ? 'full' : 'quick', ctx.signal);
             mountWidget(el, cached.html, ctx, live, title, h, spec, had && had.html !== cached.html ? { ...had, newer: false } : undefined);
             return cleanup;
         } catch (e) {
