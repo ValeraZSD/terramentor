@@ -3889,9 +3889,9 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     c.check('…one removed now cannot be had again yet: the focus of its button is still on the page', await oneHere() && await until(async () => (await p.page()).focus), [await p.rows(), await p.tab.run(() => document.activeElement?.outerHTML.slice(0, 200))]);
     const list = later();
     c.atEnd(() => list.open());
-    await p.g.back();
-    await isBack(p);
     p.g.rule = (r) => (r.path === '/api/projects' ? { reply: list } : 'pass');
+    await p.g.back();
+    await p.tab.run(() => { dispatchEvent(new Event('online')); });
     c.check('the computer is back, and has not said yet which courses there are: all are still listed', await until(() => p.tab.run(() => !document.querySelector('[data-connection-line]'))) && await oneHere() && (await greyed()).includes(`Download: ${two.name}`), [await p.rows(), await greyed()]);
     list.open();
     c.check('…once it has, each can be had', await until(async () => !(await greyed()).length) && await oneHere(), [await p.rows(), await greyed()]);
