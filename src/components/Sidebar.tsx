@@ -27,6 +27,7 @@ import { ChevronRight, ChevronDown, Circle, CircleDot, CheckCircle, FileText, Ch
 import { useTranslation } from 'react-i18next';
 import HeadStartMark from './HeadStartMark';
 import { IconButton } from './ui/Button';
+import { percent } from '../utils/percent';
 
 
 interface SidebarRowProps {
@@ -247,11 +248,11 @@ function SidebarRow({ item, projectColor, shape, isActive, projectedDepth, isDro
                             // The chapter row is tinted with the course colour,
                             // where the status greys fall under 4.5:1.
                             <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                                {node.progress?.percentage || 0}%
+                                {percent(node.progress?.percentage || 0)}
                             </span>
                         ) : !node.is_note && !readyToProve ? (
                             <span className={`text-xs font-medium ${getStatusColor()}`}>
-                                {node.progress?.percentage || 0}%
+                                {percent(node.progress?.percentage || 0)}
                             </span>
                         ) : (
                             getStatusIcon()

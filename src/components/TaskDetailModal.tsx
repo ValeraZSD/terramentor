@@ -16,6 +16,7 @@ import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { SHEET_OVERLAY, SHEET_PANEL } from './ui/Dialog';
 import OwnLine from './ui/OwnLine';
+import { percent as percentText } from '../utils/percent';
 
 /**
  * What one background task is, where it belongs, and what it is doing: the
@@ -184,7 +185,7 @@ export default function TaskDetailModal({ task, onClose, onOpen, onDismiss }: {
                     {task.status === 'running' && percent != null && (
                         <div className="mb-4">
                             <ProgressBar value={percent} minVisible={2} decorative />
-                            <p className="mt-1 text-end text-xs tabular-nums text-slate-500 dark:text-slate-400">{percent}%</p>
+                            <p className="mt-1 text-end text-xs tabular-nums text-slate-500 dark:text-slate-400">{percentText(percent)}</p>
                         </div>
                     )}
 

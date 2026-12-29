@@ -130,6 +130,10 @@ button:focus-visible, .field:focus-visible {
 
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .actions.single { grid-template-columns: 1fr; }
+.actions > :only-child { grid-column: 1 / -1; }
+
+/* Undo points back along the line, as in the app. */
+[dir="rtl"] .icon-undo { transform: scaleX(-1); }
 
 /* ---- answers */
 .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 8px; }
@@ -157,7 +161,8 @@ textarea.field { resize: vertical; }
     grid-template-columns: auto 1fr auto;
     align-items: center;
     gap: 10px;
-    padding: 6px 6px 6px 12px;
+    padding-block: 6px;
+    padding-inline: 12px 6px;
     border: 1px solid var(--tm-border);
     border-radius: var(--tm-radius);
 }
@@ -212,6 +217,7 @@ textarea.field { resize: vertical; }
 .is-right .mark { color: var(--tm-good); }
 .is-wrong .mark { color: var(--tm-bad); }
 .label { color: var(--tm-muted); }
+.order { display: block; }
 .explanation { color: var(--tm-muted); white-space: pre-wrap; }
 
 /* ---- the card */

@@ -9,6 +9,7 @@ import { useStore } from '../../store';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { refreshSyncState, takeSyncState, useSyncState } from '../../hooks/useSyncState';
 import { uiLocale } from '../../utils/locale';
+import { percent as percentText } from '../../utils/percent';
 import { settingTargetId } from '../../utils/settingTarget';
 import { goesToOf, hostOf, OUR_HOST, OUR_ORIGIN } from '../../utils/syncHost';
 import { isThisComputer } from '../../utils/thisComputer';
@@ -231,7 +232,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                     <ChooseRows choice={state.choice} host={host} disabled={!press || pending !== null} onChoose={(keep, question) => void choose(keep, question)} />
                 )}
 
-                {phase === 'copying' && state.firstCopy && <CopyRow copy={state.firstCopy} locale={locale} />}
+                {phase === 'copying' && state.firstCopy && <CopyRow copy={state.firstCopy} />}
 
                 {connected && phase !== 'choose' && phase !== 'copying' && (
                     <StatusRow state={state} host={host} locale={locale} press={press} pending={pending}
