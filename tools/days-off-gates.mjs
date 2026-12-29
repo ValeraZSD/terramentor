@@ -676,5 +676,15 @@ section('the assistant and sync');
     check('…and refuses anything else', !takes('days_off', '[{"id":1,"first":"x","last":"y"}]') && !takes('days_off', '{}') && !takes('catch_up', '{"perDay":-1}') && !takes('catch_up', 'null'));
 }
 
+section('without the files of the cards');
+{
+    db.prepare("DELETE FROM settings WHERE key = 'days_off'").run();
+    db.prepare("UPDATE flashcards SET next_review = ?, front = CASE WHEN id % 16 = 0 THEN front ELSE '' END").run(at('2026-08-01'));
+    setSettingValue('catch_up', JSON.stringify({ gap: LAST, from: TODAY, perDay: 5, chosen: true }));
+    goTo('2026-08-09');
+    (await import('../server/cardFiles.js')).filesStayBehind();
+    const { plan, waiting } = cu.reviewGate(); check('a new pile that is mostly pictures starts the catch-up anew: it does not end it', plan?.from === '2026-08-09' && waiting > 0 && waiting < 20, { plan, waiting });
+}
+
 console.log(`\ndays-off-gates: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

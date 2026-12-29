@@ -349,6 +349,8 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     // and kept as a KEY so a scroll that stays on one card renders nothing.
     const scrollerRef = useRef<HTMLDivElement | null>(null);
     const [clockKey, setClockKey] = useState('');
+    /** Without the computer, and read from the courses on this device. */
+    const onCopy = useFilesAway();
 
     // A look back opened from its card (LookBackCard) runs in place of the
     // stream, on the course mock's own screen, which keeps the clock itself;
@@ -375,7 +377,9 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                     best = cardsRef.current.find(c => c.key === key) ?? null;
                 }
             }
-            const activity = best ? feedCardActivity(best.kind) : null;
+            // A card that waits for the computer (FlashcardFeedCard) is nothing to study.
+            const waitsHere = !!best && !!cardRefs.current.get(best.key)?.querySelector('[data-waits]');
+            const activity = best && !waitsHere ? feedCardActivity(best.kind) : null;
             const nodeId = !best ? null : best.kind === 'flashcard' ? best.card.node_id : best.kind === 'notice' || best.kind === 'lookback' || best.kind === 'reviews' ? null : best.nodeId;
             setClockKey(activity && nodeId != null ? `${nodeId}|${activity}` : '');
         };
@@ -388,7 +392,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
             scroller.removeEventListener('scroll', schedule);
             window.removeEventListener('resize', schedule);
         };
-    }, [feedCards, headerHeight]);
+    }, [feedCards, headerHeight, onCopy]);
     const [clockNode, clockActivity] = clockKey.split('|');
     useStudyClock(clockKey && !lookBack ? { nodeId: Number(clockNode), activity: clockActivity as StudyActivity } : null);
 
@@ -404,8 +408,6 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     // loaded again the moment the computer answers, rather than left saying
     // there is nothing to study.
     const down = useServerDown();
-    /** Without the computer, and read from the courses on this device. */
-    const onCopy = useFilesAway();
     const wasDown = useRef(false);
     useEffect(() => {
         if (down) { wasDown.current = true; return; }

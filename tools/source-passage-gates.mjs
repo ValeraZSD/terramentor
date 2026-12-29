@@ -787,6 +787,14 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
         globalThis.__api.openPassage = openPassage;
         await act(async () => reach.noteAnswered()); await settle();
         check('...the computer is back: the open window reads the source', dialog()?.querySelector('mark')?.textContent === kept.text && !/can't be reached/.test(dialog().textContent), dialog()?.textContent.slice(0, 160));
+        await close();
+        // The computer is back before the request that began without it gives up.
+        let fail, asked = 0; globalThis.__api.openPassage = () => (asked++ ? Promise.reject(new TypeError('Failed to fetch')) : new Promise((_, no) => { fail = no; }));
+        await act(async () => reach.noteSilence());
+        await press(m.host.querySelector('[data-cite] button'));
+        await act(async () => reach.noteAnswered()); await act(async () => fail(new TypeError('Failed to fetch'))); await settle();
+        check('...also when the first request fails only then: asked once more, not for ever', asked === 2 && /Try again/.test(dialog()?.textContent), `${asked}; ${dialog()?.textContent.slice(0, 160)}`);
+        globalThis.__api.openPassage = openPassage;
         await close(); m.unmount(); reach.resetServerReach();
     }
     const v = await says({ doc: video.uuid, from: video.content.indexOf('Caffeine blocks'), to: 0, text: 'Caffeine blocks adenosine receptors.' });

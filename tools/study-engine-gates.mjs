@@ -929,7 +929,7 @@ section('8. some of the courses');
         db.prepare('DELETE FROM flashcards WHERE id IN (?, ?)').run(...worded);
         db.prepare("UPDATE nodes SET status = 'completed' WHERE id = ?").run(node_id);
         const bare = await holding(shown), said = await noticesOf(bare.ask, `&projectId=${shown.id}`);
-        check('with only sounds left to ask, no phone says that no review is due', said.length === 1 && said[0] === "That's everything this course has ready right now.", JSON.stringify(said));
+        check('with only sounds left to ask, a phone says what they wait for', said.length === 1 && said[0] === 'Cards that ask with a picture or a sound wait for your computer.', JSON.stringify(said));
         await bare.close();
         db.prepare('DELETE FROM projects WHERE id = ?').run(shown.id);
     }

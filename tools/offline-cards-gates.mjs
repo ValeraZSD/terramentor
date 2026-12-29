@@ -1046,11 +1046,12 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         check('the computer goes in a run of pictures alone: the card on the screen is missed, and does not come back', before === 4 && after === 4 && /Session complete/.test(body.textContent) && NEED.test(body.textContent) && p.kept().length === 1, `${before} ${after}; ${body.textContent.slice(0, 200)}`);
         p.close();
     }
-    for (const view of ['FlashcardView', 'GlobalFlashcardReview']) for (const [what, run, first] of [
+    for (const view of ['FlashcardView', 'GlobalFlashcardReview']) for (const [what, run, first, now = ''] of [
         ['as a rating is on its way', [FC, picture(71), { ...FC, id: 72, front: 'de trein' }], 2],
         ['with a missed picture still to come back', [picture(71), FC, { ...FC, id: 72, front: 'de trein' }], 0],
+        ['with a missed one that has words by now', [picture(71), FC], 0, 'het huis'],
     ]) {
-        const ladder = { ...picture(71), state: 3, lapses: 1, last_reviewed: new Date().toISOString(), next_review: new Date(Date.now() + 60_000).toISOString() };
+        const ladder = { ...picture(71), front: now, state: 3, lapses: 1, last_reviewed: new Date().toISOString(), next_review: new Date(Date.now() + 60_000).toISOString() };
         let fail = null;
         const routes = Object.fromEntries(run.map(c => [`/api/ai/flashcards/${c.id}`, () => json(c.id === 71 ? ladder : c)]));
         if (first === 2) routes['/api/ai/flashcards/9'] = () => new Promise((_, no) => { fail = () => no(new TypeError('Failed to fetch')); });
@@ -1071,7 +1072,7 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         for (let i = 0; i < 100 && !ratingButtons(body).some(b => !b.disabled) && !p.buttons(body, 'Reveal answer').length && !/Session complete/.test(body.textContent); i++) await p.wait(100);
         await p.wait(300);
         for (let i = 0; i < 6 && !/Session complete/.test(body.textContent); i++) await rate(2);
-        check(`${view}: the computer goes ${what}, and no picture is asked`, asked.join() === (first ? '9,72' : '71,9,72') && /Session complete/.test(body.textContent) && /wait for your computer/.test(body.textContent) === !!first, `${asked}; ${body.textContent.slice(0, 200)}`);
+        check(`${view}: the computer goes ${what}, and no picture is asked`, asked.join() === (now ? '71,9,71' : first ? '9,72' : '71,9,72') && /Session complete/.test(body.textContent) && /wait for your computer/.test(body.textContent) === !!first, `${asked}; ${body.textContent.slice(0, 200)}`);
         p.close();
     }
     {

@@ -194,7 +194,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
 
     // One line and no more: several may stand under each other.
     if (waitsForFile && !editing) return (
-        <p data-card-plate className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-sm text-muted">
+        <p data-card-plate data-waits className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-sm text-muted">
             <MonitorOff className="h-5 w-5 shrink-0" aria-hidden="true" />
             {t("This card asks with a picture or a sound, so it waits for your computer.")}
         </p>

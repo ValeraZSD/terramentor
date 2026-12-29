@@ -1656,7 +1656,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             if (firstPage && !excluded('notice-clear') && !offers.length) {
                 items.push({
                     key: 'notice-clear', kind: 'notice',
-                    message: projectScope
+                    message: cardsBehind > 0 ? 'Cards that ask with a picture or a sound wait for your computer.' : projectScope
                         ? "That's everything this course has ready right now."
                         : "That's everything for now — come back later or open a course to go deeper.",
                 });

@@ -7,6 +7,7 @@ import ScrollShade from './ui/ScrollShade';
 import { FOCUS_RING, cx } from './ui/vocabulary';
 import { api } from '../api';
 import { useServerDown } from '../hooks/useServerDown';
+import { serverDown } from '../utils/serverReach';
 import type { Citation, OpenedDocument, OpenedPassage } from '../types';
 import { failureText } from '../utils/failureText';
 import { atWords, layOutPassage, type PassageRun } from '../utils/passageText';
@@ -166,13 +167,22 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
     // The document is on the computer; the cited words came with the answer.
     const down = useServerDown();
     const away = down && !!current && !passage;
+    /** Did the computer go while the text was on its way? */
+    const lost = useRef(false);
+    if (down) lost.current = true;
 
     useEffect(() => {
         if (!citation?.doc) { setLoaded(null); return; }
         let live = true;
+        lost.current = serverDown();
         api.openPassage(citation)
             .then(p => { if (live) setLoaded({ of: citation, passage: p }); })
-            .catch((e: unknown) => { if (live) setLoaded({ of: citation, passage: null, failed: failureText(e, t("The text didn't load.")) }); });
+            .catch((e: unknown) => {
+                if (!live) return;
+                // Back again before this request gave up: ask once more.
+                if (lost.current && !serverDown()) setAttempt(n => n + 1);
+                else setLoaded({ of: citation, passage: null, failed: failureText(e, t("The text didn't load.")) });
+            });
         return () => { live = false; };
     }, [citation, attempt, t]);
     // Back again: the text it could not open.

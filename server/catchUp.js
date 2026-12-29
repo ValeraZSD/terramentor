@@ -131,7 +131,7 @@ function neverAway(plan, nowIso, day) {
     if (!plan || plan.done || plan.chosen) return false;
     const last = lastStudied({ start: dayBounds(plan.from, timeZone).start, timeZone });
     if (last == null || last <= addDays(plan.gap, 1)) return false;
-    return !isPile(waitingNow(nowIso, day) + reviewedOn(day), usualReviews(plan.gap, timeZone)) || !awayBetween(plan.gap, plan.from, timeZone);
+    return !isPile(waitingNow(nowIso, day, ACTIVE_CARDS) + reviewedOn(day), usualReviews(plan.gap, timeZone)) || !awayBetween(plan.gap, plan.from, timeZone);
 }
 
 /**
@@ -152,10 +152,10 @@ function startPlan(plan, nowIso, day) {
     if (plan && !wrong && last < plan.from && (plan.from === today || (plan.chosen && daysBetween(plan.from, today) < MISSED_DAYS))) return plan;
     if (!back) return plan;
     const done = reviewedOn(day);
-    const owed = waitingNow(nowIso, day) + done;
     const usual = usualReviews(last, day.timeZone);
-    if (!isPile(owed, usual)) return plan && !plan.done ? { ...plan, done: true } : plan;
-    const off = offFrom(today);
+    // Is there a pile? The cards that wait for their files are owed all the same. The share is of those asked here.
+    if (!isPile(waitingNow(nowIso, day, ACTIVE_CARDS) + done, usual)) return plan && !plan.done ? { ...plan, done: true } : plan;
+    const off = offFrom(today), owed = waitingNow(nowIso, day) + done;
     return { gap: last, from: today, perDay: suggestedShare(owed, usual, comingDue(nowIso, day, off), off, done) };
 }
 /** The cards a day a pile starts with. */
