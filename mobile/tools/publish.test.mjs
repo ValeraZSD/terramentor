@@ -197,7 +197,6 @@ test('the app reads what this tool writes', async () => {
     const dist = client();
     await publish({ dist, out, ...ours });
     if (process.env.WRITE_FIXTURE) {
-        rmSync(FIXTURE, { recursive: true, force: true });
         mkdirSync(FIXTURE, { recursive: true });
         cpSync(join(out, 'build.json'), join(FIXTURE, 'build.json'));
         cpSync(ours.appKeys[0], join(FIXTURE, 'key.pem'));
