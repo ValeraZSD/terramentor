@@ -30,6 +30,8 @@ console.log('--- a check begun, and not handed in when the computer went ---');
     const waiting = (disk) => disk.rows('terramentor-answers', 'answers');
     /** The check opened, nothing pressed. */
     const reopen = async (p, props = {}) => openCheck(p, { questions: [], ...props });
+    /** Waited for by what is seen, not for a set time: a busy machine reads its disk late. */
+    const until = async (p, seen) => { for (let i = 0; i < 100 && !seen(); i++) await p.wait(50); };
     let shut = 0;
     /** Three of five answered with the computer there, the second one wrong, the fourth once it has gone; then the page is closed. */
     const leave = async (disk) => {
@@ -142,10 +144,11 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         await p.comeBack(100);
         await gate(true);
         const again = await reopen(p);
+        await until(p, () => p.buttons(again.body, '4')[0]);
         await p.click(p.buttons(again.body, '4')[0]);
         await again.submit();
         await gate(false);
-        await p.wait();
+        await until(p, () => !FROM_BEFORE.test(mine.host.textContent));
         check('...and no longer once it is handed in', p.sent(CHECK).length === 1 && !FROM_BEFORE.test(mine.host.textContent) && !/Continue the mastery/.test(mine.host.textContent), mine.host.textContent);
         p.close();
     }
