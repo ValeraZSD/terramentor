@@ -204,7 +204,7 @@ export default function ScheduleModal() {
         const s = session.current;
         setBusy('save');
         // Days off move topics as well: read before the first write, one line says what all of it did.
-        const before = offEdited ? await api.getNodes(projectId).catch(() => undefined) : undefined;
+        const before = offEdited ? await api.getNodes(projectId).catch(() => null) : undefined;
         // Some out and others in is one write: refused, all of them stay as they were.
         if (offEdited && !await daysOff.write(api.addDaysOff(offAdded?.first, offAdded?.last, offRemoved.map(b => b.id)))) { setBusy(null); return; }
         if (offEdited && session.current === s) { setOffGone([]); setOffFresh(null); }

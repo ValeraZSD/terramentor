@@ -1665,8 +1665,8 @@ interface AppState {
     setWorkspaceView: (view: WorkspaceView) => void;
     setExamFocus: (on: boolean) => void;
     setShowScheduleModal: (show: boolean, projectId?: number | null) => void;
-    /** `before`: the course's rows before this save, when it began with another write (days off). */
-    scheduleProject: (projectId: number, config: ScheduleConfig, before?: Node[]) => Promise<boolean>;
+    /** `before`: the course's rows before this save, when it began with another write (days off); null when they could not be read. */
+    scheduleProject: (projectId: number, config: ScheduleConfig, before?: Node[] | null) => Promise<boolean>;
     removeSchedule: (projectId: number) => Promise<boolean>;
     loadPaceData: (projectId: number) => Promise<void>;
     showConfirm: (options: ShowConfirmOptions) => Promise<boolean>;
@@ -4099,7 +4099,7 @@ export const useStore = create<AppState>((set, get) => ({
     scheduleProject: async (projectId, config, before) => {
         try {
             // Only for the line that says what moved: unread, the plan is saved all the same.
-            const rows = before ?? await (async () => api.getNodes(projectId))().catch(() => null);
+            const rows = before !== undefined ? before : await (async () => api.getNodes(projectId))().catch(() => null);
             const result = await api.scheduleProject(projectId, config);
             if (!result.success) { get().addToast('error', i18n.t("Your plan wasn't made"), result.error); return false; }
             // Only a change to the open course outdates the pace on screen.

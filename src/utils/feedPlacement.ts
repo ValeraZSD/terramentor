@@ -69,7 +69,7 @@ export function placeSaved(held: FeedCard[], fresh: FeedCard[]): { cards: FeedCa
         const at = out.findIndex(o => savedSlotOf(o) === slot);
         if (at >= 0) {
             const old = out[at];
-            out[at] = c.kind === 'lesson' && old.kind === 'lesson' && !old.degraded && old.key !== c.key ? { ...c, newVersion: true } : c;
+            out[at] = c.kind === 'lesson' && old.kind === 'lesson' && !old.degraded && (old.key !== c.key || old.newVersion) ? { ...c, newVersion: true } : c;
             continue;
         }
         const under = c.kind === 'lesson' ? out.findIndex(o => o.kind === 'revisit' && o.nodeId === c.nodeId) : -1;

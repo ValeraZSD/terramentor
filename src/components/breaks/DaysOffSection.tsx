@@ -117,8 +117,8 @@ export const isDaysOff = ({ first, last }: DaysOffDraft, today: string) => !!fir
 /** What is missing or wrong in the dates themselves, said once their years are whole. */
 function wrongDates({ first, last }: DaysOffDraft, today: string): { missing?: string; wrong?: string } {
     if (!first && !last) return {};
+    if ((first && halfTyped(first)) || (last && halfTyped(last))) return {};
     if (!first || !last) return { missing: k("Choose a first and a last day.") };
-    if (halfTyped(first) || halfTyped(last)) return {};
     if (last < first) return { wrong: k("The last day is before the first day.") };
     return last < today ? { wrong: k("These days have already passed.") } : {};
 }

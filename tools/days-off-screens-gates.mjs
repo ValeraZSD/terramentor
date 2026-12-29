@@ -330,8 +330,8 @@ section('3. Settings');
     check('…and with a new row open, to its first date', both.focused() === both.el.querySelector('input'), both.focused()?.tagName);
     both.close();
     const typed = await page('DaysOffSettings', { active: true }, { refuse: 'Choose a first and a last day.' });
-    await typed.press('Add days off'); await typed.fill(1, day(4)); await typed.fill(0, `0002${day(2).slice(4)}`);
-    check('a year half typed is asked about nowhere and called wrong nowhere', !typed.reads.some(r => r.includes('preview')) && !typed.text().includes('Choose a first') && typed.named('Save').disabled, [typed.reads, typed.text()]);
+    await typed.press('Add days off'); await typed.fill(0, `0002${day(2).slice(4)}`); const alone = typed.text(); await typed.fill(1, day(4));
+    check('a year half typed is asked about nowhere and called wrong nowhere', !typed.reads.some(r => r.includes('preview')) && !`${alone}${typed.text()}`.includes('Choose a first') && typed.named('Save').disabled, [typed.reads, typed.text()]);
     typed.close();
     const course = { projectId: 5, name: 'Dutch', unit: 'topics', before: 3, after: 4, best: 6, deadline: day(60) };
     for (const [label, fits, says] of [['every date holds: it says so', true, true], ['too early to tell: it promises nothing', null, false]]) {
