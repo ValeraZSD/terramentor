@@ -137,7 +137,7 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         await p.click(p.buttons(c.body, 'Next')[0]);
         c.m.done();
         await gate(false);
-        await p.wait();
+        await until(p, () => FROM_BEFORE.test(mine.host.textContent));
         check('the check closed: the end of its topic says from when the answers are, and that of another topic does not', FROM_BEFORE.test(mine.host.textContent) && !FROM_BEFORE.test(other.host.textContent), JSON.stringify([mine, other].map(m => m.host.textContent)));
         const offers = (m) => ['Take the mastery check', 'Continue the mastery check'].map(l => p.buttons(m.host, l).length).join();
         check('...and its button goes on with it, where the other takes a new one', offers(mine) === '0,1' && offers(other) === '1,0', JSON.stringify([mine, other].map(offers)));
