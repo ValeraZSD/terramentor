@@ -3139,7 +3139,7 @@ const VISUALS_GUIDE = `
 FIRST RULE FOR EVERY VISUAL BLOCK: it contains ONLY the finished spec — zero comments, zero planning text, no "let's try…"/"okay, better:"; ONE block per idea, emitted right the first time. Never restart or open a second block of the same kind. Think silently before you open the fence.
 
 You can embed live visuals with fenced code blocks — the app renders them inline:
-- \`\`\`mermaid — diagrams: flowchart, sequence, state, ER, mindmap, timeline, pie.
+- \`\`\`mermaid — diagrams: flowchart, sequence, state, ER, mindmap, pie.
 - \`\`\`vega-lite — data charts (bar/line/scatter/area) as a Vega-Lite JSON spec.
 - \`\`\`plot — graphs of math functions: one expression per line (e.g. sin(x)), or JSON {"data":[{"fn":"x^2","name":"Area"},{"fn":"4*x","name":"Edge length"}],"xAxis":{"domain":[0,5],"label":"Side (cm)"},"yAxis":{"label":"Size"}}. With two curves or more give each a short "name": the app prints a key under the graph. Curves that make one idea together (the two halves of an envelope) take the same "color". When one point IS the answer (where two curves meet, a peak), mark it with an entry of its own and say in its name what it is: {"points":[[2,4]],"fnType":"points","graphType":"scatter","name":"Equal at 2 cm","color":"green"}.
 - \`\`\`smiles — chemical structures, one SMILES string per line.
@@ -3188,14 +3188,6 @@ Example — chart of a formula (the app evaluates it; note NO hand-computed numb
 Example — measured/given data (numbers you were GIVEN, in any field — readings, results, statistics, dates):
 \`\`\`vega-lite
 {"mark":"line","data":{"values":[{"year":1960,"share":34},{"year":1990,"share":43},{"year":2020,"share":56}]},"encoding":{"x":{"field":"year","type":"quantitative","title":"Year"},"y":{"field":"share","type":"quantitative","title":"Population in cities (%)"}}}
-\`\`\`
-Example — a sequence of events in time (history, a life-cycle, a project); reuse for ANY chronology:
-\`\`\`mermaid
-timeline
-    title Timeline
-    1765 : Stamp Act imposed
-    1773 : Boston Tea Party
-    1776 : Declaration of Independence
 \`\`\`
 Example — a <Timeline> (reuse for ANY dated sequence whose entries need real prose: a syllabus, a revision plan, a treatment schedule, a historical period, a build order):
 <Timeline>
@@ -3358,7 +3350,7 @@ export function visualKindAllowed(kind, model) {
 // that is switched off loses all of them, so the model is not told about a
 // fence it must not use and then told the rules for using it.
 const VISUAL_KIND_GUIDE_LINES = {
-    mermaid: { prefixes: ['- ```mermaid', '- mermaid'], examples: ['\nExample — a sequence of events', '\nExample — a process', '\nExample — a concept map'] },
+    mermaid: { prefixes: ['- ```mermaid', '- mermaid'], examples: ['\nExample — a process', '\nExample — a concept map'] },
     'vega-lite': { prefixes: ['- ```vega-lite'], examples: ['\nExample — chart of a formula', '\nExample — measured/given data'] },
     plot: { prefixes: ['- ```plot'], examples: [] },
     smiles: { prefixes: ['- ```smiles'], examples: [] },
