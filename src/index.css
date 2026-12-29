@@ -1187,6 +1187,18 @@ body:has([role='menu'], [data-select-list], [data-model-list], [data-panel-popov
   z-index: 109;
 }
 
+/* In the browser's top layer, over a widget in full screen: without the box a
+   browser draws round a popover. */
+.under-lists[popover] {
+  inset: auto;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  overflow: visible;
+  color: inherit;
+  background: none;
+}
+
 @keyframes toast-blip {
   0% { transform: scale(1); }
   35% { transform: scale(1.045); }
@@ -1650,6 +1662,34 @@ pre:has(> .visual-block) {
   padding: 0;
   white-space: normal;
   font-family: inherit;
+}
+
+/* A widget in full screen (VisualBlock), in the browser's top layer: every line
+   up to the scroll undoes what the browser gives a popover. The frame takes the
+   width at which a page of its proportions fills the height. */
+.visual-block-full {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  color: inherit;
+  background: rgb(var(--c-white));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 100; /* for a browser without the top layer */
+  --widget-max: max(1000px, 100dvh);
+}
+.dark .visual-block-full {
+  background: rgb(var(--c-slate-900));
+}
+.visual-block-full .visual-block-stage > * {
+  width: min(100%, max(760px, (100dvh - 7.5rem) / var(--widget-ratio, 1))) !important;
+  margin-inline: auto;
 }
 
 /* A stage whose own scroll bar is drawn by the app (visuals/ScrollMeter, on a
