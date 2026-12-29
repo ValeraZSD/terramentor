@@ -65,6 +65,8 @@ const GOODBYE_WAIT_MS = 3000;
 const LATE_WORDS_MS = 1500;
 /** What the teacher is told of one asked for past the limit while the session closes. */
 const CLOSING_WHY = 'not drawn: the session has reached its spending limit and is closing';
+/** What the teacher is told of an end asked for while paused. */
+const PAUSED_WHY = 'the session is paused, so it was not ended';
 /** What the teacher is told of a mark or sketch a password field kept back. */
 const HELD_WHY = 'not drawn: a password field has the focus; nothing is shown until it is left';
 /** A goodbye the engine never says it has finished is taken as finished after this. */
@@ -381,7 +383,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         };
         if (call.kind === 'end') {
             // One come late, while paused, would outlive the pause and keep the limit from pausing again.
-            if (state !== 'live') return answer({ error: 'the session is paused, so it was not ended' }, 'SILENT');
+            if (state !== 'live') return answer({ error: PAUSED_WHY }, 'SILENT');
             closing?.stop();
             closing = { at: now(), said: speaking || voiceEnds > now(), over: !speaking && voiceEnds > now(), seen: closing?.seen ?? 0, stop: () => { } };
             answer({ result: 'The session closes by itself once the learner has heard your goodbye; say one now if you have not. If they speak first it stays open: answer them, and call this again if they only said goodbye.' }, 'SILENT');
