@@ -940,7 +940,7 @@ if (!HEAD) {
     const { projects } = store;
     store.projects = [{ id: 7, name: 'Music', color: '#2563eb' }];
     const leftWith = async (name, change) => { const b = button(name); b?.focus(); const had = !!b && doc.activeElement === b; await patchRun(change); await elapse(40); return had && !button(name) && doc.activeElement === dialog(); };
-    await show({ tree: [], projectId: null, question: { id: 'q1', until: Date.now() + 60_000, files: [], picked: [] } });
+    await show({ tree: [], projectId: null, question: { id: 'q1', until: PINNED + 60_000, files: [], picked: [] } });
     const unanswered = await leftWith('Choose parts', { question: null });
     await show({ status: 'complete', tree: course(4), leftOut: ['Sound'] }, { lesson: true, landed: 4 });
     const allBack = await leftWith('Choose parts of your files', { leftOut: [] });
