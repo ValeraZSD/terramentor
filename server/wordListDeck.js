@@ -57,6 +57,7 @@ import { k, KeyedError } from './clientError.js';
 import * as tasks from './tasks.js';
 import { BRACKETS, chooseWords, ownedWords, wordKey } from './wordChoice.js';
 import { addRecordings } from './wordRecordings.js';
+import { speakDeck } from './spokenLines.js';
 import { normalizeSpeechMarks, speechMarksColumn } from './speechMarks.js';
 import { BY_APP, softDelete } from './softDelete.js';
 import { scheduleNodeSync } from './nodeEmbeddings.js';
@@ -806,6 +807,8 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
         // A stop ends it at once; it never throws.
         await recording;
     }
+    // After the recordings: the server's voice reads only what has none.
+    await speakDeck(projectId, pending.wordLanguage, { signal });
     // Not one chosen word passed: an empty deck is nothing to keep.
     if (pending.chosen && !result.cards && !hasWork(readPending(projectId)) && liveProject().get(projectId)) {
         if (dropEmptyDeck(projectId, pending, 'none')) throw nothingMade('Nothing came back that could be used, so no deck was made.');

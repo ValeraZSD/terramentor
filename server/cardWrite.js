@@ -12,6 +12,7 @@ import { markLearnerEdit } from './courseUpdate.js';
 import { apiError, keyed } from './clientError.js';
 import { marksStillTrue } from './speechMarks.js';
 import { mediaAfterEdit } from './wordChoice.js';
+import { dropStaleVoice } from './spokenLines.js';
 import { checkScheduleWrite } from './scheduleBounds.js';
 import { SRS_STATE_FIELDS, srsSnapshot } from '../src/utils/srs.ts';
 
@@ -153,9 +154,17 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
         values.push(marksStillTrue(before.say, next, learningLanguage()));
     }
     // A person's recording of the old word is not one of the new word.
-    if (before.media != null && front !== undefined && front !== before.front) {
-        updates.push('media = ?');
-        values.push(mediaAfterEdit(before.media, before.front, front, learningLanguage()));
+    // Nor is the server voice's clip of a line that reads differently now.
+    if (before.media != null) {
+        const text = Object.fromEntries(['front', 'back', 'extra', 'extra_front']
+            .map(k => [k, body[k] !== undefined ? body[k] : before[k]]));
+        let media = before.media;
+        if (front !== undefined && front !== before.front) media = mediaAfterEdit(media, before.front, front, learningLanguage());
+        media = dropStaleVoice(media, text);
+        if (media !== before.media) {
+            updates.push('media = ?');
+            values.push(media);
+        }
     }
     if (updates.length > 0) {
         // Only a real SRS review (it stamps last_reviewed) counts as one; editing

@@ -27,6 +27,7 @@ import { parseStamp } from './stamp.js';
 import { COVER_MODEL_ID, coverModel, coverNotes, coveredCard, creditWords } from './ankiCoverExport.js';
 import { CREDIT_CLASS } from './ankiCoverNotes.js';
 import { parseCovers } from './pictureCovers.js';
+import { lineKey } from './speechMarks.js';
 
 /** Schema version written into `col.ver`. See the header for why 11. */
 export const SCHEMA_VERSION = 11;
@@ -241,13 +242,19 @@ export const FIELD_NAMES = ['Front', 'Back', 'Notes'];
 
 export function noteFieldsForCard(card, { mediaName = ankiMediaName } = {}) {
     const media = parseCardMedia(card?.media);
+    // A sound of a supporting line goes on that line: an import reads where it
+    // stood, so in Back it would come home beside the answer.
+    const lines = String(card?.extra ?? '').split(/\r\n|\r|\n/);
+    const onLine = lines.map((line) => media.back.filter((m) => m?.kind === 'audio' && m.at
+        && lineKey(m.at) === lineKey(line) && lineKey(m.at) !== lineKey(card?.back)));
+    const inNotes = new Set(onLine.flat());
     // Beside the answer: on the question an author's name could give it away.
     const credits = [...new Set([...media.front, ...media.back].map((m) => creditWords(m, textToAnkiHtml)).filter(Boolean))];
     return {
         Front: textToAnkiHtml(card?.front) + mediaTags(media.front, mediaName),
-        Back: textToAnkiHtml(card?.back) + mediaTags(media.back, mediaName, media.front)
+        Back: textToAnkiHtml(card?.back) + mediaTags(media.back.filter((m) => !inNotes.has(m)), mediaName, media.front)
             + credits.map((c) => `<div class="${CREDIT_CLASS}">${c}</div>`).join(''),
-        Notes: textToAnkiHtml(card?.extra),
+        Notes: lines.map((line, i) => textToAnkiHtml(line) + mediaTags(onLine[i], mediaName)).join('<br>'),
     };
 }
 

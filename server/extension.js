@@ -98,6 +98,12 @@
 //                             (routes/sync.js): null takes it, 'over_plan'
 //                             holds it on that computer until there is room.
 //                             A deployment with a storage plan counts it here.
+//   speech(texts, language, { signal })  a voice on the server for the lines a
+//                             word deck marks (spokenLines.js): resolves to one
+//                             Buffer of audio or null per text, in order, or to
+//                             null when it has no voice for the language or
+//                             reads no more for this library. Asked for lines
+//                             with no recording, after the cards are written.
 //
 // A name that is not on this list, or a member of the wrong type, stops the
 // server from starting: a misspelt or mistyped hook would otherwise be a hook
@@ -127,7 +133,7 @@ const HOOK_TYPES = Object.freeze({
     trustProxy: 'trust', requestGuard: 'function', authenticate: 'function', setupCode: 'function',
     settingRefusal: 'function', serverControls: 'boolean', modelChain: 'function', modelFetch: 'function',
     rememberStrict: 'boolean', rememberOffers: 'boolean', fileRefusal: 'function', childSlot: 'function',
-    syncFileRoom: 'function',
+    syncFileRoom: 'function', speech: 'function',
 });
 export const EXTENSION_HOOKS = Object.freeze(Object.keys(HOOK_TYPES));
 
