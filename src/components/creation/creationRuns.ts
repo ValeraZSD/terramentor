@@ -345,8 +345,6 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
         queuePosition: null,
     }));
     controllers.delete(key);
-    // A run followed after its stream dropped names its course only here.
-    wearLook(key);
     const run = useCreationRuns.getState().runs[key];
     forgetSavedLog(run?.runId ?? null);
     const { loadProjects, addToast, currentProjectId, refreshNodes, loadDashboard } = useStore.getState();
@@ -371,8 +369,8 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
 // ---- starting and stopping -------------------------------------------------
 
 /** Start a creation. Returns at once with the run's key; the stream runs here.
- *  `coming` is a look the form had asked for and did not have yet when Create was pressed. */
-export function startCreationRun(input: CreationInput, coming: Promise<CourseLook | null> | null = null): string {
+ *  `coming` is a look the form had asked for and did not have yet when Create was pressed, with the title it is for. */
+export function startCreationRun(input: CreationInput, coming: Promise<CourseLook & { lookFor: string } | null> | null = null): string {
     const key = `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     useCreationRuns.setState(s => ({
         runs: { ...s.runs, [key]: newRun(key, input) },
@@ -383,7 +381,7 @@ export function startCreationRun(input: CreationInput, coming: Promise<CourseLoo
         const made = { icon: input.icon, color: input.color };
         if (!look || !useCreationRuns.getState().runs[key] || changedByHand(key, made)) return;
         looks.set(key, { look, made });
-        patch(key, run => ({ color: look.color, input: { ...run.input, ...look, lookFor: input.name } }));
+        patch(key, run => ({ color: look.color, input: { ...run.input, ...look } }));
         wearLook(key);
     });
     return key;
@@ -815,6 +813,7 @@ function applySnapshot(key: string, g: Snapshot) {
         // No course yet: nothing to read, and what the plan brings is new.
         outlineRead: run.outlineRead || !(g.projectId ?? run.projectId),
     }));
+    wearLook(key);
     if (thinkingVersion.get(key) !== g.thinkingVersion) {
         thinkingVersion.set(key, g.thinkingVersion);
         patch(key, () => ({ thinking: g.thinking || '' }));

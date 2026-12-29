@@ -37,6 +37,9 @@ export default function AppearancePicker({ icon, color, glow, onIcon, onColor, o
     const [open, setOpen] = useState(false);
     const show = (to: boolean) => { setOpen(to); onOpen(to); };
     const buttonRef = useRef<HTMLButtonElement>(null);
+    // The form drew an earlier glow already when it comes back from another step.
+    const [seen] = useState(glow);
+    const fresh = glow > seen;
 
     // The tile shows the colour the card and the course's buttons will wear:
     // the chosen one made safe for a white label (accentSolidTriplet).
@@ -47,7 +50,7 @@ export default function AppearancePicker({ icon, color, glow, onIcon, onColor, o
     const colourName = projectColourName(color);
     const said = drawing && colourName ? `${t("Icon and colour")}: ${t(drawing.label)}, ${t(colourName)}` : '';
     useEffect(() => {
-        if (glow > 0 && said) announce(said);
+        if (fresh && said) announce(said);
         // Each glow says its look once; a look the learner picks is not a glow.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [glow]);
@@ -63,8 +66,8 @@ export default function AppearancePicker({ icon, color, glow, onIcon, onColor, o
                 onClick={() => show(!open)}
                 icon={(
                     <span className="relative flex h-7 w-7 items-center justify-center rounded-md text-white transition-colors duration-500" style={tile}>
-                        {glow > 0 && <span key={`glow-${glow}`} className="look-glow" style={light} aria-hidden="true" />}
-                        <span key={glow} className={glow > 0 ? 'look-pop' : undefined}>
+                        {fresh && <span key={`glow-${glow}`} className="look-glow" style={light} aria-hidden="true" />}
+                        <span key={glow} className={fresh ? 'look-pop' : undefined}>
                             <ProjectIcon icon={icon} className="h-4 w-4" />
                         </span>
                     </span>

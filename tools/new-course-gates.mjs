@@ -969,6 +969,9 @@ try {
     await settle();
     ok('an answer that comes while the picker is open waits for it to close', whileOpen === 'atom' && drawn() === 'leaf', [whileOpen, drawn()]);
     await type('Greek plays');
+    // A real press takes the focus first, and clicks after.
+    await act(async () => tile().focus());
+    await settle();
     await click(tile());
     await settle();
     ok('leaving the title for the picker asks nothing', looks.length === 3, looks.map(l => l.about));

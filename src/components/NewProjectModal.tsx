@@ -233,6 +233,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // The name field has been typed in: a file's title never overwrites that.
     const nameTyped = useRef(!!draft?.name);
     const [nameFocused, setNameFocused] = useState(false);
+    const tileRef = useRef<HTMLDivElement>(null);
 
     // What a cancel lets go. Set on every render, so it always sees the
     // current list. Not an unmount cleanup: React's development double-mount
@@ -588,8 +589,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                             icon and colour (creation/AppearancePicker): it sits
                             where the card will show them, beside the name. */}
                         <div className="relative min-w-0">
-                            <div className="absolute start-1 top-1/2 z-10 -translate-y-1/2 touch:start-0">
-                                <AppearancePicker icon={look.icon} color={look.color} glow={glow} onIcon={icon => choose({ icon })} onColor={color => choose({ color })} onOpen={setPicking} />
+                            <div ref={tileRef} className="absolute start-1 top-1/2 z-10 -translate-y-1/2 touch:start-0">
+                                <AppearancePicker icon={look.icon} color={look.color} glow={glow} onIcon={icon => choose({ icon })} onColor={color => choose({ color })} onOpen={open => { setNameFocused(false); setPicking(open); }} />
                             </div>
                             <TextInput
                                 id={id}
@@ -597,7 +598,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                                 onChange={e => { nameTyped.current = true; setNewName(e.target.value); }}
                                 onFocus={() => setNameFocused(true)}
                                 // Another window coming forward blurs the field too, but it is still the active one.
-                                onBlur={e => { if (document.activeElement !== e.currentTarget) setNameFocused(false); }}
+                                // Pressing the tile takes the focus before the picker opens: that is no title to ask about.
+                                onBlur={e => { if (document.activeElement !== e.currentTarget && !tileRef.current?.contains(e.relatedTarget)) setNameFocused(false); }}
                                 placeholder={firstTitle || t("e.g., Machine Learning, Japanese N3…")}
                                 className="ps-11 touch:ps-12"
                             />

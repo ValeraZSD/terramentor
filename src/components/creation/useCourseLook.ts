@@ -77,7 +77,7 @@ export function useCourseLook({ start, chosen, pickedFor, subject, settled }: {
         if (own.current) return { lookFor: undefined, coming: null };
         const last = asked.current ?? (subject && subject !== lookFor.current ? ask(subject) : null);
         handed.current = true;
-        return { lookFor: lookFor.current, coming: last && !last.used ? last.answer : null };
+        return { lookFor: lookFor.current, coming: last && !last.used ? last.answer.then(l => l && { ...l, lookFor: last.subject }) : null };
     };
 
     return { look, glow, choose, setPicking, handOver };
