@@ -53,7 +53,8 @@ const savedSlotOf = (c: FeedCard): string | null =>
  *   version" becomes the card with its presses again);
  * - a fresh kept part replaces the one with the same part number, so a new
  *   version lands where the old text was read (and part 1 of a first lesson
- *   where the Overview stood in for it);
+ *   where the Overview stood in for it). It carries `newVersion`, which the
+ *   card shows: the text changed under the same heading;
  * - a kept part with nothing to replace goes just above the revisit card.
  * Returns what is left to place. The cards it replaced are not sent as held
  * afterwards: the revisit card goes back to its first key once the writing
@@ -66,7 +67,11 @@ export function placeSaved(held: FeedCard[], fresh: FeedCard[]): { cards: FeedCa
         const slot = savedSlotOf(c);
         if (!slot) { rest.push(c); continue; }
         const at = out.findIndex(o => savedSlotOf(o) === slot);
-        if (at >= 0) { out[at] = c; continue; }
+        if (at >= 0) {
+            const old = out[at];
+            out[at] = c.kind === 'lesson' && old.kind === 'lesson' && !old.degraded && old.key !== c.key ? { ...c, newVersion: true } : c;
+            continue;
+        }
         const under = c.kind === 'lesson' ? out.findIndex(o => o.kind === 'revisit' && o.nodeId === c.nodeId) : -1;
         if (under >= 0) out.splice(under, 0, c);
         else rest.push(c);

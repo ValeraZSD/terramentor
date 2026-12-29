@@ -143,6 +143,11 @@ function NewDaysOff({ dateRef, draft, without = NONE, today, onChange, onRemove,
     }, [blocked, onRefused]);
     // What these dates do comes in under them, below the edge of a small dialog.
     const row = useRef<HTMLDivElement>(null);
+    // One day off is the commonest, so the last day is the first until it is
+    // chosen; a date the learner set there is never changed, and an emptied
+    // field follows again.
+    const [ownLast, setOwnLast] = useState(!!last);
+    const setFirst = (next: string) => onChange({ first: next, last: ownLast ? last : halfTyped(next) ? '' : next });
     // The button that opened this row is gone: the first date takes its focus.
     useEffect(() => { row.current?.querySelector('input')?.focus(); }, []);
     const answered = (valid && seen != null) || refusal != null;
@@ -157,11 +162,11 @@ function NewDaysOff({ dateRef, draft, without = NONE, today, onChange, onRemove,
             <div className="grid grid-cols-2 gap-2 sm:gap-3">
                 <div className="min-w-0">
                     <label htmlFor={`${id}-first`} className="block text-xs text-muted mb-1">{t("First day")}</label>
-                    <TextInput ref={dateRef} id={`${id}-first`} type="date" value={first} min={today} max={last || undefined} disabled={disabled} onChange={e => onChange({ first: e.target.value, last })} />
+                    <TextInput ref={dateRef} id={`${id}-first`} type="date" value={first} min={today} max={(ownLast && last) || undefined} disabled={disabled} onChange={e => setFirst(e.target.value)} />
                 </div>
                 <div className="min-w-0">
                     <label htmlFor={`${id}-last`} className="block text-xs text-muted mb-1">{t("Last day")}</label>
-                    <TextInput id={`${id}-last`} type="date" value={last} min={first || today} disabled={disabled} onChange={e => onChange({ first, last: e.target.value })} />
+                    <TextInput id={`${id}-last`} type="date" value={last} min={first || today} disabled={disabled} onChange={e => { setOwnLast(!!e.target.value); onChange({ first, last: e.target.value }); }} />
                 </div>
             </div>
             {/* Always here: a screen reader hears what comes into it. */}

@@ -94,3 +94,10 @@ export const endDropFlashIf = dropFlash.endIf;
 export const dropFlashStart = dropFlash.startOf;
 export const subscribeDropFlash = dropFlash.subscribe;
 export const dropFlashDelay = dropFlash.delayFor;
+
+/**
+ * The same ring on a topic just added, once the dialog it was typed in is gone:
+ * that dialog gives focus back to the button that opened it, and the browser
+ * scrolls a focused button back into view.
+ */
+export const flashAdded = (id: number) => { requestAnimationFrame(() => requestAnimationFrame(() => flashAfterDrop(`node:${id}`))); };
