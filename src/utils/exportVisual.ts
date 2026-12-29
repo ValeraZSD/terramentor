@@ -22,7 +22,7 @@
 import { GIFEncoder, quantize, applyPalette } from 'gifenc';
 import { toPlainText } from './plainMath';
 import { animationLoopSeconds, parseViewBox } from '../components/visuals/svgLabelFit';
-import { cloneForFile, loadSvgImage, pictureSize, svgDocumentAtTime } from '../components/visuals/svgFrames';
+import { cloneForFile, loadSvgImage, pictureSize, SCREEN_ONLY_ATTR, svgDocumentAtTime } from '../components/visuals/svgFrames';
 
 // The frame helpers live in svgFrames.ts (the animation renderer's motion
 // probe needs them without the encoder); re-exported so callers and the gate
@@ -241,6 +241,44 @@ export function findExportable(container: Element | null): SVGSVGElement | HTMLC
     return canvas instanceof HTMLCanvasElement ? canvas : null;
 }
 
+/**
+ * A graph's axis names stand beside its drawing, as page text: written into the
+ * file's copy, each line where it stands on the page, with room made for them.
+ */
+export function drawAxisNames(el: SVGSVGElement, clone: SVGSVGElement): void {
+    const names = Array.from(el.closest('.visual-block-stage')?.querySelectorAll<HTMLElement>('.vb-plot-axis-name') ?? []);
+    const box = el.getBoundingClientRect(), vb = parseViewBox(clone.getAttribute('viewBox'));
+    if (!names.length || !vb || !(box.width > 0)) return;
+    const k = vb.w / box.width;
+    let top = 0, bottom = box.height;
+    for (const name of names) {
+        const style = getComputedStyle(name), node = name.querySelector('bdi')?.firstChild;
+        const lines: { text: string; left: number; right: number; top: number; bottom: number }[] = [];
+        for (const word of (node?.textContent ?? '').matchAll(/\S+\s*/g)) {
+            const range = document.createRange();
+            range.setStart(node!, word.index);
+            range.setEnd(node!, word.index + word[0].trimEnd().length);
+            const r = range.getBoundingClientRect(), last = lines[lines.length - 1];
+            if (last && r.top < last.bottom - r.height / 2) {
+                last.text += ` ${word[0].trimEnd()}`;
+                last.left = Math.min(last.left, r.left);
+                last.right = Math.max(last.right, r.right);
+            } else lines.push({ text: word[0].trimEnd(), left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+        }
+        for (const line of lines) {
+            const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+            text.textContent = line.text;
+            text.setAttribute('x', String(vb.x + ((line.left + line.right) / 2 - box.left) * k));
+            text.setAttribute('y', String(vb.y + ((line.top + line.bottom) / 2 - box.top) * k));
+            text.setAttribute('style', `text-anchor:middle;dominant-baseline:central;unicode-bidi:plaintext;fill:${style.color};font:${style.fontWeight} ${parseFloat(style.fontSize) * k}px ${style.fontFamily.replace(/"/g, "'")}`);
+            clone.appendChild(text);
+            top = Math.min(top, line.top - box.top - 4);
+            bottom = Math.max(bottom, line.bottom - box.top + 4);
+        }
+    }
+    clone.setAttribute('viewBox', `${vb.x} ${vb.y + top * k} ${vb.w} ${(bottom - top) * k}`);
+}
+
 async function pictureOf(el: SVGSVGElement | HTMLCanvasElement, width: number): Promise<{ img: CanvasImageSource; w: number; h: number }> {
     if (el instanceof HTMLCanvasElement) {
         const w = Math.max(160, Math.round(width));
@@ -248,13 +286,22 @@ async function pictureOf(el: SVGSVGElement | HTMLCanvasElement, width: number): 
         return { img: el, w, h };
     }
     const rect = el.getBoundingClientRect();
-    const vb = parseViewBox(el.getAttribute('viewBox'));
-    const aspect = vb ? vb.h / vb.w : rect.width > 0 ? rect.height / rect.width : 0.6;
-    const w = Math.max(160, Math.round(width));
-    const h = Math.max(60, Math.round(w * aspect));
     const clone = cloneForFile(el);
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     if (!clone.getAttribute('viewBox') && rect.width > 0) clone.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
+    // A graph takes its ink from the page's stylesheet, which the file does not have.
+    if (el.classList.contains('function-plot')) {
+        const drawn = Array.from(el.querySelectorAll('*')).filter(n => !n.closest(`[${SCREEN_ONLY_ATTR}]`));
+        clone.querySelectorAll<SVGElement>('*').forEach((copy, i) => {
+            const { fill, stroke, strokeWidth, strokeLinecap, opacity, fontSize } = getComputedStyle(drawn[i]);
+            Object.assign(copy.style, { fill, stroke, strokeWidth, strokeLinecap, opacity, fontSize });
+        });
+    }
+    drawAxisNames(el, clone);
+    const vb = parseViewBox(clone.getAttribute('viewBox'));
+    const aspect = vb ? vb.h / vb.w : 0.6;
+    const w = Math.max(160, Math.round(width));
+    const h = Math.max(60, Math.round(w * aspect));
     clone.setAttribute('width', String(w));
     clone.setAttribute('height', String(h));
     clone.removeAttribute('style');
