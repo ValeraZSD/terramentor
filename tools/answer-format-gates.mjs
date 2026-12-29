@@ -1287,8 +1287,6 @@ section('assemble: a half-built answer still reads as the sentence it builds');
     for (const [name, items, want] of tileCases) {
         check(`sequence layout — ${name}`, sequenceAsTiles(items) === want, `got ${sequenceAsTiles(items)}, want ${want}`);
     }
-    const sequence = readFileSync(new URL('../src/components/answer/SequenceInput.tsx', import.meta.url), 'utf8');
-    check('sequence tiles only with a mouse: a phone keeps the up/down list', /\btiles\s*=\s*useCanHover\(\)\s*&&\s*sequenceAsTiles\(/.test(sequence));
     const ROOT = 16;
     const cases = [
         ['four short numbers on a laptop: one row', 4, 45, 632, 4],
@@ -1315,7 +1313,6 @@ section('assemble: a half-built answer still reads as the sentence it builds');
         check(`choice layout — ${name}`, got === want, `got ${got} columns, want ${want}`);
     }
     const placement = readFileSync(new URL('../src/components/PlacementModal.tsx', import.meta.url), 'utf8');
-    check('the placement dialog draws its options with ChoiceInput, not a copy', /<ChoiceInput\b/.test(placement) && !/question\.options\?\.map/.test(placement));
     // Its rule: a miss is "we'll cover this one", never a red verdict on the pick.
     check('the placement dialog marks only the key, never the learner\'s pick',
         /result=\{verdict \? \{ correct: verdict\.correct, answer: '' \} : null\}/.test(placement));

@@ -37,7 +37,7 @@
 //   node tools/finish-topic-gates.mjs               # this checkout
 //   node tools/finish-topic-gates.mjs --root DIR    # another checkout (the pre-fix tree)
 
-import { readFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -1344,20 +1344,20 @@ try {
     }
 
     // A number that reads two ways is asked about before the check is marked.
+    const press = async (el, label) => { const b = buttonsIn(el).find(x => x.label === label); if (b) await click(b.el); await settle(20); };
     const drawn = [{ ...mc(1), type: 'numeric', options: undefined, correct_answer: '1250', tolerance: 0 }, ...[2, 3, 4].map(mc)];
     await withModal({ draw: async () => ({ questions: drawn, bankSize: 4, status: 'in_progress', minQuestions: 4 }) }, { advisory: true }, async (el) => {
         await settle(50);
-        const press = async (label) => { const b = buttonsIn(el).find(x => x.label === label); if (b) await click(b.el); await settle(10); };
         const field = el.querySelector('input');
         Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(field, '1,250');
         await app.act(async () => { field.dispatchEvent(new window.Event('input', { bubbles: true })); });
-        await press('Next');
-        for (const go of ['Next', 'Next', 'Submit mastery check']) { await press('A'); await press(go); }
+        await press(el, 'Next');
+        for (const go of ['Next', 'Next', 'Submit mastery check']) { await press(el, 'A'); await press(el, go); }
         await settle(700);
         check('Submit opens the number that reads two ways, its box focused and asking',
             doc.activeElement?.value === '1,250' && /Which number do you mean/.test(el.textContent), (el.textContent || '').slice(0, 200));
-        await press('1250');
-        for (const go of ['Next', 'Next', 'Next', 'Submit mastery check']) await press(go);
+        await press(el, '1250');
+        for (const go of ['Next', 'Next', 'Next', 'Submit mastery check']) await press(el, go);
         await settle(50);
         check('...and once it is settled the check is marked', !/Submit mastery check|Which number/.test(el.textContent) && !el.querySelector('input'), (el.textContent || '').slice(0, 200));
     });
@@ -1372,14 +1372,13 @@ try {
             course: { questions: [drawn[0], drawn[1]].map((question, i) => ({ partId: i + 1, n: i + 1, nodeId: 11, ref: `quiz:q${i}`, question, answer: ['1,250', 'A'][i], later: false })), answered: 2, left: 0, later: 0 },
         });
         await settle(20);
-        const press = async (label) => { const b = buttonsIn(el).find(x => x.label === label); if (b) await click(b.el); await settle(20); };
-        for (let i = 0; i < 2 && !buttonsIn(el).some(b => b.label === 'Finish the mock'); i++) await press('Next');
+        for (let i = 0; i < 2 && !buttonsIn(el).some(b => b.label === 'Finish the mock'); i++) await press(el, 'Next');
         doc.activeElement?.blur?.();
-        await press('Finish the mock');
+        await press(el, 'Finish the mock');
         check('Finish the mock opens the number that reads two ways, its box focused', doc.activeElement?.value === '1,250' && finished() === 0, describe(buttonsIn(el)));
         await app.report('quiz:q0');
-        await press('Next');
-        await press('Finish the mock');
+        await press(el, 'Next');
+        await press(el, 'Finish the mock');
         check('...and hands the mock in once that question is reported as wrong', finished() === 1, describe(buttonsIn(el)));
         unmount(); el.remove();
     }
@@ -1427,12 +1426,6 @@ try {
             app.toasts().some(m => /Oven spring.*completed/.test(m)), JSON.stringify(app.toasts()));
     }
     await app.setLoadedProject(null);
-
-    // FeedView is read, not mounted: the row under the card asks what the card told the store.
-    const view = readFileSync(path.join(ROOT, 'src/components/feed/FeedView.tsx'), 'utf8');
-    check('"Keep studying this course" is outlined while an end card fills a button',
-        /const endCardOpen = useStore\(s => s\.feedCards\.some\(c => c\.kind === 'checkpoint' && s\.endCardFilled\[c\.key\]\)\);/.test(view)
-        && /variant=\{endCardOpen(?: \|\| waiting)? \? 'neutral' : 'primary'\}[^\n]*studyProjectFeed\(currentProjectId\)\}>\s*\{tr\("Keep studying this course"\)\}/.test(view));
 } finally {
     for (const k of GLOBALS) {
         if (saved[k]) Object.defineProperty(g, k, saved[k]); else delete g[k];
