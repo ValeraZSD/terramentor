@@ -15,7 +15,7 @@
 //                   (src/modelPermission.ts). It asks, saves the answer itself,
 //                   then calls `onAnswer`: a yes sends the request again.
 //   reportTo        whoever runs this deployment gets a copy of each report.
-//                   `Notice` says so where a report is made, before it can be
+//                   `Notice` tells the learner where a report is made, before it is
 //                   sent, and shows all of what goes. `send` sends it before
 //                   the report is filed: true when the copy was taken, false
 //                   when none was and the report is filed without one; a throw
