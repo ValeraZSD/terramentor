@@ -82,7 +82,7 @@ export interface VisualPalette {
     series: string[];
 }
 
-interface Rgb { r: number; g: number; b: number }
+export interface Rgb { r: number; g: number; b: number }
 
 /* ── colour maths ───────────────────────────────────────────────────────── */
 
@@ -115,7 +115,7 @@ export function parseColor(raw: string | null | undefined): Rgb | null {
     if (!s || s === 'none' || s === 'transparent' || s === 'currentcolor' || s === 'inherit') return null;
     if (s.startsWith('url(') || s.startsWith('var(')) return null;
 
-    const named = NAMED[s];
+    const named = Object.prototype.hasOwnProperty.call(NAMED, s) ? NAMED[s] : undefined;
     const text = named ?? s;
 
     if (text.startsWith('#')) {
@@ -299,16 +299,48 @@ function adaptSolidColor(
     return rgbToHex(ensureContrast(rgb, bg, role === 'text' ? 4.5 : MIN_GRAPHIC_CONTRAST));
 }
 
+/** The hues an author may name, each the step of `palette.series` in the same place. */
+export const HUE_WORDS = ['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red'];
+
+/**
+ * A colour a chart's or a graph's author wrote, for a mark or for words on it.
+ * A hue word is this theme's own step of that hue; anything else is moved to
+ * the page it is read on.
+ */
+export function authorColour(raw: string, palette: VisualPalette, text = false): string {
+    const hue = HUE_WORDS.indexOf(raw.trim().toLowerCase());
+    const chosen = hue >= 0 ? palette.series[hue] : raw;
+    const rgb = parseColor(chosen);
+    // White words are written to stand on a coloured mark, not on the page.
+    if (!rgb || (text && luminance(rgb) > 0.85)) return raw;
+    const chroma = Math.max(rgb.r, rgb.g, rgb.b) - Math.min(rgb.r, rgb.g, rgb.b);
+    // A middle grey mark is data set back behind the coloured one, not a
+    // hairline; black and the near-blacks stay ink.
+    if (!text && chroma < 0.16 && luminance(rgb) < 0.7 && luminance(rgb) >= 0.2) {
+        return withAlpha(mixColors(palette.bg, palette.muted, 0.55), colorAlpha(raw));
+    }
+    return adaptColor(chosen, palette, text ? 'text' : 'stroke') ?? raw;
+}
+
+/** A plain colour value and nothing more: a `background` it is written to can also hold an address to load. */
+export function isPlainColour(value: string): boolean {
+    return /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgb|hsl)a?\([-\d\s.,%/a-z]*\))$/i.test(value.trim());
+}
+
 /* ── reading the app's own tokens ───────────────────────────────────────── */
 
 /**
  * Categorical series colours. A fixed, validated set rather than tints of the
  * user's accent: an accent ramp cannot distinguish more than about three
  * classes, and it would change what a series MEANS when the learner changes
- * their accent. Each is run through `ensureContrast` against the live
+ * their accent. Eight hues, ordered so neighbours stay apart for a colour-blind
+ * reader, stepped separately for light and dark pages. Each is run through `ensureContrast` against the live
  * background before it is handed out.
  */
-export const SERIES_SEED = ['#3b82f6', '#f97316', '#10b981', '#a855f7', '#ef4444', '#14b8a6'];
+export const SERIES_SEED = {
+    light: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'],
+    dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'],
+};
 
 function cssVar(name: string, fallback: string): string {
     if (typeof document === 'undefined') return fallback;
@@ -355,7 +387,7 @@ export function readVisualPalette(themeKey: string): VisualPalette {
         accent: rgbToHex(ensureContrast(accentRgb, bgRgb)),
         accentFg: rgbToHex(ensureContrast(accentFgRgb, bgRgb, 4.5)),
         accent2: dark ? '#fbbf24' : '#b45309',
-        series: SERIES_SEED.map(c => rgbToHex(ensureContrast(parseColor(c)!, bgRgb))),
+        series: SERIES_SEED[dark ? 'dark' : 'light'].map(c => rgbToHex(ensureContrast(parseColor(c)!, bgRgb))),
     };
 }
 

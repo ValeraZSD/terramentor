@@ -247,12 +247,62 @@ function sanitizeEncoding(spec: Record<string, unknown>): void {
     }
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const layersOf = (spec: Record<string, unknown>) => (Array.isArray(spec.layer) ? spec.layer.filter(isObject) : []);
+
+/**
+ * The marks a chart draws, each with the data, transforms and channels it ends
+ * up with: a layer takes its parent's and adds its own, channel by channel, as
+ * Vega-Lite merges them. A chart without layers is its own single unit.
+ */
+export function chartUnits(spec: Record<string, unknown>): Record<string, unknown>[] {
+    if (!Array.isArray(spec.layer)) return [spec];
+    const shared = isObject(spec.encoding) ? spec.encoding : {};
+    return layersOf(spec).flatMap((layer) => {
+        const encoding: Record<string, unknown> = { ...shared };
+        for (const [channel, def] of Object.entries(isObject(layer.encoding) ? layer.encoding : {})) {
+            if (!isObject(def) || !isObject(shared[channel]) || 'value' in def) { encoding[channel] = def; continue; }
+            // A line at one value of a shared axis: its `datum` stands in for the field.
+            const { field, aggregate, bin, ...rest } = shared[channel] as Record<string, unknown>;
+            encoding[channel] = 'datum' in def ? { ...rest, ...def } : { ...(shared[channel] as object), ...def };
+        }
+        const steps = (s: Record<string, unknown>) => (Array.isArray(s.transform) ? s.transform : []);
+        return chartUnits({
+            ...layer,
+            data: layer.data ?? spec.data,
+            transform: layer.data ? steps(layer) : [...steps(spec), ...steps(layer)],
+            encoding,
+        });
+    });
+}
+
 /** First encoding channel still bound to nothing after repair, or null. */
 export function findEmptyEncodingChannel(spec: Record<string, unknown>): string | null {
-    for (const [name, def] of encodingChannels(spec)) {
-        if (isEmptyChannelDef(def)) return name;
+    for (const unit of chartUnits(spec)) {
+        for (const [name, def] of encodingChannels(unit)) {
+            if (isEmptyChannelDef(def)) return name;
+        }
     }
     return null;
+}
+
+/**
+ * A note laid over a chart (a line at a threshold, a word beside a peak) brings
+ * its own small data and inherits every shared channel, so it is asked for a
+ * colour or an x it has no field for and lands on the axis edge. It lets go of
+ * the shared channels its own rows cannot fill.
+ */
+function releaseUnfilledChannels(spec: Record<string, unknown>): void {
+    const shared = encodingChannels(spec);
+    for (const layer of layersOf(spec)) {
+        const own = layer.data ? availableFields(layer) : null;
+        if (!own) continue;
+        const encoding = isObject(layer.encoding) ? { ...layer.encoding } : {};
+        for (const [channel, def] of shared) {
+            if (!(channel in encoding) && typeof def.field === 'string' && !own.has(def.field)) encoding[channel] = null;
+        }
+        layer.encoding = encoding;
+    }
 }
 
 /**
@@ -312,17 +362,21 @@ function availableFields(spec: Record<string, unknown>): Set<string> | null {
 export function findUnboundEncodingField(
     spec: Record<string, unknown>,
 ): { field: string; available: string[] } | null {
-    const available = availableFields(spec);
-    if (!available) return null;
-    for (const field of referencedFields(spec)) {
-        if (!available.has(field)) return { field, available: [...available] };
+    for (const unit of chartUnits(spec)) {
+        const available = availableFields(unit);
+        if (!available) continue;
+        for (const field of referencedFields(unit)) {
+            if (!available.has(field)) return { field, available: [...available] };
+        }
     }
     return null;
 }
 
 function isValidTransform(t: unknown): boolean {
     if (!t || typeof t !== 'object' || Array.isArray(t)) return false;
-    const ops = Object.keys(t).filter((k) => TRANSFORM_OPS.has(k));
+    let ops = Object.keys(t).filter((k) => TRANSFORM_OPS.has(k));
+    // A regression or a density also takes an `extent`: the range it is drawn over.
+    if (ops.length > 1) ops = ops.filter((k) => k !== 'extent');
     if (ops.length !== 1) return false; // must be exactly one operation type
     if (ops[0] === 'aggregate') {
         const agg = (t as Record<string, unknown>).aggregate;
@@ -393,9 +447,9 @@ export function qualifyDatumFields(expr: string, fields: ReadonlySet<string>): s
 }
 
 /** Apply the above to every expression a transform can carry. */
-function qualifyTransformExpressions(spec: Record<string, unknown>): void {
+function qualifyTransformExpressions(spec: Record<string, unknown>, inherited: ReadonlySet<string>): void {
     if (!Array.isArray(spec.transform)) return;
-    const fields = declaredFieldNames(spec);
+    const fields = new Set([...inherited, ...declaredFieldNames(spec)]);
     if (!fields.size) return;
     for (const t of spec.transform) {
         if (!t || typeof t !== 'object') continue;
@@ -406,7 +460,7 @@ function qualifyTransformExpressions(spec: Record<string, unknown>): void {
     }
 }
 
-export function normalizeVegaLite(spec: Record<string, unknown>): Record<string, unknown> {
+export function normalizeVegaLite(spec: Record<string, unknown>, inherited: ReadonlySet<string> = new Set()): Record<string, unknown> {
     if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return spec;
 
     const out: Record<string, unknown> = {};
@@ -454,13 +508,32 @@ export function normalizeVegaLite(spec: Record<string, unknown>): Record<string,
     inferSequenceAs(out);
     // After inferSequenceAs: the sequence's field name has to be known before a
     // bare reference to it can be recognised as a field rather than a signal.
-    qualifyTransformExpressions(out);
+    qualifyTransformExpressions(out, inherited);
     sanitizeEncoding(out);
-    bindOrphanComputedField(out);
+    if (Array.isArray(out.layer)) {
+        // The same mistakes are made one level down.
+        const known = new Set([...inherited, ...declaredFieldNames(out)]);
+        const shared = isObject(out.encoding) ? out.encoding : {};
+        out.layer = layersOf(out).map((written) => {
+            const sorted = new Set(encodingChannels(written).filter(([, def]) => 'sort' in def).map(([channel]) => channel));
+            const layer = normalizeVegaLite(written, known);
+            for (const [channel, def] of encodingChannels(layer)) {
+                const above = shared[channel];
+                // The order the shared axis was given stands, unless this layer names its own.
+                if (isObject(above) && 'sort' in above && !sorted.has(channel)) delete def.sort;
+                // `{axis: null}` on a word laid over the chart maps nothing and is not meant to.
+                if (!isObject(above) && isEmptyChannelDef(def) && !('type' in def)) delete (layer.encoding as Record<string, unknown>)[channel];
+            }
+            return layer;
+        });
+        releaseUnfilledChannels(out);
+    } else {
+        bindOrphanComputedField(out);
+    }
 
     // Models emit <br/> in titles; Vega renders it literally. Vega's multiline
     // title is an array of strings, so split on <br/> instead.
-    out.title = fixMultilineTitle(stripTitleLatex(out.title));
+    if ('title' in out) out.title = fixMultilineTitle(stripTitleLatex(out.title));
 
     return out;
 }
