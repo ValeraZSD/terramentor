@@ -1822,10 +1822,9 @@ function sayCourseChanged(was: Project | undefined, now: Project, updates: Proje
     };
     if (updates.status && was && from !== to) {
         addToast('success', i18n.t(COURSE_MOVED[to], { name: now.name }), undefined, { label: i18n.t('Undo'), run: undo });
-    } else if ('deadline' in updates || 'start_date' in updates) {
-        addToast('success', i18n.t('Plan saved'));
     } else if (Object.keys(updates).some(field => !ON_THE_CARD.includes(field))) {
-        addToast('success', i18n.t('Changes to "{{name}}" saved', { name: now.name }));
+        const dates = 'deadline' in updates || 'start_date' in updates;
+        addToast('success', dates ? i18n.t('Plan saved') : i18n.t('Changes to "{{name}}" saved', { name: now.name }));
     }
 }
 
