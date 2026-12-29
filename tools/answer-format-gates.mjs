@@ -333,7 +333,7 @@ const TYPED_NUMBERS = [
     ['½', 0.5], ['3½', 3.5], ['-2¾', -2.75], ['1⁄2', 0.5],
     ['v = 9.81', 9.81], ['x=5', 5], ['x = -3', -3], ['F_net = 12 N', 12], ['f(2) = 3 1/2', 3.5], ['≈ 9.8', 9.8], ['v = s/t = 4', 4],
     ['1 000 000', 1e6], ["1'000", 1000], ['1\u202f000\u00a0000', 1e6], ['1.234,56', 1234.56], ['1,234.56', 1234.56], ['1,000,000', 1e6], ['12,34,567', 1234567], ['3.141 592 65', 3.14159265],
-    ['1,250', 1.25, 1250], ['1.250', 1.25, 1250], ['-1,250', -1.25, -1250], ['x = 1,250', 1.25, 1250], ['12.500 kg', 12.5, 12500], ['2 x 105', 2e5, 210], ['9.81 × 102', 981, 1000.62], ['1.5/1,250', 1.2, 0.0012],
+    ['€ 1.250,-', 1250], ['1,250.-', 1250], ['12.500,--', 12500], ['1.000.000,-', 1000000], ['1.250.-', 1.25, 1250], ['1.250,', 1.25, 1250], ['1,250', 1.25, 1250], ['1.250', 1.25, 1250], ['-1,250', -1.25, -1250], ['x = 1,250', 1.25, 1250], ['12.500 kg', 12.5, 12500], ['2 x 105', 2e5, 210], ['9.81 × 102', 981, 1000.62], ['1.5/1,250', 1.2, 0.0012],
     ['3.0 × 10^8', 3e8], ['3 · 10⁸ m/s', 3e8], ['2*10^-3', 0.002], ['6,02E23', 6.02e23], ['10^3', 1000], ['10⁻²', 0.01], ['10⁻2', 0.01], ['1,250 × 10^3', 1250, 1250000], ['1,250e3', 1250, 1250000], ['1,234,567/1,234', 1234567 / 1234],
     ['9.8 m/s^2', 9.8], ['4 kg m s-2', 4], ['50%', 50], ['50٪', 50], ['20 °C', 20], ['$5', 5], ['-€5,50', -5.5], ['٣٫٥', 3.5], ['３．５', 3.5],
     ...['abc', '1/0', '-', 'v =', '2x = 10', 'x + 1 = 5', 'x- 1 = 4', 'x != 5', 'y = 3x', '1,250 × 105', '0.234 5/6', '3 1', '1,000,00', '2.5.5', '3 or 4', '5-3', '2 + 3', '5 × 3', '12:30', '3 5/2', '2 100/300', '3π', '2^3',
@@ -347,7 +347,8 @@ for (const [typed, value, other = null] of TYPED_NUMBERS) {
     check(`${JSON.stringify(typed.slice(0, 20))} is ${value === null ? 'not one number' : value}${other === null ? '' : ` or ${other}`}, and marked so on both sides`,
         (read?.value ?? null) === value && (read?.other ?? null) === other && verdicts, JSON.stringify(read));
 }
-check('"1,25" is not an answer to 125, and a key typed as it is stored is', marked(125, '1,25') === 'false,false' && marked('3×10⁸', '3×10⁸') === 'true,true');
+check('"1,25" is not an answer to 125, and a key typed as it is stored is', marked(125, '1,25') === 'false,false' && marked('3×10⁸', '3×10⁸') === 'true,true'
+    && !gradeLocally({ type: 'numeric', correct_answer: 5, tolerance: 0 }, ''));
 
 // The box: what it says, and what it asks before the answer is marked.
 // React looks for a window when it loads, so there is one first.
@@ -381,6 +382,7 @@ for (const [why, text, style, course, said] of [
     ['a typed unit is read back in the question\'s', '1.5 km', POINT, 'en', 'read 1.5\u00a0m'],
     ['the question\'s own unit is not', '1.5 m', POINT, 'en', 'plain'],
     ['a comma before three digits is asked about in English', '1,250', POINT, 'en', 'ask 1250=1250 1.25=1,250'],
+    ['a comma left at the end is asked about even where a point is the decimal mark', '1.250,', POINT, 'en', 'ask 1250=1250, 1.25=1.250,'],
     ['and is a decimal where both the reader and the course write it so', '1,250', COMMA, 'nl', 'plain'],
     ['but asked when only one of them does', '1,250', COMMA, 'en', 'ask 1250=1250 1,25=1,250'],
     ['a point before three digits is asked about in Dutch', '1.250', COMMA, 'nl', 'ask 1250=1250 1,25=1.250'],

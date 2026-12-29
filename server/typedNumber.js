@@ -116,7 +116,13 @@ export function typedNumber(raw) {
     // "y = 3x" is a line, not the number 3.
     if (s !== whole && /\d ?[xyz]$/i.test(s)) return null;
     // "≈ 9.8", "5,-" (five euros flat), a closing full stop.
-    s = s.replace(/^[=~≈≃]+ ?/, '').replace(/[.,]-+$/, '').replace(/[.,;]$/, '');
+    s = s.replace(/^[=~≈≃]+ ?/, '')
+        // "1.250,-": the mark before the dash is the decimal one, so the other only parts thousands.
+        .replace(/(^|[^\d.,])([1-9]\d{0,2}([.,])\d{3}(?:\3\d{3})*)([.,])-+$/, (all, before, n, parts, last) => (parts === last ? all : before + n.replace(/\D/g, '')))
+        .replace(/[.,]-+$/, '');
+    // "1.250,": a stray comma, or the decimal one with nothing after it. No reader's own mark settles that.
+    const unsure = /\.\d{3},$/.test(s);
+    s = s.replace(/[.,;]$/, '');
     const front = /^([-+]?) ?[$€£¥₽₴₹]? ?([-+]?) ?/.exec(s) ?? ['', '', ''];
     if (front[1] && front[2]) return null;
     s = s.slice(front[0].length);
@@ -179,5 +185,5 @@ export function typedNumber(raw) {
             // The mark in doubt: "1.5/1,250" turns on the comma.
             (first.thousands === null && under.thousands !== null ? under.mark : first.mark) || under.mark);
     }
-    return read(first.value, first.thousands, rest, first.mark);
+    return read(first.value, first.thousands, rest, unsure ? '' : first.mark);
 }
