@@ -50,8 +50,7 @@ import ProgressBar from '../ui/ProgressBar';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { cx } from '../ui/vocabulary';
 import CreationScene, { type SceneFrame } from './CreationScene';
-import { listFormat } from '../../utils/locale';
-import { useLeftOut } from './LeftOutParts';
+import { ChangeParts, useLeftOut } from './LeftOutParts';
 import { stoppedWords, useRunProgress } from './CreationProgress';
 import RunDetails from './RunDetails';
 import { globeInk } from './globe/globeInk';
@@ -702,7 +701,10 @@ function RunScreen({ run }: { run: CreationRun }) {
                                     <p className={cx('min-h-6 text-body font-semibold tabular-nums', tight ? 'mt-1.5' : 'mt-2')}>{meta}</p>
                                     {run.status === 'complete' && !landing && leftOut.length > 0 && (
                                         // Named here, since the way on goes past the Outline, which lists them all.
-                                        <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: listFormat(leftOut.map(isolate)) })}</p>
+                                        <>
+                                            <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: leftOut.map(isolate).join('\u00a0· ') })}</p>
+                                            {run.projectId != null && <ChangeParts projectId={run.projectId} look={{ style: chip.style, className: cx(hover, 'mt-2') }} />}
+                                        </>
                                     )}
                                 </>
                             )}

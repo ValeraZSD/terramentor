@@ -150,6 +150,7 @@ const RUNS = {
     'stopped, then continued': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), stopAt: 15.2, again: 19 },
     'the picture made anew on the way': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), anew: [2.6, 9.4, 15.4, 23.7, 41.2] },
     'a phase taken out on the way': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), without: [16, 'c3'] },
+    'the words grown over it': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), openAt: 90, under: true },
     'motion reduced': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), env: { still: true } },
 };
 
@@ -167,12 +168,13 @@ const ashore = (L) => {
 };
 
 /** One whole run, 60 frames a second: where the boat is in every one of them. */
-function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, again = Infinity, upTo = Infinity, anew = [], without }) {
+function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, again = Infinity, upTo = Infinity, anew = [], without, under }) {
     const told = {};
     const gl = card(told);
     const P = PAGES[page];
     const make = (boat) => createIslands({ width: P.w * P.dpr, height: P.h * P.dpr }, { ...envOf(page, env), gl, boat });
-    let scene = make(null);
+    // Where a picture with more sea left the boat: the page's words begin above it now.
+    let scene = make(under ? { x: 0.5, y: (P.quiet.y + 24) / P.h, w: P.w, h: P.h, a: 0, v: 0, rtl: false } : null);
     // The scene's own camera, so that a place on the sea is a place on the screen.
     const { field, w, h } = P, tall = field.w < field.h * 1.15;
     const U = 100 * Math.min(2.4, Math.max(0.7, Math.sqrt((field.w * field.h) / (tall ? 217000 : 716800))));
@@ -256,6 +258,7 @@ function numbers({ frames, page }) {
         if (b.x < ship * 0.4 || b.x > P.w - ship * 0.4 || b.y < ship * 0.8 || b.y > P.h) o.off++;
     }
     o.gone = lost;
+    o.under = L.at(-1).y - P.quiet.y;
     // The last stretch of the run: it has arrived and lies still.
     const E = L.slice(-90);
     o.still = Math.max(...E.map(f => Math.hypot(f.x - E[0].x, f.y - E[0].y))) + Math.max(...E.map(f => turn(E[0].a, f.a)));
@@ -325,6 +328,7 @@ for (const page of Object.keys(PAGES)) {
         check(`${o.name}: it gathers way and loses it gently`, o.jerk <= 0.012, `${(o.jerk * 100).toFixed(1)}% of its length from one frame to the next`);
         check(`${o.name}: it stays on the picture`, o.off === 0, `${o.off} frames`);
         if (RUNS[o.name].upTo) check(`${o.name}: the glints on the water never jump`, SHIFTS.length > 8 && o.glint < 0.01, `${(o.glint * 100).toFixed(0)}% of a tile in one frame at ${o.glintAt.toFixed(1)} s`);
+        check(`${o.name}: it ends clear of the words`, o.under < 0, `${o.under.toFixed(0)} px under their top`);
         if (!RUNS[o.name].upTo) check(`${o.name}: at the end it lies still`, o.still < 0.5, o.still.toFixed(2));
     }
 }

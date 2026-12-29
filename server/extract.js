@@ -373,6 +373,15 @@ export function parseOfficeIsolated(kind, buffer, { heapMb = OFFICE_PARSE_HEAP_M
     });
 }
 
+/** A stored PDF's outline and title alone, for building its source map again; null when it cannot be opened. */
+export async function pdfStructure(buffer) {
+    try {
+        const PDFParse = await parser('PDFParse');
+        const pdf = new PDFParse({ ...PDF_LOAD_OPTIONS, data: buffer });
+        try { return await readPdfStructure(pdf); } finally { await pdf.destroy(); }
+    } catch { return null; }
+}
+
 async function extractPdf(buffer) {
     const PDFParse = await parser('PDFParse');
     const pdf = new PDFParse({ ...PDF_LOAD_OPTIONS, data: buffer });
