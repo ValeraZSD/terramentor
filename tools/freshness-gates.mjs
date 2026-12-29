@@ -344,7 +344,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     {
         const [code, wasm] = ['/assets/study-engine-1a.js', '/assets/study-sqlite-1a.wasm'];
         const locale = (name) => ({ type: 'chunk', isEntry: false, imports: [], facadeModuleId: `Z:/app/src/locales/${name}.json`, viteMetadata: { importedCss: new Set() } });
-        const { source } = emit({ ...bundleOf('assets/index-1.js'), [code.slice(1)]: { type: 'asset' }, [wasm.slice(1)]: { type: 'asset' }, 'assets/nl-1a.js': locale('nl'), 'assets/ja-1a.js': locale('ja') });
+        const { source } = emit({ ...bundleOf('assets/index-1.js'), [code.slice(1)]: { type: 'asset' }, [wasm.slice(1)]: { type: 'asset' }, 'assets/nl-1a.js': locale('nl'), 'assets/ja-1a.js': locale('ja'), 'assets/zh-1a.js': locale('zh'), 'assets/zh-Hant-1a.js': locale('zh-Hant') });
         const CACHE = `terramentor-${source.match(/const BUILD = '(\w+)'/)[1]}`;
         check('the worker knows the engine\'s two files', JSON.parse(source.match(/const ENGINE = (\[.*?\]);/)[1]), [code, wasm]);
         ok('...and does not precache them', !/study-/.test(source.match(/const PRECACHE = (\[.*?\]);/s)[1]));
@@ -419,6 +419,12 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const dutch = device({ 'terramentor-old': ['/', '/assets/nl-0z.js'] }, fine);
         await dutch.run('install');
         check('an update brings the language this device uses, and no other', dutch.files(CACHE).filter((p) => /\/(nl|ja)-/.test(p)), ['/assets/nl-1a.js']);
+
+        for (const [had, brings] of [['zh-Hant-0z', 'zh-Hant-1a'], ['zh-0z', 'zh-1a'], ['zh-Abcd-efg', 'zh-1a']]) {
+            const chinese = device({ 'terramentor-old': ['/', `/assets/${had}.js`] }, fine);
+            await chinese.run('install');
+            check(`...of the two Chinese files, the one it uses (${brings})`, chinese.files(CACHE).filter((p) => /\/(nl|ja|zh)-/.test(p)), [`/assets/${brings}.js`]);
+        }
 
         // What a first visit loaded before there was a worker, and what an install left out.
         const first = '/assets/index-1.js';

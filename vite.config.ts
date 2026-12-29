@@ -16,6 +16,7 @@ import { reloadWaterPlugin } from './tools/vite-plugin-reload-water.mjs';
 import { startScreenPlugin } from './tools/vite-plugin-start-screen.mjs';
 // @ts-expect-error — plain-JS build plugins, deliberately not typed
 import { threeClassicPlugin } from './tools/vite-plugin-three.mjs';
+import { stageLibrariesPlugin } from './tools/vite-plugin-stage.mjs';
 // @ts-expect-error — plain-JS build plugins, deliberately not typed
 import { buildIdPlugin } from './tools/vite-plugin-build-id.mjs';
 // @ts-expect-error — plain-JS, shared with tools/worktree-setup.mjs
@@ -40,7 +41,7 @@ const https = fs.existsSync(keyPath) && fs.existsSync(certPath)
     : undefined;
 
 export default defineConfig({
-    plugins: [react(), runnerWorkerPlugin(), threeClassicPlugin(), studyEnginePlugin(), startScreenPlugin(), buildIdPlugin(), reloadWaterPlugin(), serviceWorkerPlugin(), compressPlugin()],
+    plugins: [react(), runnerWorkerPlugin(), threeClassicPlugin(), stageLibrariesPlugin(), studyEnginePlugin(), startScreenPlugin(), buildIdPlugin(), reloadWaterPlugin(), serviceWorkerPlugin(), compressPlugin()],
     resolve: {
         alias: [
             // function-plot's two formula samplers compile each formula into

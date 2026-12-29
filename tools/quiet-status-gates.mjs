@@ -581,7 +581,7 @@ section('a job started from Settings is watched there, so no notice says it star
         const start = files();
         await flush(2100);
         const middle = files();
-        const connected = /connected/.test(el.textContent);
+        const connected = /Connected/.test(el.textContent);
         await flush(2100);
         check('the count starts over with the press and moves by itself until every file is in', start === '0' && middle === '4' && files() === '8', `${start} → ${middle} → ${files()}`);
         check('the model stays "connected" while the count is read', connected);
@@ -743,7 +743,7 @@ section('a pasted reply answers on its own page');
     world({ api: { authoringPhases: async () => ({ phases: [{ id: 1, title: 'Sky', leaves: 2, withMaterial: 0 }] }), materialBrief: async () => ({ prompt: 'Write', leaves: 2 }), mergeMaterial: async () => reply } });
     await mounted('MaterialPassPanel', h(bundled.MaterialPassPanel, { projectId: 1 }), async (el) => {
         await type([...el.querySelectorAll('textarea')].at(-1), '{"leaves":[]}');
-        await press(buttons(el).find((b) => /to add it/.test(b.textContent)));
+        await press(buttons(el).find((b) => /Add this reply/.test(b.textContent)));
         check('what was added, and what was not, stands in the box below, and both are heard', toasts.length === 0 && /Added 6 readings/.test(el.textContent) && /no such topic/.test(el.textContent) && /Added 6 readings.*Not added \(1\): Orbits/.test(await heard()), `${said()} / ${await heard()}`);
     });
 }
@@ -796,6 +796,7 @@ const REASONS = {
     'components/feed/AboutYouCard.tsx': [1, 'the card leaves with the press; says from when the answer is used'],
     'components/covers/CoverEditor.tsx': [1, 'cards were added and the next picture is up, so the page that lists them is out of sight'],
     // The end of a wait the reader may have left.
+    'components/creation/CourseParts.tsx': [2, 'the dialog closes and the outline it changed is behind it; the first carries Undo'],
     'components/creation/creationRuns.ts': [1, 'a course is ready, said only when its run is not on the screen'],
     'components/dashboard/FindPhotosTool.tsx': [1, 'a search of minutes is over; its row leaves with it'],
     'components/settings/AISettings.tsx': [1, 'a model download of minutes is over'],

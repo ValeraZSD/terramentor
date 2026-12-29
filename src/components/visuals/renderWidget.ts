@@ -6,7 +6,11 @@ import {
 import { WIDGET_TOUCH_CSS, WIDGET_TOUCH_JS } from './widgetTouch';
 import { WIDGET_SLIDER_CSS, WIDGET_SLIDER_JS } from './widgetSliders';
 import { SANDBOX_LOCKDOWN_JS } from './sandboxLockdown';
+import {
+    buildStageDoc, isStageBuild, loadStage, needsReopenForTheme, stageThemeCss, FRAME_ACTIVITY_JS, FRAME_ATTEMPTS_JS, type ProbeNote, type StageProbe,
+} from './widgetStage';
 import { showInSandbox } from './sandboxFrame';
+import { NO_WEBGL, webgl2Missing } from './webgl';
 import { useStore, themeKeyOf } from '../../store';
 import { api } from '../../api';
 import { createAnswerClock } from '../../utils/answerClock';
@@ -48,15 +52,22 @@ import { VisualUndrawnError, isUndrawnError, isConnectionFailure, declinedReason
  * it and the two cannot then disagree; falls back to the browser default when
  * the root carries no explicit size (a probe iframe, a test harness).
  */
-function hostRootFontCss(): string {
-    const px = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    return widgetRootFontCss(px);
-}
+const hostRootPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
+const hostRootFontCss = () => widgetRootFontCss(hostRootPx());
 
 const MAX_HEIGHT = 640;
+/** A stage build is told about 800 px; the rest is for a page that wraps on a phone. */
+const STAGE_MAX_HEIGHT = 1000;
 const MIN_HEIGHT = 160;
+/** The hidden check's width for a stage build: what the brief calls a computer's. */
+const PROBE_WIDTH = 760;
+const OLD_PROBE_WIDTH = 640;
 const PROBE_TIMEOUT_MS = 8000;
 const PROBE_GRACE_MS = 700;
+/** A stage build says every second that it is alive: this long without a word is a hang. */
+const STAGE_PROBE_TIMEOUT_MS = 25_000;
+/** Its first word, and how long a page that is only slow may go on. */
+const STAGE_PROBE_MAX_MS = 60_000;
 
 /** The spec is plain labeled prose — reject empty/code-shaped blocks with a repairable message. */
 function validateSpec(spec: string): void {
@@ -84,8 +95,14 @@ function specTitle(spec: string): string {
  * parent via postMessage. In probe mode it additionally shims
  * requestAnimationFrame (hidden iframes get no rAF ticks — the p5 lesson) and
  * delivers an ok/error verdict after a grace window.
+ *
+ * This is the older frame, for builds made as one plain script and recoloured
+ * by the host. A build made for the stage gets its own (widgetStage.ts).
  */
-export function buildWidgetDoc(html: string, token: string, opts: { probe: boolean; palette: VisualPalette }): string {
+export function buildWidgetDoc(html: string, token: string, opts: { probe: boolean | StageProbe; palette: VisualPalette }): string {
+    if (isStageBuild(html)) {
+        return buildStageDoc(html, token, { probe: opts.probe === true ? 'quick' : opts.probe, palette: opts.palette, rootPx: hostRootPx() });
+    }
     const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:;">';
     const raf = opts.probe
         ? 'window.requestAnimationFrame=function(cb){return window.setTimeout(function(){cb(performance.now());},33);};window.cancelAnimationFrame=window.clearTimeout;'
@@ -118,23 +135,8 @@ export function buildWidgetDoc(html: string, token: string, opts: { probe: boole
         if(el)el.textContent=e.data.css;
         if(window.__wtRetheme)window.__wtRetheme(e.data.palette);
     });`;
-    // The study clock counts time while the learner is USING the page, and a
-    // widget is its own document: its slider drags never reach the app's
-    // listeners. So the frame says it is being used, at most once a second.
-    const activity = opts.probe ? '' : `
-    var lastActive=0;
-    function active(){var n=Date.now();if(n-lastActive<1000)return;lastActive=n;send('active');}
-    ['pointerdown','pointermove','keydown','wheel','input','touchstart'].forEach(function(t){window.addEventListener(t,active,{capture:true,passive:true});});`;
-    // An answer the learner gave inside the widget (a prediction, a value
-    // set, a step taken), posted by the build as reportAttempt({ response,
-    // measures }). Plain data only; the host caps how often and how many.
-    // The probe gets a silent one, so a build that calls it verifies.
-    const attempts = opts.probe ? 'window.reportAttempt=function(){};' : `
-    window.reportAttempt=function(a){
-        if(!a||typeof a!=='object')return;
-        try{send('attempt',{response:a.response===undefined?null:JSON.parse(JSON.stringify(a.response)),
-            measures:a.measures&&typeof a.measures==='object'&&!Array.isArray(a.measures)?JSON.parse(JSON.stringify(a.measures)):null});}catch(e){}
-    };`;
+    const activity = opts.probe ? '' : FRAME_ACTIVITY_JS;
+    const attempts = opts.probe ? 'window.reportAttempt=function(){};' : FRAME_ATTEMPTS_JS;
     const harness = `(function(){
     var TOKEN=${JSON.stringify(token)};
     var reported=false;
@@ -173,7 +175,7 @@ export function buildWidgetDoc(html: string, token: string, opts: { probe: boole
     return `<!doctype html><html><head>${inject}</head>${html.replace(/^﻿/, '')}${tail}`;
 }
 
-type SandboxMessage = { __widget?: string; type?: string; message?: string; h?: number; response?: unknown; measures?: Record<string, unknown> | null };
+type SandboxMessage = { __widget?: string; type?: string; message?: string; no3d?: boolean; h?: number; notes?: ProbeNote[]; picture?: string; response?: unknown; measures?: Record<string, unknown> | null };
 
 /** A widget's attempts sent on per mount, and the least time between two (ms): a build that posts in a loop is cut off. */
 const ATTEMPTS_PER_MOUNT = 50;
@@ -186,31 +188,77 @@ function buildHash(html: string): string {
     return (h >>> 0).toString(16).padStart(8, '0');
 }
 
-/** Execute the build in a hidden probe iframe until it reports ok/error or times out. */
-function probeWidget(doc: string, token: string): Promise<{ h: number }> {
+const pageShown = () => new Promise<void>((resolve) => {
+    const look = () => {
+        if (document.visibilityState === 'hidden') return;
+        document.removeEventListener('visibilitychange', look);
+        resolve();
+    };
+    document.addEventListener('visibilitychange', look);
+    look();
+});
+
+/** What the hidden run found: the page's height, and what works but could be better. */
+type ProbeResult = { h: number; notes: ProbeNote[]; picture: string };
+
+/**
+ * Execute the build in a hidden probe iframe until it reports ok/error or times
+ * out. `full` also works its controls and looks at it phone-wide
+ * (widgetStage.ts); a build for the older frame has the quick check only. The
+ * run ends with `signal`: a page that was left does not go on in the dark.
+ */
+export async function probeWidget(html: string, palette: VisualPalette, probeKind: StageProbe = 'quick', signal?: AbortSignal): Promise<ProbeResult> {
+    await loadStage(html);
+    const stage = isStageBuild(html);
+    const token = Math.random().toString(36).slice(2);
+    const doc = buildWidgetDoc(html, token, { probe: probeKind, palette });
+    const timeout = stage ? STAGE_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS;
+    // A build takes minutes and the reader may be in another tab, where timers
+    // come once a second: the check waits for them rather than timing out.
+    if (stage) await pageShown();
+    signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
         const probe = document.createElement('iframe');
         probe.setAttribute('sandbox', 'allow-scripts');
-        probe.style.cssText = 'position:fixed;left:-10000px;top:0;width:640px;height:640px;visibility:hidden;';
+        // Inside the window, unseen. Off to the side it hardly runs: Chromium
+        // gives a sandboxed frame outside the window one timer tick a second
+        // (measured in Edge: 4 in three seconds, 247 here), so an animation
+        // loop was passed after a frame or two. See-through, not `hidden`:
+        // Chrome does not tell a hidden frame that it became narrower.
+        probe.style.cssText = `position:fixed;left:0;top:0;width:${stage ? PROBE_WIDTH : OLD_PROBE_WIDTH}px;height:640px;opacity:0;pointer-events:none;z-index:-1;`;
+        probe.inert = true;
         const finish = (fn: () => void) => {
             window.removeEventListener('message', onMessage);
+            signal?.removeEventListener('abort', onAbort);
             stopShowing();
             clearTimeout(timer);
             probe.remove();
             fn();
         };
+        const onAbort = () => finish(() => reject(signal?.reason));
         const onMessage = (e: MessageEvent<SandboxMessage>) => {
             if (!e.data || e.data.__widget !== token || e.source !== probe.contentWindow) return;
-            if (e.data.type === 'ok') finish(() => resolve({ h: e.data.h || 380 }));
-            else if (e.data.type === 'error') finish(() => reject(new Error(e.data.message || 'the widget failed to run.')));
+            const { type, h, notes, picture, message, no3d } = e.data;
+            if (type === 'narrow') probe.style.width = '360px';
+            else if (type === 'alive') { if (Date.now() - opened < STAGE_PROBE_MAX_MS) again(timeout); }
+            else if (type === 'ok') finish(() => resolve({ h: h || 380, notes: notes ?? [], picture: picture ?? '' }));
+            else if (type === 'error') {
+                // It asked for 3D and got none, on a device that has none. What a worker asked for is not seen.
+                const asked = no3d || (stage && /OffscreenCanvas|transferControlToOffscreen/.test(html) && /webgl/i.test(html));
+                finish(() => reject(new Error(asked && webgl2Missing() ? NO_WEBGL : message || 'the widget failed to run.')));
+            }
         };
-        const timer = setTimeout(
-            () => finish(() => reject(new Error('the widget did not finish initialising within 8s — avoid long or infinite loops outside requestAnimationFrame.'))),
-            PROBE_TIMEOUT_MS,
-        );
+        const giveUp = () => (stage && document.visibilityState === 'hidden'
+            ? pageShown().then(() => again(timeout))
+            : finish(() => reject(new Error(`the widget did not finish initialising within ${timeout / 1000}s — avoid long or infinite loops outside requestAnimationFrame.`))));
+        const opened = Date.now();
+        // Until the frame's first word nothing of the build has run: a busy computer is not its fault.
+        let timer = setTimeout(giveUp, stage ? STAGE_PROBE_MAX_MS : timeout);
+        const again = (ms: number) => { clearTimeout(timer); timer = setTimeout(giveUp, ms); };
         window.addEventListener('message', onMessage);
         const stopShowing = showInSandbox(probe, doc);
         document.body.appendChild(probe);
+        signal?.addEventListener('abort', onAbort);
     });
 }
 
@@ -236,17 +284,33 @@ function isAbort(e: unknown): boolean {
 }
 
 /**
+ * The build did not run HERE, through no fault of its own: a library that did
+ * not arrive, or a device that draws no 3D. No model can put that right, and
+ * another device may run it, so it is never sent back or written over.
+ */
+const notTheBuilds = (e: unknown) => isConnectionFailure(e) || (e instanceof Error && e.message === NO_WEBGL);
+
+/** What a build is asked for, on top of its spec (server/widgets.js). */
+type BuildAsk = { error?: string; previousHtml?: string; auto?: boolean; force?: boolean; improve?: boolean; picture?: string };
+
+/** Up to here the page is read on a phone. */
+const PHONE_WIDTH = 480;
+
+/**
  * Compile with exactly one error-feedback retry (so a render pass costs at
  * most two LLM builds). Each attempt is a queued server-side build followed by
  * verification-by-execution in the hidden probe; the retry feeds the failure —
  * and, when the probe caught it at runtime, the broken build itself — back to
  * the builder. `seed` starts from a known failure (a broken cached build).
+ * `made.html` is the last build stored on the way: all a caller may put an
+ * older one back over.
  */
 async function compileVerified(
     spec: string,
     ctx: VisualContext,
-    seed?: { error: string; previousHtml?: string },
-): Promise<string> {
+    seed?: BuildAsk,
+    made: { html?: string } = {},
+): Promise<{ html: string; h: number }> {
     // The first request carries `auto` unless the learner pressed Build: the
     // server may then decline (kind switched off, model gate, a failure this
     // model already had). A fix pass carries `error` and is never declined —
@@ -254,18 +318,24 @@ async function compileVerified(
     // A seed (a broken cached build) is also the FIRST request of this pass,
     // so it carries `auto` too: a heal the model already failed must not be
     // re-run on every render either.
-    let opts: { error?: string; previousHtml?: string; auto?: boolean } = { ...(seed ?? {}), auto: !ctx.requested };
+    let opts: BuildAsk = { ...(seed ?? {}), auto: !ctx.requested };
     let lastError = '';
+    // A first build that runs, kept while a better one is tried: the second
+    // must not take its place by being broken.
+    let working: { html: string; h: number } | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {
         let html: string;
+        let stored = false;
         try {
             const built = await api.compileWidget(spec, { ...opts, origin: ctx.origin }, progressReporter(ctx.onProgress, ctx.onBuildKey), ctx.signal);
             if (!built.html && built.declined) {
                 throw new VisualUndrawnError('widget', declinedReason(built.declined), built.lastError || '');
             }
-            ({ html } = built);
+            ({ html, cached: stored } = built);
+            made.html = html;
         } catch (e) {
             if (isUndrawnError(e)) throw e;
+            if (working && !isAbort(e)) return working;
             // Aborts and user-cancelled builds are final — never burn a retry on them.
             // So is a dropped connection: the build may have finished on the
             // server meanwhile, and a fix pass built against the network's
@@ -273,18 +343,32 @@ async function compileVerified(
             // shell resumes the render when the connection is back.
             if (isAbort(e) || (e as { cancelled?: boolean })?.cancelled || isConnectionFailure(e) || attempt === 1) throw e;
             lastError = e instanceof Error ? e.message : String(e);
-            opts = { error: lastError };
+            // A repair or a better version whose reply was refused is still one of
+            // that page: sent without it, a new widget would take its place.
+            opts = opts.previousHtml
+                ? { ...opts, auto: undefined, error: opts.error ? `${opts.error}\n${lastError}` : lastError }
+                : { error: lastError };
             ctx.onProgress?.(i18n.t("Not right yet. Building it again…"));
             continue;
         }
         try {
             ctx.onProgress?.(i18n.t("Verifying the widget…"));
-            const token = Math.random().toString(36).slice(2);
-            await probeWidget(buildWidgetDoc(html, token, { probe: true, palette: ctx.palette }), token);
-            return html;
+            // Built meanwhile by another page: shown as a stored build is, never made better unasked.
+            const { h, notes } = await probeWidget(html, ctx.palette, stored ? 'quick' : 'full', ctx.signal);
+            // Sideways scroll on a phone is worth a second build to a reader on one.
+            const worth = notes.filter((n) => n.kind === 'slow' || ctx.width <= PHONE_WIDTH);
+            if (!worth.length || attempt === 1) return { html, h };
+            working = { html, h };
+            opts = { error: worth.map((n) => n.text).join('\n'), previousHtml: html };
+            ctx.onProgress?.(i18n.t("Improving the widget…"));
         } catch (e) {
             if (isAbort(e)) throw e;
-            lastError = e instanceof Error ? e.message : String(e);
+            if (working) {
+                if (!notTheBuilds(e)) api.keepWidgetBuild(spec, working.html, made.html).catch(() => { });
+                return working;
+            }
+            if (notTheBuilds(e)) throw e;
+            lastError =e instanceof Error ? e.message : String(e);
             if (attempt === 1) {
                 // Built twice and would not run either time. The server cannot
                 // see a runtime failure, so it is told: the next UNASKED render
@@ -299,6 +383,13 @@ async function compileVerified(
     throw new Error(lastError || 'the widget build failed.');
 }
 
+/** The builder's or the frame's own words are for the console. */
+const staysAsItWas = (e: unknown) => {
+    console.error(e);
+    if (e instanceof Error && e.message === NO_WEBGL) return i18n.t("This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.");
+    return i18n.t("It couldn't be rebuilt, so the old one stays. Try again.");
+};
+
 type ThemeState = Pick<ReturnType<typeof useStore.getState>, 'theme' | 'pageTint' | 'accentColor'>;
 // What a widget's colours follow: the mode, the tint (a lavender page and a
 // cream one are both `light`) and the accent.
@@ -307,6 +398,12 @@ const currentPalette = () => {
     const s = useStore.getState();
     return readVisualPalette(themeKeyOf(s.theme, s.pageTint));
 };
+
+/** The version an improved widget was made from (or, gone back to that one, the improved one). */
+type OtherVersion = { html: string; h: number; newer: boolean };
+
+/** The last build of each spec that ran in this session: what comes back when a rebuild from a note does not run. */
+const ranHere = new Map<string, { html: string; h: number }>();
 
 /**
  * Mount the verified build as the visible sandboxed iframe. Registers its
@@ -321,7 +418,10 @@ function mountWidget(
     title: string,
     initialH: number,
     spec: string,
+    other?: OtherVersion,
+    note = '',
 ): void {
+    ranHere.set(spec, { html, h: initialH });
     const token = Math.random().toString(36).slice(2);
     // The spec is what the model wrote; this is what it was built into.
     ctx.onResolved?.(html);
@@ -329,16 +429,35 @@ function mountWidget(
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.title = title;
     frame.style.cssText = 'display:block;border:0;width:100%;';
-    frame.style.height = `${Math.max(MIN_HEIGHT, Math.min(initialH, MAX_HEIGHT))}px`;
+    // Where a later version goes: beside this one, wherever it is by then. The
+    // block draws into a loose element and moves the result onto the page, so
+    // `container` is off screen by the time anyone presses a button.
+    const place = () => frame.parentElement ?? container;
+    const stage = isStageBuild(html);
+    const fitted = (h: number) => `${Math.max(MIN_HEIGHT, h)}px`;
+    frame.style.height = fitted(initialH);
+    // Full screen (VisualBlock) lets it be as tall as the window, and picks the
+    // width at which a page of these proportions fills it.
+    frame.style.maxHeight = `var(--widget-max, ${stage ? STAGE_MAX_HEIGHT : MAX_HEIGHT}px)`;
+    const ratio = String(Math.max(initialH, MIN_HEIGHT) / (stage ? PROBE_WIDTH : OLD_PROBE_WIDTH));
+    frame.style.setProperty('--widget-ratio', ratio);
     // The display doc skips the probe verdict machinery; it just self-reports
     // its content height (initially and on every resize) so the frame fits.
     // The theme the document is built in, read here with its key rather than
     // taken from `ctx.palette`, which is the theme of the moment the render
     // began, a whole build ago. And whether it is running yet: a theme posted
     // before it runs reaches the empty shell and is lost.
-    const builtKey = widgetThemeKey(useStore.getState());
-    const stopShowing = showInSandbox(frame, buildWidgetDoc(html, token, { probe: false, palette: currentPalette() }));
+    let builtKey = '';
     let running = false;
+    let stopShowing = () => { };
+    const show = () => {
+        stopShowing();
+        running = false;
+        builtKey = widgetThemeKey(useStore.getState());
+        stopShowing = showInSandbox(frame, buildWidgetDoc(html, token, { probe: false, palette: currentPalette() }));
+    };
+    show();
+    let gone = false;
     const nodeId = ctx.origin?.nodeId ?? null;
     const build = buildHash(html);
     let sentAttempts = 0;
@@ -351,6 +470,11 @@ function mountWidget(
         // The learner is using the widget: the study clock hears it from here,
         // after the checks above, and from nowhere else.
         if (e.data.type === 'active') reportFrameActivity();
+        // A key pressed in the frame never reaches the page. Only for the block
+        // in full screen: in the page it would close the panel round it.
+        if (e.data.type === 'escape' && frame.closest('[aria-modal="true"].visual-block')) {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+        }
         // An answer given in the widget: practice, kept in the answer record
         // and never evidence (server/answerLog.js). Only where a topic is read.
         if (e.data.type === 'attempt' && nodeId != null) {
@@ -366,7 +490,7 @@ function mountWidget(
             }).catch(() => { });
         }
         if (e.data.type === 'size' && e.data.h) {
-            frame.style.height = `${Math.max(MIN_HEIGHT, Math.min(e.data.h, MAX_HEIGHT))}px`;
+            frame.style.height = fitted(e.data.h);
         }
         // Its first size report is sent on load, once its theme listener is in
         // place: if the theme changed while it was being handed over, say so now.
@@ -389,13 +513,19 @@ function mountWidget(
     // own setter, so read the palette on the next frame — otherwise this
     // races the write and re-themes to the colour being replaced.
     const sendTheme = () => requestAnimationFrame(() => {
+        if (gone) return;
         const next = currentPalette();
+        // A page that paints by script and does not listen is opened again: a
+        // dark picture on a light page is worse than a slider back at its start.
+        // In the same frame: a better version may be on its way to this place.
+        if (stage && needsReopenForTheme(html)) return show();
         frame.contentWindow?.postMessage(
             {
                 __widget: token,
                 type: 'theme',
-                css: widgetThemeCss(next) + hostRootFontCss(),
+                css: stage ? stageThemeCss(next, hostRootPx()) : widgetThemeCss(next) + hostRootFontCss(),
                 palette: widgetPalette(next),
+                dark: next.dark,
             },
             '*',
         );
@@ -409,69 +539,82 @@ function mountWidget(
     });
 
     live.off = () => {
+        gone = true;
         window.removeEventListener('message', onMessage);
         stopShowing();
         unsubscribe();
     };
 
-    // Rebuild, on demand. A widget that renders and runs is not necessarily a
-    // widget that WORKS — a plot that redraws itself identically at every
-    // slider setting throws nothing, probes clean and can only be judged by a
-    // person looking at it. The build is cached by spec, so without this the
-    // only way to get a second opinion would be to make the tutor write a
-    // different spec.
+    // Improve, on demand. A widget that renders and runs is not necessarily a
+    // good one, and only a person looking at it can say: no check sees that a
+    // picture is dull or its idea buried. The builder gets the page it made, a
+    // picture of it where the model can see, and what the hidden run noticed,
+    // and makes a better one. The version before stays one press away.
     const footer = document.createElement('div');
-    footer.className = 'flex items-center justify-end gap-3 pt-1';
-    const rebuild = document.createElement('button');
-    rebuild.type = 'button';
-    rebuild.className = 'text-xs font-mono text-slate-500 dark:text-slate-400 hover:text-accent-fg transition-colors';
-    rebuild.textContent = `↻ ${i18n.t("rebuild")}`;
-    rebuild.title = i18n.t("Build this widget again from its spec");
+    footer.style.setProperty('--widget-ratio', ratio);
+    footer.className = 'flex flex-wrap items-center justify-end gap-x-4 gap-y-1 pt-1';
+    const textButton = (label: string, hint: string, onPress: (b: HTMLButtonElement) => void) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'min-h-8 text-sm text-muted hover:text-accent-fg disabled:opacity-50 transition-colors';
+        b.textContent = label;
+        b.title = hint;
+        b.addEventListener('click', () => onPress(b));
+        return b;
+    };
     const status = document.createElement('div');
-    status.className = 'text-xs text-slate-500 dark:text-slate-400 tabular-nums';
-    rebuild.addEventListener('click', async () => {
-        rebuild.disabled = true;
-        rebuild.classList.add('opacity-50');
+    status.className = 'me-auto text-sm text-muted tabular-nums';
+    status.setAttribute('role', 'status');
+    status.textContent = note;
+    let otherButton: HTMLButtonElement | null = null;
+    const improve = textButton(i18n.t("Improve"), i18n.t("Ask your model for a better version of this widget"), async (button) => {
+        button.disabled = true;
+        // Going back now would be undone when the better one lands.
+        if (otherButton) otherButton.disabled = true;
+        const say = (m: string) => { status.textContent = m; };
+        const made: { html?: string } = {};
         try {
-            const { html: fresh } = await api.compileWidget(
-                spec, { force: true, origin: ctx.origin }, progressReporter(m => { status.textContent = m; }), ctx.signal,
-            );
-            // Every other path runs a build in the hidden probe before it is
-            // shown. A rebuild that throws when it runs must not take the
-            // place of the widget that works: it fails here, and the old frame
-            // stays on screen with the reason beside the button.
-            status.textContent = i18n.t("Verifying the widget…");
-            const probeToken = Math.random().toString(36).slice(2);
-            try {
-                await probeWidget(buildWidgetDoc(fresh, probeToken, { probe: true, palette: currentPalette() }), probeToken);
-            } catch (probeError) {
-                // The server stored this build when it finished, over the one
-                // on screen, so the cache now holds a build that does not run.
-                // Tell it, like every other path: the next unasked render of
-                // this spec then offers a button and names the failure, instead
-                // of paying for a heal pass against it.
-                if (!isAbort(probeError)) {
-                    api.reportVisualBuildFailure('widget', spec, probeError instanceof Error ? probeError.message : String(probeError)).catch(() => { });
-                }
-                throw probeError;
-            }
-            // The probe takes seconds; the block may have been left meanwhile,
+            say(i18n.t("Improving the widget…"));
+            const seen = isStageBuild(html)
+                ? await probeWidget(html, currentPalette(), 'picture', ctx.signal).catch(() => ({ picture: '' }))
+                : null;
+            const better = await compileVerified(spec, { ...ctx, requested: true, palette: currentPalette(), onProgress: say }, {
+                force: true,
+                ...(seen ? { improve: true, previousHtml: html, ...(seen.picture ? { picture: seen.picture } : {}) } : {}),
+            }, made);
+            // Building takes minutes; the block may have been left meanwhile,
             // and mounting into it would leave a listener and a store
             // subscription nobody removes.
             if (ctx.signal?.aborted) return;
-            status.textContent = '';
-            live.off?.();
-            live.off = null;
-            mountWidget(container, fresh, ctx, live, title, initialH, spec);
+            remount(better.html, better.h, { html, h: initialH, newer: false });
         } catch (e) {
             if (isAbort(e)) return;
-            console.error(e);
-            status.textContent = i18n.t("It couldn't be rebuilt, so the old one stays. Try again.");
-            rebuild.disabled = false;
-            rebuild.classList.remove('opacity-50');
+            // The server stored the new build when it finished, over the one on
+            // screen. What the learner still sees is what must come back.
+            if (made.html && !notTheBuilds(e)) api.keepWidgetBuild(spec, html, made.html).catch(() => { });
+            say(staysAsItWas(e));
+            button.disabled = false;
+            if (otherButton) otherButton.disabled = false;
         }
     });
-    footer.append(status, rebuild);
+    const remount = (nextHtml: string, h: number, before: OtherVersion) => {
+        live.off?.();
+        live.off = null;
+        mountWidget(place(), nextHtml, ctx, live, title, h, spec, before);
+    };
+    footer.append(status);
+    if (other) {
+        otherButton = textButton(
+            other.newer ? i18n.t("Newer version") : i18n.t("Previous version"),
+            i18n.t("Both are kept until you leave this page"),
+            () => {
+                api.keepWidgetBuild(spec, other.html).catch(() => { });
+                remount(other.html, other.h, { html, h: initialH, newer: !other.newer });
+            },
+        );
+        footer.append(otherButton);
+    }
+    footer.append(improve);
 
     container.replaceChildren(frame, footer);
 }
@@ -499,19 +642,45 @@ const renderWidget: VisualRenderer = async (el, code, ctx) => {
     // reports progress too.
     const cached = await api.compileWidget(spec, { cacheOnly: true }, progressReporter(ctx.onProgress, ctx.onBuildKey), ctx.signal);
     if (cached.html) {
-        const token = Math.random().toString(36).slice(2);
+        // A rebuild from the learner's note replaced a build that ran. If the
+        // new one does not, the one they had comes back.
+        // Left before the new one was tried, the server still has it.
+        const before = ranHere.get(spec)?.html || cached.before;
+        // Stored again only once a repair was tried and failed: a page that just
+        // could not show the new one leaves it for the device that can.
+        const goBack = async (why: unknown, over?: string) => {
+            if (!before || before === cached.html || isAbort(why)) throw why;
+            const { h } = await probeWidget(before, ctx.palette, 'quick', ctx.signal);
+            if (over) api.keepWidgetBuild(spec, before, over).catch(() => { });
+            mountWidget(el, before, ctx, live, title, h, spec, undefined, staysAsItWas(why));
+            return cleanup;
+        };
         try {
-            const { h } = await probeWidget(buildWidgetDoc(cached.html, token, { probe: true, palette: ctx.palette }), token);
-            mountWidget(el, cached.html, ctx, live, title, h, spec);
+            // Rebuilt from a note while the page was open: tried as a new build is,
+            // and the one it had stays a press away, as after Improve.
+            const had = ranHere.get(spec);
+            const { h } = await probeWidget(cached.html, ctx.palette, had && had.html !== cached.html ? 'full' : 'quick', ctx.signal);
+            mountWidget(el, cached.html, ctx, live, title, h, spec, had && had.html !== cached.html ? { ...had, newer: false } : undefined);
             return cleanup;
         } catch (e) {
             // The cache is written when the build finishes, BEFORE client-side
             // verification — a session that closed between the two can leave a
             // broken build behind. Heal it (with consent for history blocks).
+            if (isAbort(e)) throw e;
             const message = e instanceof Error ? e.message : String(e);
-            if (!mayBuild) throw new VisualUndrawnError('widget', 'broken', message);
-            const html = await compileVerified(spec, ctx, { error: message, previousHtml: cached.html });
-            mountWidget(el, html, ctx, live, title, 380, spec);
+            const here = notTheBuilds(e);
+            if (here || !mayBuild) {
+                const offer = here ? e : new VisualUndrawnError('widget', 'broken', message);
+                return goBack(e).catch((err) => { throw isAbort(err) ? err : offer; });
+            }
+            let healed;
+            const made: { html?: string } = {};
+            try {
+                healed = await compileVerified(spec, ctx, { error: message, previousHtml: cached.html }, made);
+            } catch (err) {
+                return goBack(err, notTheBuilds(err) ? undefined : made.html);
+            }
+            mountWidget(el, healed.html, ctx, live, title, healed.h, spec);
             return cleanup;
         }
     }
@@ -519,8 +688,8 @@ const renderWidget: VisualRenderer = async (el, code, ctx) => {
     // 2) Cache miss: build now (a reply that just finished, or a press) or
     // offer to. The offer names a failed last build of this spec.
     if (!mayBuild) throw new VisualUndrawnError('widget', cached.lastError ? 'failed' : 'consent', cached.lastError || '');
-    const html = await compileVerified(spec, ctx);
-    mountWidget(el, html, ctx, live, title, 380, spec);
+    const { html, h } = await compileVerified(spec, ctx);
+    mountWidget(el, html, ctx, live, title, h, spec);
     return cleanup;
 };
 

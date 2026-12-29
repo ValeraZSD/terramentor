@@ -22,7 +22,7 @@ import { useLanguages } from './ProjectFormFields';
 import {
     linkOf, liveOutcome, similarFront, shortCourseMade, shownAddress, PROJECT_FIELDS, type CardProposal, type CheckTarget, type CourseDraftProposal, type LinkProposal,
     type OutlineProposal, type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
-    type WordListProposal, type WrongProposal,
+    type SubjectDeckProposal, type WordListProposal, type WrongProposal,
 } from '../utils/assistantWrites';
 import { REPORT_FORMS } from '../utils/report';
 import { accentSolidTriplet } from '../utils/color';
@@ -34,7 +34,7 @@ import { k } from '../i18n';
 import { cx } from './ui/vocabulary';
 import { freeColour } from '../utils/freeColour';
 import { LANGUAGES, readLanguage } from '../../server/languageCatalog.js';
-import { WORD_ASK_MAX } from '../utils/wordList';
+import { DECK_PHOTO_MAX, WORD_ASK_MAX } from '../utils/wordList';
 import { taskStateKey } from '../utils/taskList';
 import { readReason } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
@@ -835,7 +835,7 @@ export function TopicChangeProposals({ topics, labels, turnKey }: { topics: Topi
 type OutlineOutcome = { state: 'applied' | 'undone'; editId: number; steps: OutlineStep[]; kept?: string[] };
 const outlineOutcomes = new Map<string, OutlineOutcome>();
 
-const HELD_STATUS: Record<string, string> = { in_progress: k("Started"), completed: k("Done"), skipped: k("Skipped") };
+const HELD_STATUS: Record<string, string> = { in_progress: k("Started"), completed: k("Completed"), skipped: k("Skipped") };
 
 /** What a topic holds of the learner's, in words: "Started · 3 cards met · Your notes". */
 function heldWords(t: TFunction, num: (n: number) => string, f: OutlineFacts | undefined): string | null {
@@ -1799,7 +1799,7 @@ const pressIds = new Map<string, string>();
  * Where choosing the words failed, the button asks for them again from here.
  */
 function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
-    proposal: WordListProposal; cardKey: string; source: string | null; ready: boolean; onOpen: (projectId: number) => void;
+    proposal: WordListProposal | SubjectDeckProposal; cardKey: string; source: string | null; ready: boolean; onOpen: (projectId: number) => void;
 }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
@@ -1829,6 +1829,8 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [place, tasks, projects.length]);
 
+    const subject = 'subject' in proposal ? proposal : null;
+    const most = subject?.pictures ? DECK_PHOTO_MAX : WORD_ASK_MAX;
     const nameOf = (code: string) => displayLanguage(code, LANGUAGES.find(l => l.code === code)?.name ?? code);
     const meaning = proposal.translateTo ?? readLanguage(uiLocale())?.code ?? 'en';
     const make = async () => {
@@ -1874,11 +1876,13 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
     }, [said]);
     const state = list
         ? list.running ? <ActionState tone="busy">{t("Making the deck…")}</ActionState>
-            : failed ? <ActionState tone="warning">{t("The words could not be chosen. Nothing is lost.")}</ActionState>
-            : list.choosing ? <ActionState tone="unsure">{t("The words are not chosen yet.")}</ActionState>
+            : failed ? <ActionState tone="warning">{t("The cards could not be chosen. Nothing is lost.")}</ActionState>
+            : list.choosing ? <ActionState tone="unsure">{t("The cards are not chosen yet.")}</ActionState>
                 : <>
-                    {(list.cards > 0 || list.words === 0) && <ActionState tone="done" plain={list.words > 0}>{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>}
-                    {list.words > 0 && <ActionState tone="unsure">{t("{{fmt}} words do not have a card yet.", { count: list.words, fmt: num(list.words) })}</ActionState>}
+                    {(list.cards > 0 || list.words === 0) && <ActionState tone="done" plain={list.words > 0 || !!list.photos}>{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>}
+                    {list.photos ? <ActionState tone="unsure">{t("{{fmt}} cards wait for a photo.", { count: list.photos, fmt: num(list.photos) })}</ActionState>
+                        : list.words > 0 && <ActionState tone="unsure">{subject ? t("{{fmt}} cards are not written yet.", { count: list.words, fmt: num(list.words) })
+                            : t("{{fmt}} words do not have a card yet.", { count: list.words, fmt: num(list.words) })}</ActionState>}
                 </>
         : !ready ? <ActionState plain>{t("Writing it needs an AI connection.")}</ActionState>
             : declined || ended === 'stopped' ? <ActionState plain>{t("Nothing was made.")}</ActionState>
@@ -1886,7 +1890,7 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
                     <ActionState tone="unsure">{t("You already have every word it came up with, so no deck was made.")}</ActionState>
                     <ActionState plain>{t("Ask for harder words or another topic.")}</ActionState>
                 </>
-                    : ended === 'none' ? <ActionState tone="unsure">{t("No words came back that could be used, so no deck was made.")}</ActionState> : null;
+                    : ended === 'none' ? <ActionState tone="unsure">{t("Nothing came back that could be used, so no deck was made.")}</ActionState> : null;
     return (
         <ActionBlock icon={ListPlus} heading={t("A new deck")} data-word-list={list ? 'made' : declined ? 'declined' : 'offered'}>
             <div className="px-3 py-2 space-y-2">
@@ -1895,12 +1899,20 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
                     <div className="min-w-0">
                         <p dir="auto" className="text-help font-medium text-strong break-words">{proposal.name}</p>
                         <p className="text-help text-muted break-words">
-                            {t("Up to {{count}} words", { count: proposal.count })} · {t("{{words}}, with meanings in {{meanings}}", { words: nameOf(proposal.wordLanguage), meanings: nameOf(meaning) })}
+                            {'subject' in proposal
+                                ? <>{t("Up to {{count}} cards", { count: proposal.count })}{proposal.pictures && <> · {proposal.pictures === 'front' ? t("a photo is the question") : t("a photo beside the answer")}</>}</>
+                                : <>{t("Up to {{count}} words", { count: proposal.count })} · {t("{{words}}, with meanings in {{meanings}}", { words: nameOf(proposal.wordLanguage), meanings: nameOf(meaning) })}</>}
                         </p>
                     </div>
                 </div>
-                {proposal.about && <p dir="auto" className="text-help leading-6 text-normal break-words">{proposal.about}</p>}
-                {!deck && !declined && !ended && <p className="text-help text-muted">{t("Leaves out the words you already have.")}{proposal.count >= WORD_ASK_MAX && <> {t("A list holds at most {{max}} words.", { max: num(WORD_ASK_MAX) })}</>}</p>}
+                {proposal.about && <p dir="auto" className="text-help leading-6 text-normal break-words">{proposal.about.charAt(0).toUpperCase() + proposal.about.slice(1)}</p>}
+                {!deck && !declined && !ended && (!subject || subject.pictures || proposal.count >= most) && (
+                    <p className="text-help text-muted">
+                        {!subject ? t("Leaves out the words you already have.") : subject.pictures === 'front' ? t("Free photos from Wikimedia Commons, with their authors named. A card with no sure photo is left out.")
+                            : subject.pictures && t("Free photos from Wikimedia Commons, with their authors named. A card with no sure photo stays without one.")}
+                        {proposal.count >= most && <> {subject ? t("At most {{max}} cards at a time.", { max: num(most) }) : t("A list holds at most {{max}} words.", { max: num(most) })}</>}
+                    </p>
+                )}
             </div>
             <ActionFoot state={state}>
                 {ready && !deck && !declined && !ended && <Button size="sm" variant="quiet" icon={<X className="w-3.5 h-3.5" aria-hidden="true" />} disabled={busy} onClick={decline}>{t("Not now")}</Button>}
@@ -1921,7 +1933,7 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
 }
 
 export function WordListProposals({ lists, turnKey, ready, onOpen }: {
-    lists: WordListProposal[]; turnKey: string; ready: boolean; onOpen: (projectId: number) => void;
+    lists: (WordListProposal | SubjectDeckProposal)[]; turnKey: string; ready: boolean; onOpen: (projectId: number) => void;
 }) {
     if (!lists.length) return null;
     return (

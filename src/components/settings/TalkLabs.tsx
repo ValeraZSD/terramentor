@@ -3,24 +3,21 @@ import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import Modal from '../Modal';
 import Checkbox from '../Checkbox';
-import { Select } from '../ui/Select';
 import Switch from '../ui/Switch';
 import { Button } from '../ui/Button';
 import { SettingRow } from '../ui/SettingRow';
 import { useUsd } from '../live/PastSessions';
 import { refreshTalk, useTalk } from '../talk/talk';
+import SpendingLimitRow, { useSpendingLimit } from './SpendingLimit';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { settingTargetId } from '../../utils/settingTarget';
-import { switchSaver, valueSaver } from '../../utils/switchSaver';
+import { switchSaver } from '../../utils/switchSaver';
 import type { SettingsSnapshot } from './settingsSnapshot';
 
 /** What an hour of talking costs on the learner's own Gemini key, in USD at list prices
  *  (server/live/price.js, LIVE_1_PRICE): three talks of 4 to 12 minutes with little silence came
  *  to between 2.4 and 3.2. Change both when a new measurement or price says so. */
 const TALK_HOUR_USD = { low: 2, high: 4 };
-/** The limits the server takes (server/settingsSchema.js, labs_talk_limit), and its default. */
-const LIMITS = ['0.25', '0.5', '1', '2', '5'];
-const DEFAULT_LIMIT = '1';
 
 /**
  * Labs: talking with the tutor (src/components/talk/). Two rows of the Labs
@@ -36,44 +33,33 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
     /** The running talk keeps the limit it began with. */
     const running = useTalk(s => s.phase !== 'idle' || !!s.status?.running);
     const [on, setOn] = useState(false);
-    const [limit, setLimit] = useState(DEFAULT_LIMIT);
+    // The talk buttons on every screen follow both rows.
+    const limit = useSpendingLimit('labs_talk_limit', snapshot, () => void refreshTalk());
     const [asking, setAsking] = useState(false);
     const [paid, setPaid] = useState(false);
-    const [failed, setFailed] = useState<'switch' | 'limit' | null>(null);
+    const [failed, setFailed] = useState(false);
     const saveOn = useRef(switchSaver()).current;
-    const saveLimit = useRef(valueSaver<string>()).current;
     /** Writes go one after another, so the last press is what the server keeps. */
     const writes = useRef<Promise<unknown>>(Promise.resolve());
     /** An earlier press that fails after a later one was made does not report the later one as unsaved. */
-    const pressed = useRef({ switch: 0, limit: 0 });
+    const pressed = useRef(0);
     const hintId = useId();
     const paidId = useId();
 
     useEffect(() => {
         if (!snapshot?.ok) return;
         setOn(snapshot.values.labs_talk === 'on');
-        setLimit(LIMITS.includes(snapshot.values.labs_talk_limit) ? snapshot.values.labs_talk_limit : DEFAULT_LIMIT);
     }, [snapshot]);
 
-    const put = (key: 'labs_talk' | 'labs_talk_limit', value: string) => () =>
-        (writes.current = writes.current.catch(() => { }).then(() => api.setSetting(key, value)));
     const writeOn = async (next: boolean) => {
-        const mine = ++pressed.current.switch;
-        setFailed(null);
-        try { await saveOn(next, setOn, put('labs_talk', next ? 'on' : 'off')); }
-        catch { if (pressed.current.switch === mine) setFailed('switch'); }
-        // The talk buttons on every screen follow the switch.
-        void refreshTalk();
-    };
-    const writeLimit = async (next: string) => {
-        const mine = ++pressed.current.limit;
-        setFailed(null);
-        try { await saveLimit(next, limit, setLimit, put('labs_talk_limit', next)); }
-        catch { if (pressed.current.limit === mine) setFailed('limit'); }
+        const mine = ++pressed.current;
+        setFailed(false);
+        const put = () => (writes.current = writes.current.catch(() => { }).then(() => api.setSetting('labs_talk', next ? 'on' : 'off')));
+        try { await saveOn(next, setOn, put); }
+        catch { if (pressed.current === mine) setFailed(true); }
         void refreshTalk();
     };
     const close = () => { setAsking(false); setPaid(false); };
-    const notSaved = <p role="alert" className="text-help text-danger">{t("That was not saved. Try again.")}</p>;
 
     return (
         <>
@@ -82,21 +68,9 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                 label={t("Talk with the tutor")}
                 hint={<span id={hintId}><span className="block">{t("Talk about a topic out loud. The tutor asks, listens and uses your files; what is said is kept as text. Start from the sound wave beside a topic's title or in the assistant.")}</span><span className="block">{t("It runs on Google Gemini with your own paid key.")}</span></span>}
                 control={<Switch checked={on} disabled={!snapshot?.ok} onChange={next => { if (next) setAsking(true); else void writeOn(false); }} label={t("Talk with the tutor")} describedBy={hintId} />}
-                more={failed === 'switch' ? notSaved : null}
+                more={failed ? <p role="alert" className="text-help text-danger">{t("That was not saved. Try again.")}</p> : null}
             />
-            {on && (
-                <SettingRow
-                    id={settingTargetId('labs-talk-limit')}
-                    label={t("Spending limit for one talk")}
-                    hint={<><span className="block">{t("It pauses and asks; only you can go on past it.")}</span><span className="block">{t("The last answer can go a little over it.")}</span>{running && <span className="block">{t("A new limit counts from the next talk.")}</span>}</>}
-                    control={(
-                        <Select fit value={limit} disabled={!snapshot?.ok} onChange={v => void writeLimit(v)} aria-label={t("Spending limit for one talk")} className="tabular-nums">
-                            {LIMITS.map(v => <option key={v} value={v}>{usd(Number(v))}</option>)}
-                        </Select>
-                    )}
-                    more={failed === 'limit' ? notSaved : null}
-                />
-            )}
+            {on && <SpendingLimitRow id={settingTargetId('labs-talk-limit')} label={t("Spending limit for one talk")} note={running ? t("A new limit counts from the next talk.") : undefined} limit={limit} />}
 
             <Modal
                 isOpen={asking}
@@ -119,7 +93,7 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                     {/* First: a phone shows only the top of this text above the button. */}
                     <div>
                         <h3 className="font-semibold text-strong">{t("What it costs")}</h3>
-                        <p>{t("Google charges your Gemini key until you pause or end the talk, also while nobody speaks: about USD {{low}} to {{high}} an hour. A talk pauses at {{limit}}, and you can change that amount here.", { low: fmt(TALK_HOUR_USD.low), high: fmt(TALK_HOUR_USD.high), limit: usd(Number(limit)) })}</p>
+                        <p>{t("Google charges your Gemini key until you pause or end the talk, also while nobody speaks: about USD {{low}} to {{high}} an hour. A talk pauses at {{limit}}, and you can change that amount in Settings, under Labs.", { low: fmt(TALK_HOUR_USD.low), high: fmt(TALK_HOUR_USD.high), limit: usd(Number(limit.limit)) })}</p>
                         <p>{t("The last answer can go a little over it.")}</p>
                     </div>
                     <div>

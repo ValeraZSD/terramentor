@@ -23,7 +23,7 @@ import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonRating, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasArrivals, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasArrivals, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep, CourseParts, CoursePartsPlan, PartsQuestion } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
@@ -598,6 +598,10 @@ export interface AIProjectProgress {
     categories?: Array<{ index: number; title: string; description: string }>;
     /** Comes with `categories` or `topics`: parts of the files the goal did not ask for. */
     leftOut?: string[];
+    /** On `choosing_parts`: the run waits for the learner to say which parts to teach. */
+    question?: PartsQuestion;
+    /** On `parts_chosen`: false when no answer came in time. */
+    answered?: boolean;
     elementIndex?: number;
     // Coordinates of the leaf a `resources_saved` event refers to. The live
     // tree is keyed by these, not by title — two phases may name a topic
@@ -662,6 +666,8 @@ export interface CreationTrack {
     /** The part of the topics written, for the bar; never goes back. */
     share: number | null;
     activeMs: number;
+    /** The run waits for the learner's answer: its clocks stand still. */
+    paused?: boolean;
     /** The run finishes a course an earlier one began, so `activeMs` is only its own part. */
     carriedOn?: boolean;
     at: number;
@@ -876,6 +882,9 @@ async function* streamChatSse(
     }
 }
 
+/** What a course wears: an icon's stored name and a `#rrggbb`. */
+export interface CourseLook { icon: string; color: string }
+
 /**
  * One AI project creation over SSE, fresh (`/ai/create-project`) or carried on
  * (`/ai/continue-creation`): both send the same frames. A failure before or
@@ -1025,6 +1034,8 @@ export const api = {
     getCreationStatus: () => request<{
         generations: Array<{
             projectId: number | null;
+            /** The run writes parts added to a finished course, not a new one. */
+            changes: boolean;
             name: string;
             startedAt: number;
             resourceCounts: Record<string, number>;
@@ -1062,8 +1073,11 @@ export const api = {
             topicsWritten?: number | null;
             /** The parts of the files the goal leaves out, once planned. */
             leftOut?: string[] | null;
+            question?: PartsQuestion | null;
         }>;
     }>('/ai/creation-status'),
+    answerCreationParts: (runId: string, questionId: string, picked: string[], draft = false) =>
+        request<{ success: boolean }>('/ai/creation-parts', { method: 'POST', body: JSON.stringify({ runId, questionId, picked, draft }) }),
     getProject: (id: number) => request<Project>(`/projects/${id}`),
     createProject: (projectData: Partial<Project>) => request<Project>('/projects', { method: 'POST', body: JSON.stringify(projectData) }),
     updateProject: (id: number, updates: ProjectUpdate) => request<Project>(`/projects/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
@@ -2005,6 +2019,17 @@ export const api = {
     rewriteItemReport: (id: number) =>
         request<{ report: ItemReport; taskId?: string }>(`/item-reports/${id}/rewrite`, { method: 'POST' }),
 
+    /** Whether a course has parts of files to change (cheap: no file is read). */
+    hasCourseParts: (projectId: number) =>
+        request<{ files: boolean }>(`/projects/${projectId}/has-parts`),
+    /** The files' parts, which of them the course teaches, and why it cannot change now. */
+    getCourseParts: (projectId: number) =>
+        request<CourseParts>(`/projects/${projectId}/parts`),
+    previewCourseParts: (projectId: number, picked: string[]) =>
+        request<CoursePartsPlan>(`/projects/${projectId}/parts/preview`, { method: 'POST', body: JSON.stringify({ picked }) }),
+    applyCourseParts: (projectId: number, picked: string[], stamp: string) =>
+        request<{ id: number; writes: 'outline' | 'topics' | null }>(`/projects/${projectId}/parts/apply`, { method: 'POST', body: JSON.stringify({ picked, stamp }) }),
+
     undoAssistantEdit: (id: number) =>
         request<{ restored?: string[]; kept?: string[]; alreadyUndone?: boolean; gone?: boolean; current?: Record<string, string | number> }>(
             `/assistant/edits/${id}/undo`, { method: 'POST' }),
@@ -2032,7 +2057,9 @@ export const api = {
 
     /** Make the deck of a word list the assistant proposed; its task chooses the words. */
     makeAssistantWordList: (body: {
-        name: string; about: string; count: number; wordLanguage: string; translateTo: string; color: string; source: string;
+        name: string; about: string; count: number; translateTo: string; color: string; source: string;
+        /** A word list names its language; a deck on another subject its photos. */
+        wordLanguage?: string; subject?: true; pictures?: 'front' | 'back' | null; besides?: number | null;
     }) => request<{ projectId: number; taskId: string | null; existed: boolean }>('/assistant/word-lists', {
         method: 'POST',
         body: JSON.stringify(body),
@@ -2183,7 +2210,9 @@ export const api = {
     // may sit "queued" for a while; `onEvent` receives lifecycle updates the
     // block UI shows live. A cached build resolves immediately. On a repair
     // pass, `error` (+ optional `previousHtml`) bypasses the cache and asks the
-    // builder to fix the broken build. `cacheOnly` never starts a build: a
+    // builder to fix the broken build. `improve` asks for a better version of
+    // `previousHtml` (`picture`: a data: URL of it, for a model that sees).
+    // `cacheOnly` never starts a build: a
     // miss resolves with empty html (history blocks use it so re-rendering old
     // chats can't silently enqueue expensive LLM work).
     // `auto` marks a build nobody pressed for (a finished reply's widget): the
@@ -2192,10 +2221,10 @@ export const api = {
     // block is read, recorded on the task (ids only).
     compileWidget: async (
         spec: string,
-        opts: { error?: string; previousHtml?: string; force?: boolean; cacheOnly?: boolean; auto?: boolean; origin?: import('./types').AITaskOrigin } = {},
+        opts: { error?: string; previousHtml?: string; improve?: boolean; picture?: string; force?: boolean; cacheOnly?: boolean; auto?: boolean; origin?: import('./types').AITaskOrigin } = {},
         onEvent?: (evt: { status?: string; queuePosition?: number | null; thinking?: number; progress?: number; buildKey?: string }) => void,
         signal?: AbortSignal,
-    ): Promise<{ html: string; cached: boolean; declined?: string; lastError?: string }> => {
+    ): Promise<{ html: string; cached: boolean; before?: string; declined?: string; lastError?: string }> => {
         const response = await apiFetch(`${SSE_BASE}/ai/widget/compile`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -2236,11 +2265,16 @@ export const api = {
             }
             if (json.done) {
                 if (!json.html) throw new Error('the build produced no HTML.');
-                return { html: json.html as string, cached: !!json.cached };
+                return { html: json.html as string, cached: !!json.cached, before: typeof json.before === 'string' ? json.before : '' };
             }
         }
         throw new Error('the widget build stream ended without a result.');
     },
+
+    // Keep this build as the spec's, over a newer one that did not run or that
+    // the learner went back from. `over`: only if that one is still the stored one.
+    keepWidgetBuild: (spec: string, html: string, over?: string) =>
+        request<{ kept: boolean }>('/ai/widget/build', { method: 'PUT', body: JSON.stringify({ spec, html, over }) }),
 
     // The specialist authoring pass for ```animation and ```p5 (server/
     // visualAuthor.js). Same protocol as compileWidget above, deliberately —
@@ -2683,6 +2717,11 @@ export const api = {
         deadline = ''
     ): AsyncGenerator<AIProjectProgress> =>
         streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds, size, deadline: deadline || null }, signal),
+
+    /** The icon and colour that suit a new course's title; `look: null` when the model has none to offer.
+     *  Waits a little longer than the server does (`COURSE_LOOK.limitMs`). */
+    courseLook: (name: string, signal?: AbortSignal) =>
+        request<{ look: CourseLook | null }>('/ai/course-look', { method: 'POST', body: JSON.stringify({ name }), signal, timeout: 50000 }),
 
     /** Carry on a creation that stopped: the server writes only what is missing
      *  from the project (a phase's sections, a section's topics, a topic's link

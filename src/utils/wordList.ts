@@ -38,6 +38,12 @@ export const WORD_ASK_MAX = 100;
 export const WORD_ASK_DEFAULT = 30;
 /** The longest description of what a list is for. */
 export const WORD_ABOUT_MAX = 300;
+/** The most cards of a deck on any subject whose cards each need a photo: every
+ *  one is a search and a download from an archive that takes one request a second. */
+export const DECK_PHOTO_MAX = 50;
+/** The side of a deck's cards a photo can go on: the question, or beside the answer. */
+export const PICTURE_SIDES = ['front', 'back'] as const;
+export type PictureSide = typeof PICTURE_SIDES[number];
 /** A number of words as a list takes it: whole, from 1 to WORD_ASK_MAX. */
 export const wordAskCount = (raw: unknown): number => {
     const n = Number(String(raw ?? '').match(/\d+/)?.[0] ?? NaN);

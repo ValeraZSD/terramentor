@@ -15,6 +15,7 @@ import { NUMBER_STYLES, AUTO as NUMBER_AUTO, formatNumber } from '../../utils/nu
 import { settingTargetId } from '../../utils/settingTarget';
 import Switch from '../ui/Switch';
 import { usePhoneNav } from '../../hooks/usePhoneNav';
+import { percent } from '../../utils/percent';
 
 // Theme picker data lives beside ThemeCards in AppearanceControls.tsx, shared
 // with the welcome screen.
@@ -75,7 +76,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                                     value={uiScale}
                                     onChange={v => void setUiScale(v)}
                                     label={tr("Interface size")}
-                                    valueText={`${uiScale}%`}
+                                    valueText={percent(uiScale)}
                                     className="flex-1 min-w-[5.5rem]"
                                 />
                                 <span className="flex flex-wrap items-center gap-3">

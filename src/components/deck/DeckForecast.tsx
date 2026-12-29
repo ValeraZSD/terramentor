@@ -3,6 +3,7 @@ import { fmt } from './deckPalette';
 import { useTranslation } from 'react-i18next';
 import { uiLocale } from '../../utils/locale';
 import { addDays, parseDate, todayStr } from '../../utils/tree';
+import MarkedText, { marked } from '../ui/MarkedText';
 
 /**
  * What is coming back, day by day.
@@ -37,7 +38,7 @@ export default function DeckForecast({ forecast }: { forecast: DeckData['forecas
     if (total === 0 && forecast.beyond === 0) {
         return (
             <p className="text-sm text-slate-500 dark:text-slate-400">
-                {t("Nothing is scheduled to come back yet — the forecast fills in as you study.")}
+                {t("No reviews are scheduled yet — the forecast fills in as you study.")}
             </p>
         );
     }
@@ -93,11 +94,14 @@ export default function DeckForecast({ forecast }: { forecast: DeckData['forecas
             </div>
 
             <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
-                <span className="font-semibold text-slate-900 dark:text-white tabular-nums">{fmt(total)}</span>
-                {' '}{t("reviews due in the next {{length}} days", { count: total, length: days.length })}
-                {forecast.beyond > 0 && (
-                    <>{t(", and")}{' '}<span className="font-semibold tabular-nums">{fmt(forecast.beyond)}</span> {t("further out")}</>
-                )}.
+                {/* The number of days is always the same one (server/decks.js), so
+                    only the reviews need plural forms. */}
+                <MarkedText
+                    text={forecast.beyond > 0
+                        ? t("{{total}} reviews due in the next {{length}} days, and {{beyond}} after that.", { count: total, total: marked(fmt(total)), length: days.length, beyond: marked(fmt(forecast.beyond)) })
+                        : t("{{total}} reviews due in the next {{length}} days.", { count: total, total: marked(fmt(total)), length: days.length })}
+                    className="font-semibold text-slate-900 dark:text-white tabular-nums"
+                />
             </p>
         </div>
     );

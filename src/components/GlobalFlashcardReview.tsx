@@ -849,8 +849,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             <span dir="ltr" className="sm:hidden">{queue.place} / {cards.length}</span>
                             <span className="hidden sm:inline">
                                 {t("{{min}} of {{length}} cards", { count: cards.length, min: queue.place, length: cards.length })}
-                                {skipped > 0 && <>{' '}{t("• {{skipped}} skipped", { skipped })}</>}
-                                {removed.length > 0 && <>{' '}{t("• {{removed}} deleted", { removed: removed.length })}</>}
+                                {skipped > 0 && <>{' '}{t("• {{skipped}} skipped", { count: skipped, skipped })}</>}
+                                {removed.length > 0 && <>{' '}{t("• {{removed}} deleted", { count: removed.length, removed: removed.length })}</>}
                             </span>
                         </p>
                     </RunPlace>

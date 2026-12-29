@@ -357,7 +357,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
 
                         {capped && (
                             <p className="text-sm text-amber-600 dark:text-amber-400">
-                                {t("At most {{max}} topics at a time. Make the rest afterwards.", { max })}
+                                {t("At most {{max}} topics at a time. Make the rest afterwards.", { count: max, max })}
                             </p>
                         )}
                     </section>
@@ -437,7 +437,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
                                 <span className="font-medium text-slate-700 dark:text-slate-200">
                                     {t("{{count}} topics", { count: plan.topics })}
                                 </span>
-                                {plan.skipped > 0 && <> {t("· {{skipped}} already covered", { skipped: plan.skipped })}</>}
+                                {plan.skipped > 0 && <> {t("· {{skipped}} already covered", { count: plan.skipped, skipped: plan.skipped })}</>}
                                 <span className="block">{t("Runs in the background and pauses while other work is running.")}</span>
                             </>}
                     </p>

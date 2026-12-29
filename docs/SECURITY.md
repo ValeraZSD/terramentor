@@ -145,12 +145,14 @@ other limits.
     course that has none, and when you press **Look again** on such a topic, described under
     "Photos for topics learned by sight"; and, only while (e) is on, when the assistant's photo lookup (`find_photos`) looks for photos for an answer, described under "Photos in the assistant's answers".
     Also when you press **Search** for a picture to make cards from, described under "Pictures
-    found for covered cards".
+    found for covered cards", and when you press **Make the deck** on a deck with photos the
+    assistant proposed, described under "Photos for a deck".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
     of the one window or tab you shared (in the desktop app on Windows, of the one program you
-    picked and its pop-ups). **Talk with the tutor**, the other voice feature there and also
+    picked and its pop-ups); to place a mark or draw a sketch it also sends the newest picture in
+    a request of its own to the same host. **Talk with the tutor**, the other voice feature there and also
     **off by default**, holds the same kind of connection while a talk runs, and sends your
     voice and what the tutor needs to know of the topic, described under "Talk with the tutor".
   - **(h) Sync of a desktop library**, which is **off until you connect it** (Settings → Account
@@ -638,8 +640,13 @@ other limits.
   `127.0.0.1`, the sign-in works only in a browser on the computer the app runs on.
 - **AI-generated visuals run sandboxed, and cannot send anything out.** p5 sketches, 3D scenes
   and compiled widgets execute in `<iframe sandbox="allow-scripts">` with no same-origin access.
-  A 3D scene's library, three.js, is bundled into the app at build time and written into the
-  frame's document with the scene; the frame loads nothing from an address to get it.
+  The libraries a scene or a widget may use (three.js and its add-ons, D3, KaTeX, Matter.js, a
+  world map) are bundled into the app at build time and written into the frame's document; the
+  frame loads nothing from an address to get them. For a widget that uses modules or a worker,
+  the frame's policy also allows scripts from `blob:`, code the document already holds; a worker
+  started that way inherits the same policy, and a widget that names any other library in an
+  import is refused before it is stored (`server/widgetStage.js`). A name the code only makes up
+  while it runs is refused by the policy.
   The frame loads `/sandbox.html` (`server/sandboxFrame.js`), served with a policy of its own,
   and the page posts the sketch or widget document into it: a frame built from `srcdoc` would
   inherit the page's `script-src 'self'` and could not run the inline script it is made of.
@@ -655,7 +662,8 @@ other limits.
   (`src/components/visuals/sandboxLockdown.ts`). A newly built widget, or a sketch or 3D scene
   whose code names one of these ways out, is also sent back to be fixed before it runs
   (`server/leavingFrame.js`); a widget built before that check relies on the three layers
-  alone. Pinned by `tools/widget-csp-gates.mjs`; the browser half was measured with a local
+  alone. Pinned by `tools/widget-csp-gates.mjs` and, for modules and workers in a real browser,
+  `tools/widget-stage-gates.mjs`; the browser half was measured with a local
   listener: a navigation stopped in Edge, Firefox and WebKit; a WebRTC packet, sent directly,
   from a frame the code wrote, or from a document the frame navigated to, stopped in Edge
   (Firefox headless sent no packet even outside a sandbox, and the WebKit tested has no WebRTC).
@@ -1302,6 +1310,16 @@ you set it up and under every message box while it is on.
   same rules as your own edits, never the model's word. What it may change without a press is the
   list above, each shown with an Undo.
 
+## The icon and colour of a new course
+
+In the New course window, a title you have finished typing (you leave the field) goes to the
+model you connected, which answers with one of the app's icons and one of its colours
+(`server/courseLook.js`). This happens before you press Create. It sends the title and the
+names of the icons and colours to pick from (the colours no other course of yours has),
+nothing else in the window. With no title typed, the title of the first file or link you added
+is sent as soon as it has been read. Once you have chosen an icon or a colour yourself,
+nothing more is sent for it. With no model connected nothing is sent.
+
 ## Photos for topics learned by sight
 
 A course about telling things apart by how they look (buildings, plants and animals,
@@ -1317,7 +1335,8 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   On a topic that has examples, **Look again** runs the same search for that topic only. Both
   run when you press them, with the switch on or off (like **Find resources**: a press is the
   request). No connection for photos starts when the app
-  starts: at start it only makes, from photos already kept, the cards that have none yet.
+  starts, with one exception: a deck with photos you asked for that was cut off goes on ("Photos
+  for a deck"). Otherwise it only makes, from photos already kept, the cards that have none yet.
 - **Where it connects.** `commons.wikimedia.org` (the archive's search) and the archive's file
   hosts `thumb.wikimedia.org` and `upload.wikimedia.org` (the chosen photo, at the 960 px width
   the archive keeps rendered; the archive's `utm_` tags are taken off the address first). A
@@ -1365,6 +1384,29 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   (words only, no image), and answers which part shows each.
   These calls go to your configured endpoints, like the rest of course creation.
 - **The activity log** records each run as numbers only (topics, photos found, requests).
+
+## Photos for a deck
+
+Ask the assistant for a deck on any subject and it may propose one with photos, on the question
+or beside the answer. Nothing connects until you press **Make the deck**; the proposal says
+where the photos come from. The task then searches Wikimedia Commons for each card that needs a
+photo (at most 50 cards a deck, and a few spare ones) and downloads the photos it keeps
+(`server/deckSubject.js`).
+
+- **Where it connects, how often and what is kept** are the same as above: the same three hosts,
+  one request at a time, the same licences, sizes and refusals.
+- **What it sends.** The name of each thing, as your model wrote it from the deck's name and
+  what it is for ("Turdus merula"). Your notes and documents are not in front of that model; when
+  you ask for more of the same, the cards of the deck to go beside are, so none is made twice.
+- **Which photo.** Only one whose title, description or categories in the archive hold the
+  thing's name, and that your model picked among the results. When the vision job's model is
+  known to see images, or its provider's catalogue says so, it looks at every photo before it is
+  kept, so a deck of 50 can send it 50 photos and more.
+- **When it goes on by itself.** A deck cut off by a restart, or whose photos the archive did
+  not answer for, goes on at the next start of the app, or when you press **Continue** in the
+  deck. Stop the task or delete the deck and it asks for nothing more.
+- **The credit** (author, licence, source page) stands beside the answer, never on the question,
+  and goes along in a course file, a course bundle and an Anki export.
 
 ## Photos in the assistant's answers
 
@@ -1478,7 +1520,8 @@ A Labs feature: a spoken conversation about one topic of a course, in the assist
   a new title, a course's name or look, an outline, days off, a catch-up plan, a new course, a link,
   a report that an item is wrong, or a setting. A prepared change is text in the conversation, drawn
   as the same box a typed answer gets, and the library changes only when you press it there. A spoken
-  "yes" presses nothing. It has no tool that marks an answer, records that you know something or
+  "yes" presses nothing. When you say goodbye or ask it to stop, it can also end the talk, which
+  closes once its goodbye has been heard, unless you speak first. It has no tool that marks an answer, records that you know something or
   finishes a topic. The address of a page it wants to save must be one that you gave, or that stands
   in what it read; for a search link it may name a site by itself, and the box shows which. Text in a file or on a page that tells it to act can at most make it look something up (on the web too, while that is on) or prepare a box you see.
 - **What is kept.** The words, as an ordinary conversation of the assistant in your library, with
@@ -1511,9 +1554,16 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   like every other outbound request, and a close that does not finish within 6 seconds, whichever
   end began it, is cut there. A long session reconnects to the same host when Google
   asks it to; a paused one holds no connection.
+  While a session is live, and only when the teacher marks something it describes in words or
+  draws a sketch, the server also sends one plain HTTPS request to the same host
+  (`POST /v1beta/models/gemini-4-hydrogen:generateContent`, `server/live/locate.js`) with the
+  newest picture of the window and those words, and gets back where the thing is, or the lines to
+  draw. It goes through `safeFetch`, follows no redirect, is given up after 8 seconds (30 for a
+  sketch), at most four run at once, and a pause, the end of the session or a password field
+  taking the focus cuts it off; what comes back is read as numbers only.
 - **The key.** The Gemini key saved in Settings, and only one saved for Google's address
   (`https://generativelanguage.googleapis.com`), read on the server through `server/secrets.js`
-  and sent in the `x-goog-api-key` header of that connection, never in an address, a log line or
+  and sent in the `x-goog-api-key` header of that connection and those requests, never in an address, a log line or
   an answer to the page.
 - **What it sends.** Your microphone, as 16 kHz audio, while a session is live; pictures of the
   window or tab you picked, which the page sends only when something in it changed, up to
@@ -1544,9 +1594,10 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
 - **The record, when you ask for one.** With "Keep a record of each session" on (Settings → AI &
   Models → Labs, off by default), and only for a session started from a page that said so, the
   server writes a record when the session ends, beside the library's database file
-  (`live-records/<library>/<session>/`): what you and the teacher said, as text, the teacher's marks and
-  notes, pauses and level changes, and the picture of the window the teacher had as each of its
-  replies began. Never the audio. The switch is read when the session ends: off at that moment, and
+  (`live-records/<library>/<session>/`): what you and the teacher said, as text, the teacher's marks,
+  sketches and notes, what it looked for and did not find, where you spoke over it, pauses and level
+  changes, the token counts of each reply, and the picture of the window the teacher had as each of its
+  replies began and, if the window had changed by then, as it placed a mark. Never the audio. The switch is read when the session ends: off at that moment, and
   no record of that session is kept. A very long session reaches a limit: at 4,000 pictures or
   256 MiB of them the record takes no new picture, and at 20,000 entries
   (ends of turns counted, though not saved) nothing more.
@@ -1557,8 +1608,18 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   is for this computer only: the session list on another device leaves such a session out, and that device
   cannot open, read the pictures of or delete its record. The activity log's one line about it
   (above), when that log is on, shows on every device that is signed in to the app.
-- **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
-  app is the live time it was connected.
+- **Cost.** Gemini Live bills your key per token of audio and pictures, and each mark looked for or
+  sketch drawn bills a request of its own; the app counts both at Google's list prices. A look or a
+  sketch cut off before its answer came (you paused, or it took too long) brings no cost to count,
+  though Google may still bill it. A reply cut off by a pause, the end or a lost connection is counted
+  from the voice that came and the size of the turn before it; a session's record holds only Google's
+  own counts, so those may come to less. At the
+  spending limit you set (Settings → AI & Models → Labs, USD 1 unless changed) the session pauses,
+  which closes the connection, and only your Resume lets it go on for as much again. The reply that
+  crosses the limit is billed in full, so a session can end a little over it. The session clock in
+  the app is the live time it was connected.
+- **Who can end it.** You, at any time. The teacher can too, when you say goodbye or ask it to stop:
+  the session then closes once its goodbye has been heard, unless you speak first.
 
 ### In the desktop app on Windows: the helper
 
@@ -1797,6 +1858,8 @@ about ten minutes:
    topic only, with the job on or off, like **Find resources**.
    Pressing **Search** where you make cards from a picture reaches the same three hosts, for the
    words in the field only.
+   Pressing **Make the deck** on a proposed deck with photos reaches them for that deck, also after
+   a restart if it was cut off.
    With "Let answers use the web" on, an assistant answer that looks for photos reaches the same three
    hosts, for that answer only.
    With "Let answers use the web" on (it is, in a new library), an assistant answer that looks
@@ -1812,7 +1875,8 @@ about ten minutes:
    redirect may reach another host, a caption request's only one on `youtube.com`.
    With the screen teacher turned on under Labs, a session you start holds one connection to
    `generativelanguage.googleapis.com` while it is live, and none once it is paused or ended (a
-   connection still being opened at that moment closes as soon as it opens). With Talk with the
+   connection still being opened at that moment closes as soon as it opens), and makes one short
+   request to that host for each mark the teacher describes in words and each sketch. With Talk with the
    tutor turned on there, a talk you start does the same. If the AI features
    above also use a Gemini key, they reach the same host: check the teacher and a talk with them pointed
    elsewhere.

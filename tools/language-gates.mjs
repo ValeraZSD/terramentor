@@ -15,6 +15,7 @@
 // server/language.js, server/feedQuality.js, or the NO_IMAGE patterns in server/paper.js.
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -245,8 +246,7 @@ check('no LANGUAGE line is added when unset',
 // These are NOT the same list and must not be asserted equal. `server/language.js`
 // is the CONTENT catalogue — what a curriculum may be written in — and is
 // deliberately wider than anything the app has been translated into; `src/i18n`
-// is the INTERFACE list, one entry per shipped locale file. Today the content
-// catalogue holds 27 codes and the interface list 12.
+// is the INTERFACE list, one entry per shipped locale file.
 //
 // What must hold is the containment: every language the interface is offered in
 // has to exist as a content language, or a reader who picked that interface
@@ -255,14 +255,14 @@ check('no LANGUAGE line is added when unset',
 console.log('\n--- the content catalogue and the interface list ---');
 const i18nSrc = readFileSync(new URL('../src/i18n/index.ts', import.meta.url), 'utf8');
 const uiBlock = i18nSrc.slice(i18nSrc.indexOf('export const LANGUAGES'), i18nSrc.indexOf('export const DEFAULT_LANGUAGE'));
-const uiCodes = [...uiBlock.matchAll(/code:\s*'([a-z-]+)'/g)].map(m => m[1]);
+const uiCodes = [...uiBlock.matchAll(/code:\s*'([a-zA-Z-]+)'/g)].map(m => m[1]);
 check('the interface list was found in src/i18n/index.ts', uiCodes.length > 1, true);
 check('every interface language is also a content language',
     uiCodes.filter(c => !getLanguage(c)).join(','), '');
 check('the content catalogue is the wider of the two, as designed',
     LANGUAGES.length >= uiCodes.length, true);
-check('a content language the interface does not ship is still selectable (cs)',
-    !!getLanguage('cs') && !uiCodes.includes('cs'), true);
+check('a content language the interface does not ship is still selectable (fi)',
+    !!getLanguage('fi') && !uiCodes.includes('fi'), true);
 
 // ---------------------------------------------------------------------------
 // A foreign word carries its meaning; a card says what to do
@@ -292,10 +292,50 @@ console.log('\n--- foreign words glossed, cards state the task ---');
         /never a bare word/i.test(sys(cardWriters['card generator'])) && /ONE short concrete example/.test(sys(cardWriters['card generator'])), true);
 }
 
+// ---------------------------------------------------------------------------
+// A map region is named in the course language most of its topics come from
+// ---------------------------------------------------------------------------
+// A stub endpoint records the prompt. An empty language in it ("undefined (undefined)") leaves the model to pick one.
+console.log('\n--- the region-name prompt ---');
+{
+    const seen = [];
+    const stub = createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+            seen.push(JSON.parse(body).messages.map(m => m.content).join('\n'));
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ choices: [{ message: { content: '{"name": "Golven"}' } }] }));
+        });
+    });
+    await new Promise(r => stub.listen(0, '127.0.0.1', r));
+    Object.assign(process.env, { AI_PROVIDER: 'openai', AI_BASE_URL: `http://127.0.0.1:${stub.address().port}/v1`, AI_MODEL: 'stub-model' });
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_enabled', 'true')").run();
+    const { nameRegion } = await import(B + 'regionNaming.js');
+    const project = (content, learning = null) => Number(db.prepare(
+        "INSERT INTO projects (name, content_language, learning_language) VALUES ('p', ?, ?)").run(content, learning).lastInsertRowid);
+    const [dutch, english, unset, teaches] = [project('nl'), project('en'), project(''), project('ru', 'nl')];
+    for (const [name, members, line] of [
+        ['the course most topics come from decides (Dutch)', [dutch, dutch, english], 'Write EVERY word in Dutch (Nederlands)'],
+        ['...and English when it has the majority', [english, english, dutch], 'Write EVERY word in English (English)'],
+        ['an unset course language follows the material', [unset, unset], 'Write in the same language as the topic and its Overview'],
+        // A name is a heading in the course language, not a lesson that teaches Dutch.
+        ['a course that teaches Dutch in Russian is named in Russian', [teaches, teaches], 'Write EVERY word in Russian (Русский)'],
+    ]) {
+        seen.length = 0;
+        await nameRegion({ members: members.map((id, i) => ({ project_id: id, project_name: `p${id}`, title: `Topic ${i}`, vec: null })), centroid: null }, { fallback: 'Golven' });
+        const prompt = seen.join('\n');
+        check(name, prompt.includes(line) && !/undefined|This course teaches/.test(prompt) || prompt.match(/(Write (EVERY word )?in|This course teaches) [^—.]*/g), true);
+    }
+    stub.closeAllConnections();
+    await new Promise(r => stub.close(r));
+}
+
 // Close before deleting: Windows refuses to unlink a file SQLite still has open,
 // and a failed cleanup must not look like a failed test run.
 try { db.close(); } catch { }
 try { rmSync(scratch, { recursive: true, force: true }); } catch { }
 
 console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+// Not `process.exit`: with the stub's sockets still closing it trips a libuv assertion on Windows.
+process.exitCode = fail ? 1 : 0;

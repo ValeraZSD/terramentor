@@ -17,8 +17,8 @@
  * never guessed from the project row.
  */
 import { create } from 'zustand';
-import { api, type AIProjectProgress, type CreationTrack, type ShapeBy, type SizeChoice } from '../../api';
-import type { AITaskSummary, StagedDocument } from '../../types';
+import { api, type AIProjectProgress, type CourseLook, type CreationTrack, type ShapeBy, type SizeChoice } from '../../api';
+import type { AITaskSummary, PartsQuestion, StagedDocument } from '../../types';
 import type { FailureFacts } from '../../utils/failureCause';
 import i18n from '../../i18n';
 import { storedError } from '../../utils/serverText';
@@ -59,6 +59,9 @@ export interface CreationInput {
     size?: SizeChoice;
     /** The form's Deadline row, YYYY-MM-DD; absent or '' = none. */
     deadline?: string;
+    /** The title the app picked the icon and colour for, '' when it has not yet;
+     *  absent when they are the learner's own (useCourseLook). */
+    lookFor?: string;
 }
 
 export interface CreationRun {
@@ -69,8 +72,6 @@ export interface CreationRun {
     taskId: string | null;
     input: CreationInput;
     name: string;
-    /** What this run's picture is drawn from: `name` may still change. */
-    seed: string;
     color: string;
     projectId: number | null;
     status: CreationStatus;
@@ -99,6 +100,8 @@ export interface CreationRun {
     /** Parts of the files the goal did not ask for; null until the outline came in
      *  a stream of this session (after a reload the course's row has them). */
     leftOut: string[] | null;
+    /** The run waits for the learner to say which parts to teach (PartsQuestion.tsx). */
+    question: PartsQuestion | null;
     log: LogEntry[];
     model: string;
     summary: string;
@@ -121,6 +124,8 @@ export interface CreationRun {
     /** Is `input` what the run was started from? A run picked up after a reload
      *  knows only its name, so "Try again" would start a different course. */
     inputKnown: boolean;
+    /** Writes parts put into a finished course (CourseParts.tsx), so its end is a change, not a new course. */
+    changes?: boolean;
     /** False from a reload until the outline this run already had is read. */
     outlineRead: boolean;
 }
@@ -208,22 +213,45 @@ function newRun(key: string, input: CreationInput, over: Partial<CreationRun> = 
     const firstFile = input.documents.find(d => d.ok);
     const name = input.name.trim() || (firstFile?.ok ? firstFile.suggestedTitle : '') || input.name;
     return {
-        key, runId: null, taskId: null, input, name, seed: name || key, color: input.color, projectId: null,
+        key, runId: null, taskId: null, input, name, color: input.color, projectId: null,
         status: 'starting', phase: '', messageKey: null, params: null,
         currentCategory: null, currentElement: null, currentSubElement: null,
         queuePosition: null, track: null, trackAt: Date.now(),
-        tree: [], shape: null, shapeBy: null, sizeChoice: null, topicsWritten: null, leftOut: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
+        tree: [], shape: null, shapeBy: null, sizeChoice: null, topicsWritten: null, leftOut: null, question: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
         error: null, errorKey: null, errorParams: null, failure: null, startedAt: Date.now(), finishedAt: null,
         attempt: 0, inputKnown: true, outlineRead: true,
         ...over,
     };
 }
 
+/** A run that starts to wait for an answer says so to a learner who is not on its screen, where the question opens by itself. */
+function tellQuestion(key: string, question: PartsQuestion | null | undefined) {
+    const { runs, viewing } = useCreationRuns.getState();
+    if (!question || viewing === key || runs[key]?.question?.id === question.id) return;
+    useStore.getState().addToast('info', i18n.t("Which parts should it teach?"), runs[key]?.name, { label: i18n.t("Choose parts"), run: () => openCreationRun(key) });
+}
+
+/** The learner's answer. Rejects when the run no longer waits for it. */
+export async function answerParts(key: string, questionId: string, picked: string[]) {
+    await api.answerCreationParts(useCreationRuns.getState().runs[key]?.runId ?? '', questionId, picked);
+    patch(key, run => (run.question?.id === questionId ? { question: null } : {}));
+}
+
+/** The ticks as they stand, which the run takes when no answer comes. */
+export async function draftParts(key: string, questionId: string, picked: string[]) {
+    patch(key, run => (run.question?.id === questionId ? { question: { ...run.question, picked } } : {}));
+    await api.answerCreationParts(useCreationRuns.getState().runs[key]?.runId ?? '', questionId, picked, true);
+}
+
 /** Fold one stream frame into the run: the same code for every run. */
 function applyFrame(key: string, f: AIProjectProgress) {
     const now = Date.now();
+    tellQuestion(key, f.question);
+    // Its course can be changed once it is there (CourseParts.tsx).
+    if (f.answered === false) useStore.getState().addToast('info', i18n.t("No answer came, so the app chose the parts"), i18n.t("You can change them when the course is ready."));
     patch(key, run => {
         const next: Partial<CreationRun> = { phase: f.phase || run.phase };
+        if (f.phase) next.question = f.question ?? null;
         if (run.status === 'starting') next.status = 'live';
         if (f.runId && !run.runId) next.runId = f.runId;
         // A continuation's stream names its own task, replacing the stopped attempt's.
@@ -337,13 +365,18 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
         ...(said ?? {}),
         tree: status === 'complete' ? markAllCreated(run.tree) : status === 'cancelled' ? markStoppedAsCancelled(run.tree) : markStoppedAsFailed(run.tree),
         log: settleLog(run.log, status === 'complete' ? 'success' : status === 'cancelled' ? 'warning' : 'error'),
-        queuePosition: null,
+        queuePosition: null, question: null,
     }));
     controllers.delete(key);
     const run = useCreationRuns.getState().runs[key];
     forgetSavedLog(run?.runId ?? null);
-    const { loadProjects, addToast } = useStore.getState();
+    const { loadProjects, addToast, currentProjectId, refreshNodes, loadDashboard } = useStore.getState();
     loadProjects({ silent: true });
+    // The course it wrote into may be the open one.
+    if (run?.projectId && run.projectId === currentProjectId) {
+        void refreshNodes().catch(() => { /* the next load of the page has it */ });
+        void loadDashboard(run.projectId);
+    }
     // The toast is for a learner who is not watching: the open run screen says
     // the same thing in its own headline, and on a phone the toast sat on the
     // dialog's title (and stayed there through a Continue).
@@ -351,22 +384,49 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
     // A failure the task bar holds is said there, with its reason, until it is
     // dismissed: a toast beside it said the same two lines twice.
     if (status === 'error' && run.taskId) return;
-    if (status === 'complete') addToast('success', i18n.t("Course \"{{newName}}\" created with AI!", { newName: run.name }));
+    if (status === 'complete') addToast('success', run.changes ? i18n.t("The new topics are ready") : i18n.t("Course \"{{newName}}\" created with AI!", { newName: run.name }));
     else if (status === 'cancelled') addToast('info', i18n.t("Creation stopped"), run.projectId ? i18n.t("Partial course saved.") : i18n.t("No course was created."));
     else addToast('error', i18n.t("“{{name}}” stopped before it was finished", { name: run.name }), run.failure ? failureReason(run.failure, i18n.t) : storedError(said ?? run));
 }
 
 // ---- starting and stopping -------------------------------------------------
 
-/** Start a creation. Returns at once with the run's key; the stream runs here. */
-export function startCreationRun(input: CreationInput): string {
+/** Start a creation. Returns at once with the run's key; the stream runs here.
+ *  `coming` is a look the form had asked for and did not have yet when Create was pressed, with the title it is for. */
+export function startCreationRun(input: CreationInput, coming: Promise<CourseLook & { lookFor: string } | null> | null = null): string {
     const key = `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     useCreationRuns.setState(s => ({
         runs: { ...s.runs, [key]: newRun(key, input) },
         order: [...s.order, key],
     }));
     void consume(key, freshStream(input));
+    void coming?.then(look => {
+        const made = { icon: input.icon, color: input.color };
+        if (!look || !useCreationRuns.getState().runs[key] || changedByHand(key, made)) return;
+        looks.set(key, { look, made });
+        patch(key, run => ({ color: look.color, input: { ...run.input, ...look } }));
+        wearLook(key);
+    });
     return key;
+}
+
+/** Looks that came after Create, each until its course exists to wear it, beside the look it was made with. */
+const looks = new Map<string, { look: CourseLook; made: CourseLook }>();
+/** The run's course was given another look since it was made: that one stays. */
+function changedByHand(key: string, made: CourseLook) {
+    const id = useCreationRuns.getState().runs[key]?.projectId;
+    const now = id ? useStore.getState().projects.find(p => p.id === id) : undefined;
+    return !!now && (now.icon !== made.icon || now.color?.toLowerCase() !== made.color.toLowerCase());
+}
+function wearLook(key: string) {
+    const late = looks.get(key);
+    const id = useCreationRuns.getState().runs[key]?.projectId;
+    if (!late || !id) return;
+    const { look, made } = late;
+    looks.delete(key);
+    if (changedByHand(key, made)) return;
+    api.updateProject(id, { icon: look.icon, color: look.color })
+        .then(() => useStore.getState().loadProjects({ silent: true }), () => { /* it keeps the look it was made with */ });
 }
 
 type Stream = (signal: AbortSignal) => AsyncGenerator<AIProjectProgress>;
@@ -390,6 +450,7 @@ async function consume(key: string, open: Stream) {
             if (frame.phase === 'error' && !frame.runId && useCreationRuns.getState().runs[key]?.runId) break;
             applyFrame(key, frame);
             const run = useCreationRuns.getState().runs[key];
+            wearLook(key);
             if (!listed && run?.projectId) {
                 listed = true;
                 useStore.getState().loadProjects({ silent: true });
@@ -480,7 +541,7 @@ export async function continueCreationRun(key: string) {
  * record is made the way a stopped run's looks, and carried on: one stream
  * consumer and one screen, never a second.
  */
-export function continueCreationForProject(projectId: number, name: string, color: string) {
+export function continueCreationForProject(projectId: number, name: string, color: string, changes = false) {
     const { runs, order } = useCreationRuns.getState();
     const known = order.map(k => runs[k]).filter(r => r?.projectId === projectId);
     const live = known.find(r => isRunLive(r));
@@ -494,8 +555,23 @@ export function continueCreationForProject(projectId: number, name: string, colo
             order: [...s.order, key],
         }));
     }
-    openCreationRun(key);
+    patch(key, () => ({ changes }));
+    // A change is pressed for in a form that may hold unsaved words: its screen comes only over another run's.
+    if (!changes || useCreationRuns.getState().viewing) openCreationRun(key);
     void continueCreationRun(key);
+}
+
+/** A finished run draws its course as it is now, once the course's parts were changed or changed back. */
+export async function redrawFinishedRuns(projectId: number) {
+    const { runs } = useCreationRuns.getState();
+    const keys = Object.keys(runs).filter(k => runs[k].projectId === projectId && runs[k].status === 'complete');
+    if (!keys.length) return;
+    // What the run said it left out no longer holds: the course's own list does.
+    for (const key of keys) patch(key, () => ({ leftOut: null }));
+    try {
+        const tree = resumeTreeFromDB(await api.getNodeTitles(projectId));
+        for (const key of keys) patch(key, () => ({ tree }));
+    } catch { /* the outline it was made with stays */ }
 }
 
 export const canRetry = (run: CreationRun | undefined): run is CreationRun =>
@@ -507,13 +583,12 @@ export const canRetry = (run: CreationRun | undefined): run is CreationRun =>
  *
  * Stop creating and Close stand in the corners of the picture, not here.
  *
- *  - `live`: no button, only the line that says closing stops nothing.
+ *  - `live`: no button yet, only the line that says closing stops nothing.
  *  - `live-study`: Start Studying: the course can be studied while it is written.
  *  - `continue`: stopped with a course; carrying on comes first, and the
  *    course as it is can be opened. Not Study as well: a third button.
- *  - `finished` / `finished-study`: Go to Course, with Start Studying as the
- *    way on once the lesson is there, so a button offered mid-run stays put
- *    when the run ends.
+ *  - `finished` / `finished-study`: Go to Course, under Start Studying once the
+ *    lesson is there, so a button offered mid-run stays put when the run ends.
  *  - `setup`: failed before it made a course; `close`: nothing more to do.
  */
 export type RunFoot = 'live' | 'live-study' | 'continue' | 'finished' | 'finished-study' | 'setup' | 'close';
@@ -539,6 +614,7 @@ export function retryCreationRun(key: string) {
     forgetSavedLog(run.runId);
     treeSig.delete(key);
     thinkingVersion.delete(key);
+    looks.delete(key);
     const { input, taskId } = run;
     // Sent again: the form does not offer the same course a second time. A
     // draft from another run stays.
@@ -568,6 +644,7 @@ export function dismissCreationRun(key: string) {
     forgetSavedLog(run.runId);
     treeSig.delete(key);
     thinkingVersion.delete(key);
+    looks.delete(key);
     useCreationRuns.setState(s => {
         const runs = { ...s.runs };
         delete runs[key];
@@ -575,37 +652,24 @@ export function dismissCreationRun(key: string) {
     });
 }
 
-/** What a run's screen grows out of: a pressed button (its middle, its size,
- *  its corners, its colour), and what to do once the screen covers the page. */
-interface Opening { key: string; at: { x: number; y: number; w: number; h: number; r: number; fill: [number, number, number] | null } | null; covered?: () => void }
+/** What to do once a run's screen covers the page. */
+interface Opening { key: string; covered?: () => void }
 let opening: Opening | null = null;
 const COVER_MS = 5000;
 
-/** A colour as three parts of one; one that is mostly see-through has none of its own. A button under the pointer is a little so. */
-function solid(color: string): [number, number, number] | null {
-    const [r, g, b, a = 1] = (/^rgba?\((.+)\)$/.exec(color)?.[1] ?? '').split(/[\s,/]+/).map(Number);
-    return a > 0.5 && b !== undefined ? [r / 255, g / 255, b / 255] : null;
-}
-
 /**
- * Open the screen of a run. `from`: the button it was opened with, else the
- * one that has the focus. `covered` is called once, when the screen stands
+ * Open the screen of a run. `covered` is called once, when the screen stands
  * over the page or is gone again: the New course form stays under it until
  * then, or the page would show through between the two. A screen whose code
  * never arrives does not keep the form.
  */
-export function openCreationRun(key: string, from?: Element | null, covered?: () => void) {
+export function openCreationRun(key: string, covered?: () => void) {
     if (useCreationRuns.getState().viewing !== key) {
-        const active = typeof document === 'undefined' ? null : document.activeElement;
-        const el = from ?? (active === document.body ? null : active);
-        const r = el?.getBoundingClientRect();
-        const look = el && getComputedStyle(el);
         let told = false;
         // Another screen that was still coming: its form has waited long enough.
         opening?.covered?.();
         opening = {
             key,
-            at: look && r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, r: parseFloat(look.borderRadius) || 0, fill: solid(look.backgroundColor) } : null,
             covered: covered && (() => { if (!told) { told = true; useCreationRuns.setState({ rising: false }); covered(); } }),
         };
         if (covered) {
@@ -731,6 +795,7 @@ function reconcileShapeLog(log: LogEntry[], g: Snapshot): LogEntry[] {
 
 function applySnapshot(key: string, g: Snapshot) {
     const now = Date.now();
+    tellQuestion(key, g.question);
     patch(key, run => ({
         runId: g.runId,
         taskId: g.taskId ?? run.taskId,
@@ -754,10 +819,12 @@ function applySnapshot(key: string, g: Snapshot) {
         sizeChoice: g.sizeChoice ?? run.sizeChoice,
         topicsWritten: g.topicsWritten ?? run.topicsWritten,
         leftOut: g.leftOut ?? run.leftOut,
+        question: g.question ?? null,
         log: reconcileShapeLog(run.log, g),
         // No course yet: nothing to read, and what the plan brings is new.
         outlineRead: run.outlineRead || !(g.projectId ?? run.projectId),
     }));
+    wearLook(key);
     if (thinkingVersion.get(key) !== g.thinkingVersion) {
         thinkingVersion.set(key, g.thinkingVersion);
         patch(key, () => ({ thinking: g.thinking || '' }));
@@ -857,7 +924,7 @@ export async function reattachCreationRuns() {
         const input: CreationInput = { name: g.name, description: '', color: '', icon: '', language: '', documents: [] };
         useCreationRuns.setState(s => ({
             runs: { ...s.runs, [key]: newRun(key, input, {
-                runId: g.runId, status: 'reattached', log: mine?.log ?? [], inputKnown: false, outlineRead: false,
+                runId: g.runId, status: 'reattached', log: mine?.log ?? [], inputKnown: false, outlineRead: false, changes: g.changes,
                 startedAt: g.startedAt || Date.now(),
             }) },
             order: [...s.order, key],

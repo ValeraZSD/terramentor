@@ -1,8 +1,9 @@
 import { THEME_CHOICES, MIN_UI_SCALE, MAX_UI_SCALE, type ThemeChoice } from '../store';
 import { MIN_SPEECH_RATE, MAX_SPEECH_RATE } from './accessibility';
-import i18n, { LANGUAGES, isSupportedLanguage, k, languageByName } from '../i18n';
+import i18n, { LANGUAGES, k, languageByName } from '../i18n';
 import { num, NUMBER_STYLES, AUTO as NUMBER_AUTO } from './numberFormat';
 import { parseCssColor } from './color';
+import { percent } from './percent';
 
 /**
  * The assistant's second marker: `[[set:key:value]]`.
@@ -182,7 +183,7 @@ export function settingValueName(key: SettingKey, value: string | number): strin
     if (key === 'theme') return i18n.t(THEME_LABELS[v as ThemeChoice] ?? v);
     if (isChoiceKey(key)) return i18n.t(ownEntry<string>(CHOICE_SETTINGS[key].values, v) ?? v);
     if (isSwitchKey(key)) return v === 'on' ? i18n.t("On") : i18n.t("Off");
-    if (key === 'ui_scale' || key === 'speech_rate') return i18n.t("{{pct}}%", { pct: num(Number(v)) });
+    if (key === 'ui_scale' || key === 'speech_rate') return percent(Number(v));
     if (key === 'number_format') return v === NUMBER_AUTO ? i18n.t("Automatic") : v;
     if (key === 'ui_language') return v === 'auto' ? i18n.t("Automatic") : LANGUAGES.find(l => l.code === v)?.name ?? v;
     const table = key === 'accent_color' ? ACCENT_NAMES : { ...TINT_NAMES, warm: TINT_WORDS.warm };
@@ -269,7 +270,7 @@ export function validateSettingChange(rawKey: string, rawValue: string): Setting
     // name and the name on screen, so "Nederlands", "Dutch" and "nl" all work.
     if (key === 'ui_language' || key === 'language' || key === 'interface_language') {
         const v = value.toLowerCase();
-        const byCode = isSupportedLanguage(v) ? v : null;
+        const byCode = LANGUAGES.find(l => l.code.toLowerCase() === v)?.code;
         const byName = languageByName(v, i18n.language || 'en');
         // `auto` is a real value here (follow the browser), not a missing one.
         const code = v === 'auto' ? 'auto' : (byCode ?? byName);
