@@ -64,6 +64,12 @@ export function assertMayAskModel(settings) {
     if (sentence) throw permissionError(sentence);
 }
 
+/** What a route answers when a yes is missing: the app reads the header, asks, and sends the request again. */
+export function answerRefused(res, sentence) {
+    res.setHeader('X-Model-Permission', 'needed');
+    return res.status(403).json({ ...keyed(sentence), modelPermission: true });
+}
+
 /** For work nobody pressed for: false while the learner's yes is missing. */
 export const mayAskModel = (settings) => modelRefusal(settings) === null;
 
@@ -106,7 +112,8 @@ const keyCannotMark = ({ body }) => typeof body?.correctAnswer !== 'string' || t
  * Every route whose work is a model's: method, path, and where only some of
  * its requests need one, which. A route that does part of its work without a
  * model is not here (a word list becomes cards at once, a PDF is read again by
- * OCR): the model's part of it is held where it would leave. A course made of a
+ * OCR): the model's part of it is held where it would leave, or its own handler
+ * asks once it knows (a scan read, parts put back in a course). A course made of a
  * link or a file is here: reading the source is a request of its own, and what
  * is left is a model's.
  */
@@ -157,8 +164,7 @@ export function mountModelRouteGuard(app, settings) {
             const s = settings();
             const sentence = s.enabled && s.model ? modelRefusal(s) : null;
             if (!sentence) return next();
-            res.setHeader('X-Model-Permission', 'needed');
-            return res.status(403).json({ ...keyed(sentence), modelPermission: true });
+            return answerRefused(res, sentence);
         });
     }
 }

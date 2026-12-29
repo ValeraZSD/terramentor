@@ -162,6 +162,8 @@ const embeddings = await import(`${B}embeddings.js`);
 const feedGen = await import(`${B}feedGen.js`);
 const { geminiEngine } = await import(`${B}live/gemini.js`);
 const tasks = await import(`${B}tasks.js`);
+const { createFinder } = await import(`${B}live/locate.js`);
+const { foundPages } = await import(`${B}pageReadings.js`);
 
 const app = createApp();
 const server = app.listen(0, '127.0.0.1');
@@ -191,6 +193,8 @@ console.log('\n--- 2. every route that asks a model ---');
         '/api/ai/connections/:id/test': 'the same fixed line',
         '/api/ai/connections/:id/use': 'switches',
         '/api/ai/connections/:id/plan-notice': 'notes a notice read',
+        '/api/ai/course-look': 'nobody pressed for it: refused where it leaves, and the form keeps its look',
+        '/api/ai/creation-parts': 'a run\'s question answered',
         '/api/ai/chatgpt/start': 'a sign-in',
         '/api/ai/openrouter/start': 'a sign-in',
         '/api/ai/openrouter/finish': 'a sign-in',
@@ -268,6 +272,21 @@ console.log('\n--- 3. refused ---');
     try { await engine?.start?.({ instructions: text }); } catch { /* refused */ }
     await pause(30);
     ok('the live teacher opens no socket', opened === 0, `${opened}`);
+
+    let pictures = 0;
+    const find = () => createFinder({ key: 'k', fetch: async () => { pictures++; throw new Error('no network here'); } }).find(Buffer.from('jpeg'), ['the hat']).catch(() => { });
+    await find();
+    const without = pictures;
+    globalThis.__allowed = true;
+    await find();
+    globalThis.__allowed = false;
+    ok('a picture of the window goes to the model that finds a thing in it only after the yes', without === 0 && pictures === 1, `${without}, ${pictures}`);
+
+    const scan = 'b'.repeat(64);
+    db.prepare("INSERT INTO documents (project_id, title, original_filename, file_type, file_hash, status, content) VALUES (?, 'Scan', 'scan.pdf', 'pdf', ?, 'ready', '')").run(projectId, scan);
+    foundPages(scan, [1]);
+    const read = await call(`/api/scans/${scan}/read`, { method: 'POST', body: {} });
+    ok('scanned pages a model would read are not sent, and the app is told to ask', read.status === 403 && read.headers['x-model-permission'] === 'needed' && carried().length === 0, `${read.status} ${read.text.slice(0, 120)}`);
 
     // Opening a topic asks the writer for its lesson: nobody pressed an AI control.
     feedGen.requestNode(nodeId);
