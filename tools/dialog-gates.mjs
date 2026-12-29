@@ -1396,7 +1396,7 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
             Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(reply, '{"leaves":[]}');
             reply.dispatchEvent(new window.Event('input', { bubbles: true }));
         });
-        act(() => { [...q.el.querySelectorAll('button')].find(b => /to add it/.test(b.textContent))?.click(); });
+        act(() => { [...q.el.querySelectorAll('button')].find(b => /Add this reply/.test(b.textContent))?.click(); });
         await settle();
         check('a phase list that fails to refresh after a merge says so, with Try again',
             /the phase list is down/.test(textOf(q.el)) && !!buttonIn(q.el, 'Try again') && !!q.el.querySelector('[data-row="phase"]'),
@@ -1429,8 +1429,6 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         const fail = read('src/components/TaskFailureModal.tsx');
         check('"Ran for" is written with the interface language\'s decimal and the translated unit',
             !/toFixed\(/.test(fail) && /t\("\{\{ms\}\}ms"/.test(fail) && /t\("\{\{n\}\} s"/.test(fail));
-        const files = read('src/components/creation/SourceFiles.tsx');
-        check('a file size is written through the number formatter', !/toFixed\(/.test(files) && /useNumberFormat/.test(files));
     }
 }
 

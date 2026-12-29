@@ -106,7 +106,7 @@ export function spokenLine(line: string, langs: CourseLanguages): string | null 
     if (!text) return null;
 
     const label = LABEL.exec(text);
-    const named = label ? labelLanguage(label[1]) : null;
+    const named = label ? base(labelLanguage(label[1]) ?? '') : '';
     if (named && named !== learning) return null;
     if (label && named === learning) text = label[2].trim();
 

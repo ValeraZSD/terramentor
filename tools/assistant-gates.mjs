@@ -204,10 +204,12 @@ check('a language code is accepted',
     validateSettingChange('ui_language', 'nl')?.value === 'nl');
 check('a language named in its own script is accepted',
     validateSettingChange('ui_language', 'Русский')?.value === 'ru');
+check('Traditional Chinese is accepted by code and by name, "中文" stays Simplified',
+    ['zh-Hant', 'zh-hant', '繁體中文', 'Traditional Chinese', '中文'].map(v => validateSettingChange('ui_language', v)?.value).join() === 'zh-Hant,zh-Hant,zh-Hant,zh-Hant,zh');
 check('auto is a real value, not a missing one',
     validateSettingChange('ui_language', 'auto')?.value === 'auto');
 check('a language the app does not have is refused',
-    validateSettingChange('ui_language', 'sv') === null);
+    validateSettingChange('ui_language', 'eu') === null);
 check('a number style is accepted by its own example',
     validateSettingChange('number_format', '1.234,5')?.value === '1.234,5');
 check('a style whose space arrived as an ordinary one still matches',
@@ -794,6 +796,7 @@ section('the server records only the changes the client applies');
     check('…nor an interface size of 900', settingKeysIn('[[set:ui_scale:900]]').length === 0);
     check('…and no value is recorded as replaced', settingsBefore('[[set:theme:purple]] [[set:ui_scale:900]]', () => null) === null);
     check('a value it applies is recorded', settingKeysIn('[[set:theme:dark]]').join(',') === 'theme');
+    check('every language code and its own name is recorded', LANGUAGES.every(l => [l.code, l.name].every(v => settingKeysIn(`[[set:ui_language:${v}]]`).join() === 'ui_language')));
     check('a fourth distinct key is dropped, as the client drops it',
         settingKeysIn('[[set:theme:dark]] [[set:ui_scale:120]] [[set:contrast:more]] [[set:motion:reduce]]').join(',') === 'theme,ui_scale,contrast');
     check('a refused marker does not take one of the three places',

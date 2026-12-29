@@ -1524,7 +1524,7 @@ ok('store · Higher contrast paints and caches no pattern',
     // without spaces between words.
     const resetKeys = ['Reset pattern size to {{value}}', 'Reset pattern spacing to {{value}}', 'Reset pattern strength to {{value}}'];
     const glued = [];
-    for (const file of readdirSync(join(root, 'src/locales')).filter((f) => f.endsWith('.json') && !['ja.json', 'zh.json', 'th.json'].includes(f))) {
+    for (const file of readdirSync(join(root, 'src/locales')).filter((f) => f.endsWith('.json') && !['ja.json', 'zh.json', 'zh-Hant.json', 'th.json'].includes(f))) {
         const strings = JSON.parse(read(`src/locales/${file}`));
         for (const key of resetKeys) {
             const text = strings[key];

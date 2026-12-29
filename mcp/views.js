@@ -18,6 +18,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 
+import { signsStay } from '../server/signs.js';
+
 export const VIEW_MIME = 'text/html;profile=mcp-app';
 
 const DIR = new URL('./views/', import.meta.url);
@@ -97,7 +99,7 @@ function strings(keys) {
         const picked = {};
         for (const key of keys) {
             for (const k of [key, ...PLURAL_SUFFIXES.map(s => key + s)]) {
-                if (typeof table[k] === 'string' && table[k]) picked[k] = table[k];
+                if (typeof table[k] === 'string' && table[k]) picked[k] = signsStay(table[k], m[1]);
             }
         }
         out[m[1]] = picked;

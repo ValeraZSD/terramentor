@@ -6,8 +6,8 @@
         "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 29600, "measured": { "value": 29077, "on": "vite build in CI, 2026-12-28, with the downloads of courses and the reasons a failure gives" } },
         "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 206000, "measured": { "value": 203000, "on": "vite build in CI, 2026-12-28, with the downloads of courses and the reasons a failure gives" } },
         "largestJsChunk": { "label": "Largest JavaScript chunk, raw", "unit": "bytes", "budget": 1730000, "measured": { "value": 1498958, "on": "vite build, 2026-11-19" } },
-        "allJsRaw": { "label": "All JavaScript, raw", "unit": "bytes", "budget": 36800000, "measured": { "value": 32008870, "on": "vite build in CI, 2026-12-28, with the libraries a widget may use (three.js add-ons, D3, Matter.js, a world map), each loaded only by a widget that imports it" } },
-        "distRaw": { "label": "Whole build, raw", "unit": "bytes", "budget": 49200000, "measured": { "value": 42750338, "on": "vite build, 2026-12-26, with the spoken talk and the study engine a phone keeps with a course" } },
+        "allJsRaw": { "label": "All JavaScript, raw", "unit": "bytes", "budget": 40400000, "measured": { "value": 35164695, "on": "vite build, 2026-12-29, with 25 interface languages and the libraries a widget may use (three.js add-ons, D3, Matter.js, a world map), each loaded only when needed" } },
+        "distRaw": { "label": "Whole build, raw", "unit": "bytes", "budget": 57600000, "measured": { "value": 50108029, "on": "vite build, 2026-12-29, with 25 interface languages and the libraries a widget may use (three.js add-ons, D3, Matter.js, a world map), each loaded only when needed" } },
         "serverFirstStart": { "label": "Server start on a new library", "unit": "ms", "budget": 2500, "measured": { "value": 1143, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
         "serverRestart": { "label": "Server restart", "unit": "ms", "budget": 2200, "measured": { "value": 1045, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
         "searchWarm": { "label": "Library search, 3,000 topics", "unit": "ms", "budget": 20, "measured": { "value": 7, "on": "CI windows-latest (the slower runner), 2026-12-15; a floor of 20 ms, as a single-digit time jitters (the code before: 342 ms on a desktop)" } },
@@ -16,8 +16,8 @@
         "firstScreenHome-desktop": { "label": "Home screen, desktop", "unit": "ms", "budget": 1000, "measured": { "value": 471, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
         "firstScreenWelcome-phone": { "label": "Welcome screen, phone on slow 4G", "unit": "ms", "budget": 5000, "measured": { "value": 3346, "on": "CI windows-latest (the slower runner), 2026-12-22, Markdown and KaTeX out of the first load" } },
         "firstScreenHome-phone": { "label": "Home screen, phone on slow 4G", "unit": "ms", "budget": 5700, "measured": { "value": 3790, "on": "CI windows-latest (the slower runner), 2026-12-22, Markdown and KaTeX out of the first load" } },
-        "package-win32-x64": { "label": "Windows package", "unit": "bytes", "budget": 176000000, "measured": { "value": 159941283, "on": "release workflow, 2026-12-24, with the label finder's models and engine (24.9 MB)" } },
-        "package-linux-x64": { "label": "Linux package", "unit": "bytes", "budget": 200000000, "measured": { "value": 181853379, "on": "release workflow, 2026-12-24, with the label finder's models and engine (24.9 MB)" } },
-        "package-darwin-arm64": { "label": "macOS package", "unit": "bytes", "budget": 178500000, "measured": { "value": 162138717, "on": "release workflow, 2026-12-24, with the label finder's models and engine (24.9 MB)" } }
+        "package-win32-x64": { "label": "Windows package", "unit": "bytes", "budget": 195600000, "measured": { "value": 177841698, "on": "release workflow, 2026-12-29, with the libraries a widget may use and 25 interface languages" } },
+        "package-linux-x64": { "label": "Linux package", "unit": "bytes", "budget": 219700000, "measured": { "value": 199751201, "on": "release workflow, 2026-12-29, with the libraries a widget may use and 25 interface languages" } },
+        "package-darwin-arm64": { "label": "macOS package", "unit": "bytes", "budget": 198000000, "measured": { "value": 180035908, "on": "release workflow, 2026-12-29, with the libraries a widget may use and 25 interface languages" } }
     }
 }

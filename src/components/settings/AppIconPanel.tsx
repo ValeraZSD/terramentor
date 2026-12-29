@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { RotateCcw } from 'lucide-react';
 import { useStore } from '../../store';
 import { k } from '../../i18n';
+import { percent } from '../../utils/percent';
 import ColorField, { PALETTE_NAMES } from '../ui/ColorField';
 import Slider from '../ui/Slider';
 import Stepper from '../ui/Stepper';
@@ -177,7 +178,7 @@ export function AppIconShape() {
                         value={icon.radius}
                         onChange={radius => void setAppIcon({ radius })}
                         label={tr("Corners")}
-                        valueText={`${icon.radius}%`}
+                        valueText={percent(icon.radius)}
                         className="flex-1 min-w-[5.5rem]"
                     />
                     <span className="flex shrink-0 items-center gap-3">

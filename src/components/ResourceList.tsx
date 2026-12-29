@@ -586,7 +586,7 @@ export default function ResourceList({ nodeId }: { nodeId: number }) {
           <div className="flex flex-col items-center gap-2 text-slate-500 dark:text-slate-400">
             <Link2 className="w-10 h-10 opacity-30" />
             <p className="text-sm font-medium">{tr("No resources yet")}</p>
-            <p className="text-xs opacity-60 max-w-[12.5rem]">{tr("Paste a URL above to get started, or click Add for more options")}</p>
+            <p className="text-xs opacity-60 max-w-[12.5rem]">{tr("Paste a URL above to get started, or press Add for more options")}</p>
           </div>
         </div>
       )}

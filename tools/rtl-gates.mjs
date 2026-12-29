@@ -262,7 +262,7 @@ for (const [name, file] of iconsUsed) {
 
 {
     const i18n = readFileSync(path.join(ROOT, 'src/i18n/index.ts'), 'utf8');
-    const listed = [...(/export const LANGUAGES[^=]*=\s*\[([\s\S]*?)\];/.exec(i18n)?.[1] ?? '').matchAll(/code:\s*'([a-z-]+)'/g)].map((m) => m[1]);
+    const listed = [...(/export const LANGUAGES[^=]*=\s*\[([\s\S]*?)\];/.exec(i18n)?.[1] ?? '').matchAll(/code:\s*'([a-zA-Z-]+)'/g)].map((m) => m[1]);
     const rtlSet = new Set([...(/const RTL\s*=\s*new Set\(\[([^\]]*)\]\)/.exec(i18n)?.[1] ?? '').matchAll(/'([a-z-]+)'/g)].map((m) => m[1]));
     ok('src/i18n/index.ts lists its languages and an RTL set', listed.length > 5 && rtlSet.size > 0, `languages ${listed.length}, RTL ${rtlSet.size}`);
     for (const c of listed) {

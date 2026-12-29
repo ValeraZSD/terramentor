@@ -704,7 +704,7 @@ if (!OLD) {
     const mediaZip = new JSZip();
     mediaZip.file('manifest.json', JSON.stringify(edition2(mtag2, (f) => {
         // One card gains a picture, and a card the update adds brings its own.
-        topic(f, 'Lidwoorden').flashcards[0].media = { front: [{ name: 'krant.png', kind: 'image' }] };
+        topic(f, 'Lidwoorden').flashcards[0].media = { front: [{ name: 'krant.png', kind: 'image', credit: { author: 'Ann Lee' } }] };
         unit1(f).push({ title: 'Werkwoorden', uuid: u(mtag2, 'C'), description: 'Overview C.',
             flashcards: [{ front: 'lopen', back: 'to walk', uuid: u(mtag2, 'C3'), media: { back: [{ name: 'lopen.png', kind: 'image', at: 'to walk' }] } }] });
     })));
@@ -720,6 +720,7 @@ if (!OLD) {
     const cardMedia = (front) => JSON.parse(db.prepare('SELECT f.media FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.front = ?').get(mpid2, front)?.media || 'null');
     check('commit: the cards name those same hashes',
         [cardMedia('de krant')?.front?.[0]?.hash, cardMedia('lopen')?.back?.[0]?.hash], [hashOf(pngOld), hashOf(pngNew)]);
+    check('commit: a card that gains a picture says who made it', cardMedia('de krant')?.front?.[0]?.credit?.author, 'Ann Lee');
     check('commit: a file that names the line an item belongs to keeps it, one that names none stores none',
         [cardMedia('lopen')?.back?.[0]?.at, (m => (m ? 'at' in m : 'no item'))(cardMedia('de krant')?.front?.[0])], ['to walk', false]);
     check('commit: the picture is served', (await call(`/api/media/${hashOf(pngOld)}`)).status, 200);

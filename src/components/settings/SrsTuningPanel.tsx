@@ -8,6 +8,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { uiLocale } from '../../utils/locale';
 import { TuningBlock, Fact, FactStrip } from './tuningParts';
 import { PROGRESS_TRACK } from '../ui/ProgressBar';
+import { percent } from '../../utils/percent';
 
 /**
  * Spaced-repetition tuning: how much review history exists, whether the
@@ -85,7 +86,7 @@ export default function SrsTuningPanel({ active }: { active: boolean }) {
     // language is not their machine's.
     const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString(uiLocale()) : '—');
 
-    // One block of the "Fit the engine" card, built like the activity log's:
+    // One block of the "Fit the app" card, built like the activity log's:
     // name, what it is, the measured facts in a hairline frame, then the action
     // with its precondition beside it. A caption, a paragraph and a white card
     // rendered as a FRAGMENT into the parent's `space-y-5` would each take 20px
@@ -108,8 +109,8 @@ export default function SrsTuningPanel({ active }: { active: boolean }) {
             hint={<span data-testid="srs-hint">
                 {status
                     ? enough
-                        ? tr("{{predicted}} day-level reviews available to fit on.", { predicted: num(status.predicted) })
-                        : tr("Needs {{minReviews}} day-level reviews to fit on — you have {{predicted}}. Keep reviewing.", { minReviews: status.minReviews, predicted: num(status.predicted) })
+                        ? tr("{{predicted}} day-level reviews available to fit on.", { count: status.predicted, predicted: num(status.predicted) })
+                        : tr("Needs {{minReviews}} day-level reviews to fit on — you have {{predicted}}. Keep reviewing.", { count: status.minReviews, minReviews: status.minReviews, predicted: num(status.predicted) })
                     : ''}
             </span>}
             quietResult={wasReset ? tr("Back to the published defaults") : undefined}
@@ -214,7 +215,7 @@ export default function SrsTuningPanel({ active }: { active: boolean }) {
                                             average of the 60–70% group. The notch still sits
                                             at the mean — that is what it predicted. */}
                                         <span className="tabular-nums text-end whitespace-nowrap">
-                                            {Math.round(b.lo * 100)}–{Math.round(b.hi * 100)}%
+                                            {percent(`${Math.round(b.lo * 100)}–${Math.round(b.hi * 100)}`)}
                                         </span>
                                         {/* The bar is what the learner actually recalled; the tick is
                                             what the scheduler expected, drawn on the same scale so the
@@ -232,7 +233,7 @@ export default function SrsTuningPanel({ active }: { active: boolean }) {
                                                 style={{ insetInlineStart: `${Math.min(99, Math.max(1, predicted))}%` }}
                                             />
                                         </span>
-                                        <span className="tabular-nums">{observed}% · {num(b.n)}</span>
+                                        <span className="tabular-nums">{percent(observed)} · {num(b.n)}</span>
                                     </div>
                                 );
                             })}

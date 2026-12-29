@@ -51,7 +51,7 @@ const refused = (html) => { try { finalizeWidgetHtml(html); return ''; } catch (
 
 section('what a build may import');
 {
-    const { html, modules, unknown } = stageImports(`<script type="module">
+    const { html, modules, unknown } = stageImports(`<!--><svg><title/></svg><script type="module">
         import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
         import { OrbitControls } from "https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js";
         import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -59,8 +59,7 @@ section('what a build may import');
             arc}from'd3';
         const { default: katex } = await import('https://esm.sh/katex@0.16.9');
         // import the heat from "outside" is prose
-        if (page) /;import 'missing'/.test(page);
-        const page = \`
+        if (page) /;import 'missing'/.test(page); const page = \`
             import math from "./math.js"\`;
         </script><p>import tea from 'China'</p><!-- <script>import 'missing'</script> -->`);
     check('a CDN address becomes the name the frame knows', /from 'three';/.test(html) && /import\('katex'\)/.test(html) && !/https?:/.test(html), html);
@@ -69,8 +68,8 @@ section('what a build may import');
     check('words in a comment, a text, a pattern or on the page are not imports', !unknown.length && /China/.test(html), unknown.join(' '));
     const other = refused(doc('<script type="module">import x from "lodash"; x();</script>'));
     check('a library the frame does not have is refused, and the answer names the ones it has', /"lodash"/.test(other) && STAGE_LIBRARIES.every((l) => other.includes(l)), other);
-    const plain = finalizeWidgetHtml(doc('<script type="text/javascript">import * as d3 from "d3"; d3.select("body");</script>'));
-    check('a script that imports is made a module', /<script type="module">import/.test(plain), plain.slice(0, 160));
+    const plain = finalizeWidgetHtml(doc('<p title="<textarea>">x</p><script data-type="widget" title="type=x" type="text/javascript">const o={if(){return 8}},v=o.if()/2;import * as d3 from "d3"; d3.select("body");const r=/ok/;</script>'));
+    check('a script that imports is made a module', /<script data-type="widget" title="type=x" type="module">const o/.test(plain), plain.slice(0, 160));
     const linked = finalizeWidgetHtml(doc('<script>for(let i=0;i<link.length;i++){if(i>2)break;}</script>', '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css"><script type="importmap">{"imports":{"three":"https://x.y/three.js"}}</script>'));
     check('a stylesheet link and an import map of its own are dropped, not a reason to build again, and a script is left whole', !/<link rel|importmap/.test(linked) && linked.includes('i<link.length;i++){if(i>2)break;}'), linked);
     const { system } = widgetCompilePrompt('Title: x');
@@ -102,8 +101,8 @@ section('stored builds');
     check('a build made before the stage is found under its own version, not built again', getCachedBuild(spec)?.html === old);
     const fresh = finalizeWidgetHtml(doc('<p>new</p><script>1</script>'));
     check('a new build is marked for the stage, once', isStageBuild(fresh) && markStageBuild(fresh) === fresh, fresh.slice(0, 60));
-    keepBuild(spec, fresh);
-    check('a new build takes the place of the old one', getCachedBuild(spec).html === fresh);
+    keepBuild(spec, fresh); keepBuild(spec, old, 'one stored since');
+    check('a new build takes the place of the old one, and only a page that saw it may undo that', getCachedBuild(spec).html === fresh);
     keepBuild(spec, old);
     check('… and the learner can go back to the old one', getCachedBuild(spec).html === old);
     let threw = false;
@@ -136,8 +135,8 @@ async function inBrowser() {
         await send('Page.navigate', { url: site.url });
         for (let i = 0; ; i++) { await sleep(100); if (await evaluate('window.__ready === true').catch(() => false)) break; if (i > 100) throw new Error('the page did not load'); }
         // First: a page that has drawn 3D once is not asked again whether it can.
-        await evaluate(`window.__stored = { [${JSON.stringify(SPEC)}]: ${JSON.stringify(markStageBuild(good("throw new Error('no webgl');")))} }; window.__ctx = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = () => null`);
-        check('where 3D cannot be drawn, a build that needs it is not sent back as broken', /NOWEBGL/.test(await evaluate(`window.__render(${JSON.stringify(SPEC)}, 700)`)) && (await evaluate('window.__calls')).every((c) => c[1].cacheOnly), JSON.stringify(await evaluate('window.__calls')).slice(0, 300));
+        await evaluate(`window.__stored = { [${JSON.stringify(SPEC)}]: ${JSON.stringify(markStageBuild(good("if(!c.getContext('webgl2'))throw new Error('no context');")))} }; window.__ctx = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = () => null`);
+        check('where 3D cannot be drawn, a build that needs it is not sent back as broken, and another fault keeps its own words', /NOWEBGL/.test(await evaluate(`window.__render(${JSON.stringify(SPEC)}, 700)`)) && (await evaluate('window.__calls')).every((c) => c[1].cacheOnly) && !/NOWEBGL/.test(JSON.stringify(await run(good("throw new Error('a fault in the webgl page');"), 'quick'))), JSON.stringify(await evaluate('window.__calls')).slice(0, 300));
         await evaluate(`HTMLCanvasElement.prototype.getContext = window.__ctx; window.__stored = {}`);
 
         section('the stage a build stands on');
@@ -203,8 +202,7 @@ async function inBrowser() {
         check('a new build is shown', await render() === 'ok');
         check('… at its own height, past what the older frame allowed', await until(`document.querySelector('#host iframe').offsetHeight > 680`));
         const listens = good("addEventListener('themechange',()=>reportAttempt({response:document.documentElement.classList.contains('dark'),measures:{v:+s.value}}));s.value=7;");
-        await builds(listens);
-        await render(); await sleep(400);
+        await builds(listens); await render(); await sleep(400);
         const frameWas = `document.querySelector('#host iframe') === window.__f`;
         await evaluate(`window.__f = document.querySelector('#host iframe'); window.__theme('dark')`);
         const told = await until(`window.__calls.some((c) => c[0] === 'attempt' && c[1].response === true && c[1].measures.v === 7)`);
@@ -231,18 +229,19 @@ async function inBrowser() {
         await press('Improve');
         const said = await until(`/the old one stays/.test(document.getElementById('host').textContent)`);
         const kept = (await calls()).filter((c) => c[0] === 'keep').pop();
-        check('a new version that does not run leaves the one on screen, says why, and puts it back', said && await evaluate(frameWas) && kept && !/broken/.test(kept[1]), await evaluate(`document.getElementById('host').textContent`));
-        await builds(good('broken();'), good('broken();')); await evaluate(`window.__stored[${JSON.stringify(SPEC)}] = ${JSON.stringify(markStageBuild(good('broken2();')))}`);
-        check('a rebuild from a note that never runs gives back the one that did', await render() === 'ok' && (await calls()).some((c) => c[0] === 'keep' && !/broken/.test(c[1])));
+        check('a new version that does not run leaves the one on screen, says why, and puts it back', said && await evaluate(frameWas) && kept && !/broken/.test(kept[1]) && /broken/.test(kept[2]), await evaluate(`document.getElementById('host').textContent`));
+        await builds(good('broken();'), good('broken();')); await evaluate(`window.__stored[${JSON.stringify(SPEC)}] = ${JSON.stringify(markStageBuild(good('b.onclick=()=>broken2();')))}`);
+        check('a rebuild from a note that fails when it is used gives back the one that did', await render() === 'ok' && (await calls()).some((c) => c[0] === 'keep' && !/broken/.test(c[1])));
         const LEFT = `${SPEC} left`;
-        await evaluate(`window.__stored[${JSON.stringify(LEFT)}] = window.__stored[${JSON.stringify(SPEC)}]; window.__builds[${JSON.stringify(LEFT)}] = window.__builds[${JSON.stringify(SPEC)}]; window.__before = ${JSON.stringify(markStageBuild(good()))}`);
+        await evaluate(`window.__stored[${JSON.stringify(LEFT)}] = ${JSON.stringify(markStageBuild(good('broken2();')))}; window.__builds[${JSON.stringify(LEFT)}] = window.__builds[${JSON.stringify(SPEC)}]; window.__before = ${JSON.stringify(markStageBuild(good()))}`);
         check('… and so does one that was left before its better version was tried', await evaluate(`window.__render(${JSON.stringify(LEFT)}, 700)`) === 'ok');
         await evaluate(`window.__calls.length = 0; window.__look = true`);
         check('… and a page that may only look stores nothing over it', await evaluate(`window.__render(${JSON.stringify(LEFT)}, 700)`) === 'ok' && (await calls()).every((c) => c[0] === 'compile' && c[1].cacheOnly), JSON.stringify(await calls()).slice(0, 300));
         await evaluate(`window.__look = false; window.__before = ''`); await builds(good(), { fail: 'refused' }, good('', 'h1{color:teal}')); await render(); await press('Improve');
         const again = await until(`/Previous version/.test(document.getElementById('host').textContent)`) && (await calls()).filter((c) => c[0] === 'compile').pop()[1];
         check('an Improve whose first reply is refused asks again about the same page', again && again.improve && /A wave/.test(again.previousHtml) && again.error === 'refused', JSON.stringify(again).slice(0, 300));
-
+        await builds(good(), { fail: 'refused' }); await render(); await press('Improve'); await until(`/the old one stays/.test(document.getElementById('host').textContent)`); await evaluate(`window.__stored[${JSON.stringify(LEFT)}] = ${JSON.stringify(markStageBuild(good('broken2();')))}; window.__builds[${JSON.stringify(LEFT)}] = [{ fail: 'refused' }]`);
+        check('… and when no reply was good enough, nothing is written over the stored build', await evaluate(`window.__render(${JSON.stringify(LEFT)}, 700)`) === 'ok' && (await calls()).filter((c) => c[0] === 'compile').length > 4 && !(await calls()).some((c) => c[0] === 'keep'), JSON.stringify(await calls()).slice(0, 300));
         const crawl = good('(function burn(){const t=performance.now();while(performance.now()-t<70);requestAnimationFrame(burn);})();');
         await builds(crawl, good('', 'h1{color:teal}')); await render();
         const fixes = (await calls()).filter((c) => c[0] === 'compile' && !c[1].cacheOnly);

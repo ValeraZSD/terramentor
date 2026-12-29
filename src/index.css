@@ -582,6 +582,32 @@ input[type="password"]::-ms-clear {
   animation: setting-flash 1.2s ease-in-out;
 }
 
+/* The New course form's icon tile when the app chose its icon and colour
+   (`AppearancePicker`): a ring and a glow in the colour it took swell round it
+   and ebb away, and the new icon lands in it. */
+@keyframes look-glow {
+  0% { box-shadow: 0 0 0 0 transparent, 0 0 0 0 transparent; }
+  30% { box-shadow: 0 0 0 3px var(--look-ring), 0 0 16px 7px var(--look-glow); }
+  100% { box-shadow: 0 0 0 6px transparent, 0 0 26px 12px transparent; }
+}
+@keyframes look-glow-still {
+  0%, 100% { box-shadow: 0 0 0 3px transparent, 0 0 16px 7px transparent; }
+  30% { box-shadow: 0 0 0 3px var(--look-ring), 0 0 16px 7px var(--look-glow); }
+}
+@keyframes look-pop {
+  0% { transform: scale(0.8); }
+  45% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+.look-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: look-glow 1.4s ease-out both;
+}
+.look-pop { animation: look-pop 0.5s ease-out; }
+
 /* A section of a topic's card on Today (`ChapterSection`) has no side
    padding of its own: the card's padding holds it, so a ring on its edge ran
    through the first letter of every line. Its ring is a layer drawn out in
@@ -714,6 +740,12 @@ html[data-motion="reduce"] *:not(.drop-flash)::after {
 html[data-motion="reduce"] .setting-flash,
 html[data-motion="reduce"] .chapter-section.setting-flash::after {
   animation-duration: 1.2s !important;
+}
+/* The glow on a tile the app changed by itself fades in place instead of
+   swelling: it is the only sign that the tile changed. */
+html[data-motion="reduce"] .look-glow {
+  animation-name: look-glow-still;
+  animation-duration: 1.4s !important;
 }
 
 /* Moving between screens (src/utils/screenSwap.ts): the old screen stays on

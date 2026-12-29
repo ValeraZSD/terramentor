@@ -27,10 +27,12 @@ const CODES = LANGUAGES.map(l => l.code);
 const SYNONYMS = {
     nl: [['flemish', 'en'], ['vlaams', 'nl'], ['hollands', 'nl'], ['holländisch', 'de'], ['hollandais', 'fr'], ['holandés', 'es'],
         ['holenderski', 'pl'], ['голландский', 'ru'], ['голландська', 'uk']],
-    zh: [['mandarin', 'en'], ['putonghua', 'en'], ['普通话', 'zh'], ['汉语', 'zh'], ['漢語', 'zh'], ['华语', 'zh'], ['中国語', 'ja']],
+    zh: [['mandarin', 'en'], ['putonghua', 'en'], ['普通话', 'zh'], ['汉语', 'zh'], ['漢語', 'zh'], ['华语', 'zh'], ['華語', 'zh-Hant'], ['國語', 'zh-Hant'], ['中国語', 'ja']],
     nb: [['norsk', 'nb'], ['норвежский', 'ru'], ['норвезька', 'uk']],
     sr: [['srpski', 'sr']],
     ja: [['nihongo', 'en']],
+    ko: [['韓國語', 'zh-Hant'], ['韩国语', 'zh']],
+    th: [['泰國語', 'zh-Hant'], ['泰国语', 'zh']],
 };
 
 // How a name bends in a sentence, by the language it is written in. Slavic,
@@ -86,12 +88,19 @@ function buildNames() {
     if (namesBuilt) return;
     namesBuilt = true;
     for (const lang of LANGUAGES) {
+        // Traditional Chinese is Chinese in another script, not another
+        // language to learn: under its own name in every locale ("Chinesisch
+        // (Traditionell)") it would make plain "Chinesisch" name two languages.
+        // Only the name in Chinese characters, of either script, means this form.
+        if (lang.code === 'zh-Hant') { for (const n of [lang.endonym, '繁体中文']) addName(n, lang.code, lang.code); continue; }
         addName(lang.name, lang.code, 'en');
         addName(lang.endonym, lang.code, lang.code);
         for (const locale of CODES) {
             let name = null;
             try { name = new Intl.DisplayNames([locale], { type: 'language' }).of(lang.code === 'nb' ? 'no' : lang.code); } catch { /* an engine without the data */ }
             if (name && name !== lang.code && name !== (lang.code === 'nb' ? 'no' : lang.code)) addName(name, lang.code, locale);
+            // Taiwan writes 德文, Hong Kong 德語: Intl knows the first only.
+            if (locale === 'zh-Hant' && name?.endsWith('文') && name !== '中文') addName(`${name.slice(0, -1)}語`, lang.code, locale);
         }
         for (const [name, locale] of SYNONYMS[lang.code] || []) addName(name, lang.code, locale);
     }
@@ -116,7 +125,7 @@ const VERBS = set(`
     învăța învăț studia exersa
     учить учу выучить выучу изучать изучаю изучить изучение изучения освоить подтянуть научиться учиться практиковать улучшить
     вчити вчу вивчити вивчати вивчаю вивчення опанувати навчитися покращити
-    učit naučit studovat lära plugga lære öğrenmek öğrenmeyi tanulni megtanulni oppia opiskella μάθω μαθαίνω
+    učit naučit studovat lära plugga lære öğrenmek öğrenmeyi tanulni megtanulni oppia opiskella μάθω μαθαίνω ללמוד לומד לומדת
 `);
 /** Words allowed between a verb and the language, at most two ("learn to speak
  *  Dutch", "apprendre le néerlandais", "научиться говорить на нидерландском"). */
@@ -132,7 +141,7 @@ const FILLERS = set(`
     să vorbi limba
     на по свой мой говорить разговаривать читать разговорный
     мою свою говорити
-    se mluvit
+    se mluvit mig att tala prata läsa
 `);
 /** A word for the language itself or a part of it: right after the name
  *  ("Dutch grammar", "английский язык") it says the language is the subject. */
@@ -187,9 +196,9 @@ const EXAM_LANGUAGE = {
 };
 const LEVEL = /^(?:[abc][12]|n[1-5]|hsk[1-9]?|topik|jlpt|ielts|toefl|toeic|delf|dalf|dele|siele|goethe|testdaf|telc|nt2|inburgering|inburgeringsexamen|staatsexamen|celi|cils|plida|tcf|tef|fce|cae|cpe|егэ|огэ|зно|нмт|торфл|трки)$/;
 const CJK_LEVEL = /(?:^|[^a-z0-9])(?:n[1-5]|hsk ?[1-9]|jlpt|topik|[abc][12])(?![a-z0-9])/;
-const CJK_CUE = /学|勉強|習|会話|会话|入門|入门|初級|初级|中級|中级|上級|高级|文法|语法|単語|单词|口语|能力試験|検定|课程|練習|练习|공부|배우|회화|문법|단어|시험/u;
+const CJK_CUE = /学|學|勉強|習|会話|会话|入門|入门|初級|初级|中級|中级|上級|高级|高級|文法|语法|語法|単語|单词|單字|口语|口語|會話|能力試験|検定|课程|課程|練習|练习|공부|배우|회화|문법|단어|시험/u;
 /** "Dutch for beginners", "Нидерландский для русскоговорящих". */
-const FOR_WORDS = set('for voor für pour para per dla для pentru för');
+const FOR_WORDS = set('for voor für pour para per dla для pentru för pro');
 const CONJ = set('and or en of und oder et ou y o e i и или та і й a și sau och eller og');
 /** What may follow "learn Dutch" for it to still be about Dutch: the clause
  *  ends, or it goes on with a purpose, a time, a manner — not with a noun
@@ -323,11 +332,16 @@ function readField(text) {
     // A name marked as the medium ("日本語で", "한국어로", "用中文": in that
     // language) is the language a subject is studied IN, not the subject.
     const flat = String(text || '').toLowerCase().normalize('NFC');
+    // 國語 and 華語 name Chinese, but not inside 外國語 (a foreign language), 各國語言 or 清華語言學.
+    let left = flat.replace(/[外本各多兩俄法德英美]國語|(?<![中韓泰])[國華]語(?=言)/g, m => ' '.repeat(m.length));
+    // A longer name found takes its characters: 繁體中文 is not also 中文.
     for (const [name, code] of CJK_NAMES) {
-        if (!flat.includes(name)) continue;
+        const found = [...left.matchAll(new RegExp(name, 'g'))];
+        if (!found.length) continue;
+        left = left.replaceAll(name, ' '.repeat(name.length));
         if (!named.includes(code)) named.push(code);
         const bare = flat.replace(/\s+/g, '').replace(new RegExp(CJK_LEVEL.source, 'g'), '');
-        const asMedium = [...flat.matchAll(new RegExp(name, 'g'))].every(m =>
+        const asMedium = found.every(m =>
             /^(?:で|로|으로)/.test(flat.slice(m.index + name.length)) || /[用以]$/.test(flat.slice(0, m.index)));
         if (asMedium && bare !== name) continue;
         if (CJK_CUE.test(flat) || CJK_LEVEL.test(flat) || bare === name) strong.add(code);

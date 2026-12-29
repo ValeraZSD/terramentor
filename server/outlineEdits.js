@@ -100,7 +100,8 @@ function readCourse(projectId) {
         if (!order.has(key)) order.set(key, []);
         order.get(key).push(n.id);
     }
-    const withState = topicsWithState(projectId);
+    // Where a topic came from in the files is the app's record, not the learner's work.
+    const withState = topicsWithState(projectId, ['node_sources']);
     // A card the learner has met is theirs too.
     for (const r of prep(`SELECT DISTINCT f.node_id AS id FROM live_flashcards f
         WHERE f.node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)
@@ -213,7 +214,7 @@ function simulate(projectId, rawOps) {
             if (newRefused) { refuse(base, k('The new section above it was not made, so this is not done either.')); continue; }
             const bad = parentRefusal(parent);
             if (bad) { refuse({ ...base, parent: parent != null && nodes.has(parent) ? label(parent) : null }, bad, { title: parent != null ? nodes.get(parent)?.title : '' }); continue; }
-            if (op.op === 'add' && adds >= OUTLINE_MAX_ADDS) { refuse(base, k('At most {{max}} new topics at a time.'), { max: OUTLINE_MAX_ADDS }); continue; }
+            if (op.op === 'add' && adds >= OUTLINE_MAX_ADDS) { refuse(base, k('At most {{count}} new topics at a time.'), { count: OUTLINE_MAX_ADDS }); continue; }
             const same = topicKids(parent).find(id => nodes.get(id).title.trim().toLowerCase() === title.toLowerCase());
             if (same) { refuse({ ...base, parent: label(parent) }, k('“{{title}}” is already there.'), { title }); continue; }
             const description = op.op === 'add' && op.description?.trim() ? topicDescription(op.description) : null;

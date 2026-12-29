@@ -5,7 +5,7 @@
 //
 // Why this exists: a ```animation brief with no cached drawing threw a plain
 // Error out of resolveVisualSpec, and VisualBlock drew it as the amber
-// "Couldn't render this animation: … Use Fix with AI" card — over the NORMAL
+// "Couldn't draw this: … Use Fix with AI" card — over the NORMAL
 // state of every brief while its reply is still streaming, and of every brief
 // re-read from history. The learner read it as a failure, because it was
 // styled as one. The state is `undrawn` now, with its own calm card, and this
@@ -228,7 +228,7 @@ console.log('\n--- a brief from history: an offer, not an error ---');
     const draw = button(/Draw it/);
     check('offers Draw it', !!draw);
     // "Code", not "Source": the answer's own Sources line sits under the block.
-    check('the toolbar still offers Fix this, and More', !!button(/Fix this/) && !!more());
+    check('the toolbar still offers Fix, and More', !!button(/^Fix$/) && !!more());
     globalThis.__author.answer = '<svg viewBox="0 0 10 10"><circle r="1"/></svg>';
     await click(draw);
     await settle(600);
@@ -283,7 +283,7 @@ console.log('\n--- a widget while the reply is still streaming ---');
     check('…recorded against where it is read (the assistant, this message)',
         JSON.stringify(calls[1]?.opts.origin) === JSON.stringify({ surface: 'assistant', messageId: 7 }), JSON.stringify(calls[1]?.opts.origin));
     check('while it builds, the progress is shown', /Designing the widget/.test(text()), text());
-    check('…and no Build button sits above its own progress', !button(/Build widget/));
+    check('…and no Build button sits above its own progress, nor a Save', !button(/Build widget/) && !button(/^Save$/));
     m.unmount();
 }
 
@@ -324,20 +324,20 @@ console.log('\n--- an unasked build the server declines ---');
     globalThis.__widget.build = 'pending';
 }
 
-console.log('\n--- the toolbar: Fix this in the row, Save, Code and Copy under "More" ---');
+console.log('\n--- the toolbar: Fix and Save in the row, Code and Copy under "More" ---');
 {
     const SPEC = '{"data":[{"fn":"x^2"}]}';
     const names = () => items().map(b => b.textContent.trim());
     const press = async (el) => { if (el) await click(el); };
 
     const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: SPEC, live: false, surface: 'assistant' });
+    check('Save is in place but off while the graph is being drawn', !host.querySelector('svg[data-drawn]') && button(/^Save$/)?.disabled === true, text());
     await settle(600);
     check('the graph is drawn (Save is offered only once something rendered)', !!host.querySelector('svg[data-drawn]'), text());
-    check('Fix this is in the row, beside a "More" button', !!button(/^Fix this$/) && !!more(), text());
-    check('…and Save, Code and Copy are not', !button(/^Save/) && !button(/code$/i) && !button(/^Copy/), text());
+    check('only Fix, Save and "More" stand in the row, in that order, and Save is on', button(/^Save$/)?.disabled === false && JSON.stringify([...button(/^Fix$/).parentElement.children].map(b => b.textContent.trim() || b.getAttribute('aria-label'))) === '["Fix","Save","More"]', text());
     check('the menu is shut until "More" is pressed', items().length === 0, JSON.stringify(names()));
     await press(more());
-    check('"More" lists Save, Code and Copy', JSON.stringify(names()) === '["Save as image","Code","Copy code"]', JSON.stringify(names()));
+    check('"More" lists Code and Copy', JSON.stringify(names()) === '["Code","Copy code"]', JSON.stringify(names()));
     check('the code is not on screen yet', !host.textContent.includes(SPEC), text());
     const code = items().find(b => b.textContent.trim() === 'Code');
     await press(code);
@@ -345,7 +345,7 @@ console.log('\n--- the toolbar: Fix this in the row, Save, Code and Copy under "
     const focused = () => window.document.activeElement?.getAttribute('aria-label') || window.document.activeElement?.tagName;
     check('…and focus goes back to "More", not to the page', !!more() && window.document.activeElement === more(), focused());
     await press(more());
-    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Save as image","Hide code","Copy code"]', JSON.stringify(names()));
+    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Hide code","Copy code"]', JSON.stringify(names()));
     globalThis.__copied = [];
     Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { globalThis.__copied.push(t); } } });
     await press(items().find(b => b.textContent.trim() === 'Copy code'));
@@ -353,7 +353,7 @@ console.log('\n--- the toolbar: Fix this in the row, Save, Code and Copy under "
     check('Copy from the menu copies the code and says so to a screen reader',
         globalThis.__copied[0] === SPEC && window.document.querySelector('[data-announcer]')?.textContent === 'Copied!',
         `${JSON.stringify(globalThis.__copied)} | ${window.document.querySelector('[data-announcer]')?.textContent}`);
-    check('…and on the card, in words', /Copied!/.test(text()) && !!more(), text());
+    check('…and on the card, in words', button(/^Fix$/).parentElement.previousElementSibling.textContent === 'Copied!' && !!more(), text());
     m.unmount();
 }
 
@@ -381,10 +381,10 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     m.unmount();
 }
 
-// ---- "Fix this": a rebuild from the learner's note ------------------------------
+// ---- "Fix": a rebuild from the learner's note ------------------------------
 //
 // A rebuild that is cancelled, or brings back the same drawing, leaves the block
-// as it was: a good drawing stays on screen, not behind "Couldn't render:
+// as it was: a good drawing stays on screen, not behind "Couldn't draw this:
 // render failed", and a block that never drew keeps its error card and its Fix
 // with AI instead of being marked drawn with nothing drawn. The footer
 // names the job running NOW, and the panel hands focus back to its button.
@@ -394,7 +394,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     const stage = () => host.querySelector('.visual-block-stage');
     const stageShown = () => !!stage() && !stage().classList.contains('hidden') && !!stage().querySelector('svg[data-drawn]');
     const errorCard = () => /couldn't be drawn/.test(text());
-    const footer = () => text().match(/(Rebuilding|Repairing) graph/)?.[1] ?? null;
+    const footer = () => text().match(/(Rebuilding|Repairing)…/)?.[1] ?? null;
     const typeNote = async (value) => {
         const area = host.querySelector('textarea');
         if (!area) return;
@@ -404,7 +404,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
         });
     };
     const sendNote = async (note) => {
-        await click(button(/^Fix this$/));
+        await click(button(/^Fix$/));
         await typeNote(note);
         await click(button(/^Save and rebuild$/));
         await settle(200);
@@ -490,11 +490,11 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     check('cancelling a repair ends on the error card with the render\'s message', errorCard() && /unknown function BROKEN/.test(text()) && !footer(), text());
     m.unmount();
 
-    console.log('\n--- the Fix this panel gives focus back when it closes ---');
+    console.log('\n--- the Fix panel gives focus back when it closes ---');
     globalThis.__repair = { calls: [], answers: [] };
     m = globalThis.__mount(host, { ...plotBase, code: GOOD, autoRepair: false });
     await settle(400);
-    const fix = button(/^Fix this$/);
+    const fix = button(/^Fix$/);
     await click(fix);
     const area = host.querySelector('textarea');
     if (area) area.focus();
@@ -502,11 +502,11 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     const name = () => window.document.activeElement?.textContent?.trim() || window.document.activeElement?.tagName;
     check('Escape closes the panel', !host.querySelector('textarea'));
     const active = window.document.activeElement;
-    check('…and focus is on Fix this (the one in the row), not the page',
-        active === button(/^Fix this$/), name());
-    await click(button(/^Fix this$/));
+    check('…and focus is on Fix, not the page',
+        active === button(/^Fix$/), name());
+    await click(button(/^Fix$/));
     await click(button(/^Cancel$/));
-    check('Cancel does the same', !host.querySelector('textarea') && window.document.activeElement === button(/^Fix this$/), name());
+    check('Cancel does the same', !host.querySelector('textarea') && window.document.activeElement === button(/^Fix$/), name());
     m.unmount();
 }
 

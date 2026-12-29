@@ -17,7 +17,8 @@ let leftFocused: number | null = null;
 /**
  * What a deck made from a word list still waits for: its words, where the
  * assistant's list has not been chosen yet, words with no meaning yet (not
- * cards) and cards with no example sentence. Without this line a
+ * cards) and cards with no example sentence; of a deck on another subject, the
+ * cards not written yet and the ones that wait for a photo. Without this line a
  * typed word whose meaning never passed the check, or a cancelled run, would
  * be out of sight. Continue asks for all of it again; with no model connected
  * the button is greyed and the line says why. Where it stands (`place`): the
@@ -77,11 +78,12 @@ export default function WordListWaiting({ projectId, status, place, cards = 0, o
                 {status.running ? (
                     <span className="flex items-center gap-2">
                         <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent-fg" aria-hidden="true" />
-                        {status.choosing ? t("Choosing the words…") : place === 'top'
+                        {status.choosing ? t("Choosing the cards…") : place === 'top'
                             ? t("Writing the cards: {{done}} of {{total}}", { done: fmt(cards), total: fmt(cards + status.words) }) : t("Writing the cards…")}
                     </span>
-                ) : <>{failed ? t("The words could not be chosen. Nothing is lost.") : status.choosing ? t("The words are not chosen yet.") : status.words > 0
-                    ? t("{{fmt}} words do not have a card yet.", { count: status.words, fmt: fmt(status.words) })
+                ) : <>{failed ? t("The cards could not be chosen. Nothing is lost.") : status.choosing ? t("The cards are not chosen yet.")
+                    : status.photos ? t("{{fmt}} cards wait for a photo.", { count: status.photos, fmt: fmt(status.photos) }) : status.words > 0
+                    ? status.subject ? t("{{fmt}} cards are not written yet.", { count: status.words, fmt: fmt(status.words) }) : t("{{fmt}} words do not have a card yet.", { count: status.words, fmt: fmt(status.words) })
                     : t("{{fmt}} cards wait for an example sentence.", { count: status.sentences, fmt: fmt(status.sentences) })}
                 {!status.modelReady && <> {t("Connect an AI model in Settings to write them.")}</>}</>}
             </p>
