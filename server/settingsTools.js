@@ -83,7 +83,7 @@ export const UNSET = Object.freeze({
     embedding_enabled: 'on', embedding_provider: 'auto: follows the chat connection', embedding_model: 'none chosen: the app picks one',
     // desktop.js, activityLog.js, updatePoll.js, version.js, routes/live.js
     desktop_keep_running: 'off', desktop_autostart_window: 'hidden', desktop_window_mode: 'maximized',
-    activity_log_enabled: 'on', update_check: 'off', update_channel: 'stable', labs_screen_teacher: 'off', labs_screen_teacher_record: 'off',
+    activity_log_enabled: 'on', update_check: 'off', update_channel: 'stable', labs_screen_teacher: 'off', labs_screen_teacher_record: 'off', labs_screen_teacher_limit: '1',
     labs_talk: 'off', labs_talk_limit: '1',
     // daysOff.js
     days_off: 'none set',
