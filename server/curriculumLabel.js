@@ -107,8 +107,8 @@ const valueOf = (digits) => [...digits].reduce((n, c) => {
 
 /**
  * The titles of a course's phases, in their order, each with its number before it once: "1 Motion" for
- * "Phase 1: Motion", "1. Motion" and "Motion". A bare figure is a number only when more than half of the titles of its
- * kind, with a word for the number or without, begin with their own: "1. Weltkrieg" and "1984: a novel" are names. A title with
+ * "Phase 1: Motion", "1. Motion" and "Motion". A bare figure is a number only when two titles or more of its
+ * kind, with a word for the number or without, begin with their own, or the only one does: "1. Weltkrieg" and "1984: a novel" are names. A title with
  * no more than its number in it, or that says it in words of its own, stands as it is.
  * @param {string[]} titles
  * @returns {string[]}
@@ -117,7 +117,7 @@ export function placedNames(titles) {
     const all = titles.map(t => String(t || '').normalize('NFC').trim());
     const worded = all.map(t => t.replace(PLACED, '').trim() || t);
     const own = worded.map((t, i) => valueOf(OWN_FIGURE.exec(t)?.[1] ?? '') === i + 1);
-    const listed = [true, false].map(said => { const kind = own.filter((_, i) => (worded[i] !== all[i]) === said); return kind.filter(Boolean).length * 2 > kind.length; });
+    const listed = [true, false].map(said => { const kind = own.filter((_, i) => (worded[i] !== all[i]) === said); const n = kind.filter(Boolean).length; return n > 1 || n * 2 > kind.length; });
     return worded.map((t, i) => {
         const name = own[i] && listed[t !== all[i] ? 0 : 1] ? t.replace(OWN_FIGURE, '').trim() || t : t;
         // "Phase 1" says its place; "Del 1945 a hoy" (Spanish: from 1945) says a year.
