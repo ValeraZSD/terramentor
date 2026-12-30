@@ -422,6 +422,8 @@ const CHROME_CLEAR = 4;
 /** How far above its dot the place a replay reaches has its name's bottom
  *  edge, px: where a one-line name centred 30px up always ended. */
 const LANDED_NAME_LIFT = 22.5;
+/** The least time a replay stop's name takes to come or go, ms. */
+const STOP_NAME_MS = 200;
 /** How hard the camera pulls toward a fly-to target, in radians a second. */
 const EASE_OMEGA = 7;
 /**
@@ -604,6 +606,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     useEffect(() => () => { window.clearTimeout(settleTimer.current); clearStamps(); }, []);
     const lastFrame = useRef(0);
     const nameAlphaRef = useRef(new Map<number, number>());
+    /** How much of each replay stop's name is showing, 0-1. */
+    const stopNamesRef = useRef(new Map<number, number>());
     /** Topics whose name stands under its circle, because above had no room. */
     const nameBelowRef = useRef(new Set<number>());
     /** Where each topic's name stands round its circle (`topicNames.ts`), whether
@@ -2142,6 +2146,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         /** What the reader is being asked to look at: the topic being arrived
          *  at, and — while the arrow is in the air — the one it left. */
         const journeyNames: { topic: AtlasTopic; x: number; y: number; alpha: number }[] = [];
+        const nameGoals = new Map<number, number>();
         if (tracing && flown && traceAt) {
             const { landed, frac, inAir } = flown;
             /** A step's place on the sphere. */
@@ -2337,7 +2342,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
 
             const landedId = tracing.journey[Math.max(0, landed - 1)];
             const landedDir = landed > 0 ? dirs[Math.max(0, landed - 1)] : null;
-            const nextDir = inAir ? dirs[landed] : null;
             if (landedDir) {
                 // Only while a replay is actually RUNNING: on a finished path
                 // the head is "the last thing you closed", and a spotlight left
@@ -2346,18 +2350,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const landedTopic = tracing.points.get(landedId)?.topic ?? null;
                 const nextTopic = inAir ? tracing.points.get(tracing.journey[landed])?.topic ?? null : null;
                 if (running && landedTopic) {
-                    // Both ends are named while the arrow is in the air, cross-
-                    // fading: the topic it left goes as it goes, the one it is
-                    // arriving at is readable before it lands.
-                    for (const [topic, dir, alpha] of [
-                        [landedTopic, landedDir, 1 - frac] as const,
-                        ...(nextTopic && nextDir ? [[nextTopic, nextDir, frac] as const] : []),
-                    ]) {
-                        const v = view(dir);
-                        if (v[2] <= 0) continue;
-                        const pt = project(v, cx, cy, R);
-                        journeyNames.push({ topic, x: pt.x, y: pt.y, alpha });
-                    }
+                    // One at a time: the topic the arrow left loses its name
+                    // first, the one it is arriving at is readable as it lands.
+                    nameGoals.set(landedTopic.id, clamp(1 - frac / 0.4, 0, 1));
+                    if (nextTopic) nameGoals.set(nextTopic.id, clamp((frac - 0.5) / 0.4, 0, 1));
                 }
 
                 // Where the arrow is and which way it points: on the curve it
@@ -2405,6 +2401,22 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // `flush`: names are placed first, so a circle knows which of them
         // would cover it.
         let fading = false;
+        // A stop's name only ever fades: at the first step, at a jump along the
+        // timeline and when the replay ends too. The next one waits until the
+        // last is gone: two at once fight for one place on a short hop.
+        const stopNames = stopNamesRef.current;
+        for (const id of nameGoals.keys()) if (!stopNames.has(id)) stopNames.set(id, 0);
+        const leaving = !reduceMotion && [...stopNames].some(([id, a]) => a > 0 && !nameGoals.get(id));
+        for (const [id, was] of stopNames) {
+            const goal = nameGoals.get(id) ?? 0, most = reduceMotion ? 1 : frameMs / STOP_NAME_MS;
+            const topic = tracing?.points.get(id)?.topic, at = traceAt?.get(id)?.u;
+            const alpha = !was && leaving ? 0 : was + clamp(goal - was, -most, most);
+            if (!topic || !at || (!goal && !alpha)) { stopNames.delete(id); continue; }
+            stopNames.set(id, alpha);
+            if (alpha !== goal) fading = true;
+            const v = turn(at);
+            if (v[2] > 0) journeyNames.push({ topic, ...project(v, cx, cy, R), alpha });
+        }
         const layer = stageRef.current?.names(), words = layer?.getContext('2d');
         if (layer && words) {
             if (layer.width !== canvas.width || layer.height !== canvas.height) { layer.width = canvas.width; layer.height = canvas.height; }
@@ -2442,11 +2454,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     r.right - base.left + CHROME_CLEAR, r.bottom - base.top + CHROME_CLEAR);
             }
         }
-        // The head is painted over every name, so the ground it stands on is
-        // claimed first: a name placed there is a name the arrow covers, or
-        // one printed across the thing the reader is following.
-        if (headAt) labeller.reserve(headAt.x - HEAD_CLEAR, headAt.y - HEAD_CLEAR, headAt.x + HEAD_CLEAR, headAt.y + HEAD_CLEAR);
-
         // The step a replay has reached is named BEFORE anything else, because
         // it is the one label the reader is waiting for — and in this labeller,
         // first placed is first served. The stronger of the two goes first, so
@@ -2460,6 +2467,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             labeller.wrapLabel(label.topic.title, label.x, label.y - LANDED_NAME_LIFT,
                 { size: 13, weight: 700, alpha: label.alpha }, Math.min(w * 0.6, 260), 2, 'bottom');
         }
+        // The head is painted over every name, so no other name is placed under
+        // it. A stop's own name stays: dropped for the arrow that flies across
+        // it, it came, went and came again within one landing.
+        if (headAt) labeller.reserve(headAt.x - HEAD_CLEAR, headAt.y - HEAD_CLEAR, headAt.x + HEAD_CLEAR, headAt.y + HEAD_CLEAR);
 
         // ---- the countries' names, biggest and most relevant first. Each has one
         // place on its land and is never seen to leave it: with no room it fades
@@ -2918,7 +2929,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     // which was placed before any of these: a replay is a
                     // sentence being read out, and every other name on screen
                     // is something else asking to be read instead.
-                    * (stepNow != null ? 0 : 1);
+                    // The last stop's own name goes first when it ends.
+                    * (stepNow != null || stopNames.has(topic.id) ? 0 : 1);
                 const prev = fades.get(topic.id) ?? 0;
                 const next = reduceMotion ? want : prev + (want - prev) * NAME_EASE;
                 if (want === 0 && next < 0.01) { fades.set(topic.id, 0); continue; }
