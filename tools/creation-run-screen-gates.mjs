@@ -646,10 +646,11 @@ if (!HEAD) {
 
     section('the page counts what the globe shows');
     await show({ tree: course(3) }, { landed: 1 });
-    check('a topic counts once it has landed', has('Topics: 1 of about 6') && !has('Topics: 3'), dialog().textContent);
+    const filled = () => Number(dialog().querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow'));
+    check('a topic counts once it has landed, and the bar is as far as the count', has('Topics: 1 of about 6') && !has('Topics: 3') && filled() === 17, `${filled()} ${dialog().textContent}`);
     scene.landed = 3;
     await elapse(40);
-    check('...in the frame it lands', has('Topics: 3 of about 6'), dialog().textContent);
+    check('...in the frame it lands', has('Topics: 3 of about 6') && filled() === 50, `${filled()} ${dialog().textContent}`);
     await patchRun({ status: 'complete', tree: course(4) });
     await elapse(40);
     const announced = () => dialog().querySelector('p[role="status"]').textContent;
@@ -894,12 +895,12 @@ if (!HEAD) {
 
     section('a stop, a failure and carrying on, by keyboard and by ear');
     const heard = () => dialog().querySelector('p[role="status"]').textContent;
-    await show({ tree: course(2) }, { landed: 2 });
+    await show({ tree: course(2) }, { landed: 1 });
     button('Stop creating').focus();
     const quiet = heard();
     await patchRun({ status: 'cancelled', tree: course(2, 'cancelled') });
     await elapse(40);
-    check('stopped: said in the line that was there before, with what is saved', quiet === '' && heard().startsWith('Creation stopped') && heard().includes('2 topics were written'), JSON.stringify([quiet, heard()]));
+    check('stopped: said in the line that was there before, with what is saved, a topic whose light is still on its way too', quiet === '' && heard().startsWith('Creation stopped') && dialog().textContent.split('2 topics were written').length === 3, JSON.stringify([quiet, dialog().textContent]));
     check('...and the keyboard is still on this screen when Stop is gone', doc.activeElement === dialog(), doc.activeElement?.outerHTML.slice(0, 80));
     button('Continue creating').focus();
     await patchRun({ status: 'starting' });

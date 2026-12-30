@@ -4,7 +4,7 @@ import { CardAnchor, MapSize, placeCard } from './cardPlacement';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
-import { topicStatusLines } from './topicStatus';
+import { topicsOf, topicStatusLines } from './topicStatus';
 import OwnLine from '../ui/OwnLine';
 
 /**
@@ -83,7 +83,7 @@ export default function AtlasCard({ focus, anchor, size, interactive, onOpenTopi
                 <>
                     <p className="font-semibold leading-snug">{focus.region.label}</p>
                     <p className="text-slate-200 dark:text-slate-100 mt-0.5">
-                        {tr("{{count}} topics", { count: focus.region.size })} {tr("· {{proven}} proven", { count: focus.region.mastery.proven, proven: focus.region.mastery.proven })}
+                        {tr("{{count}} topics", { count: topicsOf(focus.region) })} {tr("· {{proven}} proven", { count: focus.region.mastery.proven, proven: focus.region.mastery.proven })}
                     </p>
                     <p className="text-slate-300 dark:text-slate-200 truncate">
                         <OwnLine>{focus.region.projects.map(p => p.name).join(' · ')}</OwnLine>

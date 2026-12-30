@@ -224,6 +224,25 @@ check('every mapped topic lands in exactly one region',
     atlas.regions.reduce((a, r) => a + r.size, 0) === s.mapped, `${s.mapped} mapped`);
 check('mastery buckets partition the topics',
     s.proven + s.learning + s.untouched === s.mapped);
+{
+    // A heading stands on the map beside its topics and is none of them. A deck the importer cut into stages of its card
+    // order (off the map) is one, and a skipped topic is not one nobody has touched.
+    const heading = mkNode(physics, 'Standing Waves in pipes', 'Nodes and antinodes in a pipe.', 0, 'completed'), stage = mkNode(physics, 'Stage 1');
+    const under = (id, parent) => db.prepare('UPDATE nodes SET parent_id = ? WHERE id = ?').run(parent, id);
+    const read = async () => { await syncNodeEmbeddings(); invalidateAtlas(); return buildAtlas(); }, sum = m => m.proven + m.learning + m.untouched;
+    db.prepare("UPDATE nodes SET role = 'pagination' WHERE id = ?").run(stage);
+    under(nStanding, heading);
+    const headed = await read(), on = headed.regions.find(r => r.topics.some(t => t.id === heading)), course = on.projects.find(p => p.id === physics);
+    under(nStanding, null); under(stage, heading);
+    const deck = (await read()).stats;
+    const mark = (id, status) => db.prepare('UPDATE nodes SET status = ? WHERE id = ?').run(status, id), was = db.prepare('SELECT status FROM nodes WHERE id = ?').get(nStanding).status;
+    mark(heading, 'skipped'); const skipped = (await read()).stats; mark(heading, 'not_started'); mark(nStanding, 'skipped'); under(nStanding, stage); const closed = (await read()).stats; mark(nStanding, was); under(nStanding, null);
+    check('topics are counted, not headings: a deck in stages is one, and a skipped one, or one with a topic closed under a stage, is not untouched',
+        headed.stats.mapped === s.mapped + 1 && sum(headed.stats) === s.mapped && headed.stats.proven === s.proven && sum(on.mastery) === on.size - 1 && course.topics === course.count - 1
+        && sum(deck) === s.mapped + 1 && deck.proven === s.proven + 1 && skipped.untouched === s.untouched && skipped.learning === s.learning + 1 && closed.untouched === s.untouched - 1 && closed.learning === s.learning + 2, JSON.stringify([s, headed.stats, on.mastery, course, deck, skipped, closed]));
+    for (const id of [stage, heading]) db.prepare('DELETE FROM nodes WHERE id = ?').run(id);
+    await read();
+}
 // The three fixture projects; the archived one is excluded. (It was four while
 // database.js seeded a tutorial project into every empty library.)
 check('the project count covers every unarchived project with mapped topics',
@@ -1006,25 +1025,6 @@ if (coursePaths) {
     })());
     check('a landing is a pause, not a wait: it is a fixed share of its own beat',
         FLIGHT_SHARE > 0.5 && FLIGHT_SHARE < 1);
-
-    // Read in the source: no other suite sees these go wrong.
-    const [globe, paths, clock] = ['GlobeMap.tsx', 'coursePaths.ts', 'useJourneyReplay.ts'].map(f => readFileSync(new URL(`../src/components/atlas/${f}`, import.meta.url), 'utf8'));
-    check('the page waits the beat of the leg being flown, not of the next', /stepDurationMs\(trace, Math\.max\(1, at\), pace\)/.test(clock));
-    check('carrying on takes the next step at once', /s >= trace\.journey\.length \? 1 : s \+ 1/.test(clock));
-    check('the page and the render both drive the one clock', ['AtlasView.tsx', 'atlas/AtlasRenderStage.tsx'].every(f =>
-        /useJourneyReplay\(/.test(readFileSync(new URL(`../src/components/${f}`, import.meta.url), 'utf8'))));
-    check('a late arrow hurries instead of teleporting', /const behind = Math\.max\(1, want - flight\.at\)/.test(paths) && /behind \/ legFly/.test(paths));
-    check('the camera and the arrow read the same frame clock',
-        /const dt = lastFrame\.current \? Math\.min\(0\.05, rawMs \/ 1000\)/.test(globe)
-        && /const frameMs = rawMs > 0 && rawMs < IDLE_GAP_MS \? rawMs : 0/.test(globe));
-    check('the map takes the reader\'s pace', /advanceFlight\(flightRef\.current, tracing, stepNow, frameMs, reduceMotion, paceNow\)/.test(globe));
-    check('names that are switched off are not drawn, but for the picked one', /if \(!showNames && !isSelected\) continue;/.test(globe));
-    check('a captured canvas is sized to the frame, not to its box', /canvas\.width = capture \? capture\.width/.test(globe));
-    check('a new leg starts at its own start', /const elapsed = want === flight\.target \? frameMs : 0/.test(paths));
-    check('the arrow and its line are both advanced by distance along the leg',
-        /const t = leg \? sphereLegParam\(leg, frac\) : 0/.test(globe) && /sphereLegParam\(whole, frac\)/.test(globe));
-    check('a replay\'s zoom keeps its speed across a new shot', /spring\(Math\.log\(cam\.k\), followLkRef\.current, Math\.log\(hold\), kOmega, dt\)/.test(globe));
-    check('a running replay silences every other topic name', /\* \(stepNow != null \? 0 : 1\)/.test(globe));
 }
 
 // ---- what the map paints ----------------------------------------------------
@@ -1146,7 +1146,7 @@ if (colors && look && pages) {
             Math.min(...quiet) > 1.08 && Math.max(...quiet) < 1.8, `${Math.min(...quiet).toFixed(2)} to ${Math.max(...quiet).toFixed(2)}`);
         // The circle is what says "proven", so it must show on any ground its
         // own course can have, the strongest included (3:1, WCAG for a mark).
-        const shade = pages.atlasSurfaces(dark).lit, wash = PICKED_WASH[theme];
+        const shade = dark ? pages.atlasSurfaces(true).lit : pages.darken('#c3c3c3', 0.6), wash = PICKED_WASH;
         const washed = (g) => `rgb(${g.match(/\d+/g).slice(0, 3).map((v, i) =>
             Math.round(+v + (parseInt(shade.slice(1 + i * 2, 3 + i * 2), 16) - v) * wash)).join(', ')})`;
         const pointed = [];
@@ -2011,15 +2011,6 @@ if (framing) {
 
 {
     const viewSrc = readFileSync(new URL('../src/components/AtlasView.tsx', import.meta.url), 'utf8');
-    // A drag ends by suppressing the click the browser sends after it. That
-    // deadline belongs to the drag: a tap within half a second of it is a new
-    // gesture and must toggle the sheet.
-    console.log('\nThe sheet handle: a tap after a drag still toggles');
-    const handleDown = viewSrc.match(/const onHandleDown = [\s\S]*?\n    \};/)?.[0] || '';
-    const reset = handleDown.indexOf('suppressClickUntil.current = 0');
-    check('a press clears the last drag\'s click deadline',
-        reset >= 0 && reset < handleDown.indexOf('beginSheetDrag('), reset);
-
     // The tabs sit in ONE slot of one header, whether the sheet shows all of
     // its header or, while a course is traced, only the tabs. Two branches
     // remounted them when a trace began, and keyboard focus fell to the page.

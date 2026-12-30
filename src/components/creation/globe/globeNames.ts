@@ -3,6 +3,7 @@
  * instead, for only then is it known where the most of each lies. More quietly the
  * learner's other courses, so that a light among them says what it is near to.
  */
+import { placedNames } from '../../../../server/curriculumLabel.js';
 import type { AtlasRegion } from '../../../types';
 import type { StagePart } from '../../atlas/GlobeMap';
 import type { Vec3 } from '../../atlas/globeProjection';
@@ -16,7 +17,8 @@ type Land = { projects: { id: number; name: string }[]; topics: Pick<AtlasRegion
 
 /** `over`: nothing more is coming. A short course has no phases, and keeps its own name. */
 export function namesOf(tree: ScenePhase[], over: boolean, places: Map<string, Place>, course: number | null, lands: Land[], placeOf: (id: number) => Vec3 | null): StagePart[] {
-    const phases = tree.map(p => ({ name: `${p.i + 1}\u00a0${p.title}`, at: p.sections.flatMap(s => s.topics).map(t => places.get(t.id)?.u).filter((u): u is Vec3 => !!u), course })).filter(p => p.at.length);
+    const titles = placedNames(tree.map(p => p.title));
+    const phases = tree.map((p, i) => ({ name: titles[i], at: p.sections.flatMap(s => s.topics).map(t => places.get(t.id)?.u).filter((u): u is Vec3 => !!u), course })).filter(p => p.at.length);
     const own = lands.flatMap(l => l.projects).find(p => p.id === course)?.name;
     const named = over && !tree[0]?.plain ? phases : own && phases.length ? [{ name: own, at: phases.flatMap(p => p.at), course }] : [];
     const others = new Map<number, { name: string; topics: number[] }>();
