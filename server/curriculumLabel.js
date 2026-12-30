@@ -92,10 +92,12 @@ const PLACE = `${NAMES}(?:(?:${PART_WORDS})(?:\\s*[#№-]?\\s*${FIGURE}\\p{L}?|\
     + `|[第제]?\\s*(?:${FIGURE}|${HAN})\\s*(?:${COUNTED})`
     // "1. fáze", "1-й этап", "1re phase"
     + `|${FIGURE}(?:\\.|-?\\p{L}{1,3})?\\s*(?:${PART_WORDS}))`;
-// What parts a number from the name. The dash of "Week 1–2" does not.
-const AFTER = '(?![–—-]\\p{Nd})(?:\\s*[:：–—|、]|\\s+-|-\\s|[.)]\\s)\\s*';
+// The dash of "Week 1–2" and "Week 1 – 2: Waves" is the number's own; the one of "Phase 1 – 5 Senses" is not.
+const RANGE = '[–—-]\\p{Nd}|\\s+[–—-]\\s*\\p{Nd}{1,2}(?:\\s*(?:[:：)|]|$)|\\s+[–—-]\\s|\\.\\s)';
+// What parts a number from the name.
+const AFTER = `(?!${RANGE})` + '(?:\\s*[:：–—|、]|\\s+-|-\\s|[.)]\\s)\\s*';
 const PLACED = new RegExp(`^${PLACE}(?:${AFTER}|(?<=[第제].{1,6})\\s+)`, 'iu');
-const SAYS_PLACE = new RegExp(`^${PLACE}(?![–—-]\\p{Nd}|[\\p{L}\\p{M}\\p{Nd}])`, 'iu');
+const SAYS_PLACE = new RegExp(`^${PLACE}(?!${RANGE}|[\\p{L}\\p{M}\\p{Nd}])`, 'iu');
 const OWN_FIGURE = new RegExp(`^(\\p{Nd}+)${AFTER}`, 'u');
 
 /** What a figure in any script counts to. */
