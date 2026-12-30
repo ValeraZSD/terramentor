@@ -863,10 +863,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     // Resolved once per theme, never per frame: `getComputedStyle` forces style
     // resolution, and doing that inside a draw call turns a turn into thrash.
     // Read from `utils/themeSurfaces.ts`, the page's own ramp, so the map
-    // cannot disagree with the page about what it is made of. Including the PLANET's own
-    // two tones, which are derived from the page rather than named: on a dark
-    // theme the lit side IS the page and the sphere is read from its darkening
-    // limb, unless the page is so dark there is nothing below it.
+    // cannot disagree with the page about what it is made of. The planet's body is
+    // the sea, in the theme's tint, and its limb is that sea a little darker.
     const palette = useMemo(() => {
         let accentRgb = dark ? '96 165 250' : '37 99 235';
         if (typeof getComputedStyle === 'function') {
@@ -2037,7 +2035,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const land = terrain.territories.find(x => x.id === id);
             if (!land) continue;
             ctx.globalAlpha = presence.get(id) ?? 1;
-            ctx.strokeStyle = acc(strong ? 0.95 : 0.6);
+            // On a light page the land is as deep as the accent: a pale line goes under it.
+            if (!dark) {
+                ctx.strokeStyle = palette.lit;
+                ctx.lineWidth = strong ? 5.5 : 4;
+                for (const loop of land.loops) if (facesUs(loop)) strokeLine(loop);
+            }
+            ctx.strokeStyle = acc(strong ? 0.95 : dark ? 0.6 : 0.8);
             ctx.lineWidth = strong ? 2.5 : 1.5;
             for (const loop of land.loops) if (facesUs(loop)) strokeLine(loop);
         }
@@ -2056,7 +2060,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             ctx.beginPath();
             for (const loop of city.loops) if (facesUs(loop)) traceLoop(loop);
             ctx.globalAlpha = PICKED_WASH;
-            ctx.fillStyle = palette.deep;
+            ctx.fillStyle = dark ? palette.lit : palette.deep;
             ctx.fill('evenodd');
             ctx.globalAlpha = 1;
             ctx.strokeStyle = palette.ink;
@@ -2707,7 +2711,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // ---- the circles, one in every city of an open country. The ground is
         // quiet, so this is where "how far am I" is said, at full strength: an
         // empty ring, half full, full. A circle whose name is on the map wears
-        // its ring in the name's ink; the others keep a faint one.
+        // its ring at full strength; the others keep a faint one.
         {
             type Ring = { x: number; y: number; rx: number; ry: number; rotation: number; a: number };
             /** Every circle there is to see, faint or named or neither: no topic's name stands on one. */
@@ -2782,6 +2786,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                         else if (share >= 1) ctx.fill();
                         else if (share > 0) { disc(1, upright, upright + Math.PI); ctx.fill(); }
                         disc(1);
+                        if (isMatch && !dark) {
+                            ctx.strokeStyle = palette.lit;
+                            ctx.lineWidth = 5;
+                            ctx.stroke();
+                        }
                         ctx.strokeStyle = isMatch ? acc(0.95) : palette.mark;
                         ctx.lineWidth = isMatch || isFocused ? 2 : 1.25;
                         ctx.globalAlpha = alpha * (isMatch || isFocused ? 1 : 0.6);

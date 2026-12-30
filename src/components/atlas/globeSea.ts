@@ -115,9 +115,8 @@ export function terraGround(sea: string, dark: boolean): string {
  *
  * A border in the body's own lit tone (a pale parting between two coloured
  * countries, the way a political map does it) holds only while the countries
- * are coloured. On a library with nothing proven every territory is the
- * palest rung, which is nearly that same pale tone, and such borders vanish:
- * one white continent with names floating on it. So on a light page a border
+ * are coloured. Bare ground, and a country a search set aside, is nearly that
+ * same pale tone, and such borders vanish there. So on a light page a border
  * is the INK, faint, which parts any rung from its neighbour; the coast is the
  * same ink, stronger, so a border never reads as a shore. On a dark page the
  * land is darker than the lines would be in ink and the page's own tone

@@ -1146,7 +1146,7 @@ if (colors && look && pages) {
             Math.min(...quiet) > 1.08 && Math.max(...quiet) < 1.8, `${Math.min(...quiet).toFixed(2)} to ${Math.max(...quiet).toFixed(2)}`);
         // The circle is what says "proven", so it must show on any ground its
         // own course can have, the strongest included (3:1, WCAG for a mark).
-        const shade = dark ? pages.atlasSurfaces(true).lit : '#666666', wash = PICKED_WASH;
+        const shade = dark ? pages.atlasSurfaces(true).lit : pages.darken('#c3c3c3', 0.6), wash = PICKED_WASH;
         const washed = (g) => `rgb(${g.match(/\d+/g).slice(0, 3).map((v, i) =>
             Math.round(+v + (parseInt(shade.slice(1 + i * 2, 3 + i * 2), 16) - v) * wash)).join(', ')})`;
         const pointed = [];

@@ -220,7 +220,7 @@ export function createLights(look: LightsLook): Lights {
     const { body, line: edge, core: point, deep } = lightTones(look.hue);
     const halo = glow(128, [[0, css(edge, 0.95)], [0.18, css(body, 0.62)], [0.48, css(body, 0.2)], [1, css(body, 0)]]);
     const spark = glow(48, dark ? [[0, css([1, 1, 1], 1)], [0.3, css(edge, 0.8)], [1, css(body, 0)]] : [[0, css(deep, 1)], [0.22, css(deep, 0.9)], [0.45, css(deep, 0.35)], [1, css(deep, 0)]]);
-    const core = css(dark ? point : [1, 1, 1], 1), line = css(edge, 0.9), planned = dark ? line : css(deep, 0.6);
+    const core = css(dark ? point : [1, 1, 1], 1), line = css(edge, 0.9), planned = dark ? line : css(deep, 0.85);
     const unit = clamp(Math.min(w, look.bottom) / 620, 0.72, 1.15) * Math.sqrt(em);
 
     const stamp = (g: CanvasRenderingContext2D, img: HTMLCanvasElement, x: number, y: number, r: number, a: number) => {
