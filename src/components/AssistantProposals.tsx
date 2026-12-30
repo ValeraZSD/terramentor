@@ -7,7 +7,7 @@ import {
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import Checkbox from './Checkbox';
 import { clientExtension } from '../clientExtension';
-import { ItemQuote, copyFailure, failureLine, reasonLabel, reportedLine, undoItemReport, useReportCopy, type ReportFailure } from './ui/ReportItem';
+import { ItemQuote, failureLine, reasonLabel, reportedLine, undoItemReport, useReportCopy, type ReportFailure } from './ui/ReportItem';
 import { ActionBlock, ActionFoot, ActionState, ActionToggle } from './ActionBlock';
 import { keyWasShown, reportWriteMark, useItemReports } from '../utils/itemReportStore';
 import type { ItemReport, ItemReportTarget } from '../utils/itemReports';
@@ -2087,7 +2087,7 @@ function WrongPreview({ proposal }: { proposal: Extract<WrongProposal, { ref: st
         let copied = false;
         try { copied = await copy.send(); }
         catch (e) {
-            setFailed(copyFailure(e));
+            setFailed(copy.failure(e));
             setBusy(false);
             return;
         }

@@ -295,37 +295,34 @@ export function reportedLine(t: (s: string) => string, target: Pick<ItemReportTa
  * Both hold the item as the learner sees it, never a key they have not seen,
  * so without the item, or its words (a card that is only a picture), there is
  * neither. A copy that was taken stays taken: a second press sends again only
- * what changed since, and is never told that nothing went.
+ * what changed since. When that newer copy fails, `send` throws like a first
+ * one, and `failure` never says that nothing went.
  */
 export function useReportCopy(target: ItemReportTarget | null, { reason, note, withKey, model }: {
     reason: ReportReason; note: string | null; withKey: boolean; model: string | null;
-}): { notice: ReactNode; send: () => Promise<boolean> } {
+}): { notice: ReactNode; send: () => Promise<boolean>; failure: (err: unknown) => ReportFailure } {
     const [id] = useState(newAttemptId);
     const taken = useRef<string | null>(null);
     const { reportTo } = clientExtension;
     const text = target?.item ? reportText(target, withKey) : '';
-    if (!reportTo || !target || !text) return { notice: null, send: async () => false };
+    const failure = (err: unknown): ReportFailure => {
+        // The taker's own words, where it gave some.
+        if ((err as { final?: boolean })?.final) return { why: 'refused', words: (err as Error).message };
+        return { why: taken.current === null ? 'none' : 'copied' };
+    };
+    if (!reportTo || !target || !text) return { notice: null, send: async () => false, failure };
     const report: SentReport = { id, kind: target.kind, reason, note, text, model };
     const send = async () => {
         const said = JSON.stringify([reason, note, text]);
         if (taken.current === said) return true;
-        try {
-            if (await reportTo.send(report)) taken.current = said;
-        } catch (err) {
-            if (taken.current === null) throw err;
-        }
+        if (await reportTo.send(report)) taken.current = said;
         return taken.current !== null;
     };
-    return { notice: <reportTo.Notice report={report} />, send };
+    return { notice: <reportTo.Notice report={report} />, send, failure };
 }
 
 /** Why a press left no report; `copied`: the copy went out, and only the filing may have failed. */
 export type ReportFailure = { why: 'none' | 'unknown' | 'copied' } | { why: 'refused'; words: string };
-
-/** A copy that could not be sent: the taker's own words where it gave some (`final`). */
-export function copyFailure(err: unknown): ReportFailure {
-    return (err as { final?: boolean })?.final ? { why: 'refused', words: (err as Error).message } : { why: 'none' };
-}
 
 export function failureLine(t: (s: string) => string, failure: ReportFailure): string {
     switch (failure.why) {
@@ -399,7 +396,7 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
         let copied = false;
         try { copied = await copy.send(); }
         catch (err) {
-            setFailed(copyFailure(err));
+            setFailed(copy.failure(err));
             setBusy(false);
             return;
         }

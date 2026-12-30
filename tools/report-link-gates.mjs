@@ -420,6 +420,9 @@ if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
     refuse = new Error('down');
     await press(button('Report'));
     ok('…pressed again it is not sent twice, and still says so', said() === 'send,file,file' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
+    await press([...doc.querySelectorAll('[role="dialog"] input[type="radio"]')].find(r => r.value === 'offensive'));
+    await press(button('Report'));
+    ok('…changed, its new copy failing files nothing, and still says one was sent', said() === 'send,file,file,send' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
     refuse = null; await close(m);
     taken = false;
     m = await open();
