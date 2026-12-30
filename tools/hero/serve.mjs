@@ -239,23 +239,34 @@ const load = (key) => {
 const isLoopback = (u) => ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
 
 const realFetch = globalThis.fetch;
-/** Topic vectors: recorded once, then the same in every take, with no embedding model running. */
+/** Topic vectors: recorded once per text, then the same in every take, with no embedding model
+ *  running. The app sends texts in batches that depend on the moment, so a batch is never looked up. */
 async function vectors(input, init) {
-    const key = createHash('sha256').update(init.body).digest('hex').slice(0, 24);
-    const file = cassette(`embed-${key}`);
-    const json = { status: 200, headers: { 'content-type': 'application/json' } };
-    if (existsSync(file)) return new Response(readFileSync(file, 'utf8'), json);
-    if (!opt.record) { log({ how: 'embed-refused', key }); return new Response('{"error":"no recording"}', { ...json, status: 503 }); }
-    const res = await realFetch(input, init);
-    if (!res.ok) return res;
-    const text = await res.text();
-    let got; try { got = JSON.parse(text).embeddings; } catch { /* checked below */ }
-    if (!Array.isArray(got) || !got.length) { log({ how: 'embed-refused', key }); return new Response(text, { ...json, status: 502 }); }
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, text);
-    renameSync(tmp, file);
-    log({ how: 'embed', key });
-    return new Response(text, json);
+    const body = JSON.parse(init.body);
+    const texts = [body.input].flat();
+    const fileOf = (text) => cassette(`embed-${createHash('sha256').update(JSON.stringify({ ...body, input: text })).digest('hex').slice(0, 24)}`);
+    const missing = [...new Set(texts)].filter((t) => !existsSync(fileOf(t)));
+    const answer = (status, o) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+    if (missing.length && !opt.record) {
+        log({ how: 'embed-refused', label: String(missing[0]).slice(0, 90), n: missing.length });
+        return answer(503, { error: 'no recording' });
+    }
+    if (missing.length) {
+        const res = await realFetch(input, { ...init, body: JSON.stringify({ ...body, input: missing }) });
+        const got = res.ok ? (await res.json()).embeddings : null;
+        if (!Array.isArray(got) || got.length !== missing.length) {
+            log({ how: 'embed-refused', label: String(missing[0]).slice(0, 90), status: res.status });
+            return answer(502, { error: 'the embedding model gave no vectors' });
+        }
+        // Written whole, then renamed, so a killed run never leaves half a recording.
+        missing.forEach((t, k) => {
+            const tmp = `${fileOf(t)}.${process.pid}.tmp`;
+            writeFileSync(tmp, JSON.stringify(got[k]));
+            renameSync(tmp, fileOf(t));
+        });
+        log({ how: 'embed', n: missing.length });
+    }
+    return answer(200, { model: body.model, embeddings: texts.map((t) => JSON.parse(readFileSync(fileOf(t), 'utf8'))) });
 }
 globalThis.fetch = async function replayFetch(input, init = {}) {
     const url = typeof input === 'string' ? input : input?.url || String(input);

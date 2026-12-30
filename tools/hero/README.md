@@ -26,8 +26,8 @@ scripts film it again without spending anything on the model.
   newlines), every run of whitespace made one space, first 90 characters>, "stream": true|false,
   "sse": <the raw reply> }`. The hash is the first 24 hex characters of the SHA-256 of
   `JSON.stringify({ model, system, messages, tools: tools || null })`, so a call without tools
-  hashes `"tools":null`. The topic vectors the globe needs are recorded beside them as
-  `embed-<hash>.json`. Recordings are not kept in the
+  hashes `"tools":null`. The topic vectors the globe needs are recorded beside them, one
+  `embed-<hash>.json` per text. Recordings are not kept in the
   repository; `serve.mjs --record` makes them (see below).
 
 ## Filming

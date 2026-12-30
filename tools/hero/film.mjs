@@ -78,7 +78,9 @@ const { record } = await import(pathToFileURL(resolve(opt.recorder)).href);
 
 const NAME = process.env.HERO_NAME || 'How the Human Brain Works';
 const DESCRIPTION = process.env.HERO_DESCRIPTION || 'Understand how my brain senses, remembers, sleeps and makes decisions';
-const SIZE = process.env.HERO_SIZE ?? 'Medium';
+const SIZES = ['', 'Auto', 'Short', 'Medium', 'Long'];
+const SIZE = SIZES.find((s) => s === (process.env.HERO_SIZE ?? 'Medium'));
+if (SIZE === undefined) throw new Error(`HERO_SIZE is one of ${SIZES.slice(1).join(', ')}, or empty`);
 const LAPSE = Number(process.env.LAPSE || 6);
 if (!(LAPSE >= 1 && LAPSE <= 60)) throw new Error('LAPSE is between 1 and 60');
 const HOLD = Number(process.env.HERO_HOLD || 8500);
