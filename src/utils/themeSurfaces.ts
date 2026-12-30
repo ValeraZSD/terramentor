@@ -112,6 +112,5 @@ export function atlasSurfaces(dark: boolean) {
         globeGrid: dark ? rungAlpha('400', 0.18) : rungAlpha('500', 0.20),
         rim: dark ? rungAlpha('400', 0.30) : rungAlpha('500', 0.28),
         lit,
-        shade: darken(lit, dark ? 0.4 : 0.18),
     };
 }

@@ -637,7 +637,7 @@ async function browserHalf(exe) {
     app.get('/files/:name', (req, res) => {
         const p = fileMap[req.params.name];
         if (!p) return res.sendStatus(404);
-        res.sendFile(p);
+        res.sendFile(p, { dotfiles: 'allow' }); // the checkout may lie under a dot folder
     });
     app.get('/api/canary', (req, res) => { hits.push(`same ${req.url}`); res.send('reached'); });
     const server = createServer(app);

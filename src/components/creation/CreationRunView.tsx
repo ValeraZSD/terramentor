@@ -214,12 +214,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     const [{ extra }, setExtra] = useState({ extra: 0, for: '' });
     const sized = useSettledSize(width, height);
     const shape = [sized, phone, tight, beside, em, i18n.language].join('|');
-    const envKey = [pageTint, shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
-    const accentRgb = useMemo(() => {
-        const own = String(accent?.['--accent-rgb' as keyof CSSProperties] ?? '').trim();
-        const v = (own || getComputedStyle(document.documentElement).getPropertyValue('--accent-rgb')).trim().split(/[\s,]+/).map(Number);
-        return [v[0] / 255, v[1] / 255, v[2] / 255] as [number, number, number];
-    }, [accent]);
+    const envKey = [pageTint, shape, extra, dark, motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
     // The page's tint is in the globe's colours, which are read off the document.
     const ink = useMemo(() => globeInk(dark), [dark, pageTint]); // eslint-disable-line react-hooks/exhaustive-deps
     /** The layout that had no room for a picture; another one is asked again. */
@@ -384,7 +379,6 @@ function RunScreen({ run }: { run: CreationRun }) {
         const rtl = isRtl();
         return {
             w, h, dark, phone, em, still: motionReduced(),
-            accent: accentRgb,
             beside,
             quiet: beside ? box(at) : { x: phone ? 0 : w / 2 - 260 * em, y: top - 12, w: phone ? w : 520 * em, h: h - top + 12 },
             field: !beside ? { x: 0, y: fieldTop, w, h: room }
@@ -420,6 +414,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     let bar: number | null = null;
     /** At work with no bar to show for it yet: a turning mark says it is alive. */
     let busy = false;
+    /** The words and the bar of the render before: what an end waits with, and what the bar does not go back behind. */
+    const kept = useRef<{ now: ReactNode; bar: number | null }>({ now: null, bar: null });
     /** Ended before the course was whole: what happened, in sentences. */
     let ended: string[] | null = null;
     /** The same for a screen reader: whole at once, not again for each topic that lands. */
@@ -439,7 +435,9 @@ function RunScreen({ run }: { run: CreationRun }) {
         meta = current === 'queued' ? (run.queuePosition != null ? t("Place in line: {{n}}", { n: fmt(run.queuePosition) }) : null)
             // The reason for more time stands in the count's place for a while.
             : [why ?? (building ? count() : null), timeLeft ?? (short ? null : t("Estimating time left…"))].filter(Boolean).join(' · ');
-        bar = building ? progress.track?.share ?? null : null;
+        const share = building ? progress.track?.share ?? null : null;
+        // The topics it stands for are those the count says.
+        bar = share === null || !drawn || !m.total ? share : Math.max(kept.current.bar ?? 0, Math.min(share, landed / m.total.n));
         busy = bar === null && current !== 'queued';
     } else {
         // What did not happen, and why in one sentence; the raw message is in
@@ -450,18 +448,17 @@ function RunScreen({ run }: { run: CreationRun }) {
         const saved = (n: number) => run.projectId == null || !m.tree.length ? null : n > 0
             ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: n, n: fmt(n) })
             : t("What was written before it stopped is saved.");
-        const sentences = (n: number) => [wrong, saved(n)].filter((s): s is string => !!s);
-        ended = sentences(landed);
-        told = [now, ...sentences(m.done)].join(' ');
+        // What is saved is saved, also a topic whose light is still on its way.
+        ended = [wrong, saved(m.done)].filter((s): s is string => !!s);
+        told = [now, ...ended].join(' ');
     }
     // Until the last topics have landed the block keeps the words it had, and the
     // count and the bar go up with them.
-    const kept = useRef({ now, bar });
     if (landing) {
         now = kept.current.now;
         meta = count();
         bar = Math.max(kept.current.bar ?? 0, m.total ? landed / m.total.n : 1);
-    } else kept.current = { now, bar };
+    } else kept.current = { now, bar: drawn ? bar : null };
 
     const foot = runFoot(run, firstLesson === true);
     const retry = canRetry(run);

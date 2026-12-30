@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import { AtlasRegion, AtlasTopic } from '../../types';
-import { AtlasColorMode, CourseHue, GLOBE_PALEST } from './atlasColors';
+import { AtlasColorMode, CourseHue } from './atlasColors';
 import { CourseTrace, DEFAULT_PACE, Flight, ReplayPace, advanceFlight, flightMs, headMorph, newFlight } from './coursePaths';
 import { AtlasCapture, captureRatio } from './atlasCapture';
 import { atlasSurfaces, darken, rung, rungMix } from '../../utils/themeSurfaces';
@@ -10,6 +10,7 @@ import {
     SphereLeg, meanDirection, slerp, sphereLegAt, sphereLegParam, spherePath,
 } from './globeFlight';
 import { spring } from './cameraSpring';
+import { drawAir, glowPicture } from './globeAir';
 import {
     createLabeller, clearStamps, VISIBLE_ALPHA, labelPx, labelScale, LABEL_GAP_Y, refreshRootFontScale, labelOrder,
     MIN_LABEL_PX, MAX_NAME_PX, TOPIC_NAME_PX, MIN_NAMED_RADIUS, NAME_EASE,
@@ -168,6 +169,8 @@ export interface GlobeStage {
     course: number | null;
     /** Its topics the page shows by now. */
     shown: (topic: number) => boolean;
+    /** How far a topic of it is written, 0 to 1: its land is bare ground until then. Left out, all of its land has its colour. */
+    written?: (topic: number) => number;
     /** What the page draws on the ground: a name keeps off it, and a quiet one gives way to it. */
     marks: () => Vec3[];
     /** Nothing more is coming: a name need not wait for a better place. */
@@ -860,10 +863,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     // Resolved once per theme, never per frame: `getComputedStyle` forces style
     // resolution, and doing that inside a draw call turns a turn into thrash.
     // Read from `utils/themeSurfaces.ts`, the page's own ramp, so the map
-    // cannot disagree with the page about what it is made of. Including the PLANET's own
-    // two tones, which are derived from the page rather than named: on a dark
-    // theme the lit side IS the page and the sphere is read from its darkening
-    // limb, unless the page is so dark there is nothing below it.
+    // cannot disagree with the page about what it is made of. The planet's body is
+    // the sea, in the theme's tint, and its limb is that sea a little darker.
+    const staged = !!stage;
     const palette = useMemo(() => {
         let accentRgb = dark ? '96 165 250' : '37 99 235';
         if (typeof getComputedStyle === 'function') {
@@ -872,61 +874,49 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         }
         const acc = (a: number) => `rgba(${accentRgb.split(/\s+/).join(',')},${a})`;
         const s = atlasSurfaces(dark);
-        const { surface, ink, lit, shade, rim } = s;
+        const { ink, lit, rim } = s;
         const grid = s.globeGrid;
-        // The planet's body is two tones — the side facing the light and the
-        // side falling away from it — and BOTH are surfaces the mastery ramp
-        // gets drawn on, which is the constraint that picks them. They are
-        // DERIVED from the page now rather than named per theme; the reasoning
-        // that fixes the derivation is in `atlasSurfaces`, and the measurement
-        // behind it is `atlas-gates.mjs` holding the ramp's palest rung to
-        // 1.5:1 against every surface either map paints.
-        // The land's lines — a border between territories and the coast where
-        // the ground ends (`landLines`: on a light page both are ink, the
-        // border faint, because a border in the lit tone vanishes against a
-        // library with nothing proven yet).
         const rgba = (hexColor: string, a: number) => {
             const n = parseInt(hexColor.slice(1), 16);
             return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
         };
-        const lines = landLines(dark, ink, lit);
-        // The SEA is the hue the learner chose for their page — the tint —
-        // and never a colour named here: a blue chosen in code would paint a
-        // pink theme's ocean slate-blue. With no tint it is the theme's own
-        // slate. Quiet and at the page's end of the land's ladder
+        // The SEA is the hue the learner chose for their page, the tint, and
+        // never a colour named here: a blue chosen in code would paint a pink
+        // theme's ocean slate-blue. With no tint it is the theme's own slate,
+        // never the app's colour. Quiet, and at the page's end of the land's ladder
         // (`terraSea`), so it never outshines the countries, never meets one
         // however proven, and takes no colour mode.
-        const seaLit = terraSea({
-            dark,
-            tint: themeTint,
-            untinted: dark ? rungMix('800', '700', 0.3) : rung('100'),
-        });
-        // Gently on a dark page: the sea there is already deep, and a heavier
-        // limb sinks the planet's edge into the canvas.
-        const seaShade = darken(seaLit, dark ? 0.25 : 0.1);
+        const seaLit = terraSea({ dark, tint: themeTint, untinted: dark ? rungMix('800', '700', 0.3) : rung('200') });
+        // Gently: a heavier limb sinks the planet's edge into a dark canvas,
+        // and is a dirty rim on a light one.
+        const seaShade = darken(seaLit, dark ? 0.25 : 0.08);
         // A waterline is the sea drawn a little deeper, not a line of ink.
-        const waterline = rgba(darken(seaShade, dark ? 0.3 : 0.2), 0.5);
+        const waterline = rgba(darken(seaShade, 0.3), 0.5);
         // Behind the planet on a dark page: near-black, so a sea in the
         // learner's colour stands off the canvas instead of the page's own
         // dark blue-grey swallowing the whole body.
-        const backdrop = dark ? darken(surface, 0.65) : surface;
+        const page = dark ? darken(s.surface, 0.65) : s.surface;
+        // What parts one piece of land from the next.
+        const ground = terraGround(seaLit, dark), deep = dark ? page : darken(ground, 0.6), limb = dark ? seaShade : darken(ground, 0.3);
+        const lines = landLines(dark, ink, lit);
         return {
-            surface: backdrop, ink, lit, shade, grid, rim, acc, seaLit, seaShade, waterline,
+            air: accentRgb.split(/\s+/).map(Number) as [number, number, number], page, deep, ink, lit, mark: dark ? ink : lit, grid, rim, acc, seaLit, seaShade, waterline,
             // Bare ground: what a territory is before its colour, and what a
-            // set-aside one fades to. The sea's hue nearly grey, at the palest
-            // rung's brightness (`terraGround`), so a faded country is still
-            // on the land's side of the water.
-            ground: terraGround(seaLit, dark ? GLOBE_PALEST.dark : GLOBE_PALEST.light),
+            // set-aside one fades to. The sea's hue nearly grey, on the land's
+            // side of the water (`terraGround`). Deeper on a light stage, where the
+            // white points of topics still to write stand on it.
+            ground: staged && !dark ? darken(ground, 0.12) : ground,
             border: lines.border,
             coast: lines.coast,
             // Shallow water is PALER than the open sea, as it is from the air.
-            shallows: rgba(lit, dark ? 0.35 : 0.5),
+            shallows: rgba(lit, 0.35),
             // The limb darkens toward the SEA's own deep tone, not the page's
-            // neutral: a grey veil over a white planet is what read as dirty.
-            shadeClear: rgba(seaShade, 0),
-            shadeDeep: rgba(seaShade, dark ? 0.55 : 0.35),
+            // neutral: a grey veil over a white planet is what read as dirty. On a
+            // light page that tone is no paler than the land, or a white point is lost there.
+            shadeClear: rgba(limb, 0),
+            shadeDeep: rgba(limb, dark ? 0.55 : 0.18),
         };
-    }, [dark, themeTint, accent]);
+    }, [dark, themeTint, accent, staged]);
 
     /** Screen pixels per unit: the planet's radius, or on the sheet the size of
      *  one `flatXY` unit. At `k` 1 the sheet FILLS the frame, never sits in it
@@ -1509,12 +1499,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 [{ id: topic.projectId, count: 1 }], paint, courseHue, accent, dark));
             return known.country;
         };
+        /** How much of a topic's ground has its colour: all of it, but for what a stage's course is still to write. */
+        const colourOf = (t: AtlasTopic): number => (stageRef.current?.written && t.projectId === stageRef.current.course ? stageRef.current.written(t.id) : 1);
         const focus = hoverRef.current || pinnedRef.current;
         const carded = pinnedRef.current || focus;
 
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = palette.surface;
+        ctx.fillStyle = palette.page;
         ctx.fillRect(0, 0, w, h);
+        if (dark && !flat) drawAir(ctx, w, h, cx, cy, R, palette.air);
 
         // ---- the body. Two tones on a radial gradient offset toward the
         // light, and nothing else: the shading says "sphere" and stays out of
@@ -1880,7 +1873,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             opened.set(id, open);
             cities.set(id, { px, open, lines: cityLines(open.borders, px) });
         }
-        const ripple = waterlines(detail / WATERLINE_DETAIL);
+        // On a light page they are a second and a third outline round every country.
+        const ripple = dark ? waterlines(detail / WATERLINE_DETAIL) : 0;
         ctx.strokeStyle = palette.waterline;
         ctx.lineWidth = 1;
         if (ripple > 0.01) {
@@ -1906,13 +1900,16 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // At full strength the colour (always opaque) hides the ground
             // completely, and up close one country can be the whole screen:
             // a second screenful of paint nobody sees, on every frame.
-            if (dim < 1) {
+            // Land that is being written has as much of its colour as its topics have, where they are too small to be drawn.
+            // Another course's land keeps its own, with a guest on it that is not written yet.
+            const colour = stageRef.current?.written && !visits.has(land.id) ? p.region.topics.reduce((n, t) => n + colourOf(t), 0) / Math.max(1, p.region.topics.length) : 1;
+            if (dim < 1 || colour < 1) {
                 ctx.globalAlpha = 1;
                 ctx.fillStyle = palette.ground;
                 ctx.fill('evenodd');
             }
             if (dim < 0.01) continue;
-            ctx.globalAlpha = dim;
+            ctx.globalAlpha = dim * colour;
             ctx.fillStyle = groundPaint(p.region).country;
             ctx.fill('evenodd');
         }
@@ -1943,7 +1940,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // rest share one clip. Each city is filled on its own: two
                 // neighbours' simplified shared edges can overlap by a hair,
                 // and one even-odd path of both would leave that hair unfilled.
-                const ground = groundPaint(p.region);
+                const ground = groundPaint(p.region), partly = p.region.topics.some(t => colourOf(t) < 1);
                 let clipped: boolean | null = null;
                 for (const c of country.cities) {
                     const topic = topicById.get(c.id);
@@ -1954,7 +1951,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     // Another course's city, in a country the picked one shares
                     // with it: bare ground, so the picked course stands out.
                     const fill = off ? palette.ground : visiting ? ownPaint(topic) : ground.cities.get(c.id) ?? ground.country;
-                    if ((fill === ground.country && !visiting) || !c.loops.some(facesUs)) continue;
+                    if ((fill === ground.country && !visiting && !partly) || !c.loops.some(facesUs)) continue;
                     if (clipped === null) {
                         ctx.save();
                         ctx.beginPath();
@@ -1968,14 +1965,20 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     let any = false;
                     for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
                     if (!any) continue;
-                    ctx.globalAlpha = visiting ? cityFadeRef.current * (regionMatches(p.region) ? 1 : here) : open.ground * here * (off ? 0.75 : 1);
+                    ctx.globalAlpha = visiting || partly ? cityFadeRef.current * (regionMatches(p.region) ? 1 : here) : open.ground * here * (off ? 0.75 : 1);
                     ctx.fillStyle = fill;
                     ctx.fill('evenodd');
+                    const bare = off ? 0 : 1 - colourOf(topic);
+                    if (bare > 0) {
+                        ctx.globalAlpha *= bare;
+                        ctx.fillStyle = palette.ground;
+                        ctx.fill('evenodd');
+                    }
                 }
                 if (clipped !== null) ctx.restore();
                 // The borders were cut at the coast when the cities were built
                 // (`globeCities.ts`), so they need no clip of their own.
-                ctx.strokeStyle = palette.surface;
+                ctx.strokeStyle = palette.deep;
                 ctx.lineWidth = lines.cityBorderWidth;
                 ctx.globalAlpha = lines.cityBorderAlpha * here;
                 // One path per country: its borders never cross each other,
@@ -2007,9 +2010,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // whole round the outlines of its parts: a grey one read as one more
         // city border. It follows whichever of the two is less open.
         for (const bold of [false, true]) {
-            // On a light page that is the coast's own line: city borders are
-            // white there, and in white two countries of one course read as one.
-            ctx.strokeStyle = !bold ? palette.border : dark ? palette.surface : palette.coast;
+            ctx.strokeStyle = bold ? palette.deep : palette.border;
             for (const b of terrain.borders) {
                 if (!facesUs(b.line)) continue;
                 const one = cities.get(b.a), two = cities.get(b.b);
@@ -2017,7 +2018,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const open = lines?.bold ?? 0;
                 const share = bold ? open : 1 - open;
                 if (share < 0.01) continue;
-                ctx.lineWidth = bold && !dark ? 2 : lines?.borderWidth ?? 1;
+                ctx.lineWidth = lines?.borderWidth ?? 1;
                 ctx.globalAlpha = share * Math.max(presence.get(b.a) ?? 1, presence.get(b.b) ?? 1);
                 strokeLine(b.line);
             }
@@ -2037,7 +2038,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const land = terrain.territories.find(x => x.id === id);
             if (!land) continue;
             ctx.globalAlpha = presence.get(id) ?? 1;
-            ctx.strokeStyle = acc(strong ? 0.95 : 0.6);
+            // On a light page the land is as deep as the accent: a pale line goes under it.
+            if (!dark) {
+                ctx.strokeStyle = palette.lit;
+                ctx.lineWidth = strong ? 5.5 : 4;
+                for (const loop of land.loops) if (facesUs(loop)) strokeLine(loop);
+            }
+            ctx.strokeStyle = acc(strong ? 0.95 : dark ? 0.6 : 0.8);
             ctx.lineWidth = strong ? 2.5 : 1.5;
             for (const loop of land.loops) if (facesUs(loop)) strokeLine(loop);
         }
@@ -2055,8 +2062,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             ctx.clip('evenodd');
             ctx.beginPath();
             for (const loop of city.loops) if (facesUs(loop)) traceLoop(loop);
-            ctx.globalAlpha = dark ? PICKED_WASH.dark : PICKED_WASH.light;
-            ctx.fillStyle = palette.lit;
+            ctx.globalAlpha = PICKED_WASH;
+            ctx.fillStyle = dark ? palette.lit : palette.deep;
             ctx.fill('evenodd');
             ctx.globalAlpha = 1;
             ctx.strokeStyle = palette.ink;
@@ -2707,7 +2714,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // ---- the circles, one in every city of an open country. The ground is
         // quiet, so this is where "how far am I" is said, at full strength: an
         // empty ring, half full, full. A circle whose name is on the map wears
-        // its ring in the name's ink; the others keep a faint one.
+        // its ring at full strength; the others keep a faint one.
         {
             type Ring = { x: number; y: number; rx: number; ry: number; rotation: number; a: number };
             /** Every circle there is to see, faint or named or neither: no topic's name stands on one. */
@@ -2763,13 +2770,18 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                             ctx.beginPath();
                             ctx.ellipse(sx, sy, shape.rx * grow, shape.ry * grow, shape.rotation, from, to);
                         };
+                        // What is proven gives light.
+                        if (share >= 1) {
+                            const far = rr * 3.4;
+                            ctx.globalAlpha = alpha;
+                            ctx.drawImage(glowPicture(circlePaint(topic).proof), sx - far, sy - far, far * 2, far * 2);
+                        }
                         disc(1);
                         ctx.globalAlpha = alpha;
-                        // Empty is a ring with its own ground showing through,
-                        // on either theme: a disc of the page's colour is paper
-                        // on a light page and a full black dot on a dark one.
-                        ctx.fillStyle = dark ? palette.surface : palette.lit;
-                        ctx.globalAlpha = alpha * (dark ? 0.2 : 0.55);
+                        // Empty is a ring with its own ground showing through: a
+                        // full disc is a black dot.
+                        ctx.fillStyle = dark ? palette.deep : palette.lit;
+                        ctx.globalAlpha = alpha * (dark ? 0.2 : 0.1);
                         ctx.fill();
                         ctx.globalAlpha = alpha;
                         ctx.fillStyle = circlePaint(topic).proof;
@@ -2777,9 +2789,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                         else if (share >= 1) ctx.fill();
                         else if (share > 0) { disc(1, upright, upright + Math.PI); ctx.fill(); }
                         disc(1);
-                        ctx.strokeStyle = isMatch ? acc(0.95) : palette.ink;
+                        // A match keeps its own look: the rest is faded, and a ring in the accent is one colour too many on the land.
+                        ctx.strokeStyle = palette.mark;
                         ctx.lineWidth = isMatch || isFocused ? 2 : 1.25;
-                        ctx.globalAlpha = alpha * (isMatch || isFocused ? 1 : dark ? 0.6 : 0.5);
+                        ctx.globalAlpha = alpha * (isMatch || isFocused ? 1 : 0.6);
                         ctx.stroke();
                     }
                     if (nameable && edge > 0.5 && onCourse) {
@@ -2956,11 +2969,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             for (const outside of over) outside();
             for (const id of [...spots.keys()]) if (!onScreen.has(id)) spots.delete(id);
             for (const id of [...fades.keys()]) if (!onScreen.has(id)) fades.delete(id);
-            // A dot whose name is on the map wears a ring in the name's own
-            // ink, so it reads as the place that name belongs to; the rest
-            // keep the quiet coast-coloured edge. It fades with its name.
+            // A dot whose name is on the map wears a stronger ring, so it reads
+            // as the place that name belongs to; the rest keep their quiet edge. It fades with its name.
             // Under the text: the names are painted on `flush()`.
-            ctx.strokeStyle = palette.ink;
+            ctx.strokeStyle = palette.mark;
             ctx.lineWidth = 1.5;
             for (const { ring, a } of named) {
                 if (a < 0.02) continue;
@@ -3060,6 +3072,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         ro.observe(wrap);
         return () => ro.disconnect();
     }, [capture]);
+
+    // A browser that starts its graphics process again hands every canvas back empty. A still map has
+    // nothing else to draw it for, and the names' own pictures are lost with it.
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        const back = () => { clearStamps(); requestDraw(); };
+        canvas?.addEventListener('contextrestored', back);
+        return () => canvas?.removeEventListener('contextrestored', back);
+    }, [requestDraw]);
 
     // `trace` and `journeyStep` too: the loop stops once
     // nothing moves, and a replay's first step can reach `live` AFTER the frame
