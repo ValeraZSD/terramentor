@@ -2788,12 +2788,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                         if (stepAt.has(topic.id)) { if (share > 0.01) { disc(Math.sqrt(share)); ctx.fill(); } }
                         else if (share >= 1) ctx.fill();
                         else if (share > 0) { disc(1, upright, upright + Math.PI); ctx.fill(); }
-                        disc(1);
                         if (isMatch && !dark) {
+                            // Outside the match's own ring: a small disc still shows how full it is.
+                            ctx.beginPath();
+                            ctx.ellipse(sx, sy, shape.rx + 1.75, shape.ry + 1.75, shape.rotation, 0, Math.PI * 2);
                             ctx.strokeStyle = palette.lit;
-                            ctx.lineWidth = 5;
+                            ctx.lineWidth = 1.5;
                             ctx.stroke();
                         }
+                        disc(1);
                         ctx.strokeStyle = isMatch ? acc(0.95) : palette.mark;
                         ctx.lineWidth = isMatch || isFocused ? 2 : 1.25;
                         ctx.globalAlpha = alpha * (isMatch || isFocused ? 1 : 0.6);
