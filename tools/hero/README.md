@@ -18,7 +18,8 @@ scripts film it again without spending anything on the model.
   progress-bar post pass the clip uses. Its path is `--recorder` (or `HERO_RECORDER`).
 - Microsoft Edge or Google Chrome; Python 3 with Pillow and NumPy for the recorder's post pass.
 - A library to start from (`--from`): a folder whose `library.db` holds the courses already on the
-  globe. It is copied, never written. Without one the take starts empty, and the new course stands
+  globe, with the app that uses it closed. It is copied, never written, and a take on a copy reaches no
+  address outside this machine but the model's. Without one the take starts empty, and the new course stands
   on a globe of its own.
 - A folder of recorded model replies (`--cassettes`), one `<hash>.json` per call:
   `{ "ms": <how long the real call took>, "label": <the system prompt's text (blocks joined with
@@ -36,7 +37,7 @@ npm run build
 node tools/hero/film.mjs --recorder <demo.mjs> --cassettes <dir> --from <library folder> \
   --fallback-log <take>/replay.jsonl --order-logs <take>/replay.jsonl \
   --no-fallback "^(You are a curriculum designer|You are a sharp, concrete tutor|You are a subject expert checking|You write ONE question|You audit the MODEL ANSWER)" \
-  --wait-feed --stepped --out hero.webp
+  --wait-feed --stepped --out hero.mp4
 ```
 
 - `--work <dir>` holds the take's library, frames, server log and checks; without it a new
@@ -54,11 +55,12 @@ node tools/hero/film.mjs --recorder <demo.mjs> --cassettes <dir> --from <library
   cursor move at their own pace.
 
 The clip in the README is an AVIF, a fifteenth of the size of the same clip as an animated WebP, with a still
-(`hero.webp`, one frame of the lesson) for browsers without it. Film to an `.mp4`, then encode the
+(`hero.webp`, the marked answer) for browsers without it. Film to an `.mp4`, then make both from the
 take's lossless `mid.mkv` (its path is in the result the script prints):
 
 ```sh
 ffmpeg -i mid.mkv -c:v libaom-av1 -cpu-used 6 -row-mt 1 -crf 28 -b:v 0 -pix_fmt yuv420p -loop 0 -f avif hero.avif
+ffmpeg -sseof -1 -i mid.mkv -frames:v 1 -c:v libwebp -quality 90 hero.webp
 ```
 
 ### Why replies need three ways to match

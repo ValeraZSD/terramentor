@@ -77,6 +77,7 @@ if (opt.recordUrl && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(opt.r
 if (opt.record && !opt.recordUrl && !(Number.isFinite(maxUsd) && maxUsd > 0)) throw new Error('--record needs --max-usd above 0');
 // NaN would pass every `>` check below and turn the call cap off.
 if (opt.record && !(Number.isInteger(maxReal) && maxReal >= 0)) throw new Error('--max-real needs a whole number of 0 or more');
+if (opt.recordUrl && !(opt.record && maxReal > 0)) throw new Error('--record-url needs --record and --max-real above 0');
 if (opt.record && !opt.recordUrl && !process.env.ANTHROPIC_API_KEY) throw new Error('--record needs ANTHROPIC_API_KEY');
 if (opt.from && !existsSync(join(opt.from, 'library.db'))) throw new Error(`no library.db in ${opt.from}`);
 if (!existsSync(opt.cassettes)) throw new Error(`no cassette folder at ${opt.cassettes}`);
@@ -232,7 +233,9 @@ const load = (key) => {
     try { return JSON.parse(readFileSync(cassette(key), 'utf8')); } catch { return null; }
 };
 // Calls made outside the model host: none in a replay (the film's settings turn web search,
-// resource finding, update checks and embeddings off), so one is refused rather than sent.
+// resource finding and update checks off), so one is refused rather than sent. A copied library
+// may carry settings of its own (a sync server, a search address), so with --from they are refused
+// while recording too.
 const isLoopback = (u) => ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
 
 const realFetch = globalThis.fetch;
@@ -246,7 +249,11 @@ async function vectors(input, init) {
     const res = await realFetch(input, init);
     if (!res.ok) return res;
     const text = await res.text();
-    writeFileSync(file, text);
+    let got; try { got = JSON.parse(text).embeddings; } catch { /* checked below */ }
+    if (!Array.isArray(got) || !got.length) { log({ how: 'embed-refused', key }); return new Response(text, { ...json, status: 502 }); }
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, text);
+    renameSync(tmp, file);
     log({ how: 'embed', key });
     return new Response(text, json);
 }
@@ -256,7 +263,7 @@ globalThis.fetch = async function replayFetch(input, init = {}) {
     try { u = new URL(url); } catch { return realFetch(input, init); }
     if (u.origin !== MODEL_HOST) {
         if (isLoopback(u) && u.pathname === '/api/embed' && typeof init.body === 'string') return vectors(input, init);
-        if (opt.record || isLoopback(u)) return realFetch(input, init);
+        if ((opt.record && !opt.from) || isLoopback(u)) return realFetch(input, init);
         log({ how: 'blocked', origin: u.origin });
         throw new Error(`replay only: ${u.origin} is not reached`);
     }
@@ -349,8 +356,7 @@ if (fresh) {
         ['ai_openai_base_url', `${MODEL_HOST}/v1`], ['ai_openai_api_key_origin', MODEL_HOST], ['ai_openai_model', MODEL],
         ['ai_reasoning_effort', 'medium'], ['ai_web_search', 'off'], ['ai_setup_dismissed', 'true'],
         ['creation_find_resources', 'false'],
-        // The map: on with the courses of --from on it, off for an empty library.
-        ['embedding_enabled', opt.from ? 'true' : 'false'], ['embedding_provider', 'ollama'], ['app_icon_style', 'full'],
+        ['embedding_enabled', 'true'], ['embedding_provider', 'ollama'], ['app_icon_style', 'full'],
         // Background writing kept to the topic on screen.
         ['feed_focus_total', '1'], ['feed_focus_per_project', '1'], ['feed_max_parts', '2'], ['feed_practice', 'false'],
         ['feed_widgets', 'false'], ['feed_prepare_check', 'false'], ['feed_prepare_cards', 'false'],

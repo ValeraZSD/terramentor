@@ -80,6 +80,7 @@ const NAME = process.env.HERO_NAME || 'How the Human Brain Works';
 const DESCRIPTION = process.env.HERO_DESCRIPTION || 'Understand how my brain senses, remembers, sleeps and makes decisions';
 const SIZE = process.env.HERO_SIZE ?? 'Medium';
 const LAPSE = Number(process.env.LAPSE || 6);
+if (!(LAPSE >= 1 && LAPSE <= 60)) throw new Error('LAPSE is between 1 and 60');
 const HOLD = Number(process.env.HERO_HOLD || 8500);
 const DRAW_LAPSE = Number(process.env.DRAW_LAPSE || 4);
 const BASE = `http://127.0.0.1:${opt.port}`;
@@ -223,8 +224,13 @@ const refusedCalls = () => {
     const f = join(LIB, 'replay.jsonl');
     if (!existsSync(f)) return [];
     // The server is still appending: a half-written last line is skipped.
-    return readFileSync(f, 'utf8').split('\n').flatMap((l) => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; } }).filter((e) => e.how === 'refused');
+    return readFileSync(f, 'utf8').split('\n').flatMap((l) => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; } }).filter((e) => ['refused', 'embed-refused', 'blocked', 'capped'].includes(e.how));
 };
+/** Fail the take on a call nothing answered: the film would show a screen the app never shows. */
+function allAnswered(when) {
+    const r = refusedCalls();
+    if (r.length) throw new Error(`${when}: ${r.length} call(s) not answered, e.g. ${r[0].how} "${r[0].label || r[0].origin || r[0].key}"; see ${join(LIB, 'replay.jsonl')}`);
+}
 
 // Off camera: wait until the filmed topic has its written lesson and nothing runs for 10 s.
 async function waitFeed(topicId) {
@@ -237,8 +243,7 @@ async function waitFeed(topicId) {
         const s = `busy ${busy.map((t) => t.kind).join(',') || '-'}, ${left ? 'no lesson yet' : 'lesson written'}`;
         if (s !== last) { stamp('feed', s); last = s; }
         // A call with no recording fails the same way on every retry: stop instead of waiting.
-        const refused = refusedCalls();
-        if (refused.length) throw new Error(`the feed asked for ${refused.length} call(s) with no recording, e.g. "${refused[0].label}"; the requests are in ${join(LIB, 'refused')} (record them with --record)`);
+        allAnswered('the feed');
         idle = busy.length === 0 && left === 0 ? idle + 1 : 0;
         if (idle >= 5) break;
         if (Date.now() - t1 > 40 * 60e3) throw new Error(`feed not written in 40 min: ${s}`);
@@ -328,6 +333,7 @@ try {
         stamp('course drafted in', Math.round((Date.now() - t0) / 1000), 's (wall)');
         await writingPace(d, 1);
         lapseCap.end();
+        allAnswered('creation');
         const pick = pickTopic();
         stamp('course', pick.topics, 'topics; filmed topic', JSON.stringify(pick));
         if (opt.waitFeed) {
@@ -438,6 +444,7 @@ try {
         const over = await d.evaluate(`(() => { const r = document.querySelector('[data-hero-q="1"]'); const v = [...r.querySelectorAll('p')].find(p => /^(Correct|Not quite|Not marked)/.test(p.innerText.trim())); return v ? Math.round(v.parentElement.getBoundingClientRect().bottom + 60 - innerHeight) : 0; })()`);
         if (over > 0) await glideFilmed(d, `document.querySelector('[data-hero-q="1"]')`, 200 - over, 900);
         await d.dwell(2000);                                  // the verdict
+        allAnswered('the take');
     });
 } finally {
     server.kill();
