@@ -25,9 +25,12 @@ import { angleBetween, type Vec3 } from '../../atlas/globeProjection';
 import type { SceneMoment, ScenePhase, SceneTopic } from '../sceneState';
 
 /** The colours on the planet: every course on the map as the Atlas has it, and the one being made beside them.
- *  The others keep theirs, whatever comes. Its own `color` goes before the map's: a look that comes late is newer. */
-export function planetHues(regions: readonly { projects: { id: number; color: string | null }[] }[], own: number | null, color: string | null): Map<number, CourseHue> {
-    const all = regions.flatMap(r => r.projects), hues = courseHues(all.filter(p => p.id !== own));
+ *  The others keep theirs, whatever comes. Its own `color` goes before the map's: a look that comes late is newer.
+ *  A course that was on the map when the page opened (`known`) is no new one: it has the Atlas's colour too. */
+export function planetHues(regions: readonly { projects: { id: number; color: string | null }[] }[], own: number | null, color: string | null, known = false): Map<number, CourseHue> {
+    const all = regions.flatMap(r => r.projects);
+    if (known) return courseHues(all.map(p => (p.id === own && color ? { id: p.id, color } : p)));
+    const hues = courseHues(all.filter(p => p.id !== own));
     if (own !== null) hues.set(own, hueBeside(hues, { id: own, color: color ?? all.find(p => p.id === own)?.color ?? null }));
     return hues;
 }
