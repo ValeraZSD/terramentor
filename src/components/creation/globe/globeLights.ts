@@ -12,7 +12,7 @@
  *    landed, a small dot comes on there. It is no topic, and is not to be counted as one.
  *
  * They have the course's own colour, the one its land is painted in, at a tone that stands off any land
- * (`lightTones`): on a dark page a bright point, on a light one a white point in a ring of the colour.
+ * (`lightTones`): a bright point in its own soft glow, on a light page a white one in a shade of the colour.
  *
  * Pure drawing: no React, no clock of its own, no request. Everything is a function
  * of the moment it is given, so a frame drawn again is the same frame.
@@ -51,8 +51,8 @@ const LIMB = 0.34;
 /** A light under a name loses this much of itself; one this many pixels beside the letters, nothing. */
 const UNDER = 0.6;
 const UNDER_PX = 2;
-/** On a light page a light and its ring reach this far, in pixels at rest. */
-const LAMP = 9.5;
+/** On a light page a light and the shade round it reach this far, in pixels at rest. */
+const LAMP = 12.5;
 /** A section's or a phase's mark beside a topic's: the bright points on the land are as many as the page counts. */
 const HEADING = 0.65;
 /** An answer under way is waited for this long, in seconds: then the count goes on without a light, and the phases are named. */
@@ -185,7 +185,7 @@ export function landedAt(moment: SceneMoment, places: Map<string, Place>, unplac
 /**
  * The tones of the lights, by how bright they come out and not by how light their colour is: a yellow
  * and an indigo stand off their land by the same step. `body` is the glow and the trail, `line` a ring,
- * `core` the point itself: white on a light page, where the ring is what stands off the land.
+ * `core` the point itself: white on a light page, where the shade round it is what stands off the land.
  */
 export function lightTones({ h, s }: CourseHue, dark: boolean): Record<'body' | 'line' | 'core', number[]> {
     const tone = (lum: number, sat = s) => (fillAtLuminance(h, sat, lum).match(/\d+/g) ?? []).map(v => Number(v) / 255);
@@ -226,8 +226,8 @@ export function createLights(look: LightsLook): Lights {
     const spark = glow(48, dark
         ? [[0, css([1, 1, 1], 1)], [0.3, css(edge, 0.8)], [1, css(body, 0)]]
         : [[0, css(edge, 0.9)], [0.4, css(body, 0.6)], [1, css(body, 0)]]);
-    /** The point and its ring in one, with no hard edge between them. */
-    const lamp = dark ? null : glow(96, [[0, css(point, 1)], [0.4, css(point, 1)], [0.48, css(mix(edge, point, 0.5), 1)], [0.56, css(edge, 1)], [0.68, css(edge, 1)], [0.78, css(body, 0.6)], [1, css(body, 0)]]);
+    /** The point and its shade in one: no outline between them, and no second glow round them. */
+    const lamp = dark ? null : glow(96, [[0, css(point, 1)], [0.35, css(point, 1)], [0.42, css(edge, 0.62)], [0.6, css(edge, 0.26)], [0.78, css(edge, 0.07)], [1, css(edge, 0)]]);
     const core = css(point, 1), line = css(edge, dark ? 0.9 : 1);
     const unit = clamp(Math.min(w, look.bottom) / 620, 0.72, 1.15) * Math.sqrt(em);
 
@@ -351,9 +351,9 @@ export function createLights(look: LightsLook): Lights {
                 const wave = over >= 0 && !still ? Math.exp(-(((over - 0.15 - (t.n / Math.max(1, m.done)) * 1.1) / 0.16) ** 2)) : 0;
                 const a = q.on * glowed;
                 g.globalCompositeOperation = dark ? 'lighter' : 'source-over';
-                stamp(g, halo, q.x, q.y, (24 + 30 * bloom + 18 * wave) * size * zoom, a * Math.max(glow, bloom, wave) * (0.78 + 0.22 * Math.max(bloom, wave)));
+                stamp(g, halo, q.x, q.y, (24 + 30 * bloom + 18 * wave) * size * zoom, a * Math.max(dark ? glow : 0, bloom, wave) * (0.78 + 0.22 * Math.max(bloom, wave)));
                 g.globalCompositeOperation = 'source-over';
-                if (lamp && !t.heading) stamp(g, lamp, q.x, q.y, (LAMP + 5 * bloom + 3.4 * wave) * zoom, a);
+                if (lamp) stamp(g, lamp, q.x, q.y, (LAMP + 5 * bloom + 3.4 * wave) * size * zoom, a);
                 else {
                     g.globalAlpha = a;
                     g.beginPath();
