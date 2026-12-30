@@ -392,7 +392,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
     }, [env]);
 
     // ---- colours
-    // The new course is counted among them from the start, before it has land, so that no course changes its colour when it comes.
+    // No course changes its colour when the new one comes: that one takes a place that is free.
     const hues = useMemo(() => planetHues(regions ?? NONE, projectId, color), [regions, projectId, color]);
     // The lights have the colour of its land, whatever land one of them stands on.
     const { h: hue, s: sat } = hues.get(projectId ?? -1) ?? accentHue(color ?? accentColor);

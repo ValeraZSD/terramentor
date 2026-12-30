@@ -18,17 +18,18 @@
  * Pure drawing: no React, no clock of its own, no request. Everything is a function
  * of the moment it is given, so a frame drawn again is the same frame.
  */
-import { type CourseHue, courseHues, fillAtLuminance } from '../../atlas/atlasColors';
+import { type CourseHue, courseHues, fillAtLuminance, hueBeside } from '../../atlas/atlasColors';
 import type { GlobeView } from '../../atlas/GlobeMap';
 import { slerp } from '../../atlas/globeFlight';
 import { angleBetween, type Vec3 } from '../../atlas/globeProjection';
 import type { SceneMoment, ScenePhase, SceneTopic } from '../sceneState';
 
-/** The colours on the planet: every course on the map, and the one being made from the start, before it has land.
- *  Its own `color` goes before the map's: a look that comes late is newer than the map. */
+/** The colours on the planet: every course on the map as the Atlas has it, and the one being made beside them.
+ *  The others keep theirs, whatever comes. Its own `color` goes before the map's: a look that comes late is newer. */
 export function planetHues(regions: readonly { projects: { id: number; color: string | null }[] }[], own: number | null, color: string | null): Map<number, CourseHue> {
-    const mine = own === null ? [] : [{ id: own, color }], there = regions.flatMap(r => r.projects);
-    return courseHues(color ? [...mine, ...there] : [...there, ...mine]);
+    const all = regions.flatMap(r => r.projects), hues = courseHues(all.filter(p => p.id !== own));
+    if (own !== null) hues.set(own, hueBeside(hues, { id: own, color: color ?? all.find(p => p.id === own)?.color ?? null }));
+    return hues;
 }
 
 /** How long a spark is in the air, in seconds. */

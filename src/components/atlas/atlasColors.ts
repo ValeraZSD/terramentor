@@ -149,6 +149,22 @@ export function courseHues(
     return out;
 }
 
+/** One more course among those that have their hue already: none of them moves, and the new one
+ *  gets the free place nearest its own colour. On a full wheel that is the middle of the widest gap. */
+export function hueBeside(taken: Map<number, CourseHue>, course: { id: number; color: string | null }): CourseHue {
+    const { h, s } = courseHues([course]).get(course.id)!;
+    const theirs = [...taken.values()].map(t => t.h).sort((a, b) => a - b);
+    if (!theirs.length) return { h, s };
+    const wrap = (x: number) => ((x % 1) + 1) % 1;
+    const apart = (a: number, b: number) => { const d = wrap(a - b); return Math.min(d, 1 - d); };
+    const free = (x: number) => theirs.every(t => apart(x, t) > MIN_HUE_GAP - 1e-9);
+    const spots = [h, ...theirs.flatMap(t => [wrap(t - MIN_HUE_GAP), wrap(t + MIN_HUE_GAP)])].filter(free);
+    if (spots.length) return { h: spots.reduce((a, b) => (apart(b, h) < apart(a, h) ? b : a)), s };
+    const gaps = theirs.map((t, i) => ({ t, wide: i + 1 < theirs.length ? theirs[i + 1] - t : theirs[0] + 1 - t }));
+    const widest = gaps.reduce((a, b) => (b.wide > a.wide ? b : a));
+    return { h: wrap(widest.t + widest.wide / 2), s };
+}
+
 /** One hue at one of the five rungs. */
 export function courseFill(hue: CourseHue | undefined, step: number, dark: boolean): string {
     const rung = Math.max(0, Math.min(4, step));
