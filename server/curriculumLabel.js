@@ -107,18 +107,18 @@ const valueOf = (digits) => [...digits].reduce((n, c) => {
 
 /**
  * The titles of a course's phases, in their order, each with its number before it once: "1 Motion" for
- * "Phase 1: Motion", "1. Motion" and "Motion". A bare figure is a number only when every title begins with its
- * own: "1. Weltkrieg" and "1984: a novel" are names. A title with no more than its number in it, or that says it
- * in words of its own, stands as it is.
+ * "Phase 1: Motion", "1. Motion" and "Motion". A bare figure is a number only when every title of its kind, with
+ * a word for the number or without, begins with its own: "1. Weltkrieg" and "1984: a novel" are names. A title with
+ * no more than its number in it, or that says it in words of its own, stands as it is.
  * @param {string[]} titles
  * @returns {string[]}
  */
 export function placedNames(titles) {
     const all = titles.map(t => String(t || '').normalize('NFC').trim());
     const worded = all.map(t => t.replace(PLACED, '').trim() || t);
-    const listed = worded.every((t, i) => valueOf(OWN_FIGURE.exec(t)?.[1] ?? '') === i + 1);
+    const listed = [true, false].map(said => worded.every((t, i) => (t !== all[i]) !== said || valueOf(OWN_FIGURE.exec(t)?.[1] ?? '') === i + 1));
     return worded.map((t, i) => {
-        const name = listed ? t.replace(OWN_FIGURE, '').trim() || t : t;
+        const name = listed[t !== all[i] ? 0 : 1] ? t.replace(OWN_FIGURE, '').trim() || t : t;
         // "Phase 1" says its place; "Del 1945 a hoy" (Spanish: from 1945) says a year.
         const says = name === all[i] ? SAYS_PLACE.exec(name)?.[0] : null, figure = says && /\p{Nd}+/u.exec(says)?.[0];
         return says && (!figure || valueOf(figure) === i + 1) ? name : `${i + 1}\u00a0${name}`;

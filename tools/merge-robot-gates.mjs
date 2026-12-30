@@ -163,10 +163,10 @@ only('a file under dist/ (nothing reviewed it) is merged by hand', (f) => addFil
 only('moving code into dist/ is merged by hand, under either name',
     (f) => addFile(f, 'dist/x.js', { status: 'renamed', previous_filename: 'server/x.js' }), 'by-hand');
 {
-    const pic = green(); addFile(pic, 'public/icons/app.png');
+    const pic = green(); for (const p of ['public/icons/app.png', 'docs/guide.avif']) addFile(pic, p);
     const svg = green(); addFile(svg, 'public/icons/app.svg');
     const vp = decide(pic), vs = decide(svg);
-    check('an icon picture waits only for visual-seen', same(codes(vp), ['visual']), codes(vp).join(','));
+    check('a picture, an avif too, waits only for visual-seen', same(codes(vp), ['visual']), codes(vp).join(','));
     check('an SVG icon (text the review never read) is merged by hand', codes(vs).includes('by-hand'), codes(vs).join(','));
     const shot = green(); for (const kind of ['webp', 'avif']) addFile(shot, `docs/screenshots/deep/today.${kind}`); shot.pull.labels.push({ name: 'visual-seen' });
     shot.events.push({ event: 'labeled', label: { name: 'visual-seen' }, created_at: '2099-01-01T00:00:00Z' });
