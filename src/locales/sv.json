@@ -4922,6 +4922,7 @@
   "The replay": "Uppspelningen",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "Uppspelningens hastighet och paus, regionnamnen och videoinställningarna återgår alla till hur de var från början. Inget i dina kurser ändras.",
   "The report log is full or cannot be written, so this report was not saved.": "Rapportloggen är full eller går inte att skriva till, så den här rapporten sparades inte.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "Rapporten skickades, men den kanske inte har sparats i ditt bibliotek. Om du skickar den igen registreras den inte två gånger.",
   "The request failed.": "Förfrågan misslyckades.",
   "The resource wasn't added": "Resursen lades inte till",
   "The resource wasn't changed": "Resursen ändrades inte",

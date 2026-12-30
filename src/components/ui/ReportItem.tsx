@@ -289,6 +289,50 @@ export function reportedLine(t: (s: string) => string, target: Pick<ItemReportTa
     return t("It won't count for or against you, and it won't be asked again. You can undo this.");
 }
 
+/**
+ * The copy that goes to whoever runs this deployment, where somebody takes
+ * reports (`clientExtension.reportTo`): the notice that says so, and its send.
+ * Both hold the item as the learner sees it, never a key they have not seen,
+ * so without the item, or its words (a card that is only a picture), there is
+ * neither. A copy that was taken stays taken: a second press sends again only
+ * what changed since. When that newer copy fails, `send` throws like a first
+ * one, and `failure` never says that nothing went.
+ */
+export function useReportCopy(target: ItemReportTarget | null, { reason, note, withKey, model }: {
+    reason: ReportReason; note: string | null; withKey: boolean; model: string | null;
+}): { notice: ReactNode; send: () => Promise<boolean>; failure: (err: unknown) => ReportFailure } {
+    const [id] = useState(newAttemptId);
+    const taken = useRef<string | null>(null);
+    const { reportTo } = clientExtension;
+    const text = target?.item ? reportText(target, withKey) : '';
+    const failure = (err: unknown): ReportFailure => {
+        // The taker's own words, where it gave some.
+        if ((err as { final?: boolean })?.final) return { why: 'refused', words: (err as Error).message };
+        return { why: taken.current === null ? 'none' : 'copied' };
+    };
+    if (!reportTo || !target || !text) return { notice: null, send: async () => false, failure };
+    const report: SentReport = { id, kind: target.kind, reason, note, text, model };
+    const send = async () => {
+        const said = JSON.stringify([reason, note, text]);
+        if (taken.current === said) return true;
+        if (await reportTo.send(report)) taken.current = said;
+        return taken.current !== null;
+    };
+    return { notice: <reportTo.Notice report={report} />, send, failure };
+}
+
+/** Why a press left no report; `copied`: the copy went out, and only the filing may have failed. */
+export type ReportFailure = { why: 'none' | 'unknown' | 'copied' } | { why: 'refused'; words: string };
+
+export function failureLine(t: (s: string) => string, failure: ReportFailure): string {
+    switch (failure.why) {
+        case 'refused': return failure.words;
+        case 'none': return t("Couldn't send the report. Nothing was changed.");
+        case 'copied': return t("The report was sent, but it may not be saved in your library. Sending it again will not file it twice.");
+        default: return t("Couldn't tell whether the report was sent. Sending it again will not file it twice.");
+    }
+}
+
 export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered = false, visual, onClose, onReported }: {
     itemRef: string; surface: ReportSurface; writer: WrittenBy | null; hideKey?: boolean;
     /** The screen shows a verdict, so the item's key is no secret any more. */
@@ -308,9 +352,6 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
     const [reason, setReason] = useState<ReportReason>('wrong');
     const [note, setNote] = useState('');
     const [rewrite, setRewrite] = useState(true);
-    const { reportTo } = clientExtension;
-    const [share, setShare] = useState(false);
-    const [sentId] = useState(newAttemptId);
     const [busy, setBusy] = useState(false);
     // Cancel stays live while a report is in flight and cannot stop it. A
     // report that lands after the dialog is gone is still stored (it WAS
@@ -320,9 +361,7 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
     useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
     // Said inside the dialog: a toast sits under a dialog opened over the
     // mastery check or a drill, and the typed note must survive a failed send.
-    const [failed, setFailed] = useState<'none' | 'unknown' | null>(null);
-    // Why it was not sent, where whoever takes reports said so (too many today).
-    const [refused, setRefused] = useState<string | null>(null);
+    const [failed, setFailed] = useState<ReportFailure | null>(null);
     // The dialog's last line, below the fold on a short window: a press that
     // failed out of sight reads as a button that does nothing.
     const failedLine = useRef<HTMLParagraphElement>(null);
@@ -330,34 +369,36 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
         if (failed) scrollIntoViewWithin(failedLine.current, { boundary: failedLine.current?.closest<HTMLElement>('[role="dialog"]') ?? null, padding: 16 });
     }, [failed]);
 
+    const [loading, setLoading] = useState<'asked' | 'failed' | null>(visual ? null : 'asked');
+    const [attempt, setAttempt] = useState(0);
     useEffect(() => {
         if (itemRef.startsWith('vis:')) return;
         let live = true;
-        api.itemReportTarget(itemRef).then(tg => { if (live) setTarget(tg); }).catch(() => { /* the dialog works without the preview */ });
+        setLoading('asked');
+        api.itemReportTarget(itemRef)
+            .then(tg => { if (live) { setTarget(tg); setLoading(null); } })
+            .catch(() => { if (live) setLoading('failed'); });
         return () => { live = false; };
-    }, [itemRef]);
+    }, [itemRef, attempt]);
 
-    // What goes out if they choose to send it: the item as shown here, never a
-    // key they have not seen, and their reason and note.
     const testing = kind === 'question' || kind === 'probe';
-    const outgoing: SentReport | null = reportTo && target?.item ? {
-        id: sentId, kind: target.kind, reason, note: note.trim() || null,
-        text: reportText(target, testing ? answered : !hideKey), model: writer?.model ?? null,
-    } : null;
+    const copy = useReportCopy(target, {
+        reason, note: note.trim() || null, withKey: testing ? answered : !hideKey, model: writer?.model ?? null,
+    });
+    // The dialog works without the item. Where a copy goes out it waits for it:
+    // pressed sooner, Report would file without the notice and without the copy.
+    const waiting = !!clientExtension.reportTo && loading !== null;
 
     const send = async () => {
         setBusy(true);
         setFailed(null);
-        setRefused(null);
         // Sent first: when that fails nothing is filed, so pressing again does both.
-        if (share && outgoing) {
-            try { await reportTo!.send(outgoing); }
-            catch (err) {
-                setRefused((err as { final?: boolean })?.final ? (err as Error).message : null);
-                setFailed('none');
-                setBusy(false);
-                return;
-            }
+        let copied = false;
+        try { copied = await copy.send(); }
+        catch (err) {
+            setFailed(copy.failure(err));
+            setBusy(false);
+            return;
         }
         try {
             const { report } = await api.reportItem({ ref: itemRef, reason, note: note.trim() || null, surface, ...(visual ? { visual } : {}) });
@@ -381,7 +422,7 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
                 if (alive.current) onReported(saved);
                 return;
             }
-            setFailed(saved === undefined ? 'unknown' : 'none');
+            setFailed({ why: copied ? 'copied' : saved === undefined ? 'unknown' : 'none' });
             setBusy(false);
         }
     };
@@ -389,7 +430,7 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
     return (
         <Modal isOpen onClose={onClose} title={reportTitle(t, itemRef)} maxWidth="max-w-md" layer="z-[65]" footer={<>
             <Button variant="quiet" onClick={onClose}>{t('Cancel')}</Button>
-            <Button variant="primary" busy={busy} onClick={send}>{t('Report')}</Button>
+            <Button variant="primary" busy={busy} disabled={waiting} onClick={send}>{t('Report')}</Button>
         </>}>
             <div className="space-y-4">
                 {target?.item && <ItemQuote item={target.item} kind={target.kind} hideKey={hideKey} />}
@@ -398,6 +439,14 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
                     <p className="text-caption text-muted">
                         {writer.model ? t('Written by AI ({{model}})', { model: writer.model }) : t('Written by AI')}
                     </p>
+                )}
+                {/* Above the form: the foot of the dialog is below the fold on a small phone. */}
+                {copy.notice}
+                {waiting && loading === 'failed' && (
+                    <div className="flex flex-wrap items-center gap-3">
+                        <p role="alert" className="text-help text-danger">{t("Couldn't load this item.")}</p>
+                        <Button size="sm" variant="neutral" onClick={() => setAttempt(n => n + 1)}>{t('Try again')}</Button>
+                    </div>
                 )}
                 <fieldset>
                     <legend className="mb-2 text-help font-medium text-strong">{t("What's wrong with it?")}</legend>
@@ -427,15 +476,8 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
                         {t('Write a new one to replace it')}
                     </label>
                 )}
-                {reportTo && outgoing && <reportTo.Choice report={outgoing} checked={share} onChange={setShare} />}
                 <p className="text-help text-secondary">{reportedLine(t, target)}</p>
-                {failed && (
-                    <p ref={failedLine} role="alert" className="text-help text-danger">
-                        {refused ?? (failed === 'none'
-                            ? t("Couldn't send the report. Nothing was changed.")
-                            : t("Couldn't tell whether the report was sent. Sending it again will not file it twice."))}
-                    </p>
-                )}
+                {failed && <p ref={failedLine} role="alert" className="text-help text-danger">{failureLine(t, failed)}</p>}
             </div>
         </Modal>
     );

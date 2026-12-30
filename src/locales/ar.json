@@ -6278,6 +6278,7 @@
   "The replay": "الإعادة",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "تعود سرعة الإعادة والتوقف وأسماء المناطق وإعدادات الفيديو كلها إلى حالتها الأصلية. لا يتغير شيء في دوراتك.",
   "The report log is full or cannot be written, so this report was not saved.": "سجل البلاغات ممتلئ أو لا يمكن الكتابة فيه، لذا لم يتم حفظ هذا البلاغ.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "تم إرسال البلاغ، لكن ربما لم يُحفظ في مكتبتك. إعادة إرساله لن تسجله مرتين.",
   "The request failed.": "فشل الطلب.",
   "The resource wasn't added": "لم يُضف المصدر",
   "The resource wasn't changed": "لم يتغير المصدر",

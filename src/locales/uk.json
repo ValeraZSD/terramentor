@@ -5600,6 +5600,7 @@
   "The replay": "Повтор",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "Швидкість і пауза повтору, назви областей і налаштування відео повернуться до початкових. У самих курсах нічого не зміниться.",
   "The report log is full or cannot be written, so this report was not saved.": "Журнал звітів заповнений або в нього не вдається записати, тому цей звіт не збережено.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "Скаргу надіслано, але, можливо, її не збережено у вашій бібліотеці. Повторне надсилання не створить її двічі.",
   "The request failed.": "Запит не вдався.",
   "The resource wasn't added": "Ресурс не додано",
   "The resource wasn't changed": "Ресурс не змінено",

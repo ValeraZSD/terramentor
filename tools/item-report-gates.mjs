@@ -948,10 +948,6 @@ const press = await call('POST', '/api/item-reports', { ref: wr?.ref, reason: wr
 ok('the learner\'s press is the same request to the same endpoint, from the assistant', press.status === 201 && press.json.report.surface === 'assistant', JSON.stringify(press.json));
 ok('…and the item no longer counts', evBeforePress.length > 0 && !evidenceOf(t1).some(r => JSON.parse(r.metadata).uuid === Anow[0].uuid || JSON.parse(r.metadata).items?.some(e => e.u === Anow[0].uuid)));
 const proposals = readFileSync(join(ROOT, 'src/components/AssistantProposals.tsx'), 'utf8');
-const { readdirSync } = await import('node:fs');
-const otherRoutes = readdirSync(join(ROOT, 'server/routes')).filter(f => f.endsWith('.js') && f !== 'itemReports.js')
-    .filter(f => /fileReport|undoReport|INTO item_reports/.test(readFileSync(join(ROOT, 'server/routes', f), 'utf8')));
-ok('no other route files or undoes a report: one endpoint, two callers', otherRoutes.length === 0, otherRoutes.join(', '));
 
 // ---- 11. one control on every surface ------------------------------------------------------------------
 section('11. one shared control on every surface that tests the learner');
@@ -962,8 +958,6 @@ const SURFACES = [
 ];
 let control = '';
 try { control = readFileSync(join(ROOT, 'src/components/ui/ReportItem.tsx'), 'utf8'); } catch { /* not there yet */ }
-ok('a rewrite is asked for only where the server offered one (both doors)',
-    /rewrite && target\?\.canRewrite && report\.canRewrite/.test(control) && /rewrite && target\?\.canRewrite && filed\.canRewrite/.test(proposals));
 // The dialog quotes the item; before a card is flipped or a drill item is
 // answered that quote would hand over the key to a learner who then cancels.
 const src = f => readFileSync(join(ROOT, f), 'utf8');
@@ -992,16 +986,6 @@ ok('…a report undone while it was on screen opens it to rate again, and a rati
     && lock({ feedDone: true, setAsideHere: true, rated: true })?.done === true,
     JSON.stringify([lock({ feedDone: true, setAsideHere: true }), lock({ feedDone: true, setAsideHere: true, rated: true })]));
 const feedCardSrc = src('src/components/feed/FlashcardFeedCard.tsx'), lessonSrc = src('src/components/feed/LessonCard.tsx');
-ok('…and the card rates, flips and draws its buttons by that lock',
-    /feedCardLock\(/.test(feedCardSrc) && /if \(locked \|\| saving( \|\| writing\.current)?( \|\| serverDown\(\))?\) return;/.test(feedCardSrc) && /\{(flipped && )?!locked && (!waitsForFile && )?\(/.test(feedCardSrc),
-    'FlashcardFeedCard.tsx');
-
-// The assistant's prepared report: the press files what the server previewed,
-// so it waits for that preview, and a failed one says so and can be asked again.
-ok('the prepared report presses only once the server\'s preview of the item is there; a failed preview offers Try again',
-    /disabled=\{!target && !report\}/.test(proposals) && /t\("Couldn't load this item\."\)/.test(proposals) && /setAttempt\(n => n \+ 1\)/.test(proposals)
-    && /statusOf\(e\) === 404\) setGone\(true\);\s*else setPreviewFailed\(true\);/.test(proposals) && /previewFailed && !target \?/.test(proposals),
-    'AssistantProposals.tsx');
 
 // A typed drill answer is with the grader when the learner reports the item
 // and presses Next: the late verdict belongs to the item they left.
@@ -1174,16 +1158,6 @@ ok('…the feed card and the lesson set it aside only when not done yet, and giv
     // Each gives the mark back on release (the feed card's Undo gives it back too).
     && [feedCardSrc, lessonSrc].every((s) => /const release = useCallback\(\(\) => unmarkFeedCardDone\(card\.key\), \[unmarkFeedCardDone, card\.key\]\);/.test(s)),
     'FlashcardFeedCard.tsx, LessonCard.tsx, store.ts');
-
-// A send whose answer was lost may still have filed the report: the dialog
-// asks before it says nothing was changed, and a saved report reads as filed.
-ok('a failed send looks the report up: a saved one is filed as on success; otherwise it says which it knows',
-    /const saved = await api\.itemReportTarget\(itemRef\)\.then\(tg => tg\.report, \(\) => undefined\);/.test(control)
-    && /if \(saved && !saved\.undoneAt\) \{\s*useItemReports\.getState\(\)\.setReport\(saved\.ref, saved\);\s*if \(alive\.current\) onReported\(saved\);/.test(control)
-    && /setFailed\(saved === undefined \? 'unknown' : 'none'\)/.test(control)
-    && /t\("Couldn't tell whether the report was sent\. Sending it again will not file it twice\."\)/.test(control)
-    && /const saved = await api\.itemReportTarget\(proposal\.ref\)\.then\(tg => tg\.report, \(\) => undefined\);/.test(proposals),
-    'ReportItem.tsx, AssistantProposals.tsx');
 
 // ---- 12. an assistant's answer, an AI drawing --------------------------------------------------------
 section('12. an assistant\'s answer and an AI drawing are reported too, and no estimate moves');

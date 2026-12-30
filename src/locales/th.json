@@ -4583,6 +4583,7 @@
   "The replay": "การเล่นซ้ำ",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "ความเร็วและการหยุดชั่วคราวของการเล่นซ้ำ ชื่อภูมิภาค และการตั้งค่าวิดีโอทั้งหมดจะกลับเป็นค่าตั้งต้น คอร์สของคุณไม่เปลี่ยนแปลง",
   "The report log is full or cannot be written, so this report was not saved.": "บันทึกรายงานเต็มหรือเขียนไม่ได้ จึงไม่ได้บันทึกรายงานนี้",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "ส่งรายงานแล้ว แต่อาจยังไม่ได้บันทึกในห้องสมุดของคุณ การส่งซ้ำจะไม่ทำให้เกิดรายงานซ้ำ",
   "The request failed.": "คำขอล้มเหลว",
   "The resource wasn't added": "ยังไม่ได้เพิ่มแหล่งข้อมูล",
   "The resource wasn't changed": "ยังไม่ได้แก้ไขแหล่งข้อมูล",

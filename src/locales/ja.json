@@ -4583,6 +4583,7 @@
   "The replay": "再生",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "再生の速さと停止時間、領域の名前、動画の設定が初期状態に戻ります。コースそのものは何も変わりません。",
   "The report log is full or cannot be written, so this report was not saved.": "報告ログがいっぱいか書き込めないため、この報告は保存されませんでした。",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "報告は送信されましたが、ライブラリに保存されていない可能性があります。もう一度送信しても二重に登録されることはありません。",
   "The request failed.": "リクエストに失敗しました。",
   "The resource wasn't added": "リソースは追加されませんでした",
   "The resource wasn't changed": "リソースは変更されませんでした",

@@ -4922,6 +4922,7 @@
   "The replay": "The replay",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.",
   "The report log is full or cannot be written, so this report was not saved.": "The report log is full or cannot be written, so this report was not saved.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.",
   "The request failed.": "The request failed.",
   "The resource wasn't added": "The resource wasn't added",
   "The resource wasn't changed": "The resource wasn't changed",

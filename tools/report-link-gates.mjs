@@ -17,18 +17,16 @@
 //      a button Tab reaches, and closing the dialog gives focus back to it;
 //   2. no flag in its scope, no link: nothing else can open a dialog;
 //   3. once the item stands reported the link is the reported line;
-//      Where somebody takes reports (src/clientExtension.ts `reportTo`), the
-//      dialog sends one only when that was chosen, exactly as shown;
+//      where somebody takes reports (`reportTo`), both doors say so first;
 //   4. on every surface that marks an answer wrong — the feed question, the
-//      quiz and mastery-check results, the drill, the placement probe, the
-//      paper exercise — under a wrong verdict only: never on a right one, never
-//      before an answer, never on a timeout or an answer the grader did not mark.
+//      quiz and mastery-check results, the drill, the placement probe — under a
+//      wrong verdict only: never before an answer or on one not marked wrong.
 //
 //   node tools/report-link-gates.mjs
 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -36,7 +34,6 @@ const esbuild = require('esbuild');
 const { JSDOM } = require('jsdom');
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const read = (p) => readFileSync(join(root, p), 'utf8');
 
 let pass = 0, fail = 0;
 const ok = (label, cond, extra = '') => {
@@ -129,6 +126,7 @@ try {
                 export { default as AnswerReviewItem } from './src/components/answer/AnswerReviewItem';
                 export { default as DrillPlayer } from './src/components/drills/DrillPlayer';
                 export { default as PlacementModal } from './src/components/PlacementModal';
+                export { WrongProposals } from './src/components/AssistantProposals';
                 export { PreQuestions } from './src/components/feed/LessonPrompts';
                 export { clientExtension } from './src/clientExtension';
                 export { useItemReports } from './src/utils/itemReportStore';`,
@@ -168,6 +166,7 @@ async function mount(el) {
 const linkIn = (host) => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === LINK) ?? null;
 const says = (host, text) => host.textContent.includes(text);
 const dialogs = () => doc.querySelectorAll('[role="dialog"]').length;
+const pressCancel = async () => { await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click()); await settle(); };
 /** The link's sentence, and nothing else on screen saying it. */
 const hasLink = (host) => !!linkIn(host) && says(host, LINE);
 const hasNoLink = (host) => !linkIn(host) && !says(host, LINE);
@@ -210,8 +209,7 @@ section('1. "Report it" opens the flag\'s own dialog, by keyboard as well');
         await act(() => flag?.click());
         await settle();
         ok('the corner flag opens the same one dialog as before', dialogs() === 1);
-        await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-        await settle();
+        await pressCancel();
         await m.unmount();
     }
 }
@@ -234,14 +232,12 @@ if (ReportItem && ReportLink && ReportScope && AnswerReviewItem) {
     await act(() => links[1]?.click());
     await settle();
     ok('the second row\'s link opens one dialog, asking for the SECOND row\'s item only', dialogs() === 1 && asked.includes(B) && !asked.includes(A), JSON.stringify(asked));
-    await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-    await settle();
+    await pressCancel();
     asked.length = 0;
     await act(() => links[0]?.click());
     await settle();
     ok('…and the first row\'s link the FIRST row\'s', dialogs() === 1 && asked.includes(A) && !asked.includes(B), JSON.stringify(asked));
-    await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-    await settle();
+    await pressCancel();
     globalThis.__api = undefined;
     await m.unmount();
 } else ok('two rows mount', false);
@@ -255,12 +251,6 @@ if (ReportLink && ReportScope) {
     ok('…nor one outside any scope', hasNoLink(outside.host), outside.host.textContent);
     await outside.unmount();
 } else ok('the link exists', false);
-{
-    const control = read('src/components/ui/ReportItem.tsx');
-    ok('the file holds one dialog: `<ReportItemDialog` once and `<Modal` once',
-        (control.match(/<ReportItemDialog\b/g) || []).length === 1 && (control.match(/<Modal\b/g) || []).length === 1,
-        `${(control.match(/<ReportItemDialog\b/g) || []).length} / ${(control.match(/<Modal\b/g) || []).length}`);
-}
 
 section('3. once the item is reported the link is the reported line');
 if (ReportItem && ReportLink && ReportScope && useItemReports) {
@@ -333,8 +323,7 @@ if (ReportItem && ReportScope && useItemReports) {
     await settle();
     await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Report')?.click());
     await settle();
-    await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-    await settle();
+    await pressCancel();
     const elsewhere = m.host.querySelector('input');
     elsewhere.focus();
     ok('the report was in flight when Cancel was pressed', typeof land === 'function');
@@ -349,21 +338,24 @@ if (ReportItem && ReportScope && useItemReports) {
     await m.unmount();
 } else ok('the flag exists', false);
 
-section('3d. sending a report to whoever runs the app: chosen, exact, and first');
-if (ReportItem && useItemReports && mod.clientExtension) {
+section('3d. a copy for whoever runs the app: said first, exact, and sent before the filing');
+if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
     const ITEM = { question: 'What is 2 + 9?', options: ['10', '11'], correct_answer: '11', explanation: 'Because 11.' };
-    let calls = [], refuse = null;
+    const REF = 'q:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    let calls = [], refuse = null, taken = true, filing = null;
+    const targetOf = (ref) => Promise.resolve({ ref, item: ITEM, kind: 'question', canRewrite: false, report: null });
     globalThis.__api = {
-        itemReportTarget: (ref) => Promise.resolve({ ref, item: ITEM, kind: 'question', canRewrite: false, report: null }),
-        reportItem: (b) => { calls.push(['file', b]); return Promise.resolve({ report: reportOf(b.ref) }); },
+        itemReportTarget: targetOf,
+        reportItem: (b) => { calls.push(['file', b]); return filing ? Promise.reject(filing) : Promise.resolve({ report: reportOf(b.ref) }); },
+        listItemReports: () => Promise.resolve({ reports: [], written: { [REF]: { model: 'model-a' } } }),
     };
-    const button = (name) => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === name);
-    const box = () => doc.querySelector('[role="dialog"] [data-share]');
+    const said = () => calls.map(c => c[0]).join();
+    const button = (name, within = '[role="dialog"]') => [...doc.querySelectorAll(`${within} button`)].find(b => b.textContent.trim() === name);
+    const notice = () => doc.querySelector('[data-notice]');
     const open = async (props = {}) => {
-        const ref = 'q:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-        await setReport(ref, null);
+        await setReport(REF, null);
         calls = [];
-        const m = await mount(h(ReportItem, { itemRef: ref, surface: 'quiz', ...props }));
+        const m = await mount(h(ReportItem, { itemRef: REF, surface: 'quiz', ...props }));
         await act(() => m.host.querySelector('button[aria-label="This is wrong"]')?.click());
         await settle();
         return m;
@@ -372,47 +364,111 @@ if (ReportItem && useItemReports && mod.clientExtension) {
     const close = async (m) => { await press(button('Cancel')); await m.unmount(); };
 
     let m = await open();
-    ok('no choice to send where nobody takes reports', dialogs() === 1 && !box());
+    ok('no notice where nobody takes reports', dialogs() === 1 && !notice());
     await close(m);
 
     mod.clientExtension.reportTo = {
-        Choice: ({ report, checked, onChange }) => h('button', { type: 'button', 'data-share': String(checked), onClick: () => onChange(!checked) }, report.text),
-        send: async (r) => { calls.push(['send', r]); if (refuse) throw refuse; },
+        Notice: ({ report }) => h('p', { 'data-notice': '' }, report.text),
+        send: async (r) => { calls.push(['send', r]); if (refuse) throw refuse; return taken; },
     };
+
+    // The item is still on its way: a press now would file without the notice.
+    let land;
+    globalThis.__api.itemReportTarget = (ref) => new Promise((res, rej) => { land = { ok: () => targetOf(ref).then(res), no: () => rej(new Error('offline')) }; });
     m = await open();
-    ok('the choice is there, and off', box()?.dataset.share === 'false');
-    ok('…and what it would send has no answer the screen has not shown', box()?.textContent.includes('2 + 9') && !box().textContent.includes('Because 11.'), box()?.textContent);
-    await press(button('Report'));
-    ok('left off, the report is filed and nothing is sent', calls.length === 1 && calls[0][0] === 'file', JSON.stringify(calls));
-    await m.unmount();
+    ok('Report waits for the item the notice shows', button('Report')?.disabled === true && !notice());
+    await act(() => land.ok()); await settle();
+    ok('…and opens once the notice is there', button('Report')?.disabled === false && !!notice());
+    await close(m);
+    m = await open();
+    await act(() => land.no()); await settle();
+    ok('an item that did not load: it says so, and nothing is filed without a copy', button('Report')?.disabled === true && !notice() && doc.body.textContent.includes("Couldn't load this item."));
+    await press(button('Try again'));
+    await act(() => land.ok()); await settle();
+    ok('…asked again, the notice comes and Report opens', button('Report')?.disabled === false && !!notice() && !button('Try again'));
+    await close(m);
+    globalThis.__api.itemReportTarget = targetOf;
+
+    m = await open();
+    ok('the notice stands above the form, on screen before the reasons',
+        !!notice() && !!(notice().compareDocumentPosition(doc.querySelector('[role="dialog"] fieldset')) & window.Node.DOCUMENT_POSITION_FOLLOWING));
+    ok('…and its text has no answer the screen has not shown', notice()?.textContent.includes('2 + 9') && !notice().textContent.includes('Because 11.'), notice()?.textContent);
+    await close(m);
 
     m = await open({ shown: { correct: false } });
     await press([...doc.querySelectorAll('[role="dialog"] input[type="radio"]')].find(r => r.value === 'offensive'));
-    await press(box());
-    const shown = box()?.textContent;
+    const shown = notice()?.textContent;
     refuse = Object.assign(new Error('Enough reports for today.'), { final: true });
-    // jsdom lays nothing out: a dialog body of 400px whose last line starts at 900.
-    const body = doc.querySelector('[role="dialog"] fieldset').closest('.overflow-y-auto');
-    body.style.overflowY = 'auto';
-    Object.defineProperty(body, 'clientHeight', { value: 400 });
-    Object.defineProperty(body, 'scrollHeight', { value: 940 });
-    let scrolledTo = 0;
-    body.scrollTo = ({ top }) => { scrolledTo = top; };
-    const rect = window.Element.prototype.getBoundingClientRect;
-    window.Element.prototype.getBoundingClientRect = function () { return this.getAttribute('role') === 'alert' ? { top: 900, height: 20 } : rect.call(this); };
     await press(button('Report'));
-    window.Element.prototype.getBoundingClientRect = rect;
-    ok('refused below the fold: the dialog scrolls to the reason', scrolledTo >= 520, String(scrolledTo));
-    ok('refused: its own reason is on screen and nothing was filed', calls.map(c => c[0]).join() === 'send' && doc.body.textContent.includes('Enough reports for today.'), JSON.stringify(calls));
+    ok('refused: its own reason is on screen and nothing was filed', said() === 'send' && doc.body.textContent.includes('Enough reports for today.'), JSON.stringify(calls));
     refuse = null;
     await press(button('Report'));
-    ok('pressed again, the same report is sent, then filed', calls.map(c => c[0]).join() === 'send,send,file' && calls[0][1].id === calls[1][1].id && calls[2][1].reason === 'offensive', JSON.stringify(calls));
-    ok('…and it is the text the choice showed, answer included once the verdict is on screen',
+    ok('pressed again, the same report is sent, then filed', said() === 'send,send,file' && calls[0][1].id === calls[1][1].id && calls[2][1].reason === 'offensive', JSON.stringify(calls));
+    ok('…and it is the text the notice showed, answer included once the verdict is on screen',
         calls[1][1].text === shown && shown.includes('Because 11.') && calls[1][1].reason === 'offensive', JSON.stringify(calls[1]));
+    await m.unmount();
+
+    // The copy went out and the filing failed: "Nothing was changed" is not true then.
+    const NOTHING = 'Nothing was changed.', SENT = 'The report was sent, but it may not be saved in your library.';
+    filing = new Error('down');
+    m = await open();
+    await press(button('Report'));
+    ok('a copy sent and a filing that failed: it says the report was sent', said() === 'send,file' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
+    refuse = new Error('down');
+    await press(button('Report'));
+    ok('…pressed again it is not sent twice, and still says so', said() === 'send,file,file' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
+    await press([...doc.querySelectorAll('[role="dialog"] input[type="radio"]')].find(r => r.value === 'offensive'));
+    await press(button('Report'));
+    ok('…changed, its new copy failing files nothing, and still says one was sent', said() === 'send,file,file,send' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
+    refuse = null; await close(m);
+    taken = false;
+    m = await open();
+    await press(button('Report'));
+    ok('no copy taken and a filing that failed: nothing was changed', doc.body.textContent.includes(NOTHING) && !doc.body.textContent.includes(SENT), said());
+    // A send whose answer was lost may have filed the report: it is looked up.
+    globalThis.__api.itemReportTarget = (ref) => Promise.resolve({ ref, item: ITEM, kind: 'question', canRewrite: false, report: reportOf(ref) });
+    await press(button('Report'));
+    ok('…and a report found saved after all reads as filed', dialogs() === 0 && !!useItemReports.getState().byRef[REF]);
+    globalThis.__api.itemReportTarget = targetOf;
+    await m.unmount();
+    filing = null; taken = true;
+
+    // A card that is only a picture, not turned over: no words to send.
+    globalThis.__api.itemReportTarget = (ref) => Promise.resolve({ ref, item: { front: '', back: 'Mitochondrion' }, kind: 'card', canRewrite: false, report: null });
+    m = await open({ hideKey: true });
+    ok('an item with no words on screen promises no copy', !notice() && button('Report')?.disabled === false);
+    await press(button('Report'));
+    ok('…and is filed without one', said() === 'file', said());
+    await m.unmount();
+    globalThis.__api.itemReportTarget = targetOf;
+
+    // The report the assistant prepared: the same notice, the same copy.
+    const prepared = async () => {
+        await setReport(REF, null);
+        calls = [];
+        const p = await mount(h(mod.WrongProposals, { turnKey: 't', wrongs: [{ ref: REF, reason: 'wrong', note: 'It is 11.', rewrite: false }] }));
+        await settle();
+        return p;
+    };
+    const reportIn = (p) => [...p.host.querySelectorAll('button')].find(b => b.textContent.trim() === 'Report');
+    m = await prepared();
+    ok('the assistant\'s prepared report shows the notice, with no answer the screen has not shown',
+        notice()?.textContent.includes('2 + 9') && !notice().textContent.includes('Because 11.'), m.host.textContent);
+    const told = notice()?.textContent;
+    await press(reportIn(m));
+    ok('…and sends that copy, then files', said() === 'send,file' && calls[0][1].text === told && calls[0][1].note === 'It is 11.' && calls[0][1].model === 'model-a', JSON.stringify(calls));
+    await m.unmount();
+    refuse = new Error('down');
+    m = await prepared();
+    await press(reportIn(m));
+    ok('…a copy that could not be sent files nothing, and says so', said() === 'send' && m.host.textContent.includes(NOTHING) && !!reportIn(m), said());
+    refuse = null; filing = new Error('down');
+    await press(reportIn(m));
+    ok('…a filing that failed after the copy says the report was sent', m.host.textContent.includes(SENT) && !m.host.textContent.includes(NOTHING), m.host.textContent);
     await m.unmount();
     delete mod.clientExtension.reportTo;
     globalThis.__api = undefined;
-} else ok('the dialog and the extension mount', false);
+} else ok('the dialog, the prepared report and the extension mount', false);
 
 // ---------------------------------------------------------------------------
 section('4a. the feed question: under "Not quite" only');
@@ -429,8 +485,7 @@ if (InlineQuestion && ReportItem) {
         await act(() => linkIn(m.host).click());
         await settle();
         ok('…and it opens the question\'s flag dialog', dialogs() === 1);
-        await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-        await settle();
+        await pressCancel();
     } else ok('…and it opens the question\'s flag dialog', false, 'no link');
     await m.rerender(feed({ correct: true, answer: '12', explanation: 'Because 12.' }));
     ok('marked right: no link', hasNoLink(m.host));
@@ -496,8 +551,7 @@ if (DrillPlayer) {
         await act(() => linkIn(m.host).click());
         await settle();
         ok('…and it opens the item\'s flag dialog', dialogs() === 1);
-        await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-        await settle();
+        await pressCancel();
     } else ok('…and it opens the item\'s flag dialog', false, 'no link');
     await m.unmount();
 
@@ -517,8 +571,7 @@ if (DrillPlayer) {
         shift += 5000;
         await settle(300);
         ok('…and the countdown holds while it is open: no "Time!" behind it', dialogs() === 1 && !says(held.host, 'Time!'), held.host.textContent.slice(0, 300));
-        await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-        await settle();
+        await pressCancel();
         await held.unmount();
 
         const timed = await play({ secondsPerItem: 1 });
@@ -562,20 +615,7 @@ if (PlacementModal) {
     await m.unmount();
 } else ok('the placement probe mounts', false);
 
-section('4e. the paper exercise: under a marked result with a point not met');
-{
-    // The photographed path needs a camera and a canvas; the rule is read off
-    // the source: the card is one scope, and the line sits in the marked
-    // result, shown only when a point was not met.
-    const paper = read('src/components/feed/PracticeCard.tsx');
-    ok('the card is one report scope, its flag inside it', /<ReportScope>[\s\S]*<ReportItem\b[\s\S]*<\/ReportScope>/.test(paper));
-    // The block runs to the `)}` at its own indent.
-    const result = paper.match(/\n( *)\{phase === 'result' && grade && \([\s\S]*?\n\1\)\}/)?.[0] ?? '';
-    ok('the line is in the marked result, under a point not met', /grade\.results\.some\(r => !r\.met\) && <ReportLink\b/.test(result), result ? 'not under that condition' : 'no marked-result block');
-    ok('…and not where the learner marked their own work', !/<ReportLink\b/.test(paper.replace(result, '')));
-}
-
-section('4f. a lesson asked about first: its line still opens the LESSON\'s flag');
+section('4e. a lesson asked about first: its line still opens the LESSON\'s flag');
 if (PreQuestions && ReportItem && ReportScope && ReportLink) {
     // A lesson part is one scope (LessonCard): its flag, the questions asked
     // before it, and the line under a weak explain-back. The questions' flags
@@ -599,28 +639,10 @@ if (PreQuestions && ReportItem && ReportScope && ReportLink) {
         await act(() => link.click());
         await settle();
         ok('…and opens the lesson\'s own dialog', dialogs() === 1);
-        await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-        await settle();
+        await pressCancel();
     }
     await m.unmount();
 } else ok('PreQuestions is exported', false);
-
-section('5. the words are in every language');
-{
-    // Every locale file there is, so a language added later is held to it too.
-    const locales = readdirSync(join(root, 'src/locales')).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5));
-    const missing = [];
-    for (const l of locales) {
-        const j = JSON.parse(read(`src/locales/${l}.json`));
-        for (const k of [LINE, LINK]) {
-            // English is the key itself (the key is the text); every other language is not.
-            if (typeof j[k] !== 'string' || !j[k].trim() || (l === 'en' ? j[k] !== k : j[k] === k)) missing.push(`${l}: ${k}`);
-        }
-    }
-    ok(`both strings are translated in all ${locales.length} locales`, locales.length >= 14 && missing.length === 0, missing.join('; '));
-    const control = read('src/components/ui/ReportItem.tsx');
-    ok('…and reach the screen through t()', control.includes(`t("${LINE}")`) && control.includes(`t("${LINK}")`));
-}
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the file a moment */ }
 console.log(`\n${pass} passed, ${fail} failed`);

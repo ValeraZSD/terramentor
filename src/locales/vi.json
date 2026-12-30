@@ -4583,6 +4583,7 @@
   "The replay": "Phát lại",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "Tốc độ phát lại và thời gian dừng, tên vùng cùng cài đặt video đều quay về mặc định ban đầu. Không có dữ liệu khóa học nào thay đổi.",
   "The report log is full or cannot be written, so this report was not saved.": "Nhật ký báo cáo đã đầy hoặc không thể ghi nên báo cáo này chưa được lưu.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "Báo cáo đã được gửi, nhưng có thể chưa được lưu trong thư viện của bạn. Gửi lại sẽ không tạo bản trùng lặp.",
   "The request failed.": "Yêu cầu thất bại.",
   "The resource wasn't added": "Tài nguyên chưa được thêm",
   "The resource wasn't changed": "Tài nguyên chưa được thay đổi",

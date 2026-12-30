@@ -6,7 +6,8 @@ import {
 } from 'lucide-react';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import Checkbox from './Checkbox';
-import { ItemQuote, reasonLabel, reportedLine, undoItemReport } from './ui/ReportItem';
+import { clientExtension } from '../clientExtension';
+import { ItemQuote, failureLine, reasonLabel, reportedLine, undoItemReport, useReportCopy, type ReportFailure } from './ui/ReportItem';
 import { ActionBlock, ActionFoot, ActionState, ActionToggle } from './ActionBlock';
 import { keyWasShown, reportWriteMark, useItemReports } from '../utils/itemReportStore';
 import type { ItemReport, ItemReportTarget } from '../utils/itemReports';
@@ -2042,7 +2043,7 @@ function WrongPreview({ proposal }: { proposal: Extract<WrongProposal, { ref: st
     const [gone, setGone] = useState(false);
     const [rewrite, setRewrite] = useState(proposal.rewrite);
     const [busy, setBusy] = useState(false);
-    const [failed, setFailed] = useState<'none' | 'unknown' | null>(null);
+    const [failed, setFailed] = useState<ReportFailure | null>(null);
     // The press files what the server previewed, so it waits for the preview;
     // a preview that did not load says so and is asked for again.
     const [attempt, setAttempt] = useState(0);
@@ -2075,9 +2076,21 @@ function WrongPreview({ proposal }: { proposal: Extract<WrongProposal, { ref: st
         return () => { live = false; };
     }, [proposal.ref, attempt]);
 
+    // The model's name goes with the copy, so it is asked for only where one is sent.
+    const model = useItemReports(s => s.written[ref]?.model ?? null);
+    useEffect(() => { if (clientExtension.reportTo && target) void useItemReports.getState().load([target.ref]); }, [target]);
+    const copy = useReportCopy(target, { reason: proposal.reason, note: proposal.note, withKey: keySeen, model });
+
     const press = async () => {
         setBusy(true);
         setFailed(null);
+        let copied = false;
+        try { copied = await copy.send(); }
+        catch (e) {
+            setFailed(copy.failure(e));
+            setBusy(false);
+            return;
+        }
         try {
             const { report: filed } = await api.reportItem({ ref: proposal.ref, reason: proposal.reason, note: proposal.note, surface: 'assistant' });
             let out: ItemReport = filed;
@@ -2091,7 +2104,7 @@ function WrongPreview({ proposal }: { proposal: Extract<WrongProposal, { ref: st
             // As in the item's own dialog: a lost answer may have filed it.
             const saved = await api.itemReportTarget(proposal.ref).then(tg => tg.report, () => undefined);
             if (saved && !saved.undoneAt) useItemReports.getState().setReport(saved.ref, saved);
-            else setFailed(saved === undefined ? 'unknown' : 'none');
+            else setFailed({ why: copied ? 'copied' : saved === undefined ? 'unknown' : 'none' });
         } finally {
             setBusy(false);
         }
@@ -2123,16 +2136,11 @@ function WrongPreview({ proposal }: { proposal: Extract<WrongProposal, { ref: st
                         {t('Write a new one to replace it')}
                     </label>
                 )}
+                {!report && !gone && copy.notice}
                 {!report && !gone && target && (
                     <p className="text-help text-secondary">{reportedLine(t, target)}</p>
                 )}
-                {failed && (
-                    <p role="alert" className="text-help text-danger">
-                        {failed === 'none'
-                            ? t("Couldn't send the report. Nothing was changed.")
-                            : t("Couldn't tell whether the report was sent. Sending it again will not file it twice.")}
-                    </p>
-                )}
+                {failed && <p role="alert" className="text-help text-danger">{failureLine(t, failed)}</p>}
             </div>
             <ActionFoot
                 state={gone ? <ActionState plain>{t('That item is not here any more.')}</ActionState>

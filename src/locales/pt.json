@@ -5261,6 +5261,7 @@
   "The replay": "A repetição",
   "The replay’s speed and pause, the region names and the video settings all go back to how they arrived. Nothing about your courses changes.": "A velocidade e a pausa da repetição, os nomes das regiões e as definições de vídeo voltam ao estado inicial. Nada muda nos seus cursos.",
   "The report log is full or cannot be written, so this report was not saved.": "O registo de reportes está cheio ou não pode ser escrito, por isso este reporte não foi guardado.",
+  "The report was sent, but it may not be saved in your library. Sending it again will not file it twice.": "O relatório foi enviado, mas pode não ter ficado guardado na sua biblioteca. Enviá-lo de novo não o regista duas vezes.",
   "The request failed.": "O pedido falhou.",
   "The resource wasn't added": "O recurso não foi adicionado",
   "The resource wasn't changed": "O recurso não foi alterado",
