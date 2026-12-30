@@ -435,6 +435,15 @@ const first = settle();
 check('every region is drawn as land', landColours(first).length >= atlas.regions.length - 5,
     `${landColours(first).length} territories painted for ${atlas.regions.length} regions`);
 check('region names are drawn', first.texts.length > 3, `${first.texts.length} labels`);
+flush(120);
+reset();
+flush(3);
+const stillDrew = rec.texts.length;
+globalThis.__act(() => canvas.dispatchEvent(new window.Event('contextrestored')));
+flush(3);
+check('a still map draws itself again when the browser hands its canvas back empty',
+    stillDrew === 0 && landColours(snapshot()).length === landColours(first).length && rec.texts.length >= first.texts.length,
+    `${stillDrew} names before, ${rec.texts.length} after, ${landColours(snapshot()).length} countries`);
 check('no label is drawn on top of another', (() => {
     // Re-derive the collision test from the drawn output: no two label boxes
     // may overlap. The box height is the LINE height (0.85 + 0.31 = 1.16 x

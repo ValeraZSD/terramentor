@@ -3061,6 +3061,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         return () => ro.disconnect();
     }, [capture]);
 
+    // A browser that starts its graphics process again hands every canvas back empty. A still map has
+    // nothing else to draw it for, and the names' own pictures are lost with it.
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        const back = () => { clearStamps(); requestDraw(); };
+        canvas?.addEventListener('contextrestored', back);
+        return () => canvas?.removeEventListener('contextrestored', back);
+    }, [requestDraw]);
+
     // `trace` and `journeyStep` too: the loop stops once
     // nothing moves, and a replay's first step can reach `live` AFTER the frame
     // `followJourney` asked for — that frame sees no step, stops, and without a
