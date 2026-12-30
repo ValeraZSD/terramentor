@@ -235,7 +235,7 @@ check('mastery buckets partition the topics',
     const headed = await read(), on = headed.regions.find(r => r.topics.some(t => t.id === heading)), course = on.projects.find(p => p.id === physics);
     under(nStanding, null); under(stage, heading);
     const deck = (await read()).stats;
-    db.prepare("UPDATE nodes SET status = 'skipped' WHERE id = ?").run(heading); under(stage, null);
+    db.prepare("UPDATE nodes SET status = 'skipped' WHERE id = ?").run(heading);
     const skipped = (await read()).stats;
     check('topics are counted, not headings: a deck in stages is one, and a skipped one is not untouched',
         headed.stats.mapped === s.mapped + 1 && sum(headed.stats) === s.mapped && headed.stats.proven === s.proven && sum(on.mastery) === on.size - 1 && course.topics === course.count - 1
