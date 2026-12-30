@@ -11,7 +11,7 @@ const check = (label, cond, extra = '') => {
     if (cond) { pass++; console.log(`  ok    ${label}`); } else { fail++; console.log(`  FAIL  ${label} — ${extra}`); }
 };
 const built = await createRequire(import.meta.url)('esbuild').build({
-    stdin: { contents: ['creation/globe/globeLights', 'creation/globe/globeAim', 'creation/globe/globeAsk', 'creation/globe/globeNames', 'atlas/landBuild', 'atlas/stageNames'].map(f => `export * from './src/components/${f}';`).join('\n')
+    stdin: { contents: ['creation/globe/globeLights', 'creation/globe/globeAim', 'creation/globe/globeAsk', 'creation/globe/globeNames', 'atlas/landBuild', 'atlas/stageNames', 'atlas/globeAir'].map(f => `export * from './src/components/${f}';`).join('\n')
         + "export { placedNames } from './server/curriculumLabel.js'; export { buildTerrain } from './src/components/atlas/globeTerritories'; export { unit3 } from './src/components/atlas/globeProjection';", resolveDir: root, loader: 'ts' },
     bundle: true, format: 'esm', write: false, define: { 'import.meta.url': '"file:///land/"' }, logLevel: 'silent',
 });
@@ -54,6 +54,8 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     check('no course on the planet changes its colour when a new one comes, gets its colour or its land, and that one has a free place near its own colour; one that was there already has the Atlas\'s', new Set(looks.map(l => l[0])).size === 1 && pink === looks[3][1] && near > 1 / 14 - 1e-9 && Math.abs(pink - 0.917) < 0.12 && JSON.stringify(planet(10, '#ec4899', [{ id: 10, color: '#0891b2' }], true)) === JSON.stringify(atlas), JSON.stringify([looks, atlas]));
     const painted = (now, still = false, end = null) => { const at = G.colouredAt({ tree: three, now, end, active: three[0].sections[0].topics[1] }, spread, still); return [at.get('on'), at.get('late')]; };
     check('land is bare until its topic is written, has some colour while that is in work, and all of it soon after', painted(5)[0] === 0 && painted(5)[1] > 0 && painted(5)[1] < 0.5 && painted(5, false, 'cancelled')[1] === 0 && painted(11).join() !== '1,1' && painted(14).join() === '1,1' && painted(10.4, true)[0] === 1, JSON.stringify([painted(5), painted(11), painted(14), painted(10.4, true)]));
+    const laid = [], ctx = { createRadialGradient: () => ({ addColorStop: (at, c) => laid.push(+c.split(/[,)]/)[3]) }), fillRect() {} }; G.drawDusk?.(ctx, 0, 0, 1);
+    check('while a course is made the others keep part of their colour, it keeps all, and so does every land of the Atlas; the shade is none under the light and never lifts toward the edge', [true, false].every(d => G.keepsColour?.(3, 9, d) < 0.8 && G.keepsColour(3, 9, d) > 0.4 && G.keepsColour(9, 9, d) === 1 && G.keepsColour(3, undefined, d) === 1) && laid[0] === 0 && laid.slice(1).every((a, i) => a >= laid[i] || a === 0) && Math.max(...laid) < 0.5, laid.join());
     // A course that grows half round the planet, each topic a little beside the last. Degrees; a phone's room, in the planet's radius.
     const rad = Math.PI / 180, room = { left: 1.09, right: 1.09, up: 1.42, down: 1.57 };
     const on = (lon, lat) => [Math.sin(lon * rad) * Math.cos(lat * rad), Math.cos(lon * rad) * Math.cos(lat * rad), Math.sin(lat * rad)];
@@ -63,8 +65,7 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
         return d * Math.cos(lat) + u[2] * Math.sin(lat) > 0.34 && Math.abs(x * look.k) < room.right && y < room.up && -y < room.down;
     };
     const path = Array.from({ length: 150 }, (_, i) => on(i * 1.1 + 14 * Math.sin(i * 1.9), 26 * Math.sin(i * 0.37)));
-    const off = (a, u) => Math.hypot(...a.map((v, i) => v - u[i]));
-    let look = null, moves = 0, lost = 0; path.forEach((u, i) => {
+    const off = (a, u) => Math.hypot(...a.map((v, i) => v - u[i])); let look = null, moves = 0, lost = 0; path.forEach((u, i) => {
         const next = G.lookFor({ key: '', places: path.slice(0, i + 1).sort((a, b) => off(a, u) - off(b, u)), main: u }, room, look);
         if (next) { look = next; moves++; }
         if (!inside(u, look) || (i < 60 && !path.slice(0, i + 1).every(v => inside(v, look)))) lost++;
@@ -90,8 +91,7 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     const best = spot(() => true), above = spot((l, x, y) => y < 90), home = spot(() => true, (l, x) => +(x < 125));
     check('the new land has the name of the course, at the end those of the phases on it, then come the other courses, the largest first and no name twice', JSON.stringify(parts) === '[["1\u00a0A",2,7,false],["2\u00a0B",2,7,false],["3\u00a0C",1,7,false],["Large",2,9,true],["Small",1,8,true]]' && JSON.stringify(during.slice(0, 2)) === '[["Mine",5,7,false],["Large",2,9,true]]' && !during.some(p => /^[A-D]$|^[2-4]/.test(p[0])) && short[0].join() === 'Mine,1,7,false', JSON.stringify([parts, during, short]));
     check('a name stands beside its own topics, on no light, only on free ground and rather on its own; that of a finished phase never with more than 0.39 of it on another course\'s land', [true, false].every(stands => G.strays(0.4, stands, true) && !G.strays(0.38, stands, true)) && spots.every(p => Math.abs(p.x - best.x) > 30 || Math.abs(p.y - best.y) > 7) && Math.abs(best.x - 115) < 50 && above.y < 90 && home.x >= 125 && spot(() => false) === null, JSON.stringify([parts, best, above, home]));
-    const land = [[1, [1, 0.2, 0], 0.3], [2, [0.8, 0.6, 0.3], 0.25], [3, [-0.4, 0.1, 1], 0.4]].map(([id, u, cap]) => ({ id, u, cap })), seeds = land.map(r => ({ ...r, u: G.unit3(r.u) }));
-    let broken = true, left = 0;
+    const land = [[1, [1, 0.2, 0], 0.3], [2, [0.8, 0.6, 0.3], 0.25], [3, [-0.4, 0.1, 1], 0.4]].map(([id, u, cap]) => ({ id, u, cap })), seeds = land.map(r => ({ ...r, u: G.unit3(r.u) })); let broken = true, left = 0;
     globalThis.Worker = class {
         constructor() { left++; } terminate() { left--; }
         postMessage(s) {
