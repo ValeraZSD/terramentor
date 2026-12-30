@@ -83,7 +83,7 @@ const PART_WORDS = 'phase|part|section|chapter|module|unit|lesson|week|day|domai
 const COUNTED = '段階|フェーズ|ステップ|단계|阶段|階段|部分|单元|單元|模块|模組|章|節|节|部|編|篇|課|课|周|週|步|장|부|과|편|주차|주';
 const HAN = '[一二三四五六七八九十]{1,3}';
 const FIGURE = '\\p{Nd}+(?:\\.\\p{Nd}+)*';
-const NTH = `(?:${SPELLED}|(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})|\\p{L}|${HAN}`
+const NTH = `(?:${SPELLED}|(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})|\\p{L}(?!\\s*[\\p{L}\\p{Nd}])|${HAN}`
     + '|(?:ال)?(?:أولى?|ثانية?|ثالثة?|رابعة?|خامسة?|سادسة?|سابعة?|ثامنة?|تاسعة?|عاشرة?)|اول|یکم|دوم|سوم|چهارم|پنجم|ششم|هفتم|هشتم|نهم|دهم' // ar, fa
     + '|ה?(?:ראשון|ראשונה|שני|שנייה|שלישי|שלישית|רביעי|רביעית|חמישי|חמישית))'; // he
 /** "Day D" and "Den 2. Weltkrieg" (German: the second world war) are names. */
@@ -107,8 +107,8 @@ const valueOf = (digits) => [...digits].reduce((n, c) => {
 
 /**
  * The titles of a course's phases, in their order, each with its number before it once: "1 Motion" for
- * "Phase 1: Motion", "1. Motion" and "Motion". A bare figure is a number only when every title of its kind, with
- * a word for the number or without, begins with its own: "1. Weltkrieg" and "1984: a novel" are names. A title with
+ * "Phase 1: Motion", "1. Motion" and "Motion". A bare figure is a number only when more than half of the titles of its
+ * kind, with a word for the number or without, begin with their own: "1. Weltkrieg" and "1984: a novel" are names. A title with
  * no more than its number in it, or that says it in words of its own, stands as it is.
  * @param {string[]} titles
  * @returns {string[]}
@@ -116,9 +116,10 @@ const valueOf = (digits) => [...digits].reduce((n, c) => {
 export function placedNames(titles) {
     const all = titles.map(t => String(t || '').normalize('NFC').trim());
     const worded = all.map(t => t.replace(PLACED, '').trim() || t);
-    const listed = [true, false].map(said => worded.every((t, i) => (t !== all[i]) !== said || valueOf(OWN_FIGURE.exec(t)?.[1] ?? '') === i + 1));
+    const own = worded.map((t, i) => valueOf(OWN_FIGURE.exec(t)?.[1] ?? '') === i + 1);
+    const listed = [true, false].map(said => { const kind = own.filter((_, i) => (worded[i] !== all[i]) === said); return kind.filter(Boolean).length * 2 > kind.length; });
     return worded.map((t, i) => {
-        const name = listed[t !== all[i] ? 0 : 1] ? t.replace(OWN_FIGURE, '').trim() || t : t;
+        const name = own[i] && listed[t !== all[i] ? 0 : 1] ? t.replace(OWN_FIGURE, '').trim() || t : t;
         // "Phase 1" says its place; "Del 1945 a hoy" (Spanish: from 1945) says a year.
         const says = name === all[i] ? SAYS_PLACE.exec(name)?.[0] : null, figure = says && /\p{Nd}+/u.exec(says)?.[0];
         return says && (!figure || valueOf(figure) === i + 1) ? name : `${i + 1}\u00a0${name}`;
