@@ -77,7 +77,7 @@ export const CONFIG = {
         'public/**', 'brand/**', 'docs/screenshots/**', 'docs/**/*.{png,jpg,jpeg,gif,webp,avif,svg,mp4}',
         'desktop/**/*.html', 'desktop/**/*.css',
     ],
-    visualIgnore: ['**/*.test.*', '**/*.spec.*', '**/__tests__/**', 'tools/**', 'server/**'],
+    visualIgnore: ['**/*.{test,spec}.{ts,tsx,js,mjs}', '**/__tests__/**', 'tools/**', 'server/**'],
     // A change to what decides a merge is merged by a person. So is the lock file:
     // the review leaves it out (.coderabbit.yaml filters it), so no review read it.
     // What runs the required checks is merged by a person too: a pull request could otherwise
