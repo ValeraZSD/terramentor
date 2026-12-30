@@ -8,6 +8,8 @@
  *   --library <dir>       the scratch library (created with the film's settings if empty)
  *   --port <n>            where the app listens (127.0.0.1)
  *   --cassettes <dir>     recorded model replies, one <hash>.json per call
+ *   --from <dir>          a data folder whose library.db the scratch library starts as: the
+ *                         courses that are there already. Copied, never written
  *   --fallback-log <file> a take's replay.jsonl: a call whose prompt changed since it was
  *                         recorded (a date, the screen it was asked from) is served the
  *                         reply the n-th call of the same kind got in that take
@@ -17,25 +19,32 @@
  *                         hash or seat, never by kind (lessons and questions belong to
  *                         one topic; another topic's lesson is wrong content)
  *   --record              send calls with no recording to the model and keep the reply;
- *                         needs ANTHROPIC_API_KEY and a --max-usd above 0
+ *                         needs ANTHROPIC_API_KEY and a --max-usd above 0, or --record-url
+ *   --record-url <url>    where --record sends them instead: a messages endpoint on this
+ *                         machine. No key is sent and nothing is priced; --max-real still caps it
  *   --max-usd <n>         spending cap for --record (default 0)
  *   --max-real <n>        cap on real calls for --record (default 0)
  *   --film-clock          pace replies by the film's clock instead of the wall clock: the
- *                         recorder posts it to /__film/clock?t=<seconds>&auto=<0|1>
+ *                         recorder posts it to /__film/clock?t=<seconds>&auto=<0|1>, and
+ *                         /__film/pace?x=<n> lets the server's time run n times the film's: the
+ *                         writing goes faster while what moves on screen keeps its own pace
+ *
+ * Topic vectors (the map) come from an Ollama address on this machine while recording, and
+ * from the recordings after that, like the model's replies.
  *
  * The library, its vault and its credentials file all live in --library; the
  * caller's AI_* and OPENAI_* variables are dropped. Without --record every call
  * that has no recording fails and nothing leaves the machine except to the
  * model host's messages endpoint, which is answered here.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MODEL_HOST = 'https://api.anthropic.com';
-const MODEL = 'claude-opus-5-5';
+const MODEL = 'claude-opus-5-6';
 // List prices per million tokens of MODEL, used only for the --max-usd cap.
 const PRICE = { input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 };
 
@@ -47,6 +56,8 @@ function args(argv) {
         if (k === '--library') a.library = resolve(v());
         else if (k === '--port') a.port = Number(v());
         else if (k === '--cassettes') a.cassettes = resolve(v());
+        else if (k === '--from') a.from = resolve(v());
+        else if (k === '--record-url') a.recordUrl = v().replace(/\/+$/, '');
         else if (k === '--fallback-log') a.fallbackLog = v();
         else if (k === '--order-logs') a.orderLogs = v();
         else if (k === '--no-fallback') a.noFallback = v();
@@ -62,10 +73,12 @@ function args(argv) {
 const opt = args(process.argv.slice(2));
 const maxUsd = opt.record ? opt.maxUsd ?? 0 : 0;
 const maxReal = opt.record ? opt.maxReal ?? 0 : 0;
-if (opt.record && !(Number.isFinite(maxUsd) && maxUsd > 0)) throw new Error('--record needs --max-usd above 0');
+if (opt.recordUrl && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(opt.recordUrl).hostname)) throw new Error('--record-url is an address on this machine');
+if (opt.record && !opt.recordUrl && !(Number.isFinite(maxUsd) && maxUsd > 0)) throw new Error('--record needs --max-usd above 0');
 // NaN would pass every `>` check below and turn the call cap off.
 if (opt.record && !(Number.isInteger(maxReal) && maxReal >= 0)) throw new Error('--max-real needs a whole number of 0 or more');
-if (opt.record && !process.env.ANTHROPIC_API_KEY) throw new Error('--record needs ANTHROPIC_API_KEY');
+if (opt.record && !opt.recordUrl && !process.env.ANTHROPIC_API_KEY) throw new Error('--record needs ANTHROPIC_API_KEY');
+if (opt.from && !existsSync(join(opt.from, 'library.db'))) throw new Error(`no library.db in ${opt.from}`);
 if (!existsSync(opt.cassettes)) throw new Error(`no cassette folder at ${opt.cassettes}`);
 
 // ---- the scratch library, named before any server module is imported --------------------
@@ -101,8 +114,11 @@ Math.random = () => {
 // Real time unless --film-clock; then the recorder sets it, and while it says `auto` it runs
 // with real time from the last value it was given.
 const realNow = Date.now;
-const clock = { auto: true, t: realNow() / 1000, real: realNow() };
-const filmNow = () => (clock.auto ? clock.t + (realNow() - clock.real) / 1000 : clock.t);
+const clock = { auto: true, t: realNow() / 1000, real: realNow(), pace: 1, ahead: 0 };
+const filmT = () => (clock.auto ? clock.t + (realNow() - clock.real) / 1000 : clock.t);
+// The server's own time: the film's, and what it has run ahead while --film-clock's pace was over 1.
+const filmNow = () => { const t = filmT(); return t + clock.ahead + Math.max(0, t - (clock.since ?? t)) * (clock.pace - 1); };
+function setPace(x) { const now = filmNow(), t = filmT(); clock.ahead = now - t; clock.since = t; clock.pace = x; }
 if (opt.filmClock) {
     // The server's own clock follows the film too, so the durations it reports (a stage's
     // seconds, "Took 11 s") are the film's, not however long each frame took to capture.
@@ -159,9 +175,13 @@ function paced(events, ms, signal) {
     return new ReadableStream({
         async start(ctl) {
             try {
-                await filmWait(ms * 0.2, signal);
-                const step = (ms * 0.8) / Math.max(1, events.length - 1);
-                for (let i = 0; i < events.length; i++) { if (i) await filmWait(step, signal); ctl.enqueue(enc.encode(events[i])); }
+                // Each event has its own moment, so the film's coarse steps (a frame at a time) never add up.
+                const start = filmNow();
+                for (let i = 0; i < events.length; i++) {
+                    const due = start + ms * (0.2 + 0.8 * i / Math.max(1, events.length - 1)) / 1000;
+                    if (due > filmNow()) await filmWait((due - filmNow()) * 1000, signal);
+                    ctl.enqueue(enc.encode(events[i]));
+                }
                 ctl.close();
             } catch (err) { ctl.error(err); }
         },
@@ -216,11 +236,26 @@ const load = (key) => {
 const isLoopback = (u) => ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
 
 const realFetch = globalThis.fetch;
+/** Topic vectors: recorded once, then the same in every take, with no embedding model running. */
+async function vectors(input, init) {
+    const key = createHash('sha256').update(init.body).digest('hex').slice(0, 24);
+    const file = cassette(`embed-${key}`);
+    const json = { status: 200, headers: { 'content-type': 'application/json' } };
+    if (existsSync(file)) return new Response(readFileSync(file, 'utf8'), json);
+    if (!opt.record) { log({ how: 'embed-refused', key }); return new Response('{"error":"no recording"}', { ...json, status: 503 }); }
+    const res = await realFetch(input, init);
+    if (!res.ok) return res;
+    const text = await res.text();
+    writeFileSync(file, text);
+    log({ how: 'embed', key });
+    return new Response(text, json);
+}
 globalThis.fetch = async function replayFetch(input, init = {}) {
     const url = typeof input === 'string' ? input : input?.url || String(input);
     let u;
     try { u = new URL(url); } catch { return realFetch(input, init); }
     if (u.origin !== MODEL_HOST) {
+        if (isLoopback(u) && u.pathname === '/api/embed' && typeof init.body === 'string') return vectors(input, init);
         if (opt.record || isLoopback(u)) return realFetch(input, init);
         log({ how: 'blocked', origin: u.origin });
         throw new Error(`replay only: ${u.origin} is not reached`);
@@ -229,10 +264,10 @@ globalThis.fetch = async function replayFetch(input, init = {}) {
     // shows "can't reach" and recording and replay draw the same panel.
     if (u.pathname === '/v1/models' && (!init.method || init.method === 'GET')) {
         log({ how: 'models' });
-        return new Response(JSON.stringify({ data: [{ type: 'model', id: MODEL, display_name: 'Claude Opus 5.5' }], has_more: false, first_id: MODEL, last_id: MODEL }), { status: 200, headers: { 'content-type': 'application/json' } });
+        return new Response(JSON.stringify({ data: [{ type: 'model', id: MODEL, display_name: 'Claude Opus 5.6' }], has_more: false, first_id: MODEL, last_id: MODEL }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     if (u.pathname !== '/v1/messages' || typeof init.body !== 'string') {
-        if (!opt.record) throw new Error(`replay only: ${url} is not answered`);
+        if (!opt.record || opt.recordUrl) throw new Error(`${u.pathname} is not answered here`);
         return realFetch(input, init);
     }
     const body = JSON.parse(init.body);
@@ -267,7 +302,7 @@ globalThis.fetch = async function replayFetch(input, init = {}) {
     // Calls still running are counted at the average cost so far (USD 0.10 before the first
     // one ends), so several calls started together cannot all pass the cap at once.
     const guess = finished ? spent / finished : 0.1;
-    if (realCalls + 1 > maxReal || spent + (running + 1) * guess > maxUsd) {
+    if (realCalls + 1 > maxReal || (!opt.recordUrl && spent + (running + 1) * guess > maxUsd)) {
         log({ how: 'capped', key, label, realCalls, spent, running });
         throw new Error(`cap reached (${realCalls} calls, USD ${spent.toFixed(2)} spent, ${running} running)`);
     }
@@ -275,14 +310,16 @@ globalThis.fetch = async function replayFetch(input, init = {}) {
     running++;
     const t0 = realNow();
     let res;
-    try { res = await realFetch(input, init); } catch (err) { running--; throw err; }
+    // The key stays out of a request to another address.
+    const at = opt.recordUrl ? [`${opt.recordUrl}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: init.body, signal: init.signal }] : [input, init];
+    try { res = await realFetch(...at); } catch (err) { running--; throw err; }
     if (!res.ok || !res.body) { running--; log({ how: 'real-fail', status: res.status, label }); return res; }
     const [mine, theirs] = res.body.tee();
     (async () => {
         const text = await new Response(theirs).text();
         const ms = realNow() - t0;
         const use = usageOf(text);
-        spent += usd(use);
+        if (!opt.recordUrl) spent += usd(use);
         finished++;
         const stream = body.stream !== false && /event: /.test(text);
         if (stream ? /event: message_stop/.test(text) : /"stop_reason"/.test(text)) {
@@ -303,6 +340,7 @@ globalThis.fetch = async function replayFetch(input, init = {}) {
 
 // ---- the film's settings, on a new library ---------------------------------------------------
 const fresh = !existsSync(paths.dbPath);
+if (fresh && opt.from) for (const end of ['', '-wal']) if (existsSync(join(opt.from, `library.db${end}`))) copyFileSync(join(opt.from, `library.db${end}`), paths.dbPath + end);
 const { default: db } = await import(pathToFileURL(join(ROOT, 'server', 'database.js')).href);
 if (fresh) {
     const put = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
@@ -310,7 +348,9 @@ if (fresh) {
         ['ai_enabled', 'true'], ['ai_provider', 'openai'], ['ai_api_format', 'anthropic'],
         ['ai_openai_base_url', `${MODEL_HOST}/v1`], ['ai_openai_api_key_origin', MODEL_HOST], ['ai_openai_model', MODEL],
         ['ai_reasoning_effort', 'medium'], ['ai_web_search', 'off'], ['ai_setup_dismissed', 'true'],
-        ['creation_find_resources', 'false'], ['embedding_enabled', 'false'],
+        ['creation_find_resources', 'false'],
+        // The map: on with the courses of --from on it, off for an empty library.
+        ['embedding_enabled', opt.from ? 'true' : 'false'], ['embedding_provider', 'ollama'], ['app_icon_style', 'full'],
         // Background writing kept to the topic on screen.
         ['feed_focus_total', '1'], ['feed_focus_per_project', '1'], ['feed_max_parts', '2'], ['feed_practice', 'false'],
         ['feed_widgets', 'false'], ['feed_prepare_check', 'false'], ['feed_prepare_cards', 'false'],
@@ -321,13 +361,19 @@ if (fresh) {
     // The key goes to the credentials file: opening the library has already moved keys out of
     // settings, and the app reads them only from there. Replay only: a placeholder never sent.
     const { setSecrets, ACTIVE_KEY, ACTIVE_KEY_ORIGIN } = await import(pathToFileURL(join(ROOT, 'server', 'secrets.js')).href);
-    setSecrets({ [ACTIVE_KEY]: opt.record ? process.env.ANTHROPIC_API_KEY : 'sk-ant-replay-only', [ACTIVE_KEY_ORIGIN]: MODEL_HOST });
+    setSecrets({ [ACTIVE_KEY]: opt.record && !opt.recordUrl ? process.env.ANTHROPIC_API_KEY : 'sk-ant-replay-only', [ACTIVE_KEY_ORIGIN]: MODEL_HOST });
 }
 
 if (opt.filmClock) {
     const { Server } = await import('node:net');
     const emit = Server.prototype.emit;
     Server.prototype.emit = function (event, req, res, ...rest) {
+        if (event === 'request' && req?.url?.startsWith('/__film/pace')) {
+            const x = Number(new URL(req.url, 'http://x').searchParams.get('x'));
+            if (x >= 1 && x <= 60) setPace(x);
+            res.writeHead(x >= 1 && x <= 60 ? 204 : 400); res.end();
+            return true;
+        }
         if (event === 'request' && req?.url?.startsWith('/__film/clock')) {
             const q = new URL(req.url, 'http://x').searchParams;
             const t = Number(q.get('t') || NaN);

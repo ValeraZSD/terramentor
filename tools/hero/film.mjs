@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * Films the README hero: an empty library, a new course drafted by the model (a callout in the
- * form points at Course material, where your own files and links go), Start Studying, the first
- * lesson with its animation, then its question answered and marked. One continuous take, no
- * camera moves; the model's replies come from recordings (serve.mjs).
+ * Films the README hero: a library of courses, a new one typed in (its icon and colour arrive; a
+ * callout in the form points at Course material, where your own files and links go), the course
+ * written on the globe, Start Studying, the first lesson with its animation, then its question
+ * answered and marked. One continuous take, no camera moves; the model's replies come from
+ * recordings (serve.mjs).
  *
  *   node tools/hero/film.mjs --recorder <demo.mjs> --cassettes <dir> [options]
  *
@@ -16,11 +17,15 @@
  *                         clock, so a busy machine films the same clip, only slower
  *   --fps <n>             frames a second (default 40 with --stepped, else 20)
  *   --until <scene>       stop after a scene: created | opened | end (default end)
- *   --wait-feed           after the course is drafted, cut until every topic's lessons are written
- *   --fallback-log, --order-logs, --no-fallback, --record, --max-usd, --max-real: passed to serve.mjs
+ *   --wait-feed           after the course is drafted, cut until its first topic's lessons are written
+ *   --from <dir>          the library the take starts with (its library.db is copied)
+ *   --fallback-log, --order-logs, --no-fallback, --record, --record-url, --max-usd, --max-real: passed
+ *                         to serve.mjs
  *
- * Env: HERO_NAME, HERO_DESCRIPTION (the course typed in), LAPSE (creation speed-up, default 3),
- * DRAW_LAPSE (the animation's drawing, default 4).
+ * Env: HERO_NAME, HERO_DESCRIPTION (the course typed in), HERO_SIZE (the size pressed in the form:
+ * Medium by default, empty for none), LAPSE (how much faster the course is
+ * written, default 6), DRAW_LAPSE (the animation's drawing, default 4), HERO_HOLD (how long the
+ * animation is watched, in ms, default 8500).
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync } from 'node:fs';
@@ -51,9 +56,9 @@ const opt = { recorder: process.env.HERO_RECORDER, cassettes: process.env.HERO_C
         else if (k === '--until') opt.until = v();
         else if (k === '--wait-feed') opt.waitFeed = true;
         // Paths are resolved here: the server runs from the repository root, not from here.
-        else if (k === '--fallback-log') opt.pass.push(k, resolve(v()));
+        else if (k === '--from' || k === '--fallback-log') opt.pass.push(k, resolve(v()));
         else if (k === '--order-logs') opt.pass.push(k, v().split(',').filter(Boolean).map((p) => resolve(p)).join(','));
-        else if (['--no-fallback', '--max-usd', '--max-real'].includes(k)) opt.pass.push(k, v());
+        else if (['--no-fallback', '--record-url', '--max-usd', '--max-real'].includes(k)) opt.pass.push(k, v());
         else if (k === '--record') opt.pass.push(k);
         else throw new Error(`unknown option ${k}`);
     }
@@ -71,13 +76,15 @@ mkdirSync(WORK, { recursive: true });
 const OUT = resolve(opt.out || join(WORK, 'hero.webp'));
 const { record } = await import(pathToFileURL(resolve(opt.recorder)).href);
 
-const NAME = process.env.HERO_NAME || 'Standing Waves';
-const DESCRIPTION = process.env.HERO_DESCRIPTION || 'How standing waves form on a string and in a pipe, for a first-year physics exam';
-const LAPSE = Number(process.env.LAPSE || 3);
+const NAME = process.env.HERO_NAME || 'How the Human Brain Works';
+const DESCRIPTION = process.env.HERO_DESCRIPTION || 'Understand how my brain senses, remembers, sleeps and makes decisions';
+const SIZE = process.env.HERO_SIZE ?? 'Medium';
+const LAPSE = Number(process.env.LAPSE || 6);
+const HOLD = Number(process.env.HERO_HOLD || 8500);
 const DRAW_LAPSE = Number(process.env.DRAW_LAPSE || 4);
 const BASE = `http://127.0.0.1:${opt.port}`;
-// The toasts and the floating update/help chips are not part of the story.
-const HIDE_CSS = '.fixed.safe-top-4.z-\\[60\\], .fixed.safe-bottom-3.left-1\\/2.z-40 { display: none !important; }';
+// The toasts, the task dock and the floating update/help chips are not part of the story.
+const HIDE_CSS = '.fixed.safe-top-4.z-\\[60\\], .fixed.safe-bottom-3.left-1\\/2.z-40, .fixed.z-40[class*="max-w-[calc(100vw-1.5rem"] { display: none !important; }';
 const HIDE_JS = `(() => { const s = document.createElement('style'); s.id = 'hero-hide'; s.textContent = ${JSON.stringify(HIDE_CSS)}; (document.head || document.documentElement).appendChild(s); })()`;
 // While the film runs n times faster, every endless animation (a spinner, a pulse) runs 1/n as
 // fast, so it turns at its real speed on screen.
@@ -95,13 +102,14 @@ const dbq = (sql, ...a) => { const db = new Database(join(LIB, 'library.db'), { 
 const logPath = join(WORK, 'server.log');
 const serverArgs = [join(ROOT, 'tools', 'hero', 'serve.mjs'), '--library', LIB, '--port', String(opt.port), '--cassettes', resolve(opt.cassettes), ...opt.pass, ...(opt.stepped ? ['--film-clock'] : [])];
 // Something already answering the port (an earlier run's server) would be driven instead.
-if (await fetch(`${BASE}/api/build`, { signal: AbortSignal.timeout(3000) }).then(() => true, (e) => e?.name === 'TimeoutError')) throw new Error(`port ${opt.port} is already in use; pass another --port`);
+if (await fetch(`${BASE}/api/build`, { signal: AbortSignal.timeout(20000) }).then(() => true, (e) => e?.name === 'TimeoutError')) throw new Error(`port ${opt.port} is already in use; pass another --port`);
 // A fresh file per take: an earlier take's READY line would be read as this one's.
 // One descriptor for both streams, so they share an offset.
 const logFd = openSync(logPath, 'w');
 const server = spawn(process.execPath, serverArgs, { cwd: ROOT, stdio: ['ignore', logFd, logFd] });
 let up = false;
-for (let i = 0; i < 240 && !up; i++) {
+// Up to ten minutes: a machine busy with other work starts it slowly.
+for (let i = 0; i < 1200 && !up; i++) {
     await sleep(500);
     if (server.exitCode !== null) break;
     up = readFileSync(logPath, 'utf8').includes('HERO-SERVER-READY') && await fetch(`${BASE}/api/build`).then((r) => r.ok, () => false);
@@ -116,6 +124,13 @@ const onClock = opt.stepped ? (t, auto) => fetch(`${BASE}/__film/clock?t=${t}&au
 async function lapse(d, n) {
     await d.evaluate(`(window.__demoRate = ${1 / n}, ${SLOW_JS})`);
     d.speed(n);
+}
+/** The writing goes `n` times faster while the globe, the cursor and the counts keep their own pace:
+ *  the server's time runs ahead of the film's. In a real-time take the film itself is sped up. */
+async function writingPace(d, n) {
+    if (!opt.stepped) return lapse(d, n);
+    const r = await fetch(`${BASE}/__film/pace?x=${n}`);
+    if (!r.ok) throw new Error(`pace ${n}: ${r.status}`);
 }
 // Scroll `el`'s own scroller so it sits `offset` px below the viewport top, eased over `ms`.
 const glide = (d, elExpr, offset, ms = 1600) => d.evaluate(`(async () => {
@@ -211,17 +226,15 @@ const refusedCalls = () => {
     return readFileSync(f, 'utf8').split('\n').flatMap((l) => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; } }).filter((e) => e.how === 'refused');
 };
 
-// Off camera: wait until every top-level topic has a written lesson and nothing runs for 10 s.
-async function waitFeed() {
+// Off camera: wait until the filmed topic has its written lesson and nothing runs for 10 s.
+async function waitFeed(topicId) {
     const t1 = Date.now();
     let idle = 0, last = '';
     for (;;) {
         const list = await fetch(`${BASE}/api/tasks`).then((r) => r.json()).catch(() => []);
         const busy = (Array.isArray(list) ? list : list.tasks || []).filter((t) => t.status === 'running' || t.status === 'queued');
-        const NO_LESSON = `FROM nodes n WHERE n.is_note = 0 AND n.parent_id IS NULL
-            AND NOT EXISTS (SELECT 1 FROM feed_items f WHERE f.node_id = n.id AND f.kind = 'lesson' AND f.status = 'ready')`;
-        const left = dbq(`SELECT COUNT(*) c ${NO_LESSON}`)[0].c;
-        const s = `busy ${busy.map((t) => t.kind).join(',') || '-'}, topics without a lesson ${left}`;
+        const left = dbq(`SELECT COUNT(*) c FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND status = 'ready'`, topicId)[0].c ? 0 : 1;
+        const s = `busy ${busy.map((t) => t.kind).join(',') || '-'}, ${left ? 'no lesson yet' : 'lesson written'}`;
         if (s !== last) { stamp('feed', s); last = s; }
         // A call with no recording fails the same way on every retry: stop instead of waiting.
         const refused = refusedCalls();
@@ -229,10 +242,7 @@ async function waitFeed() {
         idle = busy.length === 0 && left === 0 ? idle + 1 : 0;
         if (idle >= 5) break;
         if (Date.now() - t1 > 40 * 60e3) throw new Error(`feed not written in 40 min: ${s}`);
-        if (busy.length === 0 && left > 0 && Date.now() - t1 > 60e3) {
-            const n = dbq(`SELECT n.id ${NO_LESSON} ORDER BY n.id LIMIT 1`)[0];
-            if (n) await fetch(`${BASE}/api/feed?nodeId=${n.id}&limit=5`).catch(() => { });
-        }
+        if (busy.length === 0 && left > 0 && Date.now() - t1 > 60e3) await fetch(`${BASE}/api/feed?nodeId=${topicId}&limit=5`).catch(() => { });
         await sleep(2000);
     }
     stamp('feed written in', Math.round((Date.now() - t1) / 1000), 's');
@@ -254,77 +264,92 @@ try {
             await d.evaluate(HIDE_JS);
             await d.send('Page.addScriptToEvaluateOnNewDocument', { source: SLOW_JS });
             await d.evaluate(SLOW_JS);
-            await d.waitFor('text=No courses yet', 20000).catch(() => { });
-            await d.wait(300);
+            await d.wait(1200);
         },
     }, async (d) => {
-        await d.dwell(500);                                  // the empty library
+        await d.dwell(600);                                  // the library
         await d.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'New course'); if (b) b.setAttribute('data-hero-new', '1'); return !!b; })()`);
         await d.click('[data-hero-new="1"]', { after: 250 });
         await d.waitFor('[role=dialog] [data-tile]', 10000);
-        await d.dwell(1300);                                 // Create | Import
+        await d.dwell(900);                                  // Create | Import
         await d.click('[role=dialog] [data-tile]', { after: 250 });
         await d.waitFor('input[placeholder^="e.g., Machine"]', 10000);
-        await d.dwell(900);                                  // the empty form
+        await d.dwell(500);                                  // the empty form
         await lapse(d, 3);
         await d.type('input[placeholder^="e.g., Machine"]', NAME, { cps: 14 });
+        await lapse(d, 1);
+        // Leaving the name asks for its icon and colour: they arrive in the tile before it while the
+        // goal is still empty, so that nothing else moves then.
+        const tile = `(() => { const i = document.querySelector('input[placeholder^="e.g., Machine"]'); return i.closest('.relative')?.querySelector('button')?.outerHTML || ''; })()`;
+        const plainTile = await d.evaluate(tile);
+        await d.click('[role=dialog] textarea', { after: 100 });
+        const tl = Date.now();
+        while (await d.evaluate(tile) === plainTile) {
+            if (Date.now() - tl > limit(60e3)) throw new Error('no icon and colour came');
+            await d.wait(100);
+        }
+        await d.dwell(1100);                                 // the icon and the colour, seen
+        await lapse(d, 3);
         await d.type('[role=dialog] textarea', DESCRIPTION, { cps: 22 });
         await lapse(d, 1);
-        await d.dwell(700);                                  // the filled form
+        await d.dwell(400);                                  // the filled form
+        if (SIZE) {
+            const picked = await d.evaluate(`(() => { const b = [...document.querySelectorAll('[role=dialog] button, [role=dialog] [role=radio]')].find(b => b.innerText.trim() === ${JSON.stringify(SIZE)}); if (b) b.setAttribute('data-hero-size', '1'); return !!b; })()`);
+            if (!picked) throw new Error(`the form has no size ${SIZE}`);
+            await d.click('[data-hero-size="1"]', { after: 100 });
+            await d.dwell(700);                              // how many topics that is
+        }
         if (await d.evaluate(CALLOUT_SHOW) !== 'ok') throw new Error('Course material is not in the form');
         // Read in full: 0.8 s + 1 s per 15 characters of its ~80. Halfway the cursor goes where the
         // arrow points, so the hold is not a still.
-        await d.dwell(2600);
+        await d.dwell(2300);
         const addFiles = await d.evaluate(`(() => { const b = [...document.querySelectorAll('[role=dialog] button')].find(b => /Add files/.test(b.innerText)); if (!b) return null; const r = b.getBoundingClientRect(); return [Math.round(r.left + r.width * 0.5), Math.round(r.bottom + 16)]; })()`);
         if (addFiles) await d.move({ x: addFiles[0], y: addFiles[1] }, { ms: 1000 });
-        await d.dwell(2900);
+        await d.dwell(2400);
         await d.evaluate(CALLOUT_HIDE);
-        await d.dwell(500);
+        await d.dwell(350);
         await d.click('text=Create with AI', { after: 300 });
         stamp('create pressed');
         await d.waitFor('text=Stop creating', 20000).catch(() => { });
-        // The cursor steps aside, just outside the dialog, level with where Start Studying appears.
-        const rest = await d.evaluate(`(() => { const r = document.querySelector('[role=dialog]').getBoundingClientRect(); return [Math.round(r.right + 48), Math.round(r.bottom - 44)]; })()`);
-        await d.move({ x: rest[0], y: rest[1] }, { ms: 700 });
-        // The whole run as a time-lapse: every stage appears and ticks as it really did.
-        const already = await d.evaluate('/Go to Course\\b/.test(document.body.innerText)');
-        let lapseCap = { end() { } };
-        if (!already) {
-            await lapse(d, LAPSE);
-            lapseCap = await d.caption(`Drafting the course · ${LAPSE}× speed`, 600000);
-        }
+        // The cursor waits where Start Studying will be, a little to its right and off the words.
+        await d.move({ x: 820, y: 700 }, { ms: 700 });
         const t0 = Date.now();
+        await writingPace(d, LAPSE);
+        const lapseCap = await d.caption(`Writing the course · ${LAPSE}× speed`, 600000);
+        let count = '';
         for (;;) {
-            const s = await d.evaluate(`/Go to Course\\b/.test(document.body.innerText) ? 'done' : /Open Partial Course|Set up AI|Open AI settings/.test(document.body.innerText) ? 'fail' : ''`);
+            const s = await d.evaluate(`(() => { const t = (document.querySelector('[data-creation-screen]') || document.body).innerText; return /Course fully created|Short course ready/.test(t) ? 'done' : /Creation stopped|Open Partial Course|Set up AI|Open AI settings|Try again/.test(t) ? 'fail ' + t.slice(0, 400) : 'on ' + (t.match(/Topics: .*/) || [''])[0]; })()`);
             if (s === 'done') break;
-            if (s === 'fail') throw new Error('creation failed: ' + await d.evaluate(`(document.querySelector('[role=dialog]')||document.body).innerText.slice(0, 400)`));
-            if (Date.now() - t0 > limit(6 * 60e3)) throw new Error('creation took too long');
+            if (s.startsWith('fail')) throw new Error('creation failed: ' + s);
+            if (s !== count) { count = s; stamp(s); }
+            if (Date.now() - t0 > limit(15 * 60e3)) throw new Error('creation took too long');
             await d.wait(250);
         }
         stamp('course drafted in', Math.round((Date.now() - t0) / 1000), 's (wall)');
-        await lapse(d, 1);
+        await writingPace(d, 1);
         lapseCap.end();
         const pick = pickTopic();
         stamp('course', pick.topics, 'topics; filmed topic', JSON.stringify(pick));
         if (opt.waitFeed) {
-            // The finished run is the same picture before and after the cut, so the cut does not show.
+            // The planet turns to the whole course first; then it stands still, so the cut does not show.
+            await d.dwell(3600);
             d.pause();
-            await waitFeed();
+            await waitFeed(pick.id);
             // Start Studying joins Go to Course once the first lesson is written: off camera too.
             for (let i = 0; i < 120 && !await d.evaluate('/Start Studying/.test(document.body.innerText)'); i++) await sleep(500);
             await d.resume({ ms: 0 });
         } else {
             fetch(`${BASE}/api/feed?nodeId=${pick.id}&limit=5`).catch(() => { });
         }
-        await d.dwell(1600);                                  // the finished run
+        await d.dwell(900);                                   // the finished run
         if (opt.until === 'created') return;
         await d.waitFor('text=Start Studying', limit(120e3));
         await d.click('text=Start Studying', { after: 300 });
         // The course's first lesson, from its top.
         await d.waitFor('main .visual-block', limit(60e3));
-        await d.dwell(700);                                   // the lesson opens
+        await d.dwell(500);                                   // the lesson opens
         await pointAt(d, `[...document.querySelectorAll('main h2, main h3, h2, h3')].find(h => h.getBoundingClientRect().left > 300 && h.getBoundingClientRect().left < 800)`, 1200);
-        await d.dwell(1400);                                  // the lesson, from its top
+        await d.dwell(900);                                   // the lesson, from its top
         if (opt.until === 'opened') return;
         // Its animation is drawn when asked: down to it, Draw it, the drawing as a time-lapse.
         // Decided on the button: a block already drawn elsewhere in the lesson must not skip this one.
@@ -376,7 +401,7 @@ try {
         // One stop just under the drawing, off the picture.
         const under = await d.evaluate(`(() => { const s = ${VIS_SVG}; if (!s) return null; const r = s.getBoundingClientRect(); return [Math.round(r.left + r.width * 0.62), Math.round(Math.min(r.bottom + 14, 760))]; })()`);
         if (under) await d.move({ x: under[0], y: under[1] }, { ms: 1000 });
-        await d.dwell(3500);                                  // it moves: several cycles
+        await d.dwell(HOLD);                                  // it moves, until its point is made
         await d.caption('Then prove it: every answer is marked', 3400);
         await d.dwell(1200);                                  // the caption, read before the page moves
         const STEM = '[data-question-stem]';
@@ -395,7 +420,7 @@ try {
         // view in one frame.
         await glideFilmed(d, `document.querySelector('[data-hero-q="1"]')`, 200, 1800);
         await pointAt(d, `document.querySelector('[data-hero-q="1"] ${STEM}')`, 900, 0.6);
-        await d.dwell(500);                                   // the question, read
+        await d.dwell(900);                                   // the question, read
         if (target.kind === 'button') await d.click('[data-hero-pick="1"]');
         else {
             await d.type('[data-hero-pick="1"]', target.text, { cps: 7 });
