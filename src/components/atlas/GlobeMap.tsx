@@ -896,7 +896,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // dark blue-grey swallowing the whole body.
         const page = dark ? darken(s.surface, 0.65) : s.surface;
         // What parts one piece of land from the next.
-        const ground = terraGround(seaLit, dark), deep = dark ? page : darken(ground, 0.6);
+        const ground = terraGround(seaLit, dark), deep = dark ? page : darken(ground, 0.6), limb = dark ? seaShade : darken(ground, 0.3);
         const lines = landLines(dark, ink, lit);
         return {
             air: accentRgb.split(/\s+/).map(Number) as [number, number, number], page, deep, ink, lit, mark: dark ? ink : lit, grid, rim, acc, seaLit, seaShade, waterline,
@@ -909,9 +909,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // Shallow water is PALER than the open sea, as it is from the air.
             shallows: rgba(lit, 0.35),
             // The limb darkens toward the SEA's own deep tone, not the page's
-            // neutral: a grey veil over a white planet is what read as dirty.
-            shadeClear: rgba(seaShade, 0),
-            shadeDeep: rgba(seaShade, dark ? 0.55 : 0.3),
+            // neutral: a grey veil over a white planet is what read as dirty. On a
+            // light page that tone is no paler than the land, or a white point is lost there.
+            shadeClear: rgba(limb, 0),
+            shadeDeep: rgba(limb, dark ? 0.55 : 0.18),
         };
     }, [dark, themeTint, accent]);
 
