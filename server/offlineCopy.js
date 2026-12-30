@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { aiConfigured } from './ai.js';
 import db from './database.js';
+import { MEDIA_IN_USE } from './liveMedia.js';
 import { offersRemembering } from './rememberOffers.js';
 import { PROJECT_SETTING_PREFIXES, settingSpec } from './settingsSchema.js';
 import { projectTeaches } from './nodeRole.js';
@@ -80,7 +81,7 @@ const SENT_AS = Object.freeze({
 export const LEFT = Object.freeze({
     documents: 'the learner\'s files',
     node_sources: 'the learner\'s files',
-    media_files: 'files, not rows',
+    media_files: 'files, not rows: `files` of the copy names those the course shows',
     exam_papers: 'practice exams are sat here',
     exam_paper_parts: 'practice exams are sat here',
     mock_sittings: 'practice exams are sat here',
@@ -127,6 +128,15 @@ export function copiesSetting(key, uuid = '') {
     return spec.sensitivity === 'ui' || spec.sensitivity === 'learning' || ALSO.has(key);
 }
 
+/**
+ * The pictures and sounds the course shows, with their sizes: the device
+ * fetches each from /api/media after the text (src/offline/media.ts).
+ */
+const filesOf = (project) => db.prepare(`WITH ${MEDIA_IN_USE}, shown(hash) AS (
+    SELECT hash FROM media_in_use WHERE project_id = @project
+    UNION SELECT hash FROM node_photos WHERE ${OF_TOPIC} AND status = 'found')
+    SELECT hash, COALESCE(size, 0) FROM media_files WHERE project_id = @project AND hash IN (SELECT hash FROM shown) ORDER BY hash`).raw().all({ project });
+
 const quoted = (name) => `"${name}"`;
 let statements = null;
 /** Prepared once: the columns of a table do not change while the app runs. */
@@ -145,7 +155,7 @@ function reads() {
  * What the learner is told about a course on a device (src/offline/downloads.ts):
  * the topics it teaches, those of them with all of their lesson (a model writes
  * the rest once it is reached; with none here there is no more to come), and
- * whether pictures or sounds go with it, which are files and stay here.
+ * whether it has pictures or sounds (`files` of the copy names them).
  */
 function holds(project) {
     const taught = projectTeaches(project) ? db.prepare(`SELECT COUNT(*) AS topics, COALESCE(SUM(EXISTS (
@@ -187,7 +197,7 @@ const collect = db.transaction((project) => {
     // days: a day compares right with both shapes a time is kept in here.
     const counted = db.prepare(`SELECT attempt_id FROM answer_attempts WHERE created_at >= date('now', '-${ANSWER_NAMES_DAYS} days')
         UNION ALL SELECT id FROM study_time_flushes`).pluck().all();
-    return { version: COPY_VERSION, course, holds: holds(project), courses, library, tables, counted };
+    return { version: COPY_VERSION, course, holds: holds(project), courses, library, tables, files: filesOf(project), counted };
 });
 
 /**
@@ -199,5 +209,5 @@ export function offlineCopy(project) {
     const copy = collect(project);
     if (!copy) return null;
     const { counted: _, ...course } = copy;
-    return { copy, tag: `"${createHash('sha256').update(JSON.stringify(course)).digest('base64url')}"` };
+    return { copy, tag: `"${createHash('sha256').update(JSON.stringify(course)).digest('base64url')}"`, filesBytes: copy.files.reduce((all, [, size]) => all + size, 0) };
 }

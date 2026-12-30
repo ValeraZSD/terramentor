@@ -18,7 +18,7 @@ import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, ReviewRating } from '../utils/srs';
 import { fromDevice } from '../offline/fromDevice';
-import { askedNow, useCardsLeftBehind, useFilesAway } from '../offline/cardsAsked';
+import { askedNow, useCardsLeftBehind, useFilesAway, useOnCopy } from '../offline/cardsAsked';
 import { cardsAsRated, rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { whyRatingStays } from './flashcards/ratingStays';
 import {
@@ -365,7 +365,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         setSkipped(n => n - skips);
         setPassed(prev => [...prev, ...gone]);
     };
-    const filesAway = useFilesAway();
+    const filesAway = useFilesAway(), onCopy = useOnCopy();
     useCardsLeftBehind(queue, cards, loading || saving || undoing || editing || moreOpen || listing, left => { leaveOut(left); setLeftSome(true); });
     useEffect(() => {
         if (!stillDue || saving || undoing) return;
@@ -782,7 +782,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         {stoppedShort && (
                             <p className="text-muted mt-1">{t("{{count}} cards still due", { count: remaining })}</p>
                         )}
-                        {leftSome && filesAway && !nothingDue && <p className="text-muted mt-1">{t("Cards that ask with a picture or a sound wait for your computer.")}</p>}
+                        {leftSome && onCopy && !nothingDue && <p className="text-muted mt-1">{t("Cards that ask with a picture or a sound wait for your computer.")}</p>}
                         {waits && <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred className="mt-3" />}
                     </div>
 

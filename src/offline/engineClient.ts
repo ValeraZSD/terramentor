@@ -14,6 +14,7 @@ import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { allAnswers, answersKnown, type WaitingAnswer } from './answerStore';
 import { engineFiles } from '../sw-register';
 import { coursesOpen, dropFilled, engineStart, FILES, heldCourses, isUnfilled, journalAnswers, keepFilled, onCoursesChange, type Filled } from './courses';
+import { lookForFiles } from './media';
 
 export interface DeviceRequest {
     method: string; url: string; headers?: Record<string, string>; body?: unknown;
@@ -75,11 +76,13 @@ const nameOf = (files: readonly string[]) => (files[0].startsWith('/@') ? `${per
 async function start(key: string): Promise<Engine | null> {
     const files = engineFiles();
     if (!files) return null;
-    const [from, wasm] = await Promise.all([
+    const [from, wasm, here] = await Promise.all([
         // Of a setting two copies bring, the first counts: the one the computer was asked about last.
         // Read twice already (disk.ts): the disk's failure, not the engine's.
         engineStart([...heldCourses()].sort((a, b) => b.at - a.at), nameOf(files)).catch((e) => { console.error('[study engine] the courses could not be read:', e); return null; }),
         fileOf(files[1]),
+        // Without the list, every card that asks with a picture or a sound waits.
+        lookForFiles().catch(() => new Set<string>()),
     ]);
     if (!wasm) hopeless = key;
     if (!from || !wasm) return null;
@@ -102,7 +105,7 @@ async function start(key: string): Promise<Engine | null> {
             else asked?.ok(data.reply);
         };
     });
-    worker.postMessage({ wasm, filled, copies }, [wasm, ...(filled ? [filled.bytes.buffer] : [])]);
+    worker.postMessage({ wasm, filled, copies, files: [...here] }, [wasm, ...(filled ? [filled.bytes.buffer] : [])]);
     try {
         const made = await within(Promise.race([ready, broken]), START_MS, 'start');
         if (of) keeping = keepFilled(made, of);
@@ -122,7 +125,8 @@ const asRequest = (a: WaitingAnswer): DeviceRequest => ({
     headers: { 'X-Answer': JSON.stringify({ id: a.id, at: a.at, sent: Date.now(), node: a.node, card: a.card }), ...(a.zone ? { 'X-Time-Zone': a.zone } : {}) },
 });
 
-const keyOf = () => heldCourses().map(c => `${c.uuid} ${c.tag}`).join();
+// Another engine also once pictures or sounds have come: it asks with them.
+const keyOf = () => heldCourses().map(c => `${c.uuid} ${c.tag} ${c.files?.left ?? ''}`).join();
 
 /** An engine that knows all this device knows. */
 async function upToDate(): Promise<Engine | null> {
