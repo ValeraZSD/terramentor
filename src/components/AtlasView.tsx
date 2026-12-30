@@ -962,7 +962,7 @@ export default function AtlasView() {
     // so the line names no course itself. (A "Show the courses" link here was
     // tried: it sat on top of the tab it opened and pushed the key to two lines.)
     const colourKey = (
-        <div className="flex items-center gap-2 min-h-5 text-xs text-slate-500 dark:text-slate-400">
+        <div key={colorMode} className="flex items-center gap-2 min-h-5 text-xs text-slate-500 dark:text-slate-400 animate-fade-in">
             {colorMode === 'mastery' ? (<>
                 <span className="shrink-0">{tr("None proven")}</span>
                 <span aria-hidden="true" className="flex flex-1 max-w-[9rem] h-2 rounded-full overflow-hidden ring-1 ring-black/5 dark:ring-white/10">
@@ -1246,6 +1246,7 @@ export default function AtlasView() {
                 hues={hues}
                 trace={trace}
                 journeyStep={journeyStep}
+                playing={playing}
                 pace={pace}
                 regionNames={viewer.regionNames}
                 fullscreen={fullscreen}

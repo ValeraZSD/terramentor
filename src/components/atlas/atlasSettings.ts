@@ -168,6 +168,13 @@ export const isDefaultAtlasSettings = (s: AtlasSettings) =>
  */
 export const regionNamesShown = (setting: boolean, traced: boolean) => setting || !traced;
 
+/**
+ * Whether a replay has the map to itself: while it runs, and while it holds on
+ * its last topic, the only name is the one of the topic it is at. Paused, or
+ * over, the other names are back.
+ */
+export const replayHushes = (step: number | null, steps: number, playing: boolean) => step !== null && (playing || step >= steps);
+
 /** The two dials the replay's arithmetic actually takes. */
 export const paceOf = (s: AtlasSettings): ReplayPace => ({ speed: s.speed, holdMs: s.holdMs });
 
