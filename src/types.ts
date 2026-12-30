@@ -2035,7 +2035,9 @@ export interface AtlasRegionProject {
      * finish is a place ON that timeline, never the start of it.
      */
     start: string | null;
+    /** What it has here, headings too, and how many of those are topics. */
     count: number;
+    topics: number;
 }
 
 export interface AtlasRegion {
@@ -2058,10 +2060,12 @@ export interface AtlasRegion {
      * rename addresses.
      */
     signature: string;
+    /** Everything on it, headings too. How many topics that is: `topicsOf` (atlas/topicStatus.ts). */
     size: number;
     projects: AtlasRegionProject[];
     /** Drawn from more than one project: where the library actually overlaps. */
     crossProject: boolean;
+    /** Its topics by how far they are; a heading is in none of the three. */
     mastery: { proven: number; learning: number; untouched: number; avg: number };
     /** Big enough to carry a label on the map. */
     isLandmark: boolean;

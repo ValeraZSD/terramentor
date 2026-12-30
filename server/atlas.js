@@ -930,16 +930,20 @@ function summarise(region, threshold, positions, lineage, namedLabel = null, nam
         const p = byProject.get(m.project_id)
             || {
                 id: m.project_id, name: m.project_name, color: m.project_color,
-                start: m.project_start || null, count: 0,
+                start: m.project_start || null, count: 0, topics: 0,
             };
         p.count++;
+        if (m.is_leaf) p.topics++;
         byProject.set(m.project_id, p);
 
         const sub = m.sub || null;
-        if (m.status === 'completed') proven++;
-        // Cards met, or topics closed under a heading, count as work under way.
-        else if (m.attempts > 0 || m.status === 'in_progress' || sub?.seen > 0 || sub?.closed > 0) learning++;
-        else untouched++;
+        // Topics are counted, as the course counts them: a heading has a place on the map and is none.
+        if (m.is_leaf) {
+            if (m.status === 'completed') proven++;
+            // Cards met count as work under way.
+            else if (m.attempts > 0 || m.status === 'in_progress' || sub?.seen > 0) learning++;
+            else untouched++;
+        }
         masterySum += m.mastery;
 
         return {
@@ -998,6 +1002,7 @@ function summarise(region, threshold, positions, lineage, namedLabel = null, nam
         signature: region.key,
         /** What the medoid rule would have said, so a model name is auditable. */
         medoidLabel,
+        /** Everything on it, headings too. */
         size: region.members.length,
         projects: [...byProject.values()].sort((a, b) => b.count - a.count),
         // A region drawing from more than one project is where the library

@@ -224,6 +224,22 @@ check('every mapped topic lands in exactly one region',
     atlas.regions.reduce((a, r) => a + r.size, 0) === s.mapped, `${s.mapped} mapped`);
 check('mastery buckets partition the topics',
     s.proven + s.learning + s.untouched === s.mapped);
+{
+    // A heading stands on the map beside its topics, finished or not, and is none of them.
+    const heading = mkNode(physics, 'Standing Waves in pipes', 'Nodes and antinodes in a pipe.', 0, 'completed');
+    const under = db.prepare("UPDATE nodes SET parent_id = ? WHERE id = ?");
+    under.run(heading, nStanding);
+    await syncNodeEmbeddings();
+    const headed = await buildAtlas(), on = headed.regions.find(r => r.topics.some(t => t.id === heading)), t = headed.stats;
+    check('a section heading has a place on the map and is counted as no topic, in the library, its region and its course there',
+        t.mapped === s.mapped + 1 && t.proven + t.learning + t.untouched === s.mapped && t.proven === s.proven
+        && on.mastery.proven + on.mastery.learning + on.mastery.untouched === on.size - 1 && on.projects.find(p => p.id === physics).topics === on.projects.find(p => p.id === physics).count - 1,
+        JSON.stringify([s.mapped, t, on?.mastery, on?.projects]));
+    under.run(null, nStanding);
+    db.prepare('DELETE FROM nodes WHERE id = ?').run(heading);
+    await syncNodeEmbeddings();
+    invalidateAtlas();
+}
 // The three fixture projects; the archived one is excluded. (It was four while
 // database.js seeded a tutorial project into every empty library.)
 check('the project count covers every unarchived project with mapped topics',
