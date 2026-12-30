@@ -92,9 +92,10 @@ const PLACE = `${NAMES}(?:(?:${PART_WORDS})(?:\\s*[#№-]?\\s*${FIGURE}\\p{L}?|\
     + `|[第제]?\\s*(?:${FIGURE}|${HAN})\\s*(?:${COUNTED})`
     // "1. fáze", "1-й этап", "1re phase"
     + `|${FIGURE}(?:\\.|-?\\p{L}{1,3})?\\s*(?:${PART_WORDS}))`;
-const AFTER = '(?:\\s*[:：–—|、]|\\s+-|-\\s|[.)]\\s)\\s*';
+// What parts a number from the name. The dash of "Week 1–2" does not.
+const AFTER = '(?![–—-]\\p{Nd})(?:\\s*[:：–—|、]|\\s+-|-\\s|[.)]\\s)\\s*';
 const PLACED = new RegExp(`^${PLACE}(?:${AFTER}|(?<=[第제].{1,6})\\s+)`, 'iu');
-const SAYS_PLACE = new RegExp(`^${PLACE}(?![\\p{L}\\p{M}\\p{Nd}])`, 'iu');
+const SAYS_PLACE = new RegExp(`^${PLACE}(?![–—-]\\p{Nd}|[\\p{L}\\p{M}\\p{Nd}])`, 'iu');
 const OWN_FIGURE = new RegExp(`^(\\p{Nd}+)${AFTER}`, 'u');
 
 /** What a figure in any script counts to. */
@@ -119,6 +120,7 @@ export function placedNames(titles) {
     const own = worded.map((t, i) => valueOf(OWN_FIGURE.exec(t)?.[1] ?? '') === i + 1);
     const listed = [true, false].map(said => { const kind = own.filter((_, i) => (worded[i] !== all[i]) === said); const n = kind.filter(Boolean).length; return n > 1 || n * 2 > kind.length; });
     return worded.map((t, i) => {
+        if (/^\p{Nd}+$/u.test(t) && valueOf(t) === i + 1) return t;
         const name = own[i] && listed[t !== all[i] ? 0 : 1] ? t.replace(OWN_FIGURE, '').trim() || t : t;
         // "Phase 1" says its place; "Del 1945 a hoy" (Spanish: from 1945) says a year.
         const says = name === all[i] ? SAYS_PLACE.exec(name)?.[0] : null, figure = says && /\p{Nd}+/u.exec(says)?.[0];
