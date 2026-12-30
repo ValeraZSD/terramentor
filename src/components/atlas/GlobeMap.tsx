@@ -5,12 +5,12 @@ import { AtlasColorMode, CourseHue } from './atlasColors';
 import { CourseTrace, DEFAULT_PACE, Flight, ReplayPace, advanceFlight, flightMs, headMorph, newFlight } from './coursePaths';
 import { AtlasCapture, captureRatio } from './atlasCapture';
 import { atlasSurfaces, darken, rung, rungMix } from '../../utils/themeSurfaces';
-import { landLines, terraGround, terraSea } from './globeSea';
+import { landLines, parseColour, terraGround, terraSea } from './globeSea';
 import {
     SphereLeg, meanDirection, slerp, sphereLegAt, sphereLegParam, spherePath,
 } from './globeFlight';
 import { spring } from './cameraSpring';
-import { drawAir, glowPicture } from './globeAir';
+import { drawAir, drawDusk, drawFall, glowPicture, keepsColour } from './globeAir';
 import {
     createLabeller, clearStamps, VISIBLE_ALPHA, labelPx, labelScale, LABEL_GAP_Y, refreshRootFontScale, labelOrder,
     MIN_LABEL_PX, MAX_NAME_PX, TOPIC_NAME_PX, MIN_NAMED_RADIUS, NAME_EASE,
@@ -897,7 +897,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // dark blue-grey swallowing the whole body.
         const page = dark ? darken(s.surface, 0.65) : s.surface;
         // What parts one piece of land from the next.
-        const ground = terraGround(seaLit, dark), deep = dark ? page : darken(ground, 0.6), limb = dark ? seaShade : darken(ground, 0.3);
+        const ground = terraGround(seaLit, dark), deep = dark ? page : darken(ground, 0.6);
         const lines = landLines(dark, ink, lit);
         return {
             air: accentRgb.split(/\s+/).map(Number) as [number, number, number], page, deep, ink, lit, mark: dark ? ink : lit, grid, rim, acc, seaLit, seaShade, waterline,
@@ -906,15 +906,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // side of the water (`terraGround`). Deeper on a light stage, where the
             // white points of topics still to write stand on it.
             ground: staged && !dark ? darken(ground, 0.12) : ground,
+            // What another course's land fades to where one is being made: to light on a light page, or its colour turns muddy.
+            veil: dark ? ground : lit,
             border: lines.border,
             coast: lines.coast,
             // Shallow water is PALER than the open sea, as it is from the air.
             shallows: rgba(lit, 0.35),
-            // The limb darkens toward the SEA's own deep tone, not the page's
-            // neutral: a grey veil over a white planet is what read as dirty. On a
-            // light page that tone is no paler than the land, or a white point is lost there.
-            shadeClear: rgba(limb, 0),
-            shadeDeep: rgba(limb, dark ? 0.55 : 0.18),
+            // The planet's shade is the SEA's own deep tone, not the page's neutral: a
+            // grey veil over a white planet is what read as dirty. `dusk` is the shadow behind it on a light page.
+            dusk: (parseColour(darken(ground, 0.72)) ?? [70, 70, 70]) as [number, number, number],
+            shadeClear: rgba(seaShade, 0),
+            shadeDeep: rgba(seaShade, 0.55),
         };
     }, [dark, themeTint, accent, staged]);
 
@@ -1508,6 +1510,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         ctx.fillStyle = palette.page;
         ctx.fillRect(0, 0, w, h);
         if (dark && !flat) drawAir(ctx, w, h, cx, cy, R, palette.air);
+        else if (!flat) drawFall(ctx, cx, cy, R, palette.dusk);
 
         // ---- the body. Two tones on a radial gradient offset toward the
         // light, and nothing else: the shading says "sphere" and stays out of
@@ -1793,9 +1796,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         /** How present a region is on this frame: search and a traced course
          *  both dim the rest, and multiply rather than replace each other. */
         const presence = new Map<number, number>();
+        const keeps = (r: AtlasRegion) => keepsColour(r.projects[0]?.id, stageRef.current?.course, dark);
         const aside = (id: number) => !!tracedIn && (!tracedIn.has(id) || visits.has(id));
         for (const p of all) {
-            presence.set(p.region.id, (regionMatches(p.region) ? 1 : 0.16)
+            presence.set(p.region.id, (regionMatches(p.region) ? 1 : 0.16) * keeps(p.region)
                 * (aside(p.region.id) ? TRACE_REGION_DIM : 1));
         }
 
@@ -1905,7 +1909,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const colour = stageRef.current?.written && !visits.has(land.id) ? p.region.topics.reduce((n, t) => n + colourOf(t), 0) / Math.max(1, p.region.topics.length) : 1;
             if (dim < 1 || colour < 1) {
                 ctx.globalAlpha = 1;
-                ctx.fillStyle = palette.ground;
+                ctx.fillStyle = keeps(p.region) < 1 ? palette.veil : palette.ground;
                 ctx.fill('evenodd');
             }
             if (dim < 0.01) continue;
@@ -1948,6 +1952,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     const off = traceAt ? !traceAt.has(c.id) : visiting && !stageRef.current?.shown(c.id);
                     // A country it only visits is faded as a whole, and its own city stands on that in its own colour.
                     if (visiting && off) continue;
+                    // Nor do the others' where a course is being made: painted again, they would take back the colour their land gave up.
+                    if (keeps(p.region) < 1 && topic.projectId !== stageRef.current?.course) continue;
                     // Another course's city, in a country the picked one shares
                     // with it: bare ground, so the picked course stands out.
                     const fill = off ? palette.ground : visiting ? ownPaint(topic) : ground.cities.get(c.id) ?? ground.country;
@@ -1994,14 +2000,16 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // The planet's curve, laid OVER the land: a flat colour has no roundness
         // of its own, and a territory that stays as bright at the limb as in the
         // middle reads as a sticker on a ball rather than ground on a planet.
-        const shadeOver = ctx.createRadialGradient(
-            cx - R * 0.35, cy - R * 0.38, R * 0.05, cx, cy, R * 1.05);
-        shadeOver.addColorStop(0, palette.shadeClear);
-        shadeOver.addColorStop(0.55, palette.shadeClear);
-        shadeOver.addColorStop(1, palette.shadeDeep);
         ctx.globalAlpha = 1;
-        ctx.fillStyle = shadeOver;
-        if (!flat) ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+        if (!flat && dark) {
+            const shadeOver = ctx.createRadialGradient(
+                cx - R * 0.35, cy - R * 0.38, R * 0.05, cx, cy, R * 1.05);
+            shadeOver.addColorStop(0, palette.shadeClear);
+            shadeOver.addColorStop(0.55, palette.shadeClear);
+            shadeOver.addColorStop(1, palette.shadeDeep);
+            ctx.fillStyle = shadeOver;
+            ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+        } else if (!flat) drawDusk(ctx, cx, cy, R);
 
         // Borders between territories, then the coastline over them: a border
         // is a line across ground, a coast is where the ground ends, and the
