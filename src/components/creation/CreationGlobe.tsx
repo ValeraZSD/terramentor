@@ -25,7 +25,7 @@ import GlobeMap, { type GlobeMapHandle, type StagePart, type StagePins } from '.
 import { prepareLand } from '../atlas/landBuild';
 import { aimAt, type Look, lookFor } from './globe/globeAim';
 import { answered, askDue, NOT_ASKED } from './globe/globeAsk';
-import { createLights, landedAt, type Named, type Place, placeAt, planetHues } from './globe/globeLights';
+import { createLights, landedAt, type Named, type Place, placeAt, planetHues, UNANSWERED_S } from './globe/globeLights';
 import { type SceneFrame, type SceneMemory, sceneAt } from './sceneState';
 
 /** The planet comes in in this long. */
@@ -57,8 +57,6 @@ const TRIES = 1;
 const BARE_TRIES = 2;
 /** After the run is over a model that does not answer is asked this many times: nothing new is being written. */
 const END_TRIES = 3;
-/** An answer under way when the run ends is waited for this long before the phases are named without it, in seconds. */
-const UNANSWERED_S = 12;
 /** A course that is on the map already is waited for this long before the planet comes in without it. */
 const PATIENCE_MS = 1200;
 /** The planet's lower edge goes out over this many pixels. */
@@ -145,6 +143,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
     const taken = useRef(false);
     /** The end of the run whose last places are here. */
     const complete = useRef<number | null>(null);
+    /** The parts the last answer knew and had no place for. */
+    const unplaced = useRef(new Set<string>());
     /** The run is over and the planet has turned to the whole of it: every phase is named, each once. */
     const whole = useRef(false);
     const began = useRef<number | null>(null);
@@ -325,12 +325,14 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
                     } catch { /* As an answer that is not ready. */ }
                     if (gone) return;
                     if (got?.atlas.off) { live.current.onNone(); return; }
+                    const without = (known?: Set<string>) => { unplaced.current = new Set(missing.filter(id => !has(id) && (!known || known.has(id)))); };
                     if (!got?.ready) {
                         // What has its place already is lit meanwhile.
                         const placed = new Set(got?.atlas.regions?.flatMap(r => r.topics.map(t => t.id)));
                         if (got?.nodes.some(n => placed.has(n.id) && !has(named(n.path)) && (end || !n.waits))) await show(got);
                         if (gone) return;
                         if (end) readPlaces(true);
+                        without();
                         // Nothing of the course has a place yet: the planet turns on until it is asked again.
                         if (!places.current.size && !taken.current) setDrift(true);
                         if (++failed > BARE_TRIES && !places.current.size && ![...nodes.current, ...(got?.nodes ?? [])].some(n => n.waits)) { live.current.onNone(); return; }
@@ -343,6 +345,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
                     }
                     failed = atEnd = 0;
                     await show(got);
+                    without(new Set(got.nodes.map(n => named(n.path))));
                     const waits = new Set(got.nodes.filter(n => n.waits).map(n => named(n.path)));
                     asked = answered(wanted, has, end, missing.length, id => waits.has(id));
                 }
@@ -474,13 +477,21 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
             if (quiet) setDrift(false);
             // With reduced motion nothing moves by itself: a few pictures a second are enough for a fade.
             else if (!moves && (!still.current || t - drawnAt > 50)) { drawnAt = t; painter.current(); }
-            const said = { landed: landedAt(moment), said: moment.said, begun: true };
+            // It is ready when the last light is in, not while the planet is still being lit.
+            const landed = landedAt(moment, places.current, unplaced.current, still.current);
+            const said = { landed, said: moment.said && landed >= moment.done, begun: true };
             const placed = places.current.size > 0, key = [...Object.values(said), placed].join();
             if (key !== told.current) { told.current = key; live.current.onFrame(said, placed); }
         };
         frame = requestAnimationFrame(tick);
         return () => cancelAnimationFrame(frame);
     }, [standing, memory, now, openedAt, resumed, readPlaces]);
+    // The canvases over the planet come back empty too, and not always before its own (`GlobeMap`).
+    useEffect(() => {
+        const stands = standing ? host.current : null, back = () => { globe.current?.redraw(); };
+        stands?.addEventListener('contextrestored', back, true);
+        return () => stands?.removeEventListener('contextrestored', back, true);
+    }, [standing]);
 
     const covered = useMemo(() => {
         if (!env || !box) return [];

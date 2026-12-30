@@ -8,8 +8,8 @@
  *  - the topic in work is a ring that breathes;
  *  - a written topic is lit: a spark flies to it over the ground from the topic
  *    written before, and its light comes on where the spark lands;
- *  - a section and a phase have a place on the land too: its light comes on when the last
- *    of what is under it has landed.
+ *  - a section and a phase have a place on the land too: when the last of what is under it has
+ *    landed, a small dot comes on there. It is no topic, and is not to be counted as one.
  *
  * They have the course's own colour, the one its land is painted in, at a tone that stands off any land
  * (`lightTones`): on a dark page a bright point, on a light one a white point in a ring of the colour.
@@ -53,6 +53,10 @@ const UNDER = 0.6;
 const UNDER_PX = 2;
 /** On a light page a light and its ring reach this far, in pixels at rest. */
 const LAMP = 9.5;
+/** A section's or a phase's mark beside a topic's: the bright points on the land are as many as the page counts. */
+const HEADING = 0.65;
+/** An answer under way is waited for this long, in seconds: then the count goes on without a light, and the phases are named. */
+export const UNANSWERED_S = 12;
 /** The glow of a phase falls to this once another one lights up, in so many seconds: what glows is the phase that is named. */
 const PAST = 0.4;
 const PAST_S = 1.6;
@@ -167,12 +171,13 @@ export function glowOf(landed: { phase: number; land: number }[], now: number, t
     return levels;
 }
 
-/** How many topics the picture shows as written. One without a place counts too: the page's number is the run's. */
-export function landedAt(moment: SceneMoment): number {
-    if (moment.said) return moment.done;
+/** How many topics the picture shows as written: those whose light has landed. One without a place counts too, the
+ *  page's number is the run's: at once when an answer left it `unplaced`, and not later than the wait for an answer. */
+export function landedAt(moment: SceneMoment, places: Map<string, Place>, unplaced: Set<string>, still: boolean): number {
+    const lit = new Map(lightsOf(moment.tree, places, still).map(l => [l.id, l.lit]));
     let n = 0;
     for (const p of moment.tree) for (const s of p.sections) for (const t of s.topics) {
-        if (t.doneAt !== null && moment.now >= t.doneAt + LANDED_S) n++;
+        if (t.doneAt !== null && moment.now >= Math.min(lit.get(t.id) ?? Infinity, t.doneAt + (unplaced.has(t.id) ? 0 : UNANSWERED_S)) + (still ? 0 : LANDED_S)) n++;
     }
     return n;
 }
@@ -321,11 +326,11 @@ export function createLights(look: LightsLook): Lights {
             const up = ease(clamp((now - t.place.at - t.i * STAGGER_S) / RISE_S, 0, 1));
             const flown = still ? now - lit : now - lit - FLIGHT_S;
             const glowed = clamp(flown / (still ? 0.4 : 0.22), 0, 1);
-            const active = m.active?.id === t.id && m.end === null;
+            const active = m.active?.id === t.id && m.end === null, size = t.heading ? HEADING : 1;
             if (glowed < 1 && q.on > 0.01) {
                 // Not written yet: a ring, and the one in work breathes.
                 const breath = active && !still ? 0.5 + 0.5 * Math.sin(now * 3.4) : active ? 1 : 0;
-                const r = (active ? 6.6 + 1.6 * breath : 4.2) * zoom * up;
+                const r = (active ? 6.6 + 1.6 * breath : 4.2 * size) * zoom * up;
                 const shine = () => { if (active) stamp(g, halo, q.x, q.y, (26 + 12 * breath) * zoom, q.on * (0.45 + 0.3 * breath)); };
                 // On a light page the glow would veil the ring.
                 if (!dark) shine();
@@ -346,14 +351,14 @@ export function createLights(look: LightsLook): Lights {
                 const wave = over >= 0 && !still ? Math.exp(-(((over - 0.15 - (t.n / Math.max(1, m.done)) * 1.1) / 0.16) ** 2)) : 0;
                 const a = q.on * glowed;
                 g.globalCompositeOperation = dark ? 'lighter' : 'source-over';
-                stamp(g, halo, q.x, q.y, (24 + 30 * bloom + 18 * wave) * zoom, a * Math.max(glow, bloom, wave) * (0.78 + 0.22 * Math.max(bloom, wave)));
+                stamp(g, halo, q.x, q.y, (24 + 30 * bloom + 18 * wave) * size * zoom, a * Math.max(glow, bloom, wave) * (0.78 + 0.22 * Math.max(bloom, wave)));
                 g.globalCompositeOperation = 'source-over';
-                if (lamp) stamp(g, lamp, q.x, q.y, (LAMP + 5 * bloom + 3.4 * wave) * zoom, a);
+                if (lamp && !t.heading) stamp(g, lamp, q.x, q.y, (LAMP + 5 * bloom + 3.4 * wave) * zoom, a);
                 else {
                     g.globalAlpha = a;
                     g.beginPath();
-                    g.arc(q.x, q.y, (4.4 + 2.4 * bloom + 1.6 * wave) * zoom, 0, 7);
-                    g.fillStyle = core;
+                    g.arc(q.x, q.y, (4.4 + 2.4 * bloom + 1.6 * wave) * size * zoom, 0, 7);
+                    g.fillStyle = t.heading ? line : core;
                     g.fill();
                 }
                 if (bloom > 0.02) {
@@ -362,7 +367,7 @@ export function createLights(look: LightsLook): Lights {
                     g.lineWidth = 1.6 * unit * bloom + 0.3;
                     g.strokeStyle = line;
                     g.beginPath();
-                    g.arc(q.x, q.y, (7 + 34 * (1 - bloom)) * zoom, 0, 7);
+                    g.arc(q.x, q.y, (7 + 34 * (1 - bloom)) * size * zoom, 0, 7);
                     g.stroke();
                 }
             }
@@ -388,7 +393,7 @@ export function createLights(look: LightsLook): Lights {
                     const on = clamp((s.front + 0.12) / 0.16, 0, 1);
                     const head = i === 0;
                     const gone = f > 1 ? 1 - (f - 1) / 0.35 : 1;
-                    stamp(g, head && lamp || spark, s.x, s.y, (head ? 12 : 7 * (1 - i / (TAIL + 2))) * zoom, on * gone * (head ? 1 : 0.55 * (1 - i / TAIL)));
+                    stamp(g, head && !t.heading && lamp || spark, s.x, s.y, (head ? 12 : 7 * (1 - i / (TAIL + 2))) * (t.heading ? HEADING : 1) * zoom, on * gone * (head ? 1 : 0.55 * (1 - i / TAIL)));
                 }
             }
             g.globalCompositeOperation = 'source-over';

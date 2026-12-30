@@ -646,10 +646,11 @@ if (!HEAD) {
 
     section('the page counts what the globe shows');
     await show({ tree: course(3) }, { landed: 1 });
-    check('a topic counts once it has landed', has('Topics: 1 of about 6') && !has('Topics: 3'), dialog().textContent);
+    const filled = () => Number(dialog().querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow'));
+    check('a topic counts once it has landed, and the bar is as far as the count', has('Topics: 1 of about 6') && !has('Topics: 3') && filled() === 17, `${filled()} ${dialog().textContent}`);
     scene.landed = 3;
     await elapse(40);
-    check('...in the frame it lands', has('Topics: 3 of about 6'), dialog().textContent);
+    check('...in the frame it lands', has('Topics: 3 of about 6') && filled() === 50, `${filled()} ${dialog().textContent}`);
     await patchRun({ status: 'complete', tree: course(4) });
     await elapse(40);
     const announced = () => dialog().querySelector('p[role="status"]').textContent;

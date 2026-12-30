@@ -420,6 +420,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     let bar: number | null = null;
     /** At work with no bar to show for it yet: a turning mark says it is alive. */
     let busy = false;
+    /** The words and the bar of the render before: what an end waits with, and what the bar does not go back behind. */
+    const kept = useRef<{ now: ReactNode; bar: number | null }>({ now: null, bar: null });
     /** Ended before the course was whole: what happened, in sentences. */
     let ended: string[] | null = null;
     /** The same for a screen reader: whole at once, not again for each topic that lands. */
@@ -439,7 +441,9 @@ function RunScreen({ run }: { run: CreationRun }) {
         meta = current === 'queued' ? (run.queuePosition != null ? t("Place in line: {{n}}", { n: fmt(run.queuePosition) }) : null)
             // The reason for more time stands in the count's place for a while.
             : [why ?? (building ? count() : null), timeLeft ?? (short ? null : t("Estimating time left…"))].filter(Boolean).join(' · ');
-        bar = building ? progress.track?.share ?? null : null;
+        const share = building ? progress.track?.share ?? null : null;
+        // The topics it stands for are those the count says.
+        bar = share === null || !drawn || !m.total ? share : Math.max(kept.current.bar ?? 0, Math.min(share, landed / m.total.n));
         busy = bar === null && current !== 'queued';
     } else {
         // What did not happen, and why in one sentence; the raw message is in
@@ -456,12 +460,11 @@ function RunScreen({ run }: { run: CreationRun }) {
     }
     // Until the last topics have landed the block keeps the words it had, and the
     // count and the bar go up with them.
-    const kept = useRef({ now, bar });
     if (landing) {
         now = kept.current.now;
         meta = count();
         bar = Math.max(kept.current.bar ?? 0, m.total ? landed / m.total.n : 1);
-    } else kept.current = { now, bar };
+    } else kept.current = { now, bar: drawn ? bar : null };
 
     const foot = runFoot(run, firstLesson === true);
     const retry = canRetry(run);
