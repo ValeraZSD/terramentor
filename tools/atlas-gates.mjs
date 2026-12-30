@@ -235,11 +235,11 @@ check('mastery buckets partition the topics',
     const headed = await read(), on = headed.regions.find(r => r.topics.some(t => t.id === heading)), course = on.projects.find(p => p.id === physics);
     under(nStanding, null); under(stage, heading);
     const deck = (await read()).stats;
-    db.prepare("UPDATE nodes SET status = 'skipped' WHERE id = ?").run(heading);
-    const skipped = (await read()).stats;
-    check('topics are counted, not headings: a deck in stages is one, and a skipped one is not untouched',
+    const mark = (id, status) => db.prepare('UPDATE nodes SET status = ? WHERE id = ?').run(status, id), was = db.prepare('SELECT status FROM nodes WHERE id = ?').get(nStanding).status;
+    mark(heading, 'skipped'); const skipped = (await read()).stats; mark(heading, 'not_started'); mark(nStanding, 'skipped'); under(nStanding, stage); const closed = (await read()).stats; mark(nStanding, was); under(nStanding, null);
+    check('topics are counted, not headings: a deck in stages is one, and a skipped one, or one with a topic closed under a stage, is not untouched',
         headed.stats.mapped === s.mapped + 1 && sum(headed.stats) === s.mapped && headed.stats.proven === s.proven && sum(on.mastery) === on.size - 1 && course.topics === course.count - 1
-        && sum(deck) === s.mapped + 1 && deck.proven === s.proven + 1 && skipped.untouched === s.untouched && skipped.learning === s.learning + 1, JSON.stringify([s, headed.stats, on.mastery, course, deck, skipped]));
+        && sum(deck) === s.mapped + 1 && deck.proven === s.proven + 1 && skipped.untouched === s.untouched && skipped.learning === s.learning + 1 && closed.untouched === s.untouched - 1 && closed.learning === s.learning + 2, JSON.stringify([s, headed.stats, on.mastery, course, deck, skipped, closed]));
     for (const id of [stage, heading]) db.prepare('DELETE FROM nodes WHERE id = ?').run(id);
     await read();
 }

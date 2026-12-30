@@ -944,7 +944,7 @@ function summarise(region, threshold, positions, lineage, namedLabel = null, nam
         if (!m.is_heading) {
             if (m.status === 'completed') proven++;
             // Cards met, or a topic skipped, are not a topic nobody has touched.
-            else if (m.attempts > 0 || m.status === 'in_progress' || sub?.seen > 0 || m.status === 'skipped') learning++;
+            else if (m.attempts > 0 || m.status === 'in_progress' || sub?.seen > 0 || sub?.closed > 0 || m.status === 'skipped') learning++;
             else untouched++;
         }
         masterySum += m.mastery;
