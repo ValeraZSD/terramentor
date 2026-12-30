@@ -603,7 +603,7 @@ section('the preview, and the picture refused');
             loader: { '.css': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
             plugins: [{ name: 'stubs', setup(b) {
                 b.onResolve({ filter: /\/(store|api)$/ }, x => ({ path: x.path.split('/').pop(), namespace: 'stub' }));
-                b.onLoad({ filter: /^store$/, namespace: 'stub' }, () => ({ contents: "const s = { addToast() {}, consumeAnkiImportFile: () => ({ name: 'deck.apkg' }), loadProjects: async () => {}, openProject() {}, a11y: {} }; export const useStore = Object.assign(f => f(s), { getState: () => s });" }));
+                b.onLoad({ filter: /^store$/, namespace: 'stub' }, () => ({ contents: "const s = { projects: [], addToast() {}, consumeAnkiImportFile: () => ({ name: 'deck.apkg' }), loadProjects: async () => {}, openProject() {}, a11y: {} }; export const useStore = Object.assign(f => f(s), { getState: () => s });" }));
                 b.onLoad({ filter: /^api$/, namespace: 'stub' }, () => ({ contents: 'export const api = new Proxy({}, { get: (_, k) => globalThis.__api[k] || (async () => ({})) }); export const newAttemptId = () => "0123456789abcdef";' }));
             } }],
         });

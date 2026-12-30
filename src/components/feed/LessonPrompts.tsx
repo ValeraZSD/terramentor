@@ -29,12 +29,13 @@ import { useTranslation } from 'react-i18next';
 type PreQuestion = NonNullable<FeedLessonCard['preQuestions']>[number];
 
 /** One question asked before the part: no verdict and no key, the part is the answer. */
-function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, flagAbove }: {
+function PreQuestionItem({ item, nodeId, nodeTitle, projectId, value, onChange, flagAbove }: {
     item: PreQuestion;
     /** The flag is already on the "Before you read" line (the only question). */
     flagAbove: boolean;
     nodeId: number;
     nodeTitle: string;
+    projectId: number;
     value: string;
     onChange: (v: string) => void;
 }) {
@@ -63,7 +64,7 @@ function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, flagAbove }
                 </div>
                 {reported
                     ? <p className="text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
-                    : <AnswerInput question={item.question} value={value} onChange={onChange} result={null} />}
+                    : <AnswerInput question={item.question} projectId={projectId} value={value} onChange={onChange} result={null} />}
             </div>
         </ReportScope>
     );
@@ -136,6 +137,7 @@ export function PreQuestions({ card, onDone }: { card: FeedLessonCard; onDone: (
                     item={p}
                     nodeId={card.nodeId}
                     nodeTitle={card.nodeTitle}
+                    projectId={card.projectId}
                     value={drafts[i]}
                     onChange={v => setDrafts(d => d.map((x, j) => (j === i ? v : x)))}
                     flagAbove={!!loneRef}

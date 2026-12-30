@@ -261,3 +261,25 @@ export function parseSpeechMarks(rawColumn) {
             voices: Number.isInteger(m.voices) && m.voices >= 1 && m.voices <= MAX_VOICES ? m.voices : 1,
         }));
 }
+
+/** The name of a clip the server voice made (server/spokenLines.js). The whole
+ *  name, so a person's own "voice-memo.mp3" is never taken for one. */
+const VOICE_CLIP = /^voice-[A-Za-z-]+-[0-9a-f]{12}\.\w+$/;
+
+/**
+ * A `media` column after the card's text changed: the server voice's clip of a
+ * line the card no longer has goes, since it would still say the old words.
+ * @param {string | null} raw @param {CardText} next the card as it now reads
+ * @returns {string | null}
+ */
+export function dropStaleVoice(raw, next) {
+    if (!raw?.includes('voice-')) return raw;
+    let media;
+    try { media = JSON.parse(raw); } catch { return raw; }
+    const lines = new Set(cardLines(next).map(lineKey));
+    const fits = (/** @type {{ name?: string, at?: string }} */ m) => !VOICE_CLIP.test(String(m?.name ?? '')) || lines.has(lineKey(m.at));
+    const had = [media?.front ?? [], media?.back ?? []];
+    const [front, back] = had.map(side => side.filter(fits));
+    if (front.length === had[0].length && back.length === had[1].length) return raw;
+    return front.length || back.length ? JSON.stringify({ ...media, front, back }) : null;
+}

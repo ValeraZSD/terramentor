@@ -15,6 +15,8 @@ app.get('/api/projects/:id/offline', (req, res) => {
         // A device asks after every connection: the course it has is most often this one.
         if (req.get('If-None-Match') === made.tag) return res.status(304).end();
         res.locals.sayLength = true;
+        // So that the download says how far it is from its first bytes on.
+        res.setHeader('X-Files-Length', String(made.filesBytes));
         res.json(made.copy);
     } catch (err) {
         res.status(500).json(errorBody(err));

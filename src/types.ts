@@ -37,6 +37,10 @@ export interface DeckData {
     newAvailable: number;
     newRemaining: number;
     newPerDay: number;
+    /** Cards that can be asked here, due or not. */
+    askable: number;
+    /** New or due, but the picture or sound they ask with stayed on the computer (a downloaded course). */
+    behind: number;
     introducedToday: number;
     reviewed: number;
     /** Studied cards forgotten at least once. Not "retention": true retention
@@ -132,6 +136,8 @@ export interface Project {
     /** When a topic was last closed (ISO), null before the first: the Finished
      *  list's date and order. */
     last_done_at?: string | null;
+    /** About what its pictures and sounds weigh. */
+    files_bytes?: number;
     /** How much of the project is DONE, 0–1: a closed topic counts 1, a topic
      *  whose content is cards counts the share of them met, every topic weighs
      *  the same (`server/progress.js`). This is the ONLY number drawn as a
@@ -2267,6 +2273,8 @@ export interface TopicCards {
     waiting: number;
     /** The cards answered Again today. */
     missed: number[];
+    /** Of a downloaded course: those whose picture or sound stayed on the computer. */
+    behind?: number;
     /** On a course's stream: the topic's name. */
     title?: string;
 }

@@ -8,6 +8,7 @@
 // keeps it for the next start.
 import startSqlite from '@sqlite.org/sqlite-wasm';
 import schema from 'engine:schema';
+import { filesStayBehind, frontHere } from '../../../server/cardFiles.js';
 import { driverOf } from './driver.js';
 import { use } from './database.js';
 import { NUMBERED_FROM } from './reads.js';
@@ -58,11 +59,12 @@ const besides = ({ course: { id }, courses, library, counted }) => ({ course: { 
 
 /**
  * Start: `wasm` is SQLite's file, `copies` the downloads as the server sent
- * them, or `filled` what an earlier start made of the same ones. Resolves with
+ * them, or `filled` what an earlier start made of the same ones; `files`, the
+ * pictures and sounds that are on this device, by name. Resolves with
  * `answer`, the function that answers a request (dispatch.js), and with
  * `filled` when it had to make it and there was memory for one more of them.
  */
-export async function startEngine({ wasm, copies, filled }) {
+export async function startEngine({ wasm, copies, filled, files = [] }) {
     globalThis.sqlite3ApiConfig = { disable: NO_FILES };
     const Database = driverOf(await sqliteOf(wasm));
     const db = new Database(filled?.bytes);
@@ -79,6 +81,10 @@ export async function startEngine({ wasm, copies, filled }) {
         // Before the study code sees it, and before any answer: those are given to every start again.
         try { made = { bytes: db.serialize(), about: JSON.stringify(about) }; } catch (err) { console.error('[study engine] what it has filled could not be handed out:', err); }
     }
+    // A card that asks with a picture or a sound that is not here waits (cardFiles.js).
+    const kept = new Set(files), has = (hash) => kept.has(hash);
+    db.function('files_here', (media) => (frontHere(media, has) ? 1 : 0));
+    filesStayBehind(has);
     use(db);
     const { dispatcher } = await import('./dispatch.js');
     const here = new Set(about.map(c => c.course.id));

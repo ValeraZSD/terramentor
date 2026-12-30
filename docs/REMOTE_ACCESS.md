@@ -159,7 +159,9 @@ of it, and has the switch, *Automatic downloads*. A course you stop or remove
 stays away until you choose *Download* there or in its menu on the Courses page,
 or turn *Automatic downloads* off and on again. That menu is also how a browser
 tab gets a course. Nothing new is downloaded by itself while Android's Data Saver
-is on or the phone has no room.
+is on or the phone has no room. A course brings the pictures and sounds of its
+cards and lessons; one that comes by itself leaves them for later while the phone
+says it is on mobile data (an iPhone does not say).
 
 The cards on the Courses page say nothing of downloads that need nothing from
 you. While the phone cannot reach the computer, a course it does not have is grey

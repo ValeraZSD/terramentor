@@ -856,7 +856,7 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
     // computer meanwhile, and one of those is on the screen. `again`: the
     // review is opened anew with that rating still waiting.
     const five = [9, 10, 11, 12, 13].map(id => ({ ...FC, id, front: `card ${id}` }));
-    const DECK = { project: { id: 1, name: 'Dutch', color: '#3b82f6', icon: '', kind: 'deck', description: '' }, totals: { new: 0, learning: 0, young: 5, mature: 0, relearning: 0, cards: 5 }, dueReviews: 5, newAvailable: 0, newRemaining: 0, newPerDay: 20, introducedToday: 0, reviewed: 5, lapsed: 0, seen: 5, forecast: { days: [], beyond: 0 }, stages: [], matureDays: 21, currentStageId: null, desiredRetention: 0.9 };
+    const DECK = { project: { id: 1, name: 'Dutch', color: '#3b82f6', icon: '', kind: 'deck', description: '' }, totals: { new: 0, learning: 0, young: 5, mature: 0, relearning: 0, cards: 5 }, askable: 5, dueReviews: 5, newAvailable: 0, newRemaining: 0, newPerDay: 20, introducedToday: 0, reviewed: 5, lapsed: 0, seen: 5, forecast: { days: [], beyond: 0 }, stages: [], matureDays: 21, currentStageId: null, desiredRetention: 0.9 };
     const path = view === 'due' ? '/api/projects/1/flashcards/due' : '/api/projects/1/deck/queue';
     const reply = (cards) => json(view === 'due' ? cards : { cards, counts: DECK, reviews: cards.length, fresh: 0 });
     const there = five.filter(card => [11, 13].includes(card.id));
@@ -965,6 +965,154 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
     }
 }
 {
+    // Pictures are not in a download: a run under way asks no more of those cards once the computer is gone.
+    const HERE = { 'terramentor.courses': JSON.stringify([{ uuid: 'c1', id: 1, name: 'Dutch', tag: 't', at: 0, size: 1 }]) };
+    const shown = { front: [{ hash: 'a'.repeat(64), kind: 'image' }], back: [] };
+    const run = [FC, { ...FC, id: 31, front: '', back: 'a bone', media: JSON.stringify(shown) }, { ...FC, id: 32, front: 'de trein', back: 'the train' }];
+    for (const [name, storage, wants] of [['of a course kept here', HERE, ['de fiets', 'de trein']], ['with no course kept here', {}, ['de fiets', '', 'de trein']]]) {
+        for (const [where, view] of [['topic', 'FlashcardView'], ['day', 'GlobalFlashcardReview']]) {
+            const p = page({ storage, routes: Object.fromEntries(run.map(c => [`/api/ai/flashcards/${c.id}`, () => json(c)])) });
+            const m = p.mount(p.h(p.g.M[view], { flashcards: run, fetchCards: async () => run, onClose() { }, onDelete() { } }));
+            await p.wait();
+            await p.goAway();
+            await p.wait(60);
+            const body = p.w.document.body, asked = [];
+            for (let i = 0; i < 6 && !/Session complete|All caught up|reviewed/i.test(body.textContent); i++) {
+                asked.push(run.find(c => c.front && body.textContent.includes(c.front))?.front ?? '');
+                await p.click(p.buttons(body, 'Reveal answer')[0] ?? body.querySelector('[data-card-plate]'));
+                await p.wait();
+                await p.click(ratingButtons(body)[2]);
+                await p.wait(60);
+            }
+            check(`the computer goes in a run of a ${where}, ${name}: ${wants.length} cards are asked`, asked.join('|') === wants.join('|'), `${asked.join('|')}; ${m.host.textContent.slice(0, 160)}`);
+            p.close();
+        }
+    }
+}
+{
+    const storage = { 'terramentor.courses': JSON.stringify([{ uuid: 'c1', id: 1, name: 'Dutch', tag: 't', at: 0, size: 1, holds: { topics: 1, lessons: 1, files: true } }]) };
+    const picture = (id) => ({ ...FC, id, front: '', back: `bone ${id}`, media: JSON.stringify({ front: [{ hash: 'a'.repeat(64), kind: 'image' }], back: [] }) });
+    const NEED = /waits? for your computer/;
+    {
+        const p = page({ storage, routes: { '/api/ai/flashcards/9': () => json(FC) } });
+        const cards = [picture(41), FC].map(card => ({ key: `fc-${card.id}`, kind: 'flashcard', isNew: false, card }));
+        p.g.useStore.setState({ feedCards: cards, feedLoading: false, feedExhausted: true, feedHeader: { date: '2026-12-02', stats: STATS, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null }, feedScope: null, projects: [{ id: 1, name: 'Dutch', color: '#3b82f6' }] });
+        const f = p.mount(p.h(p.g.M.FeedView, { breaks: { data: null } })), plates = () => p.buttons(f.host, 'Reveal answer').length;
+        await p.wait();
+        const seen = [plates()];
+        await p.goAway();
+        seen.push(plates());
+        check('...and says what it waits for, in its place', NEED.test(f.host.querySelectorAll('[data-card-plate]')[0].textContent), f.host.textContent.slice(0, 200));
+        await p.comeBack();
+        seen.push(plates());
+        await p.click(p.buttons(f.host, 'Reveal answer')[0]);
+        await p.goAway();
+        await p.click(f.host.querySelector('[data-card-plate]'));
+        seen.push(plates());
+        check('a feed page that holds a picture card: it is not asked while the computer is gone, one turned already can be turned back', seen.join() === '2,1,2,2', seen.join());
+        p.close();
+    }
+    const topic = (total, behind = 3) => (g) => { g.useStore.setState({ feedCards: [], feedLoading: false, feedExhausted: true, feedScope: { kind: 'node', id: 5 }, feedTopicCards: { nodeIds: [5], total, waiting: 0, missed: [], behind } }); return [g.M.FeedView, { studyNodeId: 5, breaks: { data: null } }]; };
+    for (const [what, path, said, view, title = /The cards left here wait for your computer/, not = /Study ahead|Waiting for your feed|on its own day/] of [
+        ['a topic', '', {}, topic(0)],
+        ['a topic with word cards for another day', '', {}, topic(2)], ['a topic with no picture', '', {}, topic(2, 0), /No card of this topic is due today/, /wait for your computer|Waiting for your feed/],
+        ['a deck', '/api/projects/1/deck', { project: { id: 1, name: 'Bones', kind: 'deck' }, totals: { new: 3, learning: 0, young: 0, mature: 0, cards: 3 }, askable: 0, behind: 3, dueReviews: 0, newAvailable: 0, newRemaining: 0, newPerDay: 20, introducedToday: 0, reviewed: 0, seen: 0, forecast: { days: [], beyond: 0 }, stages: [], matureDays: 21, desiredRetention: 0.9 }, (g) => [g.M.CardsPanel, { projectId: 1 }]],
+    ]) {
+        const p = page({ storage });
+        p.g.setDeviceReplies((url, init, network) => { if (p.net.mode !== 'gone' || new URL(url, 'http://localhost/').pathname !== path) return network(); const res = json(said); res.headers.set('x-study-engine', '1'); return Promise.resolve(res); });
+        await p.goAway();
+        const m = p.mount(p.h(...view(p.g)));
+        await p.wait();
+        const text = m.host.textContent;
+        check(`${what} says what its cards of today wait for, and offers none`, title.test(text) && !not.test(text), text.slice(0, 200));
+        p.close();
+    }
+    {
+        // The whole topic asks with pictures: the run under way stays, with its own end.
+        const cards = [picture(51), picture(52)];
+        const p = page({ storage, routes: { '/api/ai/flashcards/5': () => json(cards), '/api/ai/quizzes/5': () => json([]), '/api/ai/flashcards/51': () => json(cards[0]) } });
+        const m = p.mount(p.h(p.g.M.StudyTools, { nodeId: 5, topicTitle: 'Bones' }));
+        await p.wait();
+        await p.click(p.buttons(m.host, 'Study')[0] ?? [...m.host.querySelectorAll('button')].find(b => /^(Study|Practise)/.test(b.textContent.trim())));
+        await p.wait();
+        const body = p.w.document.body;
+        await p.click(p.buttons(body, 'Reveal answer')[0] ?? body.querySelector('[data-card-plate]'));
+        await p.wait();
+        const before = ratingButtons(body).length;
+        await p.goAway();
+        const after = ratingButtons(body).length;
+        await p.click(ratingButtons(body)[0]);
+        await p.wait(60);
+        check('the computer goes in a run of pictures alone: the card on the screen is missed, and does not come back', before === 4 && after === 4 && /Session complete/.test(body.textContent) && NEED.test(body.textContent) && p.kept().length === 1, `${before} ${after}; ${body.textContent.slice(0, 200)}`);
+        p.close();
+    }
+    for (const view of ['FlashcardView', 'GlobalFlashcardReview']) for (const [what, run, first, now = ''] of [
+        ['as a rating is on its way', [FC, picture(71), { ...FC, id: 72, front: 'de trein' }], 2],
+        ['with a missed picture still to come back', [picture(71), FC, { ...FC, id: 72, front: 'de trein' }], 0],
+        ...(view === 'FlashcardView' ? [['with a missed one that has words by now', [picture(71), FC], 0, 'het huis']] : []),
+    ]) {
+        const ladder = { ...picture(71), front: now, state: 3, lapses: 1, last_reviewed: new Date().toISOString(), next_review: new Date(Date.now() + 60_000).toISOString() };
+        let fail = null;
+        const routes = Object.fromEntries(run.map(c => [`/api/ai/flashcards/${c.id}`, () => json(c.id === 71 ? ladder : c)]));
+        if (first === 2) routes['/api/ai/flashcards/9'] = () => new Promise((_, no) => { fail = () => no(new TypeError('Failed to fetch')); });
+        const p = page({ storage, routes });
+        p.mount(p.h(p.g.M[view], { flashcards: run, fetchCards: async () => run, onClose() { }, onDelete() { } }));
+        await p.wait();
+        const body = p.w.document.body, asked = [];
+        const rate = async (n) => {
+            asked.push(run.find(c => c.front && body.textContent.includes(c.front))?.id ?? 71);
+            await p.click(p.buttons(body, 'Reveal answer')[0] ?? body.querySelector('[data-card-plate]'));
+            await p.wait();
+            await p.click(ratingButtons(body)[n]);
+            await p.wait(60);
+        };
+        await rate(first);
+        await p.goAway();
+        fail?.();
+        for (let i = 0; i < 100 && !ratingButtons(body).some(b => !b.disabled) && !p.buttons(body, 'Reveal answer').length && !/Session complete/.test(body.textContent); i++) await p.wait(100);
+        await p.wait();
+        for (let i = 0; i < 6 && !/Session complete/.test(body.textContent); i++) await rate(2);
+        check(`${view}: the computer goes ${what}, and no picture is asked`, asked.join() === (now ? '71,9,71' : first ? '9,72' : '71,9,72') && /Session complete/.test(body.textContent) && /wait for your computer/.test(body.textContent) === !!first, `${asked}; ${body.textContent.slice(0, 200)}`);
+        p.close();
+    }
+    {
+        const cards = [picture(71), picture(73), FC], p = page({ storage, routes: Object.fromEntries([picture(71), picture(73), FC].map(c => [`/api/ai/flashcards/${c.id}`, () => json(c)])) });
+        p.mount(p.h(p.g.M.GlobalFlashcardReview, { fetchCards: async () => cards, onClose() { } }));
+        await p.wait();
+        const body = p.w.document.body, stays = [], look = async () => { await p.wait(60); stays.push(!/de fiets|Session complete/.test(body.textContent)); };
+        const press = async (words) => { await p.click(p.buttons(body, words)[0]); await p.wait(60); };
+        await p.g.act(async () => { p.g.useItemReports.getState().setReport('card:71', { id: 1, ref: 'card:71', reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+        await press('Next card');
+        await p.goAway();
+        await look();
+        await press('Reveal answer');
+        await p.click(ratingButtons(body)[2]);
+        await look();
+        await press('Undo the last rating');
+        await p.g.act(async () => { p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true })); });
+        await look();
+        check('the computer goes after a picture card was passed: the one on the screen stays, also when an undo brings it back and it is turned again', stays.join() === 'true,false,true' && !ratingButtons(body).some(b => b.tabIndex === 0), `${stays}; ${body.textContent.slice(0, 200)}`);
+        p.close();
+    }
+    for (const [what, fetched, wants] of [['of nothing', [], 0], ['with one picture card missed', [picture(61)], 1]]) {
+        const p = page({ storage, routes: { '/api/ai/flashcards/61': () => json(picture(61)) } });
+        p.mount(p.h(p.g.M.GlobalFlashcardReview, { fetchCards: async () => fetched, onClose() { } }));
+        await p.wait();
+        const body = p.w.document.body;
+        for (let i = 0; i < 6 && ratingButtons(body).length + p.buttons(body, 'Reveal answer').length; i++) {
+            await p.click(p.buttons(body, 'Reveal answer')[0]);
+            await p.wait();
+            await p.click(ratingButtons(body)[i ? 2 : 0]);
+            await p.wait(60);
+        }
+        const offered = () => [...body.querySelectorAll('button')].filter(b => /you missed/.test(b.textContent)).length;
+        const online = offered();
+        await p.goAway();
+        check(`a session ${what}: without the computer nothing says that all is up to date, nor offers a picture`, online === wants && offered() === 0 && !/up to date/.test(body.textContent) && (wants > 0 || NEED.test(body.textContent)), `${online} ${offered()}; ${body.textContent.slice(0, 260)}`);
+        p.close();
+    }
+}
+{
     // The end of the stream of every course: a device with some of them does not say that there is nothing left.
     const LEFT = "That's everything for now — come back later or open a course to go deeper.";
     const HERE = "That's everything for now from the courses on this device. Your other courses are on your computer.";
@@ -999,6 +1147,13 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
     await p.click(p.buttons(list.host, 'Save')[0]);
     await p.wait();
     const put = p.sent('/api/resources/3', 'PUT');
+    const opens = [];
+    for (const [text, settings] of [['Lenses', {}], ['https://optics.example', {}], ['https://optics.example', { lesson_reads_links: 'false' }], ['https://optics.example', { ai_enabled: 'false' }]]) {
+        p.net.routes['/api/settings'] = () => json(settings);
+        for (const typed of ['', text]) { p.typeInto(list.host.querySelector('input[placeholder^="Paste"]'), typed); await p.wait(); }
+        opens.push(list.host.textContent.includes('opens this page once'));
+    }
+    check('a link typed is said to be opened, and only where it is', opens.join() === 'false,true,false,false', opens.join());
     check('a link renamed: its new name is sent, not the address and kind the screen had', put.length === 1 && JSON.stringify(put[0].body) === '{"title":"A better grammar"}', JSON.stringify(put.map(r => r.body)));
     list.done();
     p.mount(p.h(p.g.M.FlashcardEditor, { card: FC, onClose() { }, onSaved() { }, onDeleted() { } }));

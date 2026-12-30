@@ -1138,7 +1138,7 @@ export const api = {
     removeSearchProvider: (id: string) => request<{ success: boolean }>(`/search-providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
     // Projects
-    getProjects: () => request<Project[]>('/projects'),
+    getProjects: (own = false) => request<Project[]>('/projects', { own }),
 
     /** Just the ids that are mid-generation. The whole project list runs to hundreds
      *  of kB on a large library and this answer is a few bytes, which is the difference
@@ -1240,6 +1240,8 @@ export const api = {
     // Resources
     getResources: (nodeId: number) => request<Resource[]>(`/nodes/${nodeId}/resources`),
     createResource: (resData: Partial<Resource>) => request<Resource>('/resources', { method: 'POST', body: JSON.stringify(resData) }),
+    /** Name a pasted link by its page's title; the row comes back as it was when that cannot be told. */
+    nameResource: (id: number) => request<Resource>(`/resources/${id}/title`, { method: 'POST' }),
     updateResource: (id: number, updates: Partial<Resource>) => request<Resource>(`/resources/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
     deleteResource: (id: number) => request<{ success: boolean }>(`/resources/${id}`, { method: 'DELETE' }),
     reorderResources: (resourceIds: number[]) => request<{ success: boolean }>('/resources/reorder', { method: 'PUT', body: JSON.stringify({ resourceIds }) }),
@@ -2785,7 +2787,7 @@ export const api = {
         }),
     /**
      * A course to keep on this device (src/offline/courses.ts): its text, its size in bytes and its tag; null when it is
-     * still as `tag` says. No screen waits for it. `onShare`: how much of it has come, 0 to 1.
+     * still as `tag` says. No screen waits for it. `onShare`: how much of it has come, its pictures and sounds included, 0 to 1.
      */
     getCourseCopy: (id: number, tag?: string, { signal, onShare }: { signal?: AbortSignal; onShare?: (share: number) => void } = {}): Promise<{ text: string; size: number; tag: string } | null> =>
         sendRequest<{ text: string; size: number; tag: string }>(`/projects/${id}/offline`, {
@@ -2793,7 +2795,7 @@ export const api = {
             timeout: 120_000,
             signal,
             read: async (res, alive) => {
-                const whole = Number(res.headers.get('X-Body-Length'));
+                const whole = Number(res.headers.get('X-Body-Length')), files = Number(res.headers.get('X-Files-Length')) || 0;
                 const pieces = res.body!.getReader(), decoder = new TextDecoder();
                 let text = '', size = 0;
                 for (;;) {
@@ -2802,7 +2804,7 @@ export const api = {
                     alive();
                     size += value.length;
                     text += decoder.decode(value, { stream: true });
-                    if (whole > 0) onShare?.(Math.min(size / whole, 1));
+                    if (whole > 0) onShare?.(Math.min(size, whole) / (whole + files));
                 }
                 return { text: text + decoder.decode(), size, tag: res.headers.get('ETag') ?? '' };
             },
@@ -3140,7 +3142,7 @@ export const api = {
     },
 
     commitAnkiImport: (body: {
-        stagingId: string; projectName: string; swapFrontBack: boolean; keepSchedule: boolean;
+        stagingId: string; projectName: string; icon: string; color: string; swapFrontBack: boolean; keepSchedule: boolean;
         includeMedia?: boolean;
     }) => request<AnkiImportResult>('/import/anki/commit', {
         method: 'POST',
@@ -3152,7 +3154,7 @@ export const api = {
 
     /** A deck from a pasted word list; a model's meanings and sentences follow as a task. */
     createWordListDeck: (body: {
-        name: string; text: string; wordLanguage?: string | null; translateTo?: string; examples: boolean;
+        name: string; text: string; icon: string; color: string; wordLanguage?: string | null; translateTo?: string; examples: boolean;
     }) => request<import('./types').WordListDeckResult>('/decks/word-list', {
         method: 'POST',
         body: JSON.stringify(body),

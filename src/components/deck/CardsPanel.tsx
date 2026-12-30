@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-    Play, Loader2, CheckCircle2, Settings2, CalendarDays, FastForward, Layers, ListOrdered, BookOpen, Plus,
+    Play, Loader2, CheckCircle2, Settings2, CalendarDays, FastForward, Layers, ListOrdered, BookOpen, MonitorOff, Plus,
 } from 'lucide-react';
 import { api } from '../../api';
 import { DashboardSection } from '../dashboard/DashboardSection';
+import { useReloadWithAnswers } from '../LoadFailed';
 import { useStore } from '../../store';
 import type { DeckData, DeckStage } from '../../types';
 import GlobalFlashcardReview from '../GlobalFlashcardReview';
@@ -18,7 +19,7 @@ import DeckStages from './DeckStages';
 import WordListWaiting from './WordListWaiting';
 import { RetentionButton, RetentionEditor } from './RetentionTarget';
 import { fmt } from './deckPalette';
-import { sameSource } from '../../offline/fromDevice';
+import { fromDevice, sameSource } from '../../offline/fromDevice';
 import { useTranslation } from 'react-i18next';
 import MarkedText, { marked } from '../ui/MarkedText';
 
@@ -140,6 +141,8 @@ export default function CardsPanel({
         seenReloadKey.current = reloadKey;
         void load({ silent: true });
     }, [reloadKey, load]);
+    // With no such page around it, a deck this device counted is counted again once the computer is back.
+    useReloadWithAnswers(false, reloadKey === undefined && fromDevice(deck), () => { if (reloadKey === undefined) return load({ silent: true }); });
     // This deck's card tasks starting or ending (a word-list run, one a model
     // connection started): read the deck again, so its waiting line and Continue
     // show once the run stops, and the line hides while one runs. Its percent
@@ -253,21 +256,23 @@ export default function CardsPanel({
     );
 
     // Nothing owed today: what is true instead, and the way to study anyway.
-    const nothingOwed = (
+    const nothingOwed = (waiting: string) => (
         <>
             <p className="text-sm text-slate-600 dark:text-slate-300">
-                {nothingLeftEver
+                {deck.behind > 0
+                    ? waiting
+                    : nothingLeftEver
                     ? t("Nothing is due and there are no new cards left to meet. The forecast below says when the deck comes back.")
                     : deck.introducedToday > 0
                         ? t("{{n}} new cards met today, and nothing else is due. Come back tomorrow.", { count: deck.introducedToday, n: fmt(deck.introducedToday) })
                         : t("Nothing is due right now.")}
             </p>
-            {/* Offered whenever the deck still holds ANYTHING — new
-                cards to meet or reviews that have not come round
-                yet. Gating this on `totals.new > 0` alone would
+            {/* Offered whenever the deck still holds ANYTHING that can
+                be asked here — new cards to meet or reviews that have
+                not come round yet. Gating this on `totals.new > 0` alone would
                 leave a deck with every card in rotation and
                 nothing due until Thursday impossible to open. */}
-            {(deck.totals.new > 0 || deck.totals.cards > 0) && (
+            {deck.askable > 0 && (
                 <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
                     <Button
                         variant="neutral"
@@ -305,7 +310,7 @@ export default function CardsPanel({
                                 </Button>
                             </ActionLine>
                         </div>
-                    ) : nothingOwed}
+                    ) : nothingOwed(t("Cards that ask with a picture or a sound wait for your computer."))}
                     <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-700">
                         <DeckBar totals={deck.totals} matureDays={deck.matureDays} />
                     </div>
@@ -370,8 +375,8 @@ export default function CardsPanel({
                 icon centred over the text where every other section has a
                 20px one beside its title. */}
             <DashboardSection
-                icon={owed > 0 ? BookOpen : CheckCircle2}
-                title={owed > 0 ? t("Cards today") : nothingLeftEver ? t("Every card is in rotation") : t("Done for today")}
+                icon={owed > 0 ? BookOpen : deck.behind > 0 ? MonitorOff : CheckCircle2}
+                title={owed > 0 ? t("Cards today") : deck.behind > 0 ? t("The cards left here wait for your computer") : nothingLeftEver ? t("Every card is in rotation") : t("Done for today")}
             >
                 {owed > 0 ? (
                     <>
@@ -403,7 +408,7 @@ export default function CardsPanel({
                     </>
                 ) : (
                     <div>
-                        {nothingOwed}
+                        {nothingOwed(t("They ask with a picture or a sound. You can study them once your computer can be reached."))}
                         {dials}
                     </div>
                 )}
