@@ -3,8 +3,9 @@
 // what has been answered here since. The engine (engineClient.ts) opens them.
 //
 // Which courses is a short list beside their texts, in IndexedDB and written
-// with them. A course is on it only once all it needs is on the device: the app,
-// the engine's files, its text. A page asks for the list before it can wait for
+// with them. A course is on it only once it can be opened: the app, the engine's
+// files and its text are on the device. Its pictures and sounds follow
+// (media.ts). A page asks for the list before it can wait for
 // anything, so localStorage mirrors it. Chromium writes that up to a minute
 // late, and a browser killed before then starts with an older mirror, or none:
 // each page holds it against the disk once (`listKnown`).
@@ -21,6 +22,7 @@ import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { sendWaiting, setJournal } from './answerSender';
 import { answersRead, type WaitingAnswer } from './answerStore';
 import { diskOf, isFull, setMakeRoom, withRoom } from './disk';
+import { countFiles, dropFiles, fetchFiles, lookForFiles, MEDIA, metered, within, type FileList, type FilesHere } from './media';
 
 export interface HeldCourse {
     uuid: string;
@@ -35,6 +37,8 @@ export interface HeldCourse {
     size: number;
     /** What the learner has with it (`holds` in server/offlineCopy.js). */
     holds?: { topics: number; lessons: number; files: boolean };
+    /** Its pictures and sounds, as far as they are here. None said: it has not been asked about since there were any to say. */
+    files?: FilesHere;
 }
 
 /** A course of the library as the list of courses shows one that is not here. */
@@ -45,6 +49,8 @@ export type NotKept = 'unsupported' | 'room' | 'newer';
 export class NotKeptError extends Error {
     constructor(readonly reason: NotKept) { super(`The course was not kept on this device: ${reason}`); }
 }
+/** Are some of its pictures or sounds not on this device? */
+export const lacksFiles = (c: HeldCourse): boolean => (c.files ? c.files.left > 0 : !!c.holds?.files);
 /** While the computer was asked about it, this course was taken off the device. */
 export class TakenOff extends Error { }
 
@@ -69,6 +75,9 @@ type Stores = (name: string) => IDBObjectStore;
 
 const disk = diskOf('terramentor-courses', { copies: 'uuid', courses: 'uuid', state: 'name', journal: 'id' }, 20_000);
 const SHUT_ROW = 'shut', NAMES_ROW = 'names';
+/** Beside them, the files each course shows (`files` of its copy). */
+const FILES_ROW = 'files:';
+interface Listed { name: string; list: FileList }
 /**
  * The engine's database as the copies have filled it, for the next start to open
  * (src/offline/engine/engine.js). It goes in the same write as any copy that
@@ -230,7 +239,7 @@ const change = (act: (s: Stores) => void, kept?: string): Promise<boolean> => wr
 });
 
 /** A device that keeps no course opens no database. */
-const anyHere = async () => heldCourses().length > 0 || ('caches' in window && await caches.has(FILES));
+const anyHere = async () => heldCourses().length > 0 || ('caches' in window && (await caches.has(FILES) || await caches.has(MEDIA)));
 
 let mended = false;
 /** Put an older mirror right, once a page, and finish a signing out. Rejects when the disk cannot be read. */
@@ -306,7 +315,33 @@ export const keptHere = (id: number): boolean => coursesOpen() && heldCourses().
 
 /** The files are for the courses that are here. In one's turn, or they would go from under a download. */
 async function clearFiles(): Promise<void> {
-    if (!heldCourses().length) await caches.delete(FILES);
+    if (heldCourses().length) return;
+    await caches.delete(FILES);
+    await dropFiles();
+}
+
+const listOf = async (uuid: string): Promise<FileList> =>
+    (await disk?.('readonly', ['state'], s => s('state').get(FILES_ROW + uuid) as IDBRequest<Listed | undefined>))?.list ?? [];
+
+/**
+ * Let go of the files that no course here shows. In the courses' turn, or one that
+ * a new download counts as here would go from under it. Which are here is looked
+ * up first: a course's list is written before any of its files.
+ */
+async function sweepFiles(): Promise<void> {
+    try {
+        if (!heldCourses().length) return await dropFiles();
+        const there = await lookForFiles();
+        if (!there.size) return;
+        let held: IDBRequest<IDBValidKey[]> | undefined;
+        const rows = await disk?.('readonly', ['courses', 'state'], (s) => {
+            held = s('courses').getAllKeys();
+            return s('state').getAll(IDBKeyRange.bound(FILES_ROW, `${FILES_ROW}\uffff`)) as IDBRequest<Listed[]>;
+        });
+        if (!rows) return;
+        const names = new Set(held!.result.map(uuid => FILES_ROW + String(uuid)));
+        await dropFiles(new Set(rows.filter(r => names.has(r.name)).flatMap(r => r.list.map(([hash]) => hash))), there);
+    } catch (e) { console.error('[courses] pictures no course shows are still here:', e); }
 }
 
 /** How a screen follows a download: called once it is this one's turn, and then with how much is here, 0 to 1. */
@@ -322,15 +357,6 @@ export const canKeep = (): boolean => !phoneApp() && !!disk && !!engineFiles() &
 
 /** How long the computer may be silent about one of them, which would hold up every tab. */
 const FILE_MS = 120_000;
-/** Ends with `signal`, or after `ms`. (`AbortSignal.any` is younger than some phones.) */
-function within(ms: number, signal?: AbortSignal): AbortSignal {
-    const ends = new AbortController();
-    for (const s of [AbortSignal.timeout(ms), signal]) {
-        if (s?.aborted) ends.abort(s.reason);
-        s?.addEventListener('abort', () => ends.abort(s.reason), { once: true });
-    }
-    return ends.signal;
-}
 /** What `work` comes to, or `signal`: for work that cannot be told to end, and ends unheard. */
 function heardUntil<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
     if (!signal) return work;
@@ -437,24 +463,35 @@ async function fetchCourse(id: number, had?: HeldCourse, following: Following = 
     await readJournal();
     const known = [...journal.keys()];
     const at = Date.now();
-    const got = await api.getCourseCopy(id, had?.tag, following);
-    let course: HeldCourse, text: string | null = null;
+    // Kept by an older build's page, which took a copy and passed over the files it names: the whole of it again.
+    const tag = had?.holds?.files && !had.files ? undefined : had?.tag;
+    const got = await api.getCourseCopy(id, tag, following);
+    let course: HeldCourse, text: string | null = null, list: FileList = [];
     if (got === null) {
-        course = { ...had!, at };
+        // As it is now: its files may have come meanwhile.
+        course = { ...(heldCourses().find(c => c.uuid === had!.uuid) ?? had!), at };
     } else {
-        const copy = JSON.parse(got.text) as { version: number; course: { id: number; uuid: string; name: string }; holds: HeldCourse['holds'] };
+        const copy = JSON.parse(got.text) as { version: number; course: { id: number; uuid: string; name: string }; holds: HeldCourse['holds']; files?: FileList };
         if (!(copy.version <= COPY_VERSION)) throw new NotKeptError('newer');
         course = { uuid: copy.course.uuid, id: copy.course.id, name: copy.course.name, tag: got.tag, at, size: got.size, holds: copy.holds };
         // Another library was put in its place, and the number is another course's now.
         if (had && had.uuid !== course.uuid) throw new Gone();
         text = got.text;
+        list = copy.files ?? [];
+        // None said by a computer that has yet to be updated.
+        if (copy.files) course.files = countFiles(list, await lookForFiles());
     }
     if (!await change((s) => {
-        for (const { uuid } of heldCourses().filter(c => c.id === course.id && c.uuid !== course.uuid)) { copiesOf(s).delete(uuid); s('courses').delete(uuid); }
-        if (text !== null) copiesOf(s).put({ uuid: course.uuid, text } satisfies Copy);
+        for (const { uuid } of heldCourses().filter(c => c.id === course.id && c.uuid !== course.uuid)) forget(s, uuid);
+        if (text !== null) {
+            copiesOf(s).put({ uuid: course.uuid, text } satisfies Copy);
+            s('state').put({ name: FILES_ROW + course.uuid, list } satisfies Listed);
+        }
         s('courses').put(course);
     }, had?.uuid)) throw new TakenOff();
     await hasThem(course.uuid, known).catch(() => { /* kept too long they do no harm */ });
+    // A card or a picture it no longer has: its file goes.
+    if (had && text !== null) await sweepFiles();
     return course;
 }
 class Gone extends Error { }
@@ -464,12 +501,59 @@ const asksTheLearner = () => /\bFirefox\//.test(navigator.userAgent);
 /** The server's own word that there is no such course, which no gateway or older server says. */
 const isGone = (e: unknown) => e instanceof Gone || ((e as { status?: number }).status === 404 && (e as { data?: { messageKey?: string } }).data?.messageKey === 'Course not found');
 
+/** How many downloads somebody has pressed are bringing files, or waiting to. */
+let pressing = 0;
+
+/**
+ * Bring what is not here yet of a course's pictures and sounds, one course at a
+ * time. `quiet`: nobody asked for them, so not on a connection paid for by what
+ * comes over it, and they make way for those somebody did ask for. Rejects only
+ * when `signal` ends it.
+ */
+function bringFiles(uuid: string, { signal, onShare, quiet }: Following = {}): Promise<void> {
+    // Nothing to come: no turn to wait for.
+    if (!heldCourses().find(c => c.uuid === uuid)?.files?.left) return Promise.resolve();
+    const mine = () => coursesOpen() && heldCourses().some(c => c.uuid === uuid);
+    const wanted = () => mine() && !(quiet?.() && (pressing || metered()));
+    const work = async () => {
+        const list = await listOf(uuid);
+        const course = heldCourses().find(c => c.uuid === uuid);
+        if (!course || !wanted()) return;
+        const all = list.reduce((sum, [, bytes]) => sum + bytes, 0);
+        // Its text and then its files: one share of the whole.
+        const found = await fetchFiles(list, { signal, wanted, onBytes: bytes => onShare?.((course.size + bytes) / (course.size + all)) })
+            // Stopped on the way: what came is here all the same.
+            .catch(async (e) => { await noteFiles(uuid); throw e; });
+        await noteFiles(uuid, found);
+        // Taken off meanwhile, or changed, with a file or two still on their way that it no longer has.
+        if (!mine() || heldCourses().find(c => c.uuid === uuid)?.tag !== course.tag) await alone(sweepFiles);
+    };
+    const pressed = !quiet?.();
+    if (pressed) pressing++;
+    const turn = navigator.locks ? navigator.locks.request('terramentor-files', signal ? { signal } : {}, work) as Promise<void> : work();
+    return turn.finally(() => {
+        if (!pressed) return;
+        pressing--;
+        void bringLeft();
+    });
+}
+/** Write down how much of its files a course has here. In the courses' turn: a newer copy may have brought another list meanwhile. */
+const noteFiles = (uuid: string, { full, gone }: { full?: boolean; gone?: ReadonlySet<string> } = {}): Promise<void> => alone(async () => {
+    const list = await listOf(uuid), has = await lookForFiles();
+    const course = heldCourses().find(c => c.uuid === uuid);
+    if (!course) return;
+    const files: FilesHere = { ...countFiles(list.filter(([hash]) => !gone?.has(hash)), has), ...(full && { full }) };
+    if (course.files?.left === files.left && course.files.bytes === files.bytes && course.files.full === files.full) return;
+    await change(s => s('courses').put({ ...course, files }), uuid);
+});
+
 /**
  * Keep a course on this device, or keep it as it is now. Rejects with what stood in the way; then nothing was changed.
- * One at a time: `onShare` is first called when the turn is this one's.
+ * One at a time: `onShare` is first called when the turn is this one's. The course opens once its text is here;
+ * its pictures and sounds follow, and one that cannot come leaves the course as it is.
  */
-export function downloadCourse(id: number, { signal, onShare, quiet }: Following = {}): Promise<HeldCourse> {
-    return alone(async () => {
+export async function downloadCourse(id: number, { signal, onShare, quiet }: Following = {}): Promise<HeldCourse> {
+    const { course, wasHere, before } = await alone(async () => {
         const wasHere = heldCourses().some(c => c.id === id);
         try {
             onShare?.(0);
@@ -483,27 +567,47 @@ export function downloadCourse(id: number, { signal, onShare, quiet }: Following
             } catch {
                 if (!signal?.aborted && !await change(s => s('courses').put({ ...course, at: 0 }), course.uuid)) throw new TakenOff();
             }
-            // Stopped with all of it here.
+            // Stopped with all of its text here.
             if (signal?.aborted && !wasHere) await drop([course.uuid]);
             signal?.throwIfAborted();
             // Asks the browser not to clear this site when the device runs short. It may say no, or ask the learner: once a page,
             // and never over a course that came by itself.
             if (!(quiet?.() && asksTheLearner())) lasting ??= navigator.storage?.persist?.().catch(() => false);
-            return course;
+            return { course, wasHere, before };
         } catch (e) {
             await clearFiles().catch(() => { /* the next page does it */ });
             throw isFull(e) ? new NotKeptError('room') : e;
         }
     }, signal);
+    // Nobody waits for one that came by itself, and the next one's text is not to wait for its files.
+    if (quiet?.()) void bringLeft();
+    else try {
+        await bringFiles(course.uuid, { signal, onShare: share => onShare?.(before + (1 - before) * share) });
+    } catch (e) {
+        if (!signal?.aborted) console.error('[courses] its pictures and sounds were not all kept:', e);
+        // Stopped by hand: as with the text, it does not stay.
+        else if (!wasHere) await removeCourse(course.uuid);
+    }
+    signal?.throwIfAborted();
+    const now = heldCourses().find(c => c.uuid === course.uuid);
+    if (!now) throw new TakenOff();
+    return now;
 }
 
+/** In a write of `change`: all that is kept of this course. */
+function forget(s: Stores, uuid: string): void {
+    copiesOf(s).delete(uuid);
+    s('courses').delete(uuid);
+    s('state').delete(FILES_ROW + uuid);
+}
 async function takeOff(uuids: readonly string[]): Promise<void> {
-    await change((s) => { for (const uuid of uuids) { copiesOf(s).delete(uuid); s('courses').delete(uuid); } });
+    await change((s) => { for (const uuid of uuids) forget(s, uuid); });
     for (const uuid of uuids) await hasThem(uuid);
 }
 async function drop(uuids: readonly string[]): Promise<void> {
     await takeOff(uuids);
     await clearFiles();
+    if (heldCourses().length) await sweepFiles();
 }
 
 /** Take a course off this device, at once: whoever has the turn may be long about it. The answers that wait to be sent are not part of it. */
@@ -511,6 +615,7 @@ export async function removeCourse(uuid: string): Promise<void> {
     await listKnown();
     await takeOff([uuid]);
     if (!heldCourses().length) void alone(clearFiles).catch((e) => { console.error('[courses] the files of the last one are still here:', e); });
+    else void alone(sweepFiles).catch((e) => { console.error('[courses] pictures no course shows are still here:', e); });
 }
 
 /** The courses go, and the word is again what the computer says. */
@@ -545,7 +650,24 @@ export function refreshCourses(): Promise<void> {
                 if (isGone(e)) await drop([course.uuid]);
             }
         }
-    }).catch((e) => { console.error('[courses] looking for changes failed:', e); }).finally(() => { looking = null; });
+    }).catch((e) => { console.error('[courses] looking for changes failed:', e); }).finally(() => { looking = null; void bringLeft(); });
+}
+
+let catchingUp = false, again = false;
+/** What did not come of the pictures and sounds, one course after another. Nobody waits for it. */
+async function bringLeft(): Promise<void> {
+    again = true;
+    if (catchingUp) return;
+    catchingUp = true;
+    try {
+        while (again) {
+            again = false;
+            for (const { uuid } of heldCourses().filter(c => c.files?.left)) {
+                if (serverDown() || !coursesOpen()) return;
+                await bringFiles(uuid, { quiet: () => true });
+            }
+        }
+    } catch (e) { console.error('[courses] bringing their pictures and sounds failed:', e); } finally { catchingUp = false; }
 }
 
 /** What of this is there, and which copies: both as they are at this moment. */
@@ -617,9 +739,11 @@ if (typeof window !== 'undefined') {
     /** Asked a while ago, or by a clock that has since been changed. */
     const old = () => heldCourses().some(c => Math.abs(Date.now() - c.at) >= LOOK_AGAIN_MS);
     const lookIfOld = () => { if (document.visibilityState === 'visible' && old()) lookSoon(); };
-    onServerReachChange(lookSoon);
+    onServerReachChange(() => { lookSoon(); void lookForFiles(); });
+    // Back on a connection that costs nothing: what waited for it can come.
+    (navigator as Navigator & { connection?: EventTarget }).connection?.addEventListener('change', lookSoon);
     document.addEventListener('visibilitychange', lookIfOld);
     setInterval(lookIfOld, 60_000);
     // After the first screen has had the connection to itself.
-    void Promise.all([answersRead, listKnown()]).then(() => setTimeout(lookSoon, 5_000));
+    void Promise.all([answersRead, listKnown()]).then(() => { if (heldCourses().length) void alone(sweepFiles); setTimeout(lookSoon, 5_000); });
 }

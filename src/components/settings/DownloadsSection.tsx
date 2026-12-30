@@ -12,7 +12,7 @@ import { uiLocale } from '../../utils/locale';
 import { num } from '../../utils/numberFormat';
 import { settingTargetId } from '../../utils/settingTarget';
 import { isThisComputer, REMOTE_ACCESS_GUIDE } from '../../utils/thisComputer';
-import { download, isUnwritten, removeDownload, sizeOf, stop, wayOut, WHY } from '../projects/download';
+import { download, filesLimits, isUnwritten, removeDownload, sizeOf, stop, wayOut, WHY, withSize } from '../projects/download';
 import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { Button, ButtonLink } from '../ui/Button';
 import { ListSection } from '../ui/List';
@@ -29,7 +29,7 @@ import type { Project } from '../../types';
 const ROW_TEXT = 'min-w-0 flex-[999_1_10.75rem]';
 
 /** One known by its name alone has no `uuid`. */
-type Listed = Pick<Project, 'id' | 'name' | 'uuid' | 'creation_state'> & { status?: string };
+type Listed = Pick<Project, 'id' | 'name' | 'uuid' | 'creation_state' | 'files_bytes'> & { status?: string };
 
 /**
  * `words`: what the rows' buttons say. Each is as wide as the longest of them:
@@ -84,7 +84,7 @@ function CourseRow({ course, here, comes, stuck, words, page }: { course: Listed
         says = <p className="text-sm tabular-nums text-muted">{sizeOf([here])}</p>;
         button = { label: t("Remove"), icon: icon(Trash2), onClick: () => void removeDownload(here) };
     } else {
-        says = <p className="text-sm text-muted">{t("Not downloaded")}</p>;
+        says = <p className="text-sm tabular-nums text-muted">{withSize(t("Not downloaded"), course.files_bytes)}</p>;
         button = stuck ? undefined : { label: t("Download"), icon: icon(Download), disabled: down || !course.uuid, onClick: () => void download(course) };
     }
     return (
@@ -140,7 +140,7 @@ export default function DownloadsSection({ active }: { active: boolean }) {
     const words = [t("Stop"), t("Remove"), ...(automatic ? [t("Download")] : [])];
     const limits = [
         held.some(isUnwritten) && t("Lessons that are not written yet need your computer."),
-        held.some(c => c.holds?.files) && t("Pictures and sounds need a connection."),
+        ...filesLimits(held),
     ].filter(Boolean).join(' ');
 
     const here = isThisComputer(window.location.hostname);

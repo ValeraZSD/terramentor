@@ -36,7 +36,8 @@ import { findNode, getNodePath } from '../../utils/tree';
 import { feedCardActivity, type StudyActivity } from '../../utils/studyTime';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useServerDown } from '../../hooks/useServerDown';
-import { useFilesAway } from '../../offline/cardsAsked';
+import { useOnCopy } from '../../offline/cardsAsked';
+import { useFilesHere } from '../../offline/media';
 import { ContentLang } from '../../utils/contentLang';
 import { motionReduced } from '../../utils/accessibility';
 import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
@@ -350,7 +351,9 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     const scrollerRef = useRef<HTMLDivElement | null>(null);
     const [clockKey, setClockKey] = useState('');
     /** Without the computer, and read from the courses on this device. */
-    const onCopy = useFilesAway();
+    const onCopy = useOnCopy();
+    /** The files on this device: with them a card stops waiting, or starts to. */
+    const filesHere = useFilesHere();
 
     // A look back opened from its card (LookBackCard) runs in place of the
     // stream, on the course mock's own screen, which keeps the clock itself;
@@ -392,7 +395,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
             scroller.removeEventListener('scroll', schedule);
             window.removeEventListener('resize', schedule);
         };
-    }, [feedCards, headerHeight, onCopy]);
+    }, [feedCards, headerHeight, onCopy, filesHere]);
     const [clockNode, clockActivity] = clockKey.split('|');
     useStudyClock(clockKey && !lookBack ? { nodeId: Number(clockNode), activity: clockActivity as StudyActivity } : null);
 

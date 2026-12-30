@@ -49,6 +49,8 @@ const languagesOf = (paths) => LANGUAGES.filter((url) => paths.some((path) => la
 async function languagesHere() {
     const kept = [];
     for (const name of await caches.keys()) {
+        // Thousands of them, and no language.
+        if (name === MEDIA) continue;
         for (const { url } of await (await caches.open(name)).keys()) kept.push(new URL(url).pathname);
     }
     return languagesOf(kept);
@@ -58,6 +60,11 @@ async function languagesHere() {
 // it), and in it what a course is opened with. It belongs to no build: an
 // update must leave the courses as openable as they were.
 const OFFLINE = 'terramentor-offline';
+// The pictures and sounds of those courses, under the addresses the app asks
+// for them by (src/offline/media.ts). A name is the content's, so the copy here
+// is as good as the computer's.
+const MEDIA = 'terramentor-media';
+const isMedia = (path) => /^\/api\/media\/[a-f0-9]{64}$/.test(path);
 // This build's study engine, wanted in that cache, and what any build calls its own.
 const ENGINE = __ENGINE__;
 const isEngine = (path) => /^\/assets\/study-(engine|sqlite)-/.test(path);
@@ -172,7 +179,7 @@ self.addEventListener('activate', (event) => {
     event.waitUntil(
         (async () => {
             const keys = await caches.keys();
-            await Promise.all(keys.filter((k) => k !== CACHE && k !== OFFLINE).map((k) => caches.delete(k)));
+            await Promise.all(keys.filter((k) => k !== CACHE && k !== OFFLINE && k !== MEDIA).map((k) => caches.delete(k)));
             if (keys.includes(OFFLINE)) await tidyEngine();
             await self.clients.claim();
         })()
@@ -268,6 +275,34 @@ async function keptPage() {
 let silentAt = -Infinity;
 const SILENT_MS = 10_000;
 
+// A picture or a sound that this device keeps: its copy, else the computer. A
+// player asks for a part of a clip at a time (Safari only so), and is answered
+// with that part.
+async function keptFile(req) {
+    const copy = caches.match(req.url, { cacheName: MEDIA, ignoreVary: true }).then((res) => res && partOf(req, res)).catch(() => undefined);
+    const here = await within(CACHE_WAIT_MS, copy);
+    if (here) return here;
+    // A copy that comes before the computer's answer is taken: one that is silent keeps `fetch` waiting for long.
+    const sent = fetch(req).catch(async () => (await within(ONLY_COPY_WAIT_MS, copy)) || Response.error());
+    return Promise.race([sent, copy.then((late) => late || sent)]);
+}
+async function partOf(req, res) {
+    const asked = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
+    if (!asked || !(asked[1] || asked[2])) return res;
+    const whole = await res.blob();
+    // `-500` is the last 500 bytes.
+    const from = asked[1] ? Number(asked[1]) : Math.max(whole.size - Number(asked[2]), 0);
+    const to = asked[1] && asked[2] ? Math.min(Number(asked[2]), whole.size - 1) : whole.size - 1;
+    if (from > to) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${whole.size}` } });
+    return new Response(whole.slice(from, to + 1), {
+        status: 206,
+        headers: {
+            'Content-Type': res.headers.get('content-type') || '', 'X-Content-Type-Options': 'nosniff',
+            'Content-Range': `bytes ${from}-${to}/${whole.size}`, 'Content-Length': String(to - from + 1), 'Accept-Ranges': 'bytes',
+        },
+    });
+}
+
 self.addEventListener('fetch', (event) => {
     const req = event.request;
     if (req.method !== 'GET') return;
@@ -275,6 +310,8 @@ self.addEventListener('fetch', (event) => {
     const url = new URL(req.url);
     // Leave cross-origin requests (Ollama, web search, CDNs) entirely alone.
     if (url.origin !== self.location.origin) return;
+    // Not one opened as a page: that is for the computer to answer.
+    if (isMedia(url.pathname) && req.mode !== 'navigate') { event.respondWith(keptFile(req)); return; }
     if (isBypassed(url)) return;
 
     // Top-level navigations: network-first, falling back to the cached shell so the
