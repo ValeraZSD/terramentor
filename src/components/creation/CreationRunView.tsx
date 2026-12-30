@@ -214,12 +214,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     const [{ extra }, setExtra] = useState({ extra: 0, for: '' });
     const sized = useSettledSize(width, height);
     const shape = [sized, phone, tight, beside, em, i18n.language].join('|');
-    const envKey = [pageTint, shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
-    const accentRgb = useMemo(() => {
-        const own = String(accent?.['--accent-rgb' as keyof CSSProperties] ?? '').trim();
-        const v = (own || getComputedStyle(document.documentElement).getPropertyValue('--accent-rgb')).trim().split(/[\s,]+/).map(Number);
-        return [v[0] / 255, v[1] / 255, v[2] / 255] as [number, number, number];
-    }, [accent]);
+    const envKey = [pageTint, shape, extra, dark, motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
     // The page's tint is in the globe's colours, which are read off the document.
     const ink = useMemo(() => globeInk(dark), [dark, pageTint]); // eslint-disable-line react-hooks/exhaustive-deps
     /** The layout that had no room for a picture; another one is asked again. */
@@ -384,7 +379,6 @@ function RunScreen({ run }: { run: CreationRun }) {
         const rtl = isRtl();
         return {
             w, h, dark, phone, em, still: motionReduced(),
-            accent: accentRgb,
             beside,
             quiet: beside ? box(at) : { x: phone ? 0 : w / 2 - 260 * em, y: top - 12, w: phone ? w : 520 * em, h: h - top + 12 },
             field: !beside ? { x: 0, y: fieldTop, w, h: room }

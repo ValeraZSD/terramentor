@@ -138,8 +138,8 @@ function ladder(hue: CourseHue | undefined, mode: AtlasColorMode, accent: string
             const loud = dark ? Math.hypot(a, b) / DARK_CHROMA[i] : 0;
             return loud > 1 ? [l, a / loud, b / loud] : [l, a, b];
         });
-    return (share: number): Lab => {
-        const at = Math.min(4, share + (of?.deep ?? 0)), i = Math.max(0, Math.min(3, Math.floor(at)));
+    return (at: number): Lab => {
+        const i = Math.max(0, Math.min(3, Math.floor(at)));
         return mix(rungs[i], rungs[i + 1], at - i);
     };
 }

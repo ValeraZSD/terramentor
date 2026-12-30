@@ -10,6 +10,7 @@ import {
     SphereLeg, meanDirection, slerp, sphereLegAt, sphereLegParam, spherePath,
 } from './globeFlight';
 import { spring } from './cameraSpring';
+import { drawAir, glowPicture } from './globeAir';
 import {
     createLabeller, clearStamps, VISIBLE_ALPHA, labelPx, labelScale, LABEL_GAP_Y, refreshRootFontScale, labelOrder,
     MIN_LABEL_PX, MAX_NAME_PX, TOPIC_NAME_PX, MIN_NAMED_RADIUS, NAME_EASE,
@@ -168,6 +169,8 @@ export interface GlobeStage {
     course: number | null;
     /** Its topics the page shows by now. */
     shown: (topic: number) => boolean;
+    /** How far a topic of it is written, 0 to 1: its land is bare ground until then. Left out, all of its land has its colour. */
+    written?: (topic: number) => number;
     /** What the page draws on the ground: a name keeps off it, and a quiet one gives way to it. */
     marks: () => Vec3[];
     /** Nothing more is coming: a name need not wait for a better place. */
@@ -911,7 +914,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // dark blue-grey swallowing the whole body.
         const backdrop = dark ? darken(surface, 0.65) : surface;
         return {
-            surface: backdrop, ink, lit, shade, grid, rim, acc, seaLit, seaShade, waterline,
+            air: accentRgb.split(/\s+/).map(Number) as [number, number, number], surface: backdrop, ink, lit, shade, grid, rim, acc, seaLit, seaShade, waterline,
             // Bare ground: what a territory is before its colour, and what a
             // set-aside one fades to. The sea's hue nearly grey, at the palest
             // rung's brightness (`terraGround`), so a faded country is still
@@ -1509,12 +1512,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 [{ id: topic.projectId, count: 1 }], paint, courseHue, accent, dark));
             return known.country;
         };
+        /** How much of a topic's ground has its colour: all of it, but for what a stage's course is still to write. */
+        const colourOf = (t: AtlasTopic): number => (stageRef.current?.written && t.projectId === stageRef.current.course ? stageRef.current.written(t.id) : 1);
         const focus = hoverRef.current || pinnedRef.current;
         const carded = pinnedRef.current || focus;
 
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.fillStyle = palette.surface;
         ctx.fillRect(0, 0, w, h);
+        if (dark && !flat) drawAir(ctx, w, h, cx, cy, R, palette.air);
 
         // ---- the body. Two tones on a radial gradient offset toward the
         // light, and nothing else: the shading says "sphere" and stays out of
@@ -1906,13 +1912,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // At full strength the colour (always opaque) hides the ground
             // completely, and up close one country can be the whole screen:
             // a second screenful of paint nobody sees, on every frame.
-            if (dim < 1) {
+            // Land that is being written has as much of its colour as its topics have, where they are too small to be drawn.
+            const colour = stageRef.current?.written ? p.region.topics.reduce((n, t) => n + colourOf(t), 0) / Math.max(1, p.region.topics.length) : 1;
+            if (dim < 1 || colour < 1) {
                 ctx.globalAlpha = 1;
                 ctx.fillStyle = palette.ground;
                 ctx.fill('evenodd');
             }
             if (dim < 0.01) continue;
-            ctx.globalAlpha = dim;
+            ctx.globalAlpha = dim * colour;
             ctx.fillStyle = groundPaint(p.region).country;
             ctx.fill('evenodd');
         }
@@ -1943,7 +1951,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // rest share one clip. Each city is filled on its own: two
                 // neighbours' simplified shared edges can overlap by a hair,
                 // and one even-odd path of both would leave that hair unfilled.
-                const ground = groundPaint(p.region);
+                const ground = groundPaint(p.region), partly = p.region.topics.some(t => colourOf(t) < 1);
                 let clipped: boolean | null = null;
                 for (const c of country.cities) {
                     const topic = topicById.get(c.id);
@@ -1954,7 +1962,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     // Another course's city, in a country the picked one shares
                     // with it: bare ground, so the picked course stands out.
                     const fill = off ? palette.ground : visiting ? ownPaint(topic) : ground.cities.get(c.id) ?? ground.country;
-                    if ((fill === ground.country && !visiting) || !c.loops.some(facesUs)) continue;
+                    if ((fill === ground.country && !visiting && !partly) || !c.loops.some(facesUs)) continue;
                     if (clipped === null) {
                         ctx.save();
                         ctx.beginPath();
@@ -1968,9 +1976,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     let any = false;
                     for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
                     if (!any) continue;
-                    ctx.globalAlpha = visiting ? cityFadeRef.current * (regionMatches(p.region) ? 1 : here) : open.ground * here * (off ? 0.75 : 1);
+                    ctx.globalAlpha = visiting || partly ? cityFadeRef.current * (regionMatches(p.region) ? 1 : here) : open.ground * here * (off ? 0.75 : 1);
                     ctx.fillStyle = fill;
                     ctx.fill('evenodd');
+                    const bare = off ? 0 : 1 - colourOf(topic);
+                    if (bare > 0) {
+                        ctx.globalAlpha *= bare;
+                        ctx.fillStyle = palette.ground;
+                        ctx.fill('evenodd');
+                    }
                 }
                 if (clipped !== null) ctx.restore();
                 // The borders were cut at the coast when the cities were built
@@ -2763,6 +2777,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                             ctx.beginPath();
                             ctx.ellipse(sx, sy, shape.rx * grow, shape.ry * grow, shape.rotation, from, to);
                         };
+                        // On a dark page what is proven gives light.
+                        if (dark && share >= 1) {
+                            const far = rr * 3.4;
+                            ctx.globalAlpha = alpha;
+                            ctx.drawImage(glowPicture(circlePaint(topic).proof), sx - far, sy - far, far * 2, far * 2);
+                        }
                         disc(1);
                         ctx.globalAlpha = alpha;
                         // Empty is a ring with its own ground showing through,

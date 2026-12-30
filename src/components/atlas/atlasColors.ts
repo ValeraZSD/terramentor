@@ -106,8 +106,6 @@ export interface CourseHue {
     /** 0..1 around the wheel. */
     h: number;
     s: number;
-    /** Rungs further up the ladder than its topics are: land that lights stand on. */
-    deep?: number;
 }
 
 /**
@@ -186,5 +184,5 @@ export function mixCourseHue(
         }
     }
     if (!main) return undefined;
-    return { ...main.hue, s: main.hue.s * (0.6 + 0.4 * Math.hypot(x, y) / weight) };
+    return { h: main.hue.h, s: main.hue.s * (0.6 + 0.4 * Math.hypot(x, y) / weight) };
 }

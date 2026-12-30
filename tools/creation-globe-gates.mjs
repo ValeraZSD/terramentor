@@ -12,7 +12,7 @@ const check = (label, cond, extra = '') => {
 };
 const built = await createRequire(import.meta.url)('esbuild').build({
     stdin: { contents: ['creation/globe/globeLights', 'creation/globe/globeAim', 'creation/globe/globeAsk', 'creation/globe/globeNames', 'atlas/landBuild', 'atlas/stageNames'].map(f => `export * from './src/components/${f}';`).join('\n')
-        + "export { placedNames } from './server/curriculumLabel.js'; export { buildTerrain } from './src/components/atlas/globeTerritories'; export { unit3 } from './src/components/atlas/globeProjection'; export { groundOf } from './src/components/atlas/cityLook';", resolveDir: root, loader: 'ts' },
+        + "export { placedNames } from './server/curriculumLabel.js'; export { buildTerrain } from './src/components/atlas/globeTerritories'; export { unit3 } from './src/components/atlas/globeProjection';", resolveDir: root, loader: 'ts' },
     bundle: true, format: 'esm', write: false, define: { 'import.meta.url': '"file:///land/"' }, logLevel: 'silent',
 });
 const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`);
@@ -27,31 +27,29 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     const image = () => ({ getContext: () => ({ createRadialGradient: () => ({ addColorStop() {} }), fillRect() {} }) }), page = globalThis.document;
     globalThis.document = { createElement: image };
     let points = [];
-    const litAt = (dark, now, end, done, plain = false) => {
+    const litAt = (now, end, done, plain = false) => {
         let n = 0;
         const tree = [2, 1].map((sections, p) => ({ id: `p${p}`, i: p, title: '', plain, sections: Array.from({ length: sections }, (_, s) => ({ id: `p${p}s${s}`, i: s, title: '', topics: [0, 1].map(t => ({ id: `p${p}s${s}t${t}`, i: t, n: n++, doneAt: done(n) ? n : null, doneDur: 2 })) })) }));
         const parts = tree.flatMap(p => [...(plain ? [] : [p.id]), ...p.sections.flatMap(s => [...(plain ? [] : [s.id]), ...s.topics.map(t => t.id)])]);
         const at = new Map(parts.map((id, i) => [id, { u: [i * 10, 5, 0], from: [i * 10, 5, 0], movedAt: -1, at: 0 }])), lit = new Set(), bright = new Set(), off = () => {};
-        // A topic's point: a circle in the full `core` on a dark page, one picture on a light one. A heading's: a circle in the
-        // ring's own colour, which an open ring is never filled with, or the same picture, smaller.
-        const g = { createRadialGradient: () => ({ addColorStop: off }), beginPath: off, stroke: off, arc: (x, y) => { g.last = y === 5 ? x / 10 : -1; }, fill: () => { if (g.last < 0 || g.fillStyle === '#fff' || !dark) return; lit.add(g.last); if (g.fillStyle.endsWith(',1)')) bright.add(g.last); }, drawImage: (it, x, y, w) => { if (it.width === 96) for (const s of w > 16 ? [lit, bright] : [lit]) s.add(Math.round((x + w / 2) / 10)); } };
-        G.createLights({ w: 900, h: 700, dark, still: true, em: 1, accent: [0, 0, 1], hue: { h: 0.1, s: 0.8 }, ring: '#fff', bottom: 600 })
+        // A topic's point: a circle in the full `core`. A heading's: one in the ring's own colour, which an open ring is never filled with.
+        const g = { createRadialGradient: () => ({ addColorStop: off }), beginPath: off, stroke: off, arc: (x, y) => { g.last = y === 5 ? x / 10 : -1; }, fill: () => { if (g.last < 0 || g.fillStyle === '#fff') return; lit.add(g.last); if (g.fillStyle.endsWith(',1)')) bright.add(g.last); }, drawImage: off };
+        G.createLights({ w: 900, still: true, em: 1, hue: { h: 0.1, s: 0.8 }, ring: '#fff', bottom: 600 })
             .draw(g, { cx: 0, cy: 0, R: 1, k: 1, spot: u => ({ x: u[0], y: u[1], front: 1 }) }, { tree, active: null, end, now, said: false, done: 6, resumedAt: -9, endedAt: end ? 7 : -1, readyAt: Infinity }, at, []);
         points.push([bright.size, parts.filter((id, i) => bright.has(i) && !/t/.test(id)).join()].join('|'));
         return [lit.size, parts.length, parts.filter((_, i) => lit.has(i)).filter(id => !/t/.test(id)).join()].join('|');
     };
-    const wholeRun = [true, false].map(dark => litAt(dark, 60, 'complete', () => true)).join(), stopped = litAt(true, 60, 'cancelled', n => n !== 4), midway = litAt(true, 2.6, null, () => true), one = litAt(true, 60, 'complete', () => true, true);
+    const wholeRun = litAt(60, 'complete', () => true), stopped = litAt(60, 'cancelled', n => n !== 4), midway = litAt(2.6, null, () => true), one = litAt(60, 'complete', () => true, true);
     if (page) globalThis.document = page; else delete globalThis.document;
-    check('every part of a finished course is lit; a section and a phase once all of theirs is, also in a stopped run', wholeRun === '11|11|p0,p0s0,p0s1,p1,p1s0,11|11|p0,p0s0,p0s1,p1,p1s0' && stopped === '8|11|p0s0,p1,p1s0' && midway === '3|11|p0s0' && one === '6|6|', JSON.stringify([wholeRun, stopped, midway, one]));
-    check('the bright points of a finished course are as many as its topics: a section and a phase have a mark of their own', points.slice(0, 2).join() === '6|,6|', points.slice(0, 2).join());
+    check('every part of a finished course is lit; a section and a phase once all of theirs is, also in a stopped run', wholeRun === '11|11|p0,p0s0,p0s1,p1,p1s0' && stopped === '8|11|p0s0,p1,p1s0' && midway === '3|11|p0s0' && one === '6|6|', JSON.stringify([wholeRun, stopped, midway, one]));
+    check('the bright points of a finished course are as many as its topics: a section and a phase have a mark of their own', points[0] === '6|', points[0]);
     const three = [{ id: 'p0', i: 0, plain: true, sections: [{ id: 'p0s0', i: 0, topics: ['on', 'late', 'never', 'left'].map((id, i) => ({ id, i, n: i, doneAt: 10, doneDur: 2 })) }] }], spread = new Map([['on', place(2)], ['late', place(12)]]);
     const counted = (still, ...at) => at.map(now => G.landedAt({ tree: three, now }, spread, new Set(['left']), still)).join('');
     check('a topic is counted when its light lands, one that was given no place at once, and one without an answer after a wait', counted(false, 9, 10.6, 10.8, 12.9, 13.1, 22.6, 22.8) === '0022334' && counted(true, 10.1, 12.5, 22.1) === '234', [counted(false, 9, 10.6, 10.8, 12.9, 13.1, 22.6, 22.8), counted(true, 10.1, 12.5, 22.1)].join());
     const map = [{ projects: [{ id: 7, color: '#2563eb' }, { id: 3, color: '#d97706' }] }], hue = (own, color, on = map) => G.planetHues(on, own, color).get(7)?.h;
     check('a colour the course gets after the map was read is the one its land and lights take, and without one the map\'s stays', hue(7, '#16a34a') === hue(7, '#16a34a', [{ projects: [{ id: 7, color: '#16a34a' }, map[0].projects[1]] }]) && hue(7, '#16a34a') !== hue(7, '#2563eb') && hue(7, null) === hue(null, null));
-    const lum = (c) => c.map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
-    const tones = [0, 0.12, 0.35, 0.6, 0.75].flatMap(h => [0.55, 1].map(s => [G.lightTones({ h, s }, false), G.groundOf([{ id: 1, projectId: 1, share: 0 }], [{ id: 1, count: 1 }], 'course', new Map([[1, { h, s, deep: G.OWN_DEEP }]]), '#2563eb', false).country.match(/\d+/g).map(v => v / 255)]));
-    check('on a light page nothing of a light is darker than its land, and its point stands off it three to one', tones.every(([t, land]) => Object.values(t).every(c => lum(c) > lum(land) + 0.2) && (lum(t.core) + 0.05) / (lum(land) + 0.05) >= 3), JSON.stringify(tones[0]));
+    const painted = (now, still = false, end = null) => { const at = G.colouredAt({ tree: three, now, end, active: three[0].sections[0].topics[1] }, spread, still); return [at.get('on'), at.get('late')]; };
+    check('land is bare until its topic is written, has some colour while that is in work, and all of it soon after', painted(5)[0] === 0 && painted(5)[1] > 0 && painted(5)[1] < 0.5 && painted(5, false, 'cancelled')[1] === 0 && painted(11).join() !== '1,1' && painted(14).join() === '1,1' && painted(10.4, true)[0] === 1, JSON.stringify([painted(5), painted(11), painted(14), painted(10.4, true)]));
     // A course that grows half round the planet, each topic a little beside the last. Degrees; a phone's room, in the planet's radius.
     const rad = Math.PI / 180, room = { left: 1.09, right: 1.09, up: 1.42, down: 1.57 };
     const on = (lon, lat) => [Math.sin(lon * rad) * Math.cos(lat * rad), Math.cos(lon * rad) * Math.cos(lat * rad), Math.sin(lat * rad)];
