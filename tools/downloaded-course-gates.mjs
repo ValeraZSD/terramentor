@@ -3038,7 +3038,7 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     await p.press('Previous', DIALOG);
     // From the top, and pressed where it is: `press` would bring the button into view itself.
     await p.tab.run(() => { const box = document.querySelector('[role="dialog"]'); box.scrollTop = 0; [...box.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Next').click(); });
-    await sleep(200);
+    await until(() => p.tab.run(() => ['Submit mastery check', 'Save for later'].every((words) => [...document.querySelectorAll('[role="dialog"] button')].some((b) => b.innerText.trim() === words)))).then(() => sleep(200));
     const inView = await p.tab.run(() => {
         const box = document.querySelector('[role="dialog"]'), b = box.getBoundingClientRect();
         return [box.scrollTop > 0, ...['Submit mastery check', 'Save for later'].map((words) => { const a = [...box.querySelectorAll('button')].find((x) => x.innerText.trim() === words).getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom; })];

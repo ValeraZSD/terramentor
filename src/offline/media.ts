@@ -107,22 +107,25 @@ export async function fetchFiles(list: FileList, { signal, wanted, onBytes }: { 
     let { bytes } = countFiles(list, got);
     const missing = list.filter(([hash]) => !got.has(hash));
     const gone = new Set<string>();
-    let next = 0, full = false, refused = 0, room = await spare();
+    /** Those there was no room for. */
+    const short: (readonly [string, number])[] = [];
+    let next = 0, full = false, returned = false, refused = 0, room = await spare();
     const ended = new AbortController();
     const stop = () => ended.abort(signal?.reason);
     signal?.addEventListener('abort', stop, { once: true });
     if (signal?.aborted) stop();
     onBytes?.(bytes);
+    const giveBack = (size: number) => { room += size; returned = true; };
     async function worker() {
         while (next < missing.length && !ended.signal.aborted && wanted()) {
             const [hash, size] = missing[next++];
-            if (size > room) { full = true; break; }
+            if (size > room) { short.push([hash, size]); continue; }
             room -= size;
             try {
                 // Not into the browser's own cache too: a course taken off would stay there.
                 const res = await fetch(addressOf(hash), { cache: 'no-store', signal: within(FILE_MS + size * AT_ONCE / 20, ended.signal) });
-                if (res.status === 404) { gone.add(hash); room += size; continue; }
-                if (!res.ok && res.status !== 401 && res.status !== 403 && ++refused < REFUSED) { room += size; continue; }
+                if (res.status === 404) { gone.add(hash); giveBack(size); continue; }
+                if (!res.ok && res.status !== 401 && res.status !== 403 && ++refused < REFUSED) { giveBack(size); continue; }
                 if (!res.ok || res.redirected || /^text\/html/i.test(res.headers.get('content-type') ?? '')) throw new Error(`${hash} did not come`);
                 await withRoom(() => cache.put(addressOf(hash), res.clone()));
                 got.add(hash);
@@ -136,11 +139,16 @@ export async function fetchFiles(list: FileList, { signal, wanted, onBytes }: { 
         }
     }
     try {
-        await Promise.all(Array.from({ length: AT_ONCE }, worker));
+        // One there was no room for may have it once another did not come after all.
+        do {
+            missing.push(...short.splice(0));
+            returned = false;
+            await Promise.all(Array.from({ length: AT_ONCE }, worker));
+        } while (short.length && returned && !ended.signal.aborted);
     } finally {
         signal?.removeEventListener('abort', stop);
         take(got);
     }
     signal?.throwIfAborted();
-    return { full, gone };
+    return { full: full || short.length > 0, gone };
 }
