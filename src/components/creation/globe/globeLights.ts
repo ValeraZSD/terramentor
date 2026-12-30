@@ -12,7 +12,7 @@
  *    landed, a small dot comes on there. It is no topic, and is not to be counted as one.
  *
  * They have the course's own colour, the one its land is painted in, at a tone that stands off any land
- * (`lightTones`): a bright point in its own soft glow, on a light page a white one in a shade of the colour.
+ * (`lightTones`): a bright point in its own soft glow. On a light page its land is deep (`OWN_DEEP`) and the glow white.
  *
  * Pure drawing: no React, no clock of its own, no request. Everything is a function
  * of the moment it is given, so a frame drawn again is the same frame.
@@ -51,8 +51,11 @@ const LIMB = 0.34;
 /** A light under a name loses this much of itself; one this many pixels beside the letters, nothing. */
 const UNDER = 0.6;
 const UNDER_PX = 2;
-/** On a light page a light and the shade round it reach this far, in pixels at rest. */
-const LAMP = 12.5;
+/** On a light page the new land is this many rungs deeper than the others: white lights glow on it. On pale land they need a
+ *  rim to be seen, and look like blisters. */
+export const OWN_DEEP = 3.1;
+/** On a light page a light and its glow reach this far, in pixels at rest. */
+const LAMP = 14;
 /** A section's or a phase's mark beside a topic's: the bright points on the land are as many as the page counts. */
 const HEADING = 0.65;
 /** An answer under way is waited for this long, in seconds: then the count goes on without a light, and the phases are named. */
@@ -185,11 +188,11 @@ export function landedAt(moment: SceneMoment, places: Map<string, Place>, unplac
 /**
  * The tones of the lights, by how bright they come out and not by how light their colour is: a yellow
  * and an indigo stand off their land by the same step. `body` is the glow and the trail, `line` a ring,
- * `core` the point itself: white on a light page, where the shade round it is what stands off the land.
+ * `core` the point itself. Every one is brighter than its land: a rim darker than it reads as a hole or a blister.
  */
 export function lightTones({ h, s }: CourseHue, dark: boolean): Record<'body' | 'line' | 'core', number[]> {
     const tone = (lum: number, sat = s) => (fillAtLuminance(h, sat, lum).match(/\d+/g) ?? []).map(v => Number(v) / 255);
-    return dark ? { body: tone(0.36), line: tone(0.6), core: tone(0.86) } : { body: tone(0.42), line: tone(0.145), core: [1, 1, 1] };
+    return dark ? { body: tone(0.36), line: tone(0.6), core: tone(0.86) } : { body: tone(0.62), line: tone(0.86), core: [1, 1, 1] };
 }
 
 function glow(size: number, stops: [number, string][]): HTMLCanvasElement {
@@ -226,8 +229,8 @@ export function createLights(look: LightsLook): Lights {
     const spark = glow(48, dark
         ? [[0, css([1, 1, 1], 1)], [0.3, css(edge, 0.8)], [1, css(body, 0)]]
         : [[0, css(edge, 0.9)], [0.4, css(body, 0.6)], [1, css(body, 0)]]);
-    /** The point and its shade in one: no outline between them, and no second glow round them. */
-    const lamp = dark ? null : glow(96, [[0, css(point, 1)], [0.35, css(point, 1)], [0.42, css(edge, 0.62)], [0.6, css(edge, 0.26)], [0.78, css(edge, 0.07)], [1, css(edge, 0)]]);
+    /** The point and its glow in one, with no edge between them. */
+    const lamp = dark ? null : glow(96, [[0, css(point, 1)], [0.25, css(point, 1)], [0.34, css(point, 0.66)], [0.56, css(point, 0.26)], [1, css(point, 0)]]);
     const core = css(point, 1), line = css(edge, dark ? 0.9 : 1);
     const unit = clamp(Math.min(w, look.bottom) / 620, 0.72, 1.15) * Math.sqrt(em);
 
@@ -315,10 +318,11 @@ export function createLights(look: LightsLook): Lights {
         const begin = m.tree.length ? places.get(m.tree[0].id) : null, start = begin ? at(begin) : null;
 
         // The ground round what is written is lit first, under every light: one lit land, not dots with edges.
-        g.globalCompositeOperation = dark ? 'lighter' : 'source-over';
-        for (const { q, lit, glow } of lights) {
+        // On a light page the land is deep as a whole.
+        g.globalCompositeOperation = 'lighter';
+        if (dark) for (const { q, lit, glow } of lights) {
             const on = clamp((now - lit - (still ? 0 : FLIGHT_S)) / (still ? 0.4 : 1.4), 0, 1);
-            if (on > 0) stamp(g, halo, q.x, q.y, POOL * zoom, q.on * ease(on) * glow * (dark ? 0.3 : 0.52));
+            if (on > 0) stamp(g, halo, q.x, q.y, POOL * zoom, q.on * ease(on) * glow * 0.3);
         }
         g.globalCompositeOperation = 'source-over';
 
@@ -337,7 +341,7 @@ export function createLights(look: LightsLook): Lights {
                 g.globalAlpha = q.on * up * (1 - glowed) * (active ? 1 : 0.9);
                 g.beginPath();
                 g.arc(q.x, q.y, Math.max(0.1, r), 0, 7);
-                g.fillStyle = dark ? look.ring : css(point, active ? 0.55 : 0.28);
+                g.fillStyle = dark ? look.ring : css(point, active ? 0.5 : 0.12);
                 g.fill();
                 g.lineWidth = (active ? 2.8 : dark ? 2 : 1.4) * unit;
                 g.strokeStyle = line;

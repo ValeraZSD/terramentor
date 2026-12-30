@@ -25,7 +25,7 @@ import GlobeMap, { type GlobeMapHandle, type StagePart, type StagePins } from '.
 import { prepareLand } from '../atlas/landBuild';
 import { aimAt, type Look, lookFor } from './globe/globeAim';
 import { answered, askDue, NOT_ASKED } from './globe/globeAsk';
-import { createLights, landedAt, type Named, type Place, placeAt, planetHues, UNANSWERED_S } from './globe/globeLights';
+import { createLights, landedAt, type Named, OWN_DEEP, type Place, placeAt, planetHues, UNANSWERED_S } from './globe/globeLights';
 import { type SceneFrame, type SceneMemory, sceneAt } from './sceneState';
 
 /** The planet comes in in this long. */
@@ -61,8 +61,8 @@ const END_TRIES = 3;
 const PATIENCE_MS = 1200;
 /** The planet's lower edge goes out over this many pixels. */
 const FADE_PX = 72;
-/** How much of its colour another course's land keeps, and the new one's, on a dark page and on a light one, where all land is pale. */
-const QUIET_SAT = [0.4, 0.28], OWN_SAT = [1, 1.7];
+/** How much of its colour another course's land keeps, and the new one's, on a dark page and on a light one, where its land is deep. */
+const QUIET_SAT = [0.4, 0.28], OWN_SAT = [1, 0.85];
 /** A light this near the edge of its picture is cut by it. */
 const EDGE_PX = 8;
 /** Two changes of land are at least this far apart. */
@@ -396,9 +396,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
     // The learner's other courses keep their colours, but quietly: what is being made stands out from them.
     // It is counted among them from the start, before it has land, so that no course changes its colour when it comes.
     const stored = useMemo(() => planetHues(regions ?? NONE, projectId, color), [regions, projectId, color]);
-    const hues = useMemo(() => new Map([...stored].map(([id, hue]) => [id, { ...hue, s: Math.min(1, hue.s * (id === projectId ? OWN_SAT : QUIET_SAT)[env?.dark ? 0 : 1]) }])), [stored, projectId, env?.dark]);
-    // The lights have the colour of its land, whatever land one of them stands on, without what pale land is
-    // strengthened by: at a light's own depth that made a grey course's lights a vivid blue.
+    const hues = useMemo(() => new Map([...stored].map(([id, hue]) => [id, { h: hue.h, s: hue.s * (id === projectId ? OWN_SAT : QUIET_SAT)[env?.dark ? 0 : 1], deep: id === projectId && !env?.dark ? OWN_DEEP : 0 }])), [stored, projectId, env?.dark]);
+    // The lights have the colour of its land, whatever land one of them stands on.
     const { h: hue, s: sat } = stored.get(projectId ?? -1) ?? accentHue(color ?? accentColor);
 
     // ---- frames

@@ -12,7 +12,7 @@ const check = (label, cond, extra = '') => {
 };
 const built = await createRequire(import.meta.url)('esbuild').build({
     stdin: { contents: ['creation/globe/globeLights', 'creation/globe/globeAim', 'creation/globe/globeAsk', 'creation/globe/globeNames', 'atlas/landBuild', 'atlas/stageNames'].map(f => `export * from './src/components/${f}';`).join('\n')
-        + "export { placedNames } from './server/curriculumLabel.js'; export { buildTerrain } from './src/components/atlas/globeTerritories'; export { unit3 } from './src/components/atlas/globeProjection'; export { GLOBE_PALEST } from './src/components/atlas/atlasColors';", resolveDir: root, loader: 'ts' },
+        + "export { placedNames } from './server/curriculumLabel.js'; export { buildTerrain } from './src/components/atlas/globeTerritories'; export { unit3 } from './src/components/atlas/globeProjection'; export { groundOf } from './src/components/atlas/cityLook';", resolveDir: root, loader: 'ts' },
     bundle: true, format: 'esm', write: false, define: { 'import.meta.url': '"file:///land/"' }, logLevel: 'silent',
 });
 const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`);
@@ -50,8 +50,8 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     const map = [{ projects: [{ id: 7, color: '#2563eb' }, { id: 3, color: '#d97706' }] }], hue = (own, color, on = map) => G.planetHues(on, own, color).get(7)?.h;
     check('a colour the course gets after the map was read is the one its land and lights take, and without one the map\'s stays', hue(7, '#16a34a') === hue(7, '#16a34a', [{ projects: [{ id: 7, color: '#16a34a' }, map[0].projects[1]] }]) && hue(7, '#16a34a') !== hue(7, '#2563eb') && hue(7, null) === hue(null, null));
     const lum = (c) => c.map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
-    const tones = [0, 0.12, 0.35, 0.6, 0.75].flatMap(h => [0.55, 1].map(s => G.lightTones({ h, s }, false)));
-    check('on a light page nothing of a light is near black, and its ring stands off the palest land three to one', tones.every(t => Object.values(t).every(c => lum(c) > 0.13) && (G.GLOBE_PALEST.light + 0.05) / (lum(t.line) + 0.05) >= 3), JSON.stringify(tones[0]));
+    const tones = [0, 0.12, 0.35, 0.6, 0.75].flatMap(h => [0.55, 1].map(s => [G.lightTones({ h, s }, false), G.groundOf([{ id: 1, projectId: 1, share: 0 }], [{ id: 1, count: 1 }], 'course', new Map([[1, { h, s, deep: G.OWN_DEEP }]]), '#2563eb', false).country.match(/\d+/g).map(v => v / 255)]));
+    check('on a light page nothing of a light is darker than its land, and its point stands off it three to one', tones.every(([t, land]) => Object.values(t).every(c => lum(c) > lum(land) + 0.2) && (lum(t.core) + 0.05) / (lum(land) + 0.05) >= 3), JSON.stringify(tones[0]));
     // A course that grows half round the planet, each topic a little beside the last. Degrees; a phone's room, in the planet's radius.
     const rad = Math.PI / 180, room = { left: 1.09, right: 1.09, up: 1.42, down: 1.57 };
     const on = (lon, lat) => [Math.sin(lon * rad) * Math.cos(lat * rad), Math.cos(lon * rad) * Math.cos(lat * rad), Math.sin(lat * rad)];
