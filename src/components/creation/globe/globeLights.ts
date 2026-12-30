@@ -85,7 +85,6 @@ export interface LightsLook {
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const ease = (t: number) => t * t * (3 - 2 * t);
 const css = (c: number[], a: number) => `rgba(${c.map(v => Math.round(clamp(v, 0, 1) * 255)).join(',')},${a})`;
-const mix = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i] - v) * t);
 
 /** Where a place is drawn at this moment: it glides when the land under it was laid out again. */
 export function placeAt(p: Place, now: number): Vec3 {
@@ -180,9 +179,9 @@ export function landedAt(moment: SceneMoment, places: Map<string, Place>, unplac
 /** How far each part's piece of land has its colour, 0 to 1: bare ground while it is planned, some of it while it is in work, all
  *  once it is written. In steps, so that the planet is drawn again only for a change that is seen. */
 export function colouredAt(moment: SceneMoment, places: Map<string, Place>, still: boolean): Map<string, number> {
-    const work = moment.end === null ? moment.active?.id : undefined, breath = still ? 0.3 : 0.3 - 0.15 * Math.cos(moment.now * 2.4);
+    const work = moment.end === null ? moment.active?.id : undefined;
     return new Map(lightsOf(moment.tree, places, still).map(l => [l.id,
-        Math.round(24 * Math.max(l.id === work ? breath : 0, ease(clamp((moment.now - l.lit - (still ? 0 : FLIGHT_S / 2)) / 0.35, 0, 1)))) / 24]));
+        Math.round(24 * Math.max(l.id === work ? 0.3 : 0, ease(clamp((moment.now - l.lit - (still ? 0 : FLIGHT_S / 2)) / 0.35, 0, 1)))) / 24]));
 }
 
 /**

@@ -1913,7 +1913,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // completely, and up close one country can be the whole screen:
             // a second screenful of paint nobody sees, on every frame.
             // Land that is being written has as much of its colour as its topics have, where they are too small to be drawn.
-            const colour = stageRef.current?.written ? p.region.topics.reduce((n, t) => n + colourOf(t), 0) / Math.max(1, p.region.topics.length) : 1;
+            // Another course's land keeps its own, with a guest on it that is not written yet.
+            const colour = stageRef.current?.written && !visits.has(land.id) ? p.region.topics.reduce((n, t) => n + colourOf(t), 0) / Math.max(1, p.region.topics.length) : 1;
             if (dim < 1 || colour < 1) {
                 ctx.globalAlpha = 1;
                 ctx.fillStyle = palette.ground;

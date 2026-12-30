@@ -410,7 +410,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
     const paint = useCallback(() => {
         const canvas = over.current, view = globe.current?.view(), m = memory.current;
         const g = canvas?.getContext('2d');
-        if (!canvas || !g || !view || !m || !lights || !env || !box) return;
+        if (!canvas || !g || !view || !m || !env || !box) return;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const w = Math.round(box.width * dpr), h = Math.round(env.h * dpr);
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -418,7 +418,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
         g.globalAlpha = 1;
         g.globalCompositeOperation = 'source-over';
         g.clearRect(0, 0, box.width, env.h);
-        lights.draw(g, view, sceneAt(m, now()), places.current, written.current);
+        // The page may have turned light while the run goes on: nothing of the lights stays.
+        if (lights) lights.draw(g, view, sceneAt(m, now()), places.current, written.current);
     }, [box, env, lights, memory, now]);
     // The planet keeps its picture when only the page's height changes: the lights are drawn again with it.
     useEffect(() => { globe.current?.redraw(); }, [lights]);
