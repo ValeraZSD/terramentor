@@ -69,7 +69,8 @@ thing, and a step whose place is on Today has the button that takes you there (*
 The home page, **Today**, is a **learning feed**. The app decides what comes next and you scroll;
 a course or a single topic streams the same way from its own **Study** button. Today takes one
 course at a time, under that course's name: its lessons, questions and cards, then the next
-course once this one's share of the day is done.
+course once this one's share of the day is done. The line at the top (*4 topics for today*) opens
+the day's plan: the topics by course, in the order they are taught, and the cards to review.
 
 Cards come in a few kinds:
 
@@ -137,7 +138,8 @@ open topics.
 
 **New course** first asks whether to create a course or import one. **Create a course** asks for
 a name, what you want to learn, and optionally its material: any number of files and links (a web
-page, a PDF, a YouTube video), mixed. Its **Size** row starts on **Auto**, where the model judges
+page, a PDF, a YouTube video), mixed. When you leave the name, the tile beside it takes an icon and
+a colour that fit it; press the tile to choose your own. The **Size** row starts on **Auto**, where the model judges
 the size from the name, the goal and the material: a small source with a plain goal usually
 becomes a short course of a few topics with no dates; anything bigger, any material over about
 40,000 words, and any run whose size or short course the model could not write, becomes a full
@@ -145,10 +147,15 @@ course in phases. **Short** (3 to 12 topics on one level), **Medium** (about 12 
 or 3 phases) and **Long** (more, in phases) set it yourself; Short still becomes phases when the
 material is too long for one level. For a
 full course the model drafts the whole curriculum; with files, the course follows their chapters
-and each lesson draws first on the pages its topic came from. Lessons are written in your language unless
+and each lesson draws first on the pages its topic came from. When your goal does not say which
+parts of a file you need, the app shows them with its own choice ticked, and goes on with that
+choice if you do not answer within ten minutes. **Parts of your files** changes the choice at any
+time later, and Undo takes a change back. Lessons are written in your language unless
 you pick another, and a course that teaches a language is explained in yours. The draft runs in the
-background: its screen shows the course growing topic by topic and the time left (**Outline** there
-lists the topics, and its **Activity log** every stage), closing it does not stop it, and the
+background. Its screen is your own globe: each new topic lights up on the land, next to the topics
+of your other courses it is closest to in meaning, under a count of the topics written and the time
+left (without an embedding model, a list of the phases stands there instead). **Outline** lists the
+topics, and its **Activity log** every stage. Closing the screen does not stop the draft, and the
 task bar at the bottom of every page shows how far it has got. You can start studying as soon as
 the first lesson is written (the draft's screen offers **Start Studying** then); Today and the course's Study show
 a lesson still being written in its place, and it appears there when it is ready. Up to three drafts run at once on a
@@ -204,7 +211,9 @@ A typed answer to a question that asks for two things, right on one and silent o
 marked **Partly right**; it is scored as a miss.
 
 Got a question wrong? On the review screen every missed answer offers **Teach me this** and a video
-search, so you can close the gap without leaving the app.
+search, so you can close the gap without leaving the app. Once your answers show it, the course page
+names the topics you are weakest in, and **Practise these topics** asks ten saved questions from
+them.
 
 A topic's panel shows **What the app thinks you know** about it and the answers that estimate
 rests on; its **Questions and cards** tab holds everything it can ask you.

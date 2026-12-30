@@ -7,13 +7,12 @@ today. Below is what comes next.
 
 ## Where it is going
 
-**Your library on every device.** With the app on your computer, it lives on that one computer,
-and a phone reaches it over your own network. Next, first as early access, every computer you
-connect from the desktop app keeps the same courses, cards and progress, through your account
-online or a Terramentor server you run yourself, and you can open them in any browser. That server
-runs the app itself, so it has to read what you sync: sync is not end-to-end encrypted. A library
-you never connect is never sent to it. After that come reviews on a phone with no connection, and
-then the phone app can work with a library of your own.
+**Your library on every device.** Every computer you connect from the desktop app keeps the same
+courses, cards and progress, through your account online or a Terramentor server you run yourself,
+and you can open them in any browser. That server runs the app itself, so it has to read what you
+sync: sync is not end-to-end encrypted. A library you never connect is never sent to it. A phone
+paired with your computer downloads your active courses, and you study them while the computer is
+off. Next, the phone app can work with a library of your own.
 
 **Catching the model's mistakes.** The lessons and questions a model writes are checked before
 you see them. A question whose answer the check disputes is thrown away. One that is correct but
@@ -40,7 +39,7 @@ corrections and new editions when you ask it to.
 
 - **Requiring an account to learn.** The app on your computer needs none, and your library is a
   file on your disk. The phone app opens a Terramentor site, which has accounts. Syncing between
-  devices will be optional.
+  devices is optional.
 - **Tracking how you use it.** No telemetry, analytics or crash reporting. [SECURITY.md](docs/SECURITY.md)
   shows how to check this yourself with a packet capture.
 - **Gamification.** No streaks, points or leaderboards. The measure is whether you can prove you
