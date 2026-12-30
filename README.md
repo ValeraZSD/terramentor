@@ -24,10 +24,14 @@ and writes every lesson, diagram and question. Terramentor plans the course agai
 deadline, asks you to prove each topic rather than tick it off, and makes sure you remember what
 you learn. The app on your computer is free and needs no account. The model is paid per use under your
 own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your own computer.
-Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
-[pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty-five languages.
+Terramentor runs on Windows, macOS and Linux, and its interface comes in twenty-five languages.
+It opens on your phone once you [pair the phone](docs/INSTALL.md#from-your-phone), and from the
+phone's Home Screen it keeps your courses ready to study while the computer is off.
 
-![From an empty library to a marked answer: a short course on standing waves is drafted, its first lesson opens, the lesson's standing-wave animation plays, and a question is answered and marked.](docs/screenshots/hero.webp)
+<picture>
+  <source type="image/avif" srcset="docs/screenshots/hero.avif">
+  <img src="docs/screenshots/hero.webp" alt="From a wish to a marked answer: &quot;How the Human Brain Works&quot; is typed in and gets a brain icon and a colour, 24 topics light up on a globe beside Physics and Biology, the first lesson opens, its animation of a neuron firing plays, and a question is answered and marked.">
+</picture>
 
 > "Terramentor is what I had hoped NotebookLM would be. It feels like the right way to learn
 > things through AI."
@@ -53,19 +57,23 @@ A chatbot explains anything you ask, and the AI companies' study modes add quizz
 flashcards, but their own pages describe no reviews timed so you remember what you learned and no
 check you must pass before a topic counts. Anki times the reviews, once you have written the
 cards or found a deck. Terramentor runs the whole loop. Each step below says what it does and,
-where there is research behind it, what that research found. The pictures come from one physics
+where there is research behind it, what that research found. The pictures below come from one physics
 course; the Atlas shows a library of nine.
 
 ### Discover
 
-Describe what you want to learn and the model drafts a course: phases, then topics, each with an
-overview, in your language. Add a book or your notes and the course follows their chapters, and
-its lessons draw on their pages. The draft runs in the background, and you can start the new
-course as soon as its first lesson is written; Today and Study show the lessons still being
-written. Material can be any mix of files and links (a page, a PDF, a YouTube video). The size is
-yours to pick (Short, Medium or Long) or the model's on Auto: a small source with a plain goal can
-become a short course of a few topics with no dates, and anything bigger is built in phases. You
-can also import a course file, an Anki deck or a word list, which becomes a deck of flashcards.
+Describe what you want to learn, and the model drafts a course in your language: phases, then
+topics, each with an overview. The course takes an icon and a colour that fit its title, and you
+watch it being written on your own globe, where each new topic lights up next to what it is
+related to in the courses you already have. You can start studying as soon as the first lesson
+is written, and close the window while the rest carries on.
+
+Add your own material, any mix of files and links (a book, your notes, a web page, a YouTube
+video), and the course follows its chapters while the lessons draw on its pages. When your goal
+leaves open which parts you need, the app asks, and you can add or drop parts later. The size is
+yours to pick (Short, Medium or Long) or the model's on Auto, which turns a small source with a
+plain goal into a short course of a few topics with no dates. You can also import a course file,
+an Anki deck or a word list, which becomes a deck of flashcards.
 
 ### Plan
 
@@ -80,52 +88,64 @@ the date.
 
 ### Study
 
-The home page is a stream, one course at a time: lessons in short parts, a question after each
-part, flashcards, and questions from earlier topics so you remember them. Diagrams, charts and animations are
-written by the model as code and checked before you see them, and an animation is drawn ahead of
-time and waits under Play. Under each part you can explain it back in your own words, and an
-unclear explanation gets a question back before it is marked. A topic learned by looking, such
-as a style of building or a bird, comes with real photos from Wikimedia Commons, practice in
-telling them apart, and photo flashcards. The assistant, open beside any
-screen, teaches the topic in front of you, answers from your own files, looks at a photo or a
-document you attach, and can change a course for you, its outline included: it shows the change
-first, and Undo takes it back. On a photo or a screenshot you attach, it can highlight the part
-it is talking about, and it finds what was said in your earlier chats. Select a word or a
-phrase in a lesson and Explain gives its meaning beside it; a short term can be kept as a
-flashcard.
+Today, the home page, names the topics planned for the day and then streams them, one course at a
+time: lessons in short parts, a question after each part, flashcards, and questions from earlier
+topics so you remember them. Under each part you can explain it back in your own words, and an
+unclear explanation gets a question back before it is marked.
 
-Being asked about what you just read makes it stick better than reading it again, and more so
-when each answer comes with why it is right or wrong; both have strong research records.
+The model writes the diagrams, charts, animations and 3D models as code, and the app checks them
+before you see them. An animation is drawn ahead of time and waits under Play. A topic learned by
+looking, such as a style of building or a bird, comes with real photos from Wikimedia Commons,
+practice in telling them apart, and photo flashcards.
+
+The assistant, open beside any screen, teaches the topic in front of you and answers from your
+own files: a small number after a sentence opens the place in the file or video it comes from. It
+looks at a photo or a document you attach, highlights the part it is talking about, and finds what
+was said in your earlier chats. It can change a course for you, its outline included; it shows the
+change first, and Undo takes it back. Select a word or a phrase in a lesson and Explain gives its
+meaning beside it. With your own Gemini key you can also talk a topic through out loud.
+
+You remember more of what you read when you are asked about it than when you read it again, and
+more still when each answer comes with why it is right or wrong; both have strong research records.
 
 ![A lesson on total internal reflection whose animation turns one ray in glass from refracting out into the air, through the critical angle of 41.8°, to total internal reflection at 60°.](docs/screenshots/study.webp)
 
 ### Prove
 
-A topic is proven when you pass its mastery check, written from the topic's lessons once they are all written (an outline
-check you already answered stays among its questions), or from its outline when you take it earlier or already know the topic (choices,
-numbers you work out, answers you type, steps you put in order, a sentence or an equation you
-build from pieces; code if you ask for it, with Python and JavaScript run against tests on your
-own device), or when you work an exercise on paper, photograph it and have it marked. A typed
-answer that gets one part of two right is marked Partly right. Before you see a question with
-one right answer, the model answers it again without the answer key, and a key it disputes is
-thrown out, as is a question the lessons did not teach. That catches slips in the key before a
-question reaches you, not a misconception the model holds both times. You
-can always skip a topic; it then stays marked as skipped, not as known. A pass mark before moving
-on has a weaker, more mixed research record than testing and feedback; Terramentor keeps it so
-that a topic counts only once you have answered for it.
+A topic is proven when you pass its mastery check, or when you work an exercise on paper,
+photograph it and have it marked. The check is written from the topic's lessons, or from its
+outline when you take it earlier or already know the topic. It asks for choices, numbers you work
+out, answers you type, steps you put in order, and a sentence or an equation you build from
+pieces; for code too if you want it, with Python and JavaScript run against tests on your own
+device. A typed answer that gets one part of two right is marked Partly right, and a check you
+take again asks new questions.
+
+Before you see a question with one right answer, the model answers it again without the answer
+key. A key it disputes is thrown out, as is a question the lessons did not teach. That catches
+slips in the key before a question reaches you, not a misconception the model holds both times.
+
+The course page names the topics your answers are weakest in, and one button practises exactly
+those. You can always skip a topic; it then stays marked as skipped, not as known. A pass mark
+before moving on has a weaker, more mixed research record than testing and feedback; Terramentor
+keeps it so that a topic counts only once you have answered for it.
 
 ![A passed mastery check, 8 of 9, with the one wrong answer shown beside the right one and explained.](docs/screenshots/prove.webp)
 
 ### Remember
 
-The words and terms a lesson teaches become flashcards (the app writes up to 12 a topic on its own), and they come back at intervals timed so you
-remember them (scheduled with FSRS-7, the newest FSRS, and fitted to your own reviews once there
-are enough of them). Reviews spread over days beat the
-same reviews crammed together, by a wide margin in the studies below.
+The words and terms a lesson teaches become flashcards, up to 12 a topic. You can write your own,
+cover parts of a diagram, a map or a photo so that each covered part becomes a card, or ask the
+assistant for a deck on any subject, with photos or spoken words. Each card comes back at
+intervals timed so you remember it, scheduled with FSRS-7, the newest FSRS, and fitted to your own
+reviews once there are enough of them. Reviews spread over days beat the same reviews crammed
+together, by a wide margin in the studies below. Plan days off when you need them: after a break,
+the reviews that piled up are spread over the coming days.
+
 Every two weeks or so a course offers a look back: ten questions from across it, and a topic you
 miss comes back as a question the next day you study. In the weeks before an exam whose date cannot
 move, or one you have described, the offer is a full mock exam: the course's own questions on
 screen, or a past paper you add, with an exam clock if you want one.
+
 Anki decks come in with their media and review history. They go back out as `.apkg` with the
 interval and due date each card has earned: a card already overdue is due on the day you export,
 and a card not yet scheduled a day or more ahead goes as new.
@@ -140,8 +160,8 @@ of it you have proven, in one colour or a colour per course. Zoom in and it open
 per topic, each with a circle: empty before you start, half full while you study, full once you
 have proven it. Pick a course and it replays the order you finished its topics in,
 and can save the replay as a video or a GIF. The list beside it opens with up to three topics to study next,
-each close in meaning to one you have finished. Drawing it takes an embedding model, a second,
-small model that groups topics by meaning ([where to get one](#the-model-is-the-teacher));
+each close in meaning to one you have finished. The globe takes an embedding model, here and while a course is
+written: a second, small model that groups topics by meaning ([where to get one](#the-model-is-the-teacher));
 everything else works without it.
 
 The clip shows nine example courses taking their own colours, then Physics replaying its 14 finished topics in order:
@@ -205,9 +225,11 @@ flashcards, lessons and visuals, and the assistant, take a connected model.
 ## Your data
 
 Your library is one SQLite file on your own disk, with a folder beside it for documents and card
-media. Without sync, nothing reports back to this project. If you turn sync on, the server you
-connect to keeps a copy of your library and can read it: `learn.terramentor.com`, which this
-project runs, or another one you choose. Apart from that, what leaves the machine is what a lesson or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
+media. Without sync, nothing reports back to this project. Turn sync on, with an optional account,
+and every computer of yours has the same library, which also opens in any web browser. The server
+you connect to then keeps a copy of it and can read it: `learn.terramentor.com`, which this
+project runs, or another one you choose. Apart from that, what leaves the machine is what a lesson
+or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
 course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
 looking, and a topic's links read when its lessons are written (all three on by default, three
 switches in Settings → AI & Models), and the search terms the assistant writes when an answer
