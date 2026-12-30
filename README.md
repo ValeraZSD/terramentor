@@ -53,12 +53,12 @@ builds in between and fixes for what the learners who use it report.
 
 ## How it works, and why
 
-A chatbot explains anything you ask, and the AI companies' study modes add quizzes and
-flashcards, but their own pages describe no reviews timed so you remember what you learned and no
-check you must pass before a topic counts. Anki times the reviews, once you have written the
-cards or found a deck. Terramentor runs the whole loop. Each step below says what it does and,
-where there is research behind it, what that research found. The pictures below come from one physics
-course; the Atlas shows a library of nine.
+A chatbot explains anything you ask, and the AI companies' study modes add quizzes and flashcards,
+but their own pages describe no reviews timed so you remember what you learned and no check you must
+pass before a topic counts. Anki times the reviews, once you have written the cards or found a deck.
+Terramentor runs the whole loop. Each step below says what it does and, where there is research
+behind it, what that research found. The pictures below come from one physics course; the Atlas
+shows a library of nine.
 
 ### Discover
 
@@ -112,17 +112,17 @@ more still when each answer comes with why it is right or wrong; both have stron
 
 ### Prove
 
-A topic is proven when you pass its mastery check, or when you work an exercise on paper,
-photograph it and have it marked. The check is written from the topic's lessons, or from its
-outline when you take it earlier or already know the topic. It asks for choices, numbers you work
-out, answers you type, steps you put in order, and a sentence or an equation you build from
-pieces; for code too if you want it, with Python and JavaScript run against tests on your own
-device. A typed answer that gets one part of two right is marked Partly right, and a check you
-take again asks new questions.
+A topic is proven when you pass its mastery check, or when you work an exercise on paper, photograph
+it and have it marked. The check is written from the topic's lessons, or from its outline when you
+take it earlier or already know the topic. It asks for choices, numbers you work out, answers you
+type, steps you put in order, and a sentence or an equation you build from pieces. If you want code
+questions, Python and JavaScript run against tests on your own device. A typed answer that gets one
+part of two right is marked Partly right, and a check you take again asks new questions.
 
 Before you see a question with one right answer, the model answers it again without the answer
-key. A key it disputes is thrown out, as is a question the lessons did not teach. That catches
-slips in the key before a question reaches you, not a misconception the model holds both times.
+key, and a question whose key it disputes is thrown out. In a check written from the lessons, so is
+a question they did not teach. That catches slips in the key before a question reaches you, not a
+misconception the model holds both times.
 
 The course page names the topics your answers are weakest in, and one button practises exactly
 those. You can always skip a topic; it then stays marked as skipped, not as known. A pass mark
@@ -147,22 +147,22 @@ move, or one you have described, the offer is a full mock exam: the course's own
 screen, or a past paper you add, with an exam clock if you want one.
 
 Anki decks come in with their media and review history. They go back out as `.apkg` with the
-interval and due date each card has earned: a card already overdue is due on the day you export,
-and a card not yet scheduled a day or more ahead goes as new.
+interval and due date each card has earned. A card already overdue is due on the day you export,
+and one that has not reached an interval of a day goes as new.
 
 ![A flashcard review: the seven base SI units, with four rating buttons and the next interval on each.](docs/screenshots/remember.webp)
 
 ### The atlas
 
-Every topic in your library on a map, or on a planet you can turn, placed by what it is about
-rather than which course it belongs to. Each region is a country, stronger in colour the more
-of it you have proven, in one colour or a colour per course. Zoom in and it opens into cities, one
-per topic, each with a circle: empty before you start, half full while you study, full once you
-have proven it. Pick a course and it replays the order you finished its topics in,
-and can save the replay as a video or a GIF. The list beside it opens with up to three topics to study next,
-each close in meaning to one you have finished. The globe takes an embedding model, here and while a course is
-written: a second, small model that groups topics by meaning ([where to get one](#the-model-is-the-teacher));
-everything else works without it.
+Every topic in your library on a map, or on a planet you can turn, placed by what it is about rather
+than which course it belongs to. Each region is a country, stronger in colour the more of it you
+have proven, in one colour or a colour per course. Zoom in and it opens into cities, one per topic,
+each with a circle: empty before you start, half full while you study, full once you have proven it.
+Pick a course and it replays the order you finished its topics in, and can save the replay as a
+video or a GIF. The list beside it opens with up to three topics to study next, each close in
+meaning to one you have finished. The atlas, and the globe a new course is written on, take an
+embedding model: a second, small model that groups topics by meaning ([where to get
+one](#the-model-is-the-teacher)). Everything else works without it.
 
 The clip shows nine example courses taking their own colours, then Physics replaying its 14 finished topics in order:
 
@@ -173,13 +173,13 @@ The clip shows nine example courses taking their own colours, then Physics repla
 
 ### Built like a course, not a chatbot
 
-Trials of AI in teaching are mixed: students given a plain chatbot for maths practice leaned on
-it and did worse on the exam after, while trials that built the AI into set lessons found gains
-from 0.06 to 0.63 standard deviations, two of them against pupils who had no extra lessons at
-all. Terramentor is built like the set lessons. The model writes the lessons, the questions and
-their answer keys before you start. The app itself, with no model involved, decides what you see
-next, the pass mark and when each review is due. A model marks typed and photographed answers,
-and nothing said in the chat counts as proof. None of these studies tested Terramentor itself.
+Trials of AI in teaching are mixed: students given a plain chatbot for maths practice leaned on it
+and did worse on the exam after, while trials that built the AI into set lessons found gains from
+0.06 to 0.63 standard deviations, two of them against pupils who had no extra lessons at all.
+Terramentor is built like the set lessons. The model writes the lessons, the questions and their
+answer keys before you reach them. The app itself, with no model involved, decides what you see
+next, the pass mark and when each review is due. A model marks typed and photographed answers, and
+nothing said in the chat counts as proof. None of these studies tested Terramentor itself.
 
 <picture>
   <source media="(min-width: 1170px)" srcset="docs/evidence/effect-sizes-wide.svg">
@@ -197,8 +197,10 @@ Lessons and questions are written by the model you connect, pitched at what you 
 yourself. Switch to a newer model and the next lessons are better, with no app update.
 
 A hosted model is the right choice for most people; a model on your own computer teaches well
-with 24 GB of video memory or more, while one that fits an 8 GB card writes weaker lessons, slowly. A lesson is written once and kept, so you pay for writing it,
-never for reading it again, and the provider's dashboard shows what you have spent.
+with 24 GB of video memory or more, while one that fits an 8 GB card writes weaker lessons, slowly.
+A lesson is written once and kept, so you pay for writing it, never for reading it again. The
+assistant, and marking what you type or photograph, use the model each time. The provider's
+dashboard shows what you have spent.
 
 Settings → AI & Models connects any of these; the welcome screens offer all but the ChatGPT plan:
 
@@ -228,24 +230,32 @@ Your library is one SQLite file on your own disk, with a folder beside it for do
 media. Without sync, nothing reports back to this project. Turn sync on, with an optional account,
 and every computer of yours has the same library, which also opens in any web browser. The server
 you connect to then keeps a copy of it and can read it: `learn.terramentor.com`, which this
-project runs, or another one you choose. Apart from that, what leaves the machine is what a lesson
-or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
-course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
-looking, and a topic's links read when its lessons are written (all three on by default, three
-switches in Settings → AI & Models), and the search terms the assistant writes when an answer
-needs something looked up or a photo shown (on in a new library, one switch in Settings → Web & research).
-When you press Make the deck on a deck the assistant proposed, its words are looked up on Wikimedia
-Commons for photos or recordings.
-Talk with the tutor and the screen teacher, off until you turn them on, connect to Google with your own Gemini key. [SECURITY.md](docs/SECURITY.md) lists every outbound connection.
+project runs, or another one you choose.
+
+Apart from that, this leaves your computer:
+
+- **To the model provider you chose**: what a lesson or an answer needs.
+- **To the web, while a course is written**: searches for reading on its topics, photos from
+  Wikimedia Commons for topics learned by looking, and the pages its topics link to. All three are on
+  by default, with a switch each in Settings → AI & Models.
+- **To the web, from the assistant**: the search terms it writes when an answer needs something
+  looked up or a photo shown (on in a new library, one switch in Settings → Web & research).
+  When you press **Make the deck** on a deck it proposed, its words are looked up on Wikimedia
+  Commons for photos or recordings.
+- **To Google, with your own Gemini key**: talking with the tutor, and the screen teacher. Both are
+  off until you turn them on.
+
+[SECURITY.md](docs/SECURITY.md) lists every outbound connection.
 
 ## Accessibility
 
-You can study, review cards and answer questions with only a keyboard, and NVDA reads a card
-review, a quiz and maths. Any list or card you can drag also moves from the keyboard. Settings
-→ General → Text & interface size makes everything up to 160% of its usual size, with larger text
-and buttons beside it, and Settings → Accessibility holds contrast, motion, text spacing, a reading line,
-reading aloud, time limits, confirming before an answer is graded and the single-key shortcuts. The target is WCAG 2.2 AA; [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)
-says how that is tested, gives the status of each criterion, and how to report a barrier.
+You can study, review cards and answer questions with only a keyboard, and NVDA reads a card review,
+a quiz and maths. Any list or card you can drag also moves from the keyboard. Settings → General →
+Text & interface size makes everything up to 160% of its usual size, and **Larger text and buttons**
+beside it enlarges the small print. Settings → Accessibility holds contrast, motion, text spacing, a
+reading line, reading aloud, time limits, confirming before an answer is graded and the single-key
+shortcuts. The target is WCAG 2.2 AA; [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md) says how that
+is tested, gives the status of each criterion, and how to report a barrier.
 
 ## Install
 
