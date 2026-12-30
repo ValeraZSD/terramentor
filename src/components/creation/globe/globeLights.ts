@@ -76,7 +76,7 @@ export interface LightsLook {
     em: number;
     /** The course's, as its land has it. */
     hue: CourseHue;
-    /** On a light page the points are white from the start, and their glow is laid over the ground, not added to it. */
+    /** On a light page the points are white with a white glow from the start: a coloured one reads as a ring round them. */
     dark: boolean;
     /** What a planned topic's ring is filled with. */
     ring: string;
@@ -217,10 +217,10 @@ export interface Lights {
 
 export function createLights(look: LightsLook): Lights {
     const { w, still, em, dark } = look;
-    const { body, line: edge, core: point } = lightTones(look.hue);
-    const halo = glow(128, [[0, css(edge, 0.95)], [0.18, css(body, 0.62)], [0.48, css(body, 0.2)], [1, css(body, 0)]]);
-    const spark = glow(48, dark ? [[0, css([1, 1, 1], 1)], [0.3, css(edge, 0.8)], [1, css(body, 0)]] : [[0, css([1, 1, 1], 1)], [0.24, css([1, 1, 1], 1)], [0.36, css(body, 0.75)], [0.62, css(body, 0.25)], [1, css(body, 0)]]);
-    const core = css(dark ? point : [1, 1, 1], 1), line = css(edge, 0.9), planned = dark ? line : core;
+    const { body, line: edge, core: point } = lightTones(look.hue), white = [1, 1, 1];
+    const halo = glow(128, !dark ? [[0, css(white, 0.95)], [0.18, css(white, 0.55)], [0.48, css(white, 0.16)], [1, css(white, 0)]] : [[0, css(edge, 0.95)], [0.18, css(body, 0.62)], [0.48, css(body, 0.2)], [1, css(body, 0)]]);
+    const spark = glow(48, [[0, css(white, 1)], [0.3, dark ? css(edge, 0.8) : css(white, 0.95)], [1, css(dark ? body : white, 0)]]);
+    const core = css(dark ? point : white, 1), line = css(dark ? edge : white, 0.9);
     const unit = clamp(Math.min(w, look.bottom) / 620, 0.72, 1.15) * Math.sqrt(em);
 
     const stamp = (g: CanvasRenderingContext2D, img: HTMLCanvasElement, x: number, y: number, r: number, a: number) => {
@@ -266,7 +266,7 @@ export function createLights(look: LightsLook): Lights {
         g.globalCompositeOperation = 'lighter';
         for (const { q, lit, glow } of lights) {
             const on = clamp((now - lit - (still ? 0 : FLIGHT_S)) / (still ? 0.4 : 1.4), 0, 1);
-            if (on > 0) stamp(g, halo, q.x, q.y, POOL * zoom, q.on * ease(on) * glow * 0.3);
+            if (dark && on > 0) stamp(g, halo, q.x, q.y, POOL * zoom, q.on * ease(on) * glow * 0.3);
         }
         g.globalCompositeOperation = 'source-over';
 
@@ -282,10 +282,10 @@ export function createLights(look: LightsLook): Lights {
                 g.globalAlpha = q.on * up * (1 - glowed) * (active ? 1 : 0.9);
                 g.beginPath();
                 g.arc(q.x, q.y, Math.max(0.1, r), 0, 7);
-                g.fillStyle = dark ? look.ring : planned;
+                g.fillStyle = dark ? look.ring : line;
                 g.fill();
                 g.lineWidth = (active ? 2.8 : 2) * unit;
-                g.strokeStyle = planned;
+                g.strokeStyle = line;
                 if (dark) g.stroke();
                 if (active) stamp(g, halo, q.x, q.y, (26 + 12 * breath) * zoom, q.on * (0.45 + 0.3 * breath));
             }
@@ -335,7 +335,7 @@ export function createLights(look: LightsLook): Lights {
                     const on = clamp((s.front + 0.12) / 0.16, 0, 1);
                     const head = i === 0;
                     const gone = f > 1 ? 1 - (f - 1) / 0.35 : 1;
-                    stamp(g, spark, s.x, s.y, (head ? (dark ? 12 : 17) : 7 * (1 - i / (TAIL + 2))) * (t.heading ? HEADING : 1) * zoom, on * gone * (head ? 1 : 0.55 * (1 - i / TAIL)));
+                    stamp(g, spark, s.x, s.y, (head ? 12 : 7 * (1 - i / (TAIL + 2))) * (t.heading ? HEADING : 1) * zoom, on * gone * (head ? 1 : 0.55 * (1 - i / TAIL)));
                 }
             }
             g.globalCompositeOperation = 'source-over';

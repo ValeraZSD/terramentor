@@ -865,6 +865,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     // Read from `utils/themeSurfaces.ts`, the page's own ramp, so the map
     // cannot disagree with the page about what it is made of. The planet's body is
     // the sea, in the theme's tint, and its limb is that sea a little darker.
+    const staged = !!stage;
     const palette = useMemo(() => {
         let accentRgb = dark ? '96 165 250' : '37 99 235';
         if (typeof getComputedStyle === 'function') {
@@ -902,8 +903,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             air: accentRgb.split(/\s+/).map(Number) as [number, number, number], page, deep, ink, lit, mark: dark ? ink : lit, grid, rim, acc, seaLit, seaShade, waterline,
             // Bare ground: what a territory is before its colour, and what a
             // set-aside one fades to. The sea's hue nearly grey, on the land's
-            // side of the water (`terraGround`).
-            ground,
+            // side of the water (`terraGround`). Deeper on a light stage, where the
+            // white points of topics still to write stand on it.
+            ground: staged && !dark ? darken(ground, 0.12) : ground,
             border: lines.border,
             coast: lines.coast,
             // Shallow water is PALER than the open sea, as it is from the air.
@@ -914,7 +916,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             shadeClear: rgba(limb, 0),
             shadeDeep: rgba(limb, dark ? 0.55 : 0.18),
         };
-    }, [dark, themeTint, accent]);
+    }, [dark, themeTint, accent, staged]);
 
     /** Screen pixels per unit: the planet's radius, or on the sheet the size of
      *  one `flatXY` unit. At `k` 1 the sheet FILLS the frame, never sits in it
