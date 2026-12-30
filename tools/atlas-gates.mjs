@@ -236,6 +236,16 @@ check('mastery buckets partition the topics',
         && on.mastery.proven + on.mastery.learning + on.mastery.untouched === on.size - 1 && on.projects.find(p => p.id === physics).topics === on.projects.find(p => p.id === physics).count - 1,
         JSON.stringify([s.mapped, t, on?.mastery, on?.projects]));
     under.run(null, nStanding);
+    // The importer cuts a large deck into stages of its card order: they are off the map, and the deck is still a topic.
+    const stage = mkNode(physics, 'Stage 1', '', 0, 'not_started');
+    db.prepare("UPDATE nodes SET parent_id = ?, role = 'pagination' WHERE id = ?").run(heading, stage);
+    db.prepare("UPDATE nodes SET status = 'skipped' WHERE id = ?").run(heading);
+    await syncNodeEmbeddings(); invalidateAtlas();
+    const deck = (await buildAtlas()).stats;
+    check('a deck cut into stages is a topic', deck.mapped === s.mapped + 1 && deck.proven + deck.learning + deck.untouched === deck.mapped, JSON.stringify(deck));
+    db.prepare('DELETE FROM nodes WHERE id = ?').run(stage); invalidateAtlas();
+    const skipped = (await buildAtlas()).stats;
+    check('a skipped topic is not one nobody has touched', skipped.untouched === s.untouched && skipped.learning === s.learning + 1, JSON.stringify([s, skipped]));
     db.prepare('DELETE FROM nodes WHERE id = ?').run(heading);
     await syncNodeEmbeddings();
     invalidateAtlas();

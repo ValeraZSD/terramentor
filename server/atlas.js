@@ -21,7 +21,7 @@ import { embeddingReady, vecTableExists, getEmbeddingConfig } from './embeddings
 import { hasNodeVector } from './nodeEmbeddings.js';
 import { TRANSFER_MIN_SIMILARITY } from './masteryTransfer.js';
 import { cleanRegionLabel } from './curriculumLabel.js';
-import { TOPIC_NODE, projectTeaches } from './nodeRole.js';
+import { ROLE_PAGINATION, ROLE_TOPIC, TOPIC_NODE, projectTeaches } from './nodeRole.js';
 import { countsInCards } from './progress.js';
 import { writtenInPhasesSql } from './creationState.js';
 import { estimateProven, PROVING_EVIDENCE_SQL, PRACTICE_EVIDENCE_SQL } from './mastery.js';
@@ -136,7 +136,10 @@ async function loadTopics() {
                nm.transferred_prior,
                -- LEAF_NODE's test: a section heading is on the map too, and
                -- is not a topic the course counts.
-               (SELECT COUNT(*) FROM live_nodes c WHERE c.parent_id = n.id AND c.is_note = 0) = 0 AS is_leaf
+               (SELECT COUNT(*) FROM live_nodes c WHERE c.parent_id = n.id AND c.is_note = 0) = 0 AS is_leaf,
+               -- A deck cut into stages of its card order has no topic under it: it is one itself.
+               EXISTS (SELECT 1 FROM live_nodes c WHERE c.parent_id = n.id AND c.is_note = 0
+                       AND COALESCE(c.role, '${ROLE_TOPIC}') != '${ROLE_PAGINATION}') AS is_heading
         FROM vec_nodes v
         JOIN live_nodes n ON n.id = v.rowid
         JOIN live_projects p ON p.id = n.project_id
@@ -933,15 +936,15 @@ function summarise(region, threshold, positions, lineage, namedLabel = null, nam
                 start: m.project_start || null, count: 0, topics: 0,
             };
         p.count++;
-        if (m.is_leaf) p.topics++;
+        if (!m.is_heading) p.topics++;
         byProject.set(m.project_id, p);
 
         const sub = m.sub || null;
         // Topics are counted, as the course counts them: a heading has a place on the map and is none.
-        if (m.is_leaf) {
+        if (!m.is_heading) {
             if (m.status === 'completed') proven++;
-            // Cards met count as work under way.
-            else if (m.attempts > 0 || m.status === 'in_progress' || sub?.seen > 0) learning++;
+            // Cards met, or a topic skipped, are not a topic nobody has touched.
+            else if (m.attempts > 0 || m.status === 'in_progress' || sub?.seen > 0 || sub?.closed > 0) learning++;
             else untouched++;
         }
         masterySum += m.mastery;
