@@ -4,8 +4,8 @@
  * The globe itself (`GlobeMap`) draws the land; this draws what is new on it, from
  * the page's memory of the run (`sceneState.ts`):
  *
- *  - a planned topic is a small ring at the place its meaning gave it;
- *  - the topic in work is a ring that breathes;
+ *  - a planned topic is a small ring at the place its meaning gave it, on a light page a faint dot;
+ *  - the topic in work breathes;
  *  - a written topic is lit: a spark flies to it over the ground from the topic
  *    written before, and its light comes on where the spark lands;
  *  - a section and a phase have a place on the land too: when the last of what is under it has
@@ -332,21 +332,23 @@ export function createLights(look: LightsLook): Lights {
             const glowed = clamp(flown / (still ? 0.4 : 0.22), 0, 1);
             const active = m.active?.id === t.id && m.end === null, size = t.heading ? HEADING : 1;
             if (glowed < 1 && q.on > 0.01) {
-                // Not written yet: a ring, and the one in work breathes.
+                // Not written yet: a ring, on a light page a faint dot, and the one in work breathes.
                 const breath = active && !still ? 0.5 + 0.5 * Math.sin(now * 3.4) : active ? 1 : 0;
-                const r = (active ? 6.6 + 1.6 * breath : 4.2 * size) * zoom * up;
+                const r = (active ? 6.6 + 1.6 * breath : 4.2 * size) * (dark ? 1 : 0.68) * zoom * up;
                 const shine = () => { if (active) stamp(g, halo, q.x, q.y, (26 + 12 * breath) * zoom, q.on * (0.45 + 0.3 * breath)); };
-                // On a light page the glow would veil the ring.
+                // On a light page the glow would veil the dot.
                 if (!dark) shine();
                 g.globalAlpha = q.on * up * (1 - glowed) * (active ? 1 : 0.9);
                 g.beginPath();
                 g.arc(q.x, q.y, Math.max(0.1, r), 0, 7);
-                g.fillStyle = dark ? look.ring : css(point, active ? 0.5 : 0.12);
+                g.fillStyle = dark ? look.ring : css(point, active ? 0.85 : 0.42);
                 g.fill();
-                g.lineWidth = (active ? 2.8 : dark ? 2 : 1.4) * unit;
-                g.strokeStyle = line;
-                g.stroke();
-                if (dark) shine();
+                if (dark) {
+                    g.lineWidth = (active ? 2.8 : 2) * unit;
+                    g.strokeStyle = line;
+                    g.stroke();
+                    shine();
+                }
             }
             if (glowed > 0 && q.on > 0.01) {
                 const age = still ? 9 : flown / BLOOM_S;
