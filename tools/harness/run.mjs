@@ -1115,7 +1115,7 @@ const atEnd = settle();
 check('a replay at its first step draws no line at all',
     inkOf(atStart).length === 0, `${inkOf(atStart).length} strokes`);
 check('a replay at its last step draws the whole path', (() => {
-    renderWith({ trace, journeyStep: null });
+    renderWith({ trace, journeyStep: null }); settle(); // the region names come back first
     const whole = settle();
     return inkOf(whole).length === inkOf(atEnd).length && inkOf(atEnd).length > 0;
 })(), 'the finished replay and the resting path disagree');

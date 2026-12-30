@@ -209,7 +209,7 @@ export default function RegionList({ regions, matches, selectedId, onSelect, dar
                 >
                     <span
                         aria-hidden="true"
-                        className="w-3 h-3 rounded shrink-0 ring-1 ring-black/10 dark:ring-white/15 transition-[background-color] duration-[400ms] motion-reduce:transition-none"
+                        className="w-3 h-3 rounded shrink-0 ring-1 ring-black/10 dark:ring-white/15 transition-[background-color] duration-[400ms]"
                         style={{ backgroundColor: countryColor(region, colorMode, hues, accent, dark) }}
                     />
                     <span className={`min-w-0 flex-1 truncate text-sm text-slate-800 dark:text-slate-100 ${open ? 'font-medium' : ''}`}>

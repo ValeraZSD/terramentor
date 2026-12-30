@@ -253,6 +253,9 @@ interface Props {
     stage?: GlobeStage;
 }
 
+/** A ground as one frame reads it. */
+type GroundNow = { country: string; cities: Pick<Ground['cities'], 'get'> };
+
 /** How long the map takes from the app's colour to the courses', in seconds. */
 const COLOUR_TURN_S = 0.4;
 
@@ -1471,7 +1474,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         }
         const { circles: circlePaints, grounds: groundPaints } = paints;
         /** The grounds between the two colours, for this frame alone. */
-        const between = new Map<string, Ground>();
+        const between = new Map<string, GroundNow>();
         /** How far a topic is, and the colour that fills its circle in each colour mode. */
         const circlePaint = (topic: AtlasTopic) => {
             let known = circlePaints.get(topic.id);
@@ -1486,7 +1489,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const known = circlePaint(topic);
             return recolouring ? inTurn(known.mastery, known.course) : known[paint];
         };
-        const groundIn = (key: string, topics: () => GroundTopic[], projects: { id: number; count: number }[]): Ground => {
+        const groundIn = (key: string, topics: () => GroundTopic[], projects: { id: number; count: number }[]): GroundNow => {
             const one = (mode: AtlasColorMode) => {
                 const kept = groundPaints[mode];
                 let known = kept.get(key);
@@ -1500,7 +1503,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             let mixed = between.get(key);
             if (!mixed) {
                 const app = one('mastery'), course = one('course');
-                between.set(key, mixed = { country: inTurn(app.country, course.country), cities: new Map([...app.cities].map(([id, c]) => [id, inTurn(c, course.cities.get(id)!)])) });
+                // A city's colour is mixed when it is asked for: far out none is, and one of the two may not know it.
+                const city = (id: number) => { const a = app.cities.get(id), c = course.cities.get(id); return a && c && inTurn(a, c); };
+                between.set(key, mixed = { country: inTurn(app.country, course.country), cities: { get: city } });
             }
             return mixed;
         };
@@ -1518,7 +1523,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             if (step < flown!.landed) return 1;
             return step === flown!.landed && flown!.inAir ? clamp((flown!.frac - 0.55) / 0.45, 0, 1) : 0;
         };
-        const groundPaint = (region: AtlasRegion): Ground => {
+        const groundPaint = (region: AtlasRegion): GroundNow => {
             let key = `${region.id}`;
             // Every topic of the course, not only the ones on the route: the
             // ones it never reaches read as not begun while it replays.
