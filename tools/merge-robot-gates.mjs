@@ -168,7 +168,7 @@ only('moving code into dist/ is merged by hand, under either name',
     const vp = decide(pic), vs = decide(svg);
     check('an icon picture waits only for visual-seen', same(codes(vp), ['visual']), codes(vp).join(','));
     check('an SVG icon (text the review never read) is merged by hand', codes(vs).includes('by-hand'), codes(vs).join(','));
-    const shot = green(); addFile(shot, 'docs/screenshots/deep/today.webp'); shot.pull.labels.push({ name: 'visual-seen' });
+    const shot = green(); for (const kind of ['webp', 'avif']) addFile(shot, `docs/screenshots/deep/today.${kind}`); shot.pull.labels.push({ name: 'visual-seen' });
     shot.events.push({ event: 'labeled', label: { name: 'visual-seen' }, created_at: '2099-01-01T00:00:00Z' });
     const vshot = decide(shot);
     check('a screenshot with visual-seen merges', vshot.merge, text(vshot));
