@@ -330,7 +330,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
                         if (got?.nodes.some(n => placed.has(n.id) && !has(named(n.path)) && (end || !n.waits))) await show(got);
                         if (gone) return;
                         if (end) readPlaces(true);
-                        without();
+                        // Only an answer says that a topic has no place: after a failed request it is waited for.
+                        if (got) without();
                         // Nothing of the course has a place yet: the planet turns on until it is asked again.
                         if (!places.current.size && !taken.current) setDrift(true);
                         if (++failed > BARE_TRIES && !places.current.size && ![...nodes.current, ...(got?.nodes ?? [])].some(n => n.waits)) { live.current.onNone(); return; }
