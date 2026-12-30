@@ -86,10 +86,11 @@ Cards come in a few kinds:
   Learning.
 - **Checkpoint**: the end of a topic, where you can complete it or take its mastery check.
 
-Overdue work is served first. After three days or more away, or after days off, a large pile of
-reviews is spread over the coming days by itself: each day's share holds the cards that have waited
-longest, and new cards wait until the pile is done. You can choose how fast. A phone away from your
-computer starts this only if all your courses are downloaded on it, finished ones too.
+Overdue work is served first. After three days or more without studying, or after days off, a large
+pile of reviews is spread over the coming days by itself: each day's share holds the cards that have
+waited longest, and new cards wait until the pile is done. You can choose how fast. A phone away from
+your computer starts this only if all your courses are downloaded on it, finished and archived ones
+too.
 
 You can also enter days off, such as a holiday. Reviews wait on those days, and topics are planned
 around them, unless they cover every study day a course has left before its deadline.
