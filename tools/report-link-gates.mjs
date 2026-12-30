@@ -166,6 +166,7 @@ async function mount(el) {
 const linkIn = (host) => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === LINK) ?? null;
 const says = (host, text) => host.textContent.includes(text);
 const dialogs = () => doc.querySelectorAll('[role="dialog"]').length;
+const pressCancel = async () => { await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click()); await settle(); };
 /** The link's sentence, and nothing else on screen saying it. */
 const hasLink = (host) => !!linkIn(host) && says(host, LINE);
 const hasNoLink = (host) => !linkIn(host) && !says(host, LINE);
@@ -208,8 +209,7 @@ section('1. "Report it" opens the flag\'s own dialog, by keyboard as well');
         await act(() => flag?.click());
         await settle();
         ok('the corner flag opens the same one dialog as before', dialogs() === 1);
-        await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-        await settle();
+        await pressCancel();
         await m.unmount();
     }
 }
@@ -232,14 +232,12 @@ if (ReportItem && ReportLink && ReportScope && AnswerReviewItem) {
     await act(() => links[1]?.click());
     await settle();
     ok('the second row\'s link opens one dialog, asking for the SECOND row\'s item only', dialogs() === 1 && asked.includes(B) && !asked.includes(A), JSON.stringify(asked));
-    await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-    await settle();
+    await pressCancel();
     asked.length = 0;
     await act(() => links[0]?.click());
     await settle();
     ok('…and the first row\'s link the FIRST row\'s', dialogs() === 1 && asked.includes(A) && !asked.includes(B), JSON.stringify(asked));
-    await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-    await settle();
+    await pressCancel();
     globalThis.__api = undefined;
     await m.unmount();
 } else ok('two rows mount', false);
@@ -325,8 +323,7 @@ if (ReportItem && ReportScope && useItemReports) {
     await settle();
     await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Report')?.click());
     await settle();
-    await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-    await settle();
+    await pressCancel();
     const elsewhere = m.host.querySelector('input');
     elsewhere.focus();
     ok('the report was in flight when Cancel was pressed', typeof land === 'function');
@@ -488,8 +485,7 @@ if (InlineQuestion && ReportItem) {
         await act(() => linkIn(m.host).click());
         await settle();
         ok('…and it opens the question\'s flag dialog', dialogs() === 1);
-        await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-        await settle();
+        await pressCancel();
     } else ok('…and it opens the question\'s flag dialog', false, 'no link');
     await m.rerender(feed({ correct: true, answer: '12', explanation: 'Because 12.' }));
     ok('marked right: no link', hasNoLink(m.host));
@@ -555,8 +551,7 @@ if (DrillPlayer) {
         await act(() => linkIn(m.host).click());
         await settle();
         ok('…and it opens the item\'s flag dialog', dialogs() === 1);
-        await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-        await settle();
+        await pressCancel();
     } else ok('…and it opens the item\'s flag dialog', false, 'no link');
     await m.unmount();
 
@@ -576,8 +571,7 @@ if (DrillPlayer) {
         shift += 5000;
         await settle(300);
         ok('…and the countdown holds while it is open: no "Time!" behind it', dialogs() === 1 && !says(held.host, 'Time!'), held.host.textContent.slice(0, 300));
-        await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-        await settle();
+        await pressCancel();
         await held.unmount();
 
         const timed = await play({ secondsPerItem: 1 });
@@ -645,8 +639,7 @@ if (PreQuestions && ReportItem && ReportScope && ReportLink) {
         await act(() => link.click());
         await settle();
         ok('…and opens the lesson\'s own dialog', dialogs() === 1);
-        await act(() => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click());
-        await settle();
+        await pressCancel();
     }
     await m.unmount();
 } else ok('PreQuestions is exported', false);
