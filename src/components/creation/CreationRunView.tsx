@@ -454,9 +454,9 @@ function RunScreen({ run }: { run: CreationRun }) {
         const saved = (n: number) => run.projectId == null || !m.tree.length ? null : n > 0
             ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: n, n: fmt(n) })
             : t("What was written before it stopped is saved.");
-        const sentences = (n: number) => [wrong, saved(n)].filter((s): s is string => !!s);
-        ended = sentences(landed);
-        told = [now, ...sentences(m.done)].join(' ');
+        // What is saved is saved, also a topic whose light is still on its way.
+        ended = [wrong, saved(m.done)].filter((s): s is string => !!s);
+        told = [now, ...ended].join(' ');
     }
     // Until the last topics have landed the block keeps the words it had, and the
     // count and the bar go up with them.

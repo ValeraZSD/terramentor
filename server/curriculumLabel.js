@@ -86,7 +86,9 @@ const FIGURE = '\\p{Nd}+(?:\\.\\p{Nd}+)*';
 const NTH = `(?:${SPELLED}|(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})|\\p{L}|${HAN}`
     + '|(?:ال)?(?:أولى?|ثانية?|ثالثة?|رابعة?|خامسة?|سادسة?|سابعة?|ثامنة?|تاسعة?|عاشرة?)|اول|یکم|دوم|سوم|چهارم|پنجم|ششم|هفتم|هشتم|نهم|دهم' // ar, fa
     + '|ה?(?:ראשון|ראשונה|שני|שנייה|שלישי|שלישית|רביעי|רביעית|חמישי|חמישית))'; // he
-const PLACE = `(?:(?:${PART_WORDS})(?:\\s*[#№-]?\\s*${FIGURE}\\p{L}?|\\s+${NTH})`
+/** "Day D" and "Den 2. Weltkrieg" (German: the second world war) are names. */
+const NAMES = '(?!(?:day|dag|tag|jour|día|dia|giorno|ziua|dzień|den|день)\\s+\\p{L}(?![\\p{L}\\p{M}])|den\\s+\\p{Nd}+\\.\\s)';
+const PLACE = `${NAMES}(?:(?:${PART_WORDS})(?:\\s*[#№-]?\\s*${FIGURE}\\p{L}?|\\s+${NTH}|${HAN})`
     + `|[第제]?\\s*(?:${FIGURE}|${HAN})\\s*(?:${COUNTED})`
     // "1. fáze", "1-й этап", "1re phase"
     + `|${FIGURE}(?:\\.|-?\\p{L}{1,3})?\\s*(?:${PART_WORDS}))`;
@@ -117,6 +119,8 @@ export function placedNames(titles) {
     const listed = worded.every((t, i) => valueOf(OWN_FIGURE.exec(t)?.[1] ?? '') === i + 1);
     return worded.map((t, i) => {
         const name = listed ? t.replace(OWN_FIGURE, '').trim() || t : t;
-        return name === all[i] && SAYS_PLACE.test(name) ? name : `${i + 1}\u00a0${name}`;
+        // "Phase 1" says its place; "Del 1945 a hoy" (Spanish: from 1945) says a year.
+        const says = name === all[i] ? SAYS_PLACE.exec(name)?.[0] : null, figure = says && /\p{Nd}+/u.exec(says)?.[0];
+        return says && (!figure || valueOf(figure) === i + 1) ? name : `${i + 1}\u00a0${name}`;
     });
 }
