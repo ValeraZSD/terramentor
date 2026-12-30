@@ -39,7 +39,10 @@ On the phone:
    the one-time code, and if Safari opens it, the Safari tab uses it up and the
    icon cannot.
 
-The computer has to stay on and awake while you use the app from the phone.
+The computer has to stay on and awake while you use the app from the phone,
+except for the courses the phone has downloaded: the app on your Home Screen
+keeps their written lessons and their cards, with the pictures and sounds it
+has fetched, for when it cannot reach the computer.
 That is the whole thing. The rest of this page explains each step and what to do
 when one of them does not go to plan.
 
@@ -85,7 +88,7 @@ that machine, so check `tailscale serve status` first if you serve anything else
 
 ### 3. Make sure the app is there when the phone asks
 
-A phone is no use against an app that stopped when you closed its window.
+A phone can do little with an app that stopped when you closed its window.
 
 | System | What to do |
 |---|---|
