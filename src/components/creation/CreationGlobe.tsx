@@ -9,7 +9,7 @@
  * the course is written, the server gives its topics their places by meaning
  * (`/api/atlas/arrivals`), and new land comes in through the picture it replaces.
  * It is the planet of the Atlas, in the same colours: a topic's piece of land is bare ground until the topic is
- * written. On a dark page the topics are lights as well (`globe/globeLights.ts`).
+ * written. The topics are lights as well (`globe/globeLights.ts`).
  *
  * The planet turns slowly while there is nothing to show, then keeps what is written in view,
  * with the topic in work (`globe/globeAim.ts`), and takes in the whole course at the end. Once the
@@ -398,9 +398,9 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
     const { h: hue, s: sat } = hues.get(projectId ?? -1) ?? accentHue(color ?? accentColor);
 
     // ---- frames
-    const lights = useMemo(() => env?.dark && box && createLights({
+    const lights = useMemo(() => env && box && createLights({
         w: box.width, still: env.still, em: env.em, hue: { h: hue, s: sat },
-        ring: atlasSurfaces(true).ring, bottom: env.beside ? env.h - 8 : env.quiet.y,
+        dark: env.dark, ring: atlasSurfaces(env.dark).ring, bottom: env.beside ? env.h - 8 : env.quiet.y,
         // The rest of `box` follows from `env`.
     }), [env, hue, sat]); // eslint-disable-line react-hooks/exhaustive-deps
     const told = useRef('');
@@ -419,7 +419,6 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
         g.globalAlpha = 1;
         g.globalCompositeOperation = 'source-over';
         g.clearRect(0, 0, box.width, env.h);
-        // The page may have turned light while the run goes on: nothing of the lights stays.
         if (lights) lights.draw(g, view, sceneAt(m, now()), places.current, written.current);
     }, [box, env, lights, memory, now]);
     // The planet keeps its picture when only the page's height changes: the lights are drawn again with it.
@@ -520,13 +519,13 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
             return parts.current.list;
         },
         pins: pinsOf(memory),
-        marks: () => (env?.dark ? [...places.current.values()].map(p => p.u) : []),
+        marks: () => [...places.current.values()].map(p => p.u),
         settled: () => whole.current,
         names: () => names.current,
         veiled: () => veiled.current,
         onPaint: (now: Named[]) => { written.current = now; turn.current.painted = turn.current.frame; painter.current(); },
         onTake: () => { taken.current = true; setDrift(false); },
-    }), [inset, drift, aimed, leaving, covered, memory, projectId, regions, env?.dark]);
+    }), [inset, drift, aimed, leaving, covered, memory, projectId, regions]);
     const nothing = useCallback(() => {}, []);
 
     if (!env || !box || regions === null) return null;

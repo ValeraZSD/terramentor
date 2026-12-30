@@ -105,7 +105,7 @@ const ctx = new Proxy({
     },
     clip() { clips++; },
     rect() { },
-    setLineDash() { },
+    setLineDash() { }, drawImage() { },
     createLinearGradient() { return { addColorStop() { } }; },
     // The fill is attached to the arc AFTER the fact, because the map sets
     // `fillStyle` between `arc()` and `fill()` — reading it at arc time records
@@ -2292,7 +2292,7 @@ console.log('\n--- the planet draws what shows ---');
         const depth = Math.min(...land.map(f => f.clips));
         return snap.fills.filter(f => f.rule === 'evenodd' && f.clips > depth).length;
     };
-    const spots = (snap) => snap.arcs.filter(a => a.r < 30 && a.f).length;
+    const spots = (snap) => snap.arcs.filter(a => a.r > 2 && a.r < 30 && a.f).length; // a star is smaller
     const colours = (snap) => new Set(landColours(snap).map(f => f.f));
     const away = zoomTo(k0), near = zoomTo(k0 * 2.5);
     check('far out every country is whole: no cities, no circles', cityFills(away) === 0 && spots(away) === 0,

@@ -1,4 +1,5 @@
 import { hexToRgb, hslToRgb, relLum, rgbToHsl } from '../../utils/color';
+import { GLOBE_PALEST } from './atlasColors';
 
 /**
  * Terra's sea and the lines drawn across its land — the two colours on the
@@ -38,12 +39,13 @@ export const SEA_LAND_CONTRAST = 1.25;
  * land on the water's exact tone. A fixed place past the ladder's end makes
  * the parting true by construction, for any tint and any accent.
  *
- * Light: luminance 0.9, a pale wash a little off the page. Dark: 0.04, a deep
+ * Light: luminance 0.8, a step under the page, so the planet is a body on it
+ * and the land's points of light have deeper ground. Dark: 0.04, a deep
  * tone that keeps the planet a visible disc on the near-black canvas behind
  * it, even where its countries are sparse. Both clear `SEA_LAND_CONTRAST`
  * against the palest rung (`GLOBE_PALEST`), with room to spare.
  */
-export const SEA_LUMINANCE = { light: 0.9, dark: 0.04 };
+export const SEA_LUMINANCE = { light: 0.8, dark: 0.04 };
 
 /**
  * The most of the tint's saturation the sea may carry. The sea is the ground
@@ -75,6 +77,10 @@ export function terraSea(opts: { dark: boolean; tint: string | null | undefined;
     return toHex(hslToRgb(h, s, (lo + hi) / 2));
 }
 
+/** How bright bare ground is: on a light page between the sea and the palest rung, so that
+ *  land not written yet stands off land that is; at the palest rung on a dark one. */
+export const GROUND_LUMINANCE = { light: 0.55, dark: GLOBE_PALEST.dark };
+
 /** The most saturation bare ground keeps from the sea's hue: a whisper of it, so
  *  set-aside land reads as quiet rather than as a colour of its own. */
 export const GROUND_MAX_SATURATION = 0.15;
@@ -84,22 +90,21 @@ export const GROUND_MAX_SATURATION = 0.15;
  * region fades TOWARD when a search or a traced course sets it aside, or the
  * reader zooms in (the colour is laid over it at less than full strength).
  *
- * It sits at the palest rung's luminance (`palestLum`, `GLOBE_PALEST`), on the
- * LAND's side of the sea, in the sea's hue turned nearly grey. Because both the
+ * It sits at `GROUND_LUMINANCE`, on the LAND's side of the sea, in the sea's hue turned nearly grey. Because both the
  * land and the ground are on the land's side, every blend of the two is too,
  * and a faded country never reaches the water's tone. White ground on a light
  * page (or the page's own dark on a dark one) is past the sea instead: a
  * country faded to a quarter of its colour came out within 1.01:1 of the pale
  * sea and read as water.
  */
-export function terraGround(sea: string, palestLum: number): string {
+export function terraGround(sea: string, dark: boolean): string {
     const base = parseColour(sea) ?? [241, 245, 249];
     const [h, s0] = rgbToHsl(base[0], base[1], base[2]);
-    const s = Math.min(s0, GROUND_MAX_SATURATION);
+    const s = Math.min(s0, GROUND_MAX_SATURATION), target = dark ? GROUND_LUMINANCE.dark : GROUND_LUMINANCE.light;
     let lo = 0, hi = 1;
     for (let i = 0; i < 20; i++) {
         const mid = (lo + hi) / 2;
-        if (relLum(hslToRgb(h, s, mid)) < palestLum) lo = mid; else hi = mid;
+        if (relLum(hslToRgb(h, s, mid)) < target) lo = mid; else hi = mid;
     }
     return toHex(hslToRgb(h, s, (lo + hi) / 2));
 }

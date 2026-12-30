@@ -34,7 +34,7 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
         const at = new Map(parts.map((id, i) => [id, { u: [i * 10, 5, 0], from: [i * 10, 5, 0], movedAt: -1, at: 0 }])), lit = new Set(), bright = new Set(), off = () => {};
         // A topic's point: a circle in the full `core`. A heading's: one in the ring's own colour, which an open ring is never filled with.
         const g = { createRadialGradient: () => ({ addColorStop: off }), beginPath: off, stroke: off, arc: (x, y) => { g.last = y === 5 ? x / 10 : -1; }, fill: () => { if (g.last < 0 || g.fillStyle === '#fff') return; lit.add(g.last); if (g.fillStyle.endsWith(',1)')) bright.add(g.last); }, drawImage: off };
-        G.createLights({ w: 900, still: true, em: 1, hue: { h: 0.1, s: 0.8 }, ring: '#fff', bottom: 600 })
+        G.createLights({ w: 900, still: true, em: 1, hue: { h: 0.1, s: 0.8 }, dark: true, ring: '#fff', bottom: 600 })
             .draw(g, { cx: 0, cy: 0, R: 1, k: 1, spot: u => ({ x: u[0], y: u[1], front: 1 }) }, { tree, active: null, end, now, said: false, done: 6, resumedAt: -9, endedAt: end ? 7 : -1, readyAt: Infinity }, at, []);
         points.push([bright.size, parts.filter((id, i) => bright.has(i) && !/t/.test(id)).join()].join('|'));
         return [lit.size, parts.length, parts.filter((_, i) => lit.has(i)).filter(id => !/t/.test(id)).join()].join('|');

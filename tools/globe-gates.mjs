@@ -915,7 +915,7 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
                     for (const l of lands) if (dark ? lum(sea) >= lum(l) : lum(sea) <= lum(l)) wrongSide++;
                     // …and AS DRAWN: the colour laid over bare ground at every
                     // presence, so a faded country never turns into water.
-                    const ground = S.terraGround(sea, dark ? S.GLOBE_PALEST.dark : S.GLOBE_PALEST.light);
+                    const ground = S.terraGround(sea, dark);
                     for (const l of lands) for (const a of PRESENCE) {
                         const c = blend(l, ground, a);
                         if (dark ? lum(c) <= lum(sea) : lum(c) >= lum(sea)) drawnWrong++;

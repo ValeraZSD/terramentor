@@ -34,30 +34,26 @@ export type { AtlasColorMode };
  * as HSL lightness: at one lightness a saturated yellow-green is ten times
  * brighter than a saturated indigo, and an untouched green course would outshine
  * another course's proven one. Solving for the lightness each hue needs makes
- * "paler = less proven" (brighter = more, on a dark page) true BETWEEN courses,
- * which is the only place it is read.
- *
- * Eased, not evenly spaced: the first rungs sit close together, because a large
- * country leaves the bottom with a single answered question.
- *
- * The palest rung is also what the sea is measured against: the sea is the
- * page's end of this ladder (`globeSea.ts`), so the light ladder starts low
- * enough to leave it room.
+ * "stronger = more proven" true BETWEEN courses, which is the only place it is
+ * read: deeper on a light page, brighter on a dark one, away from the sea on
+ * both. The light ladder starts where a white circle stands 3:1 off it
+ * (`PROOF_LUMINANCE`): on paler land the points of light are lost.
  */
 const RUNGS = {
     dark: [0.075, 0.11, 0.19, 0.34, 0.62],
-    light: [0.63, 0.51, 0.38, 0.25, 0.12],
+    light: [0.27, 0.228, 0.185, 0.155, 0.1],
 };
 /**
  * How much of its own hue a rung shows. Strength climbs with proof beside
  * brightness, so the most vivid thing on the map is never the part nobody has
- * touched. The bottom is a clean pale tint, not a grey: the eye gives a grey on
- * a coloured sea the sea's complement, and a mostly untouched library read as
- * dirty lavender continents on green water.
+ * touched. A light page keeps more of it: a weak colour there is a dirty one.
  */
-const CHROMA = [0.55, 0.62, 0.75, 0.9, 1];
+const CHROMA = {
+    dark: [0.55, 0.62, 0.75, 0.9, 1],
+    light: [0.7, 0.8, 0.92, 1, 1],
+};
 
-/** The luminance of the palest land there is, in either colour mode. */
+/** The luminance of land with nothing proven, in either colour mode. */
 export const GLOBE_PALEST = { light: RUNGS.light[0], dark: RUNGS.dark[0] };
 
 /** The app's own colour as a hue, so both colour modes climb one ladder. */
@@ -158,7 +154,7 @@ export function courseFill(hue: CourseHue | undefined, step: number, dark: boole
     const rung = Math.max(0, Math.min(4, step));
     // No hue at all is a grey at the same rung, so an unattributed country sits
     // on the ladder beside the courses rather than beside nothing.
-    return fillAtLuminance(hue?.h ?? 0, (hue?.s ?? 0) * CHROMA[rung], (dark ? RUNGS.dark : RUNGS.light)[rung]);
+    return fillAtLuminance(hue?.h ?? 0, (hue?.s ?? 0) * (dark ? CHROMA.dark : CHROMA.light)[rung], (dark ? RUNGS.dark : RUNGS.light)[rung]);
 }
 
 /**

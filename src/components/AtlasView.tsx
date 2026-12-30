@@ -15,7 +15,7 @@ import { newOnTheMap } from './atlas/homeView';
 import { AtlasStage, useJourneyReplay } from './atlas/useJourneyReplay';
 import { paceOf } from './atlas/atlasSettings';
 import AtlasSettingsModal from './atlas/AtlasSettingsModal';
-import { accentHue, courseFill, courseHues } from './atlas/atlasColors';
+import { accentHue, courseHues, fillAtLuminance } from './atlas/atlasColors';
 import { courseSwatches, keySteps } from './atlas/cityLook';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { Button } from './ui/Button';
@@ -838,8 +838,10 @@ export default function AtlasView() {
 
     if (!data) return null;
     const { stats } = data;
-    // The bar is drawn in the app's colour, not started to proven.
-    const bar = (rung: number) => courseFill(accentHue(accentColor), rung, dark);
+    // The bar is drawn in the app's colour, not started to proven, from a paler start than
+    // the land's: it has no points of light on it, and stands on the page.
+    const hue = accentHue(accentColor);
+    const [untouched, learning, proven] = (dark ? [0.075, 0.19, 0.62] : [0.63, 0.38, 0.12]).map((lum, i) => fillAtLuminance(hue.h, hue.s * [0.55, 0.75, 1][i], lum));
     const total = stats.proven + stats.learning + stats.untouched;
     const share = (n: number) => (total > 0 ? `${(n / total) * 100}%` : '0%');
 
@@ -943,10 +945,10 @@ export default function AtlasView() {
             <div
                 aria-hidden="true"
                 className="flex h-2 rounded-full overflow-hidden ring-1 ring-black/5 dark:ring-white/10"
-                style={{ background: bar(0) }}
+                style={{ background: untouched }}
             >
-                <span style={{ width: share(stats.proven), background: bar(4) }} />
-                <span style={{ width: share(stats.learning), background: bar(2) }} />
+                <span style={{ width: share(stats.proven), background: proven }} />
+                <span style={{ width: share(stats.learning), background: learning }} />
             </div>
         </div>
     );
@@ -955,7 +957,7 @@ export default function AtlasView() {
     // changes them. In the app's colour that is a country's own five colours,
     // from none of it proven to all of it. In course colour the hue is the course and
     // the strength of it is still how much is proven ("stronger", not "deeper":
-    // on a dark page a proven region is the BRIGHTER one); which course is which is the
+    // a proven region is the BRIGHTER one); which course is which is the
     // Courses tab directly under this line, each course beside its own ladder,
     // so the line names no course itself. (A "Show the courses" link here was
     // tried: it sat on top of the tab it opened and pushed the key to two lines.)

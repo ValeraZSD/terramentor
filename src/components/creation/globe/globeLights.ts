@@ -1,6 +1,6 @@
 /**
- * The lights of a course being written, drawn over the learner's own globe on a dark page, and on
- * any page how far each piece of its land has its colour (`colouredAt`).
+ * The lights of a course being written, drawn over the learner's own globe, and how far each piece
+ * of its land has its colour (`colouredAt`).
  *
  * The globe itself (`GlobeMap`) draws the land; this draws what is new on it, from
  * the page's memory of the run (`sceneState.ts`):
@@ -76,6 +76,8 @@ export interface LightsLook {
     em: number;
     /** The course's, as its land has it. */
     hue: CourseHue;
+    /** On a light page what is not written yet is drawn deep, over pale ground. */
+    dark: boolean;
     /** What a planned topic's ring is filled with. */
     ring: string;
     /** Where the page's own words begin. */
@@ -187,11 +189,11 @@ export function colouredAt(moment: SceneMoment, places: Map<string, Place>, stil
 /**
  * The tones of the lights, by how bright they come out and not by how light their colour is: a yellow
  * and an indigo stand off their land by the same step. `body` is the glow and the trail, `line` a ring,
- * `core` the point itself.
+ * `core` the point itself, `deep` what is drawn on pale ground.
  */
-export function lightTones({ h, s }: CourseHue): Record<'body' | 'line' | 'core', number[]> {
+export function lightTones({ h, s }: CourseHue): Record<'body' | 'line' | 'core' | 'deep', number[]> {
     const tone = (lum: number, sat = s) => (fillAtLuminance(h, sat, lum).match(/\d+/g) ?? []).map(v => Number(v) / 255);
-    return { body: tone(0.36), line: tone(0.6), core: tone(0.86) };
+    return { body: tone(0.36), line: tone(0.6), core: tone(0.86), deep: tone(0.16) };
 }
 
 function glow(size: number, stops: [number, string][]): HTMLCanvasElement {
@@ -214,11 +216,11 @@ export interface Lights {
 }
 
 export function createLights(look: LightsLook): Lights {
-    const { w, still, em } = look;
-    const { body, line: edge, core: point } = lightTones(look.hue);
+    const { w, still, em, dark } = look;
+    const { body, line: edge, core: point, deep } = lightTones(look.hue);
     const halo = glow(128, [[0, css(edge, 0.95)], [0.18, css(body, 0.62)], [0.48, css(body, 0.2)], [1, css(body, 0)]]);
-    const spark = glow(48, [[0, css([1, 1, 1], 1)], [0.3, css(edge, 0.8)], [1, css(body, 0)]]);
-    const core = css(point, 1), line = css(edge, 0.9);
+    const spark = glow(48, dark ? [[0, css([1, 1, 1], 1)], [0.3, css(edge, 0.8)], [1, css(body, 0)]] : [[0, css(deep, 1)], [0.22, css(deep, 0.9)], [0.45, css(deep, 0.35)], [1, css(deep, 0)]]);
+    const core = css(dark ? point : [1, 1, 1], 1), line = css(edge, 0.9), planned = dark ? line : css(deep, 0.6);
     const unit = clamp(Math.min(w, look.bottom) / 620, 0.72, 1.15) * Math.sqrt(em);
 
     const stamp = (g: CanvasRenderingContext2D, img: HTMLCanvasElement, x: number, y: number, r: number, a: number) => {
@@ -276,16 +278,16 @@ export function createLights(look: LightsLook): Lights {
             if (glowed < 1 && q.on > 0.01) {
                 // Not written yet: a ring, and the one in work breathes.
                 const breath = active && !still ? 0.5 + 0.5 * Math.sin(now * 3.4) : active ? 1 : 0;
-                const r = (active ? 6.6 + 1.6 * breath : 4.2 * size) * zoom * up;
+                const r = (active ? 6.6 + 1.6 * breath : (dark ? 4.2 : 2.6) * size) * zoom * up;
                 g.globalAlpha = q.on * up * (1 - glowed) * (active ? 1 : 0.9);
                 g.beginPath();
                 g.arc(q.x, q.y, Math.max(0.1, r), 0, 7);
-                g.fillStyle = look.ring;
-                g.fill();
+                g.fillStyle = dark ? look.ring : planned;
+                if (dark || !active) g.fill();
                 g.lineWidth = (active ? 2.8 : 2) * unit;
-                g.strokeStyle = line;
-                g.stroke();
-                if (active) stamp(g, halo, q.x, q.y, (26 + 12 * breath) * zoom, q.on * (0.45 + 0.3 * breath));
+                g.strokeStyle = planned;
+                if (dark || active) g.stroke();
+                if (active && dark) stamp(g, halo, q.x, q.y, (26 + 12 * breath) * zoom, q.on * (0.45 + 0.3 * breath));
             }
             if (glowed > 0 && q.on > 0.01) {
                 const age = still ? 9 : flown / BLOOM_S;
@@ -315,7 +317,7 @@ export function createLights(look: LightsLook): Lights {
 
         // ---- sparks in the air
         if (!still) {
-            g.globalCompositeOperation = 'lighter';
+            if (dark) g.globalCompositeOperation = 'lighter';
             for (const { t, q, lit } of lights) {
                 const f = (now - lit) / FLIGHT_S;
                 if (f <= 0 || f >= 1.35) continue;

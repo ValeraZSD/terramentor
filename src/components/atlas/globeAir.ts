@@ -34,14 +34,14 @@ export function drawAir(g: CanvasRenderingContext2D, w: number, h: number, cx: n
     g.fill();
 }
 
-/** The soft light round a topic that is proven, on a dark page: one picture for each colour. */
+/** The soft light round a topic that is proven: one picture for each colour. */
 const glows = new Map<string, HTMLCanvasElement>();
 export function glowPicture(rgb: string): HTMLCanvasElement {
     let c = glows.get(rgb);
     if (c) return c;
     c = document.createElement('canvas');
     c.width = c.height = 64;
-    const g = c.getContext('2d'), f = g?.createRadialGradient(32, 32, 0, 32, 32, 32), at = (rgb.match(/\d+/g) ?? []).slice(0, 3).join();
+    const g = c.getContext('2d', { willReadFrequently: true }), f = g?.createRadialGradient(32, 32, 0, 32, 32, 32), at = (rgb.match(/\d+/g) ?? []).slice(0, 3).join();
     if (g && f) {
         for (const [t, a] of [[0, 0.7], [0.35, 0.36], [0.65, 0.1], [1, 0]]) f.addColorStop(t, `rgba(${at},${a})`);
         g.fillStyle = f;
