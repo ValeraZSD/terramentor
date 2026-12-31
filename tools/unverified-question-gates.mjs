@@ -567,6 +567,14 @@ check('...and the pass mark is judged on the same numbers (3/4 fails at 80%)', r
 check('...and the reply names the four it counted', JSON.stringify(r.body?.counted) === '[0,1,2,3]', JSON.stringify(r.body?.counted));
 
 {
+    // 199 of 250 is 79.6%: under 80, so it does not pass and is not said to be 80.
+    const node = mkNode('Just under', 42);
+    const bank = mkBank(node, Array.from({ length: 250 }, (_, i) => mc(`J${i}`)));
+    const ids = uuidsOf(bank);
+    r = await submit(node, 199, 250, ids.map((uuid, i) => ({ quizId: bank, index: i, uuid, correct: i < 199 })));
+    check('a check failed just under the mark is not told the mark itself', r.body?.passed === false && r.body?.raw_score_pct === 79, JSON.stringify(r.body)?.slice(0, 200));
+}
+{
     // Sent with the score alone: it is counted as sent, and no list says that none of its questions were.
     const node = mkNode('Sent without its questions', 41);
     mkBank(node, [mc('N1'), mc('N2'), mc('N3'), mc('N4')]);

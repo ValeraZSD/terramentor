@@ -9,6 +9,7 @@
 // the year 9999, so it is past every horizon here. A topic is planned for a day
 // when its dates hold that day (`PLANNED_WORK`, server/today.js).
 import db from './database.js';
+import { askableSql } from './cardFiles.js';
 import { mostAsked, offFrom, reviewGate } from './catchUp.js';
 import { HORIZON } from './daysOffModel.js';
 import { reviewDue, SESSION_CARDS } from './decks.js';
@@ -126,7 +127,7 @@ function nextAsked(owed, now) {
         FROM live_flashcards f
         JOIN live_nodes n ON n.id = f.node_id
         ${ACTIVE_PROJECT_JOIN}
-        WHERE f.next_review < '9999-01-01'
+        WHERE f.next_review < '9999-01-01' AND ${askableSql('f')}
     `).get({ at });
     const held = waiting > owed;
     if (!held && !next) return null;

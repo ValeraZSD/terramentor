@@ -262,6 +262,14 @@ logAsked([{ quizId: hostRow, uuid: kTwo.uuid, correct: true }], 'quiz');
 check('an answer to a copy in another topic’s practice quiz counts in the question’s record',
     recallOrder(K).map(b => b.question.question), ['K two, answered as a copy elsewhere', 'K one']);
 
+{
+    // The clocks go forward between the two: 30 days are still 30 times 24 hours.
+    const zone = process.env.TZ;
+    process.env.TZ = 'Europe/Amsterdam';
+    check('a clock change does not move the day a topic starts fading', (await import(B + 'fading.js')).fadingCutoff(30, new Date('2026-04-10T10:00:00Z')), '2026-03-11 10:00:00');
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+}
+
 console.log('\n--- a finished library with one topic fading ---');
 db.prepare(`UPDATE nodes SET status = 'completed'`).run();
 db.prepare('UPDATE node_mastery SET last_updated = ? WHERE node_id = ?').run(LONG_AGO(10), C);

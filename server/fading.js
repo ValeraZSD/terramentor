@@ -122,7 +122,6 @@ export function recallCutoffs(decayDays, now = new Date()) {
  * and would silently widen the window by a day.
  */
 export function fadingCutoff(decayDays, now = new Date()) {
-    const cutoff = new Date(now);
-    cutoff.setDate(cutoff.getDate() - decayDays);
-    return cutoff.toISOString().slice(0, 19).replace('T', ' ');
+    // Whole days of 24 hours: a clock change in between moves nothing.
+    return new Date(+now - decayDays * 86_400_000).toISOString().slice(0, 19).replace('T', ' ');
 }
