@@ -28,6 +28,8 @@
 //      no dialog open, and the next Back goes on from there;
 //   6d. a step back the browser lands only after a second still lands once,
 //      on its page: nothing is pushed for it meanwhile;
+//   6f. a page opened, or gone back to, while the step back over a closed
+//      dialog's entry has not landed: that page is where the learner ends;
 //   6e. a dialog opened as soon as a step back has landed gets its Back entry;
 //   7. a move that carries router state (New course from a link) is pushed
 //      as asked;
@@ -251,6 +253,20 @@ check('Back closes the dialog', !dialogOpen(), at());
 check('and stays on Projects', at() === '/projects', at());
 await back();
 check('the next Back is Today', at() === '/', at());
+
+section('6f. a move right after a dialog closed, on a busy device');
+for (const [what, asked, lands, behind] of [['a new page', 'atlas', '/atlas', '/projects'], ['a page behind', 'today', '/', null]]) {
+    await tab('projects');
+    await set({ a: true }); await settle();
+    goDelay = 1300;
+    await set({ a: false }); await settle();
+    await tab(asked);
+    await act(async () => { await new Promise(r => setTimeout(r, 3200)); });
+    await settle();
+    goDelay = 30;
+    check(`${what}: it is where the learner ends`, at() === lands && !dialogOpen(), at());
+    if (behind) { await back(); check('and Back is the page the dialog was on', at() === behind, at()); }
+}
 
 section('7. a move with router state is pushed as asked');
 await tab('projects');

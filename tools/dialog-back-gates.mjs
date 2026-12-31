@@ -21,7 +21,7 @@
 //      then leaves the page as usual (no entry left behind);
 //   2. a dialog closed by its ✕ leaves no entry: one Back leaves the page;
 //   2b. the same where the step back over its entry takes over a second to land:
-//      the page stays, and a dialog opened meanwhile stays open;
+//      the page stays, and dialogs opened meanwhile stay open;
 //   3. over a dialog, a ConfirmDialog is closed first (answering no), then the
 //      dialog, each by one Back, the page never moving;
 //   4. a dialog of steps goes one step back per Back, then closes;
@@ -229,26 +229,32 @@ check('one Back then leaves the page', path() === '/', path());
 await goTo('/projects');
 
 section('2b. closed on a busy device: the step back over its entry lands late');
-// A busy phone or computer can take over a second to land one. The rule must not ask for a second step from the same entry: the two would add up and leave the page.
+// A busy phone or computer can take over a second to land one. It is held here and let go by hand: until then no second step may be asked for (the two would add up and leave the page), and the late one is not a Back.
 const realGo = w.history.go.bind(w.history);
+let held = [];
 const LATE_MS = 1_300;
-const landed = async () => { await act(async () => { await new Promise(r => setTimeout(r, LATE_MS * 2)); }); await settle(); };
-w.history.go = (delta) => { setTimeout(() => realGo(delta), LATE_MS); };
+const letGo = async () => { await act(async () => { for (const delta of held.splice(0)) realGo(delta); }); await settle(); };
+w.history.go = (delta) => { held.push(delta); };
 await set({ a: true }); await settle();
 await press('Close dialog', titled('Dialog A'));
-await landed();
+await act(async () => { await new Promise(r => setTimeout(r, LATE_MS)); });
+check('one step is asked for, and no other while it has not landed', held.join() === '-1', held.join());
+await letGo();
 check('the page stays', path() === '/projects' && logged() === 'close', path());
 if (path() !== '/projects') await goTo('/projects');
 await set({ a: true }); await settle();
 await press('Close dialog', titled('Dialog A'));
-await act(async () => { await new Promise(r => setTimeout(r, 1_100)); });
-await set({ a: true });
+await act(async () => { await new Promise(r => setTimeout(r, LATE_MS)); });
+await set({ a: true }); await ask();
 logged();
-await landed();
-check('a dialog opened before it lands stays open: it is not a Back', !!titled('Dialog A') && logged() === '' && path() === '/projects', path());
+const waiting = held.length === 1;
+await letGo();
+check('two dialogs opened before it lands stay open: it is not a Back', waiting && !!titled('Dialog A') && !!titled('Remove it?') && logged() === '' && path() === '/projects', path());
 w.history.go = realGo;
 await back();
-check('…and Back closes that one, on the same page', !titled('Dialog A') && logged() === 'close' && path() === '/projects', path());
+check('…Back closes the upper one', !titled('Remove it?') && !!titled('Dialog A') && path() === '/projects', path());
+await back();
+check('…and then the other, on the same page', !titled('Dialog A') && path() === '/projects', path());
 await set({ a: false }); await settle();
 await back();
 check('one Back then leaves the page', path() === '/', path());

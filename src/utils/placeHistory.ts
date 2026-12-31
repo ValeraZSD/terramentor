@@ -33,7 +33,7 @@
  * cannot vouch for.
  */
 import { createPath, resolvePath, type NavigateFunction, type NavigateOptions, type To } from 'react-router-dom';
-import { dialogDepthOf, dialogHistoryTraversing } from '../hooks/dialogHistory';
+import { afterHistoryStep, dialogDepthOf, dialogHistoryTraversing } from '../hooks/dialogHistory';
 
 const ID = 'tmEntry';
 const STORE = 'terramentor:history-entries';
@@ -121,41 +121,20 @@ export function installPlaceHistory() {
         replace(withId(state, id), unused, url);
         locate(stamp);
     };
-    window.addEventListener('popstate', () => {
-        locate(stamp);
-        // A step back of ours landed: a move asked for meanwhile runs now.
-        if (pending) {
-            clearTimeout(pending.timer);
-            const next = pending.then;
-            pending = null;
-            next?.();
-        }
-    });
+    window.addEventListener('popstate', () => locate(stamp));
 }
-
-/** A step back under way: `history.go` answers a task later, and until then
- *  the address and the list still say where it started. */
-let pending: { timer: ReturnType<typeof setTimeout>; then: (() => void) | null } | null = null;
 
 function stepBack(delta: number) {
     // The dialogs' own rule must not take this popstate for a Back, nor step
     // over a mark the closing dialog leaves meanwhile (`dialogHistory.ts`).
-    // Its flag is cleared by its own popstate listener when the step lands.
-    dialogHistoryTraversing();
-    // A step not landed after a second is let go, and never followed by a
-    // move of its own: a `history.go` cannot be called back, and it counts
-    // from wherever the browser is when it runs, so a new entry made now
-    // would be stepped back from instead (two moves for one tap). The list
-    // starts over from here, so the next tap is a plain move, not a second
-    // step to an entry the browser may no longer hold; a move queued during
-    // the step is dropped for the same reason.
-    const timer = setTimeout(() => {
-        pending = null;
+    // Until it lands every other move waits. One that never lands is given
+    // up, and the list starts over from here, so the next tap is a plain
+    // move, not a second step to an entry the browser may no longer hold.
+    dialogHistoryTraversing(() => {
         entries = entries.slice(Math.max(pos, 0));
         pos = 0;
         save();
-    }, 1000);
-    pending = { timer, then: null };
+    });
     window.history.go(delta);
 }
 
@@ -170,8 +149,9 @@ function behind(href: string): number {
 export function placeNavigate(navigate: NavigateFunction): NavigateFunction {
     const go = ((to: To | number, options?: NavigateOptions) => {
         if (typeof to === 'number') return navigate(to);
-        // Asked again while a step back is landing (a double tap): once it has.
-        if (pending) { pending.then = () => { go(to, options); }; return; }
+        // A step back is landing, to a page behind or over the entry of a
+        // dialog or menu that closed: once it has.
+        if (afterHistoryStep(() => { go(to, options); })) return;
         // A move that carries state means something beyond its address
         // (open the New course window, came from the list): passed on as asked.
         if (!installed || (options && 'state' in options)) return navigate(to, options);
