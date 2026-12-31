@@ -157,10 +157,12 @@ const HAND_OFF_DELAYS_MS = [1000, 4000];
 async function waitHealthy({ version, run, restart = null }) {
     const from = Date.now();
     let until = from + (plan.timeoutMs || 120_000);
-    const last = Math.max(until, from + 30 * 60_000);
+    let last = Math.max(until, from + 30 * 60_000);
+    let looked = from;
     let handOffs = 0;
     let handedOffAt = null;
     while (Date.now() < until) {
+        looked = Date.now();
         for (const port of plan.ports || []) {
             const nonce = newNonce();
             const s = await probe(port, nonce);
@@ -183,6 +185,9 @@ async function waitHealthy({ version, run, restart = null }) {
         // The few seconds are for a start that finishes between two looks.
         if (stillStarting()) until = Math.max(until, Math.min(last, Date.now() + 15_000));
         await pause(500);
+        // The computer slept: neither the start nor this wait went on meanwhile.
+        const away = Date.now() - looked;
+        if (away > 60_000) { until += away; last += away; }
     }
     return { ok: false, why: 'timeout', seconds: Math.round((Date.now() - from) / 1000) };
 }
