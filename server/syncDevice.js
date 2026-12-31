@@ -54,6 +54,7 @@ import {
     CLOCK_WARN_MS, HELD_REASONS, LATER_REASONS, STAYS_GROUP, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, groupsOf, isoOf, keepVersion,
     sameValues,
 } from './syncProtocol.js';
+import { SEEDS } from './syncMastery.js';
 import { REPLACED, UNSENT, WRITTEN } from './syncRestore.js';
 
 const INBOX_SQL = `
@@ -159,8 +160,10 @@ export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
  * sends them, and the master takes what differs. Dated 1970, as nothing says
  * when such an edit was made: one another copy recorded wins over it, and what
  * was here is kept to look back at. Each compare a millisecond after the one
- * before, or the master would take a second one for the first sent again. A row missing here is not sent as removed:
- * it may as well never have come. Returns the lines written.
+ * before, or the master would take a second one for the first sent again. A
+ * head start withdrawn here did keep its time, and goes up as of that; a kind
+ * never placed says nothing. A row missing here is not sent as removed: it may
+ * as well never have come. Returns the lines written.
  */
 function queueMarked(db) {
     const marked = WIRE_TABLES.filter(t => metaOf(db, `compare:${t}`) !== null);
@@ -176,9 +179,11 @@ function queueMarked(db) {
             const free = `${key} IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM sync_changes c WHERE c.tbl = '${t}' AND c.row_key = ${key} AND c.grp = '${NEW_LINE}')`;
             for (const g of groupsOf(t).filter(name => name !== NEW_LINE && name !== GONE_LINE)) {
+                const seed = t === 'node_mastery' ? SEEDS[g] : null;
+                const when = seed ? `CASE WHEN x.${seed.prior} IS NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', x.${seed.at}) ELSE ? END` : '?';
                 queued += cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at)
-                    SELECT '${t}', ${key}, '${g}', r.rev, ? FROM "${t}" x JOIN sync_rows r ON r.tbl = '${t}' AND r.row_key = ${key}
-                    WHERE ${free} ON CONFLICT (tbl, row_key, grp) DO NOTHING`).run(at).changes;
+                    SELECT '${t}', ${key}, '${g}', r.rev, ${when} FROM "${t}" x JOIN sync_rows r ON r.tbl = '${t}' AND r.row_key = ${key}
+                    WHERE ${free}${seed ? ` AND (x.${seed.prior} IS NOT NULL OR strftime('%s', x.${seed.at}) IS NOT NULL)` : ''} ON CONFLICT (tbl, row_key, grp) DO NOTHING`).run(at).changes;
             }
             queued += cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at)
                 SELECT '${t}', ${key}, '${NEW_LINE}', NULL, ? FROM "${t}" x
