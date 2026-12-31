@@ -202,24 +202,32 @@ appendFileSync(new URL('./start-env.txt', import.meta.url), String(process.env.T
 appendFileSync(new URL('./starts-${mode}.txt', import.meta.url), Date.now() + '\\n');
 if (${mode === 'crash'}) process.exit(1);
 if (${mode === 'always'} || !existsSync(handed)) { writeFileSync(handed, 'once'); process.exit(0); }`;
-const APP_JS = (dies, handsOff = false) => `import http from 'node:http';
+// A start still at work on a large library: its lock says so and is touched,
+// and it answers after 5 s. 'hung': a lock last touched ten minutes ago, and no answer.
+const SLOW = (mode) => `const lock = ${JSON.stringify(join(scratch, 'start.lock'))};
+writeFileSync(lock, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), state: 'starting', token: 'x' }));
+const touch = (ago) => utimesSync(lock, Date.now() / 1000 - ago, Date.now() / 1000 - ago);
+if (${mode === 'hung'}) { touch(600); await new Promise((r) => setTimeout(r, 60000)); }
+for (let i = 0; i < 25; i++) { touch(0); await new Promise((r) => setTimeout(r, 200)); }`;
+const APP_JS = (dies, handsOff = false, slow = false) => `import http from 'node:http';
 import { createHmac } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 const [port, pidFile, keyFile] = process.argv.slice(2);
 ${handsOff ? HANDS_OFF(handsOff) : ''}
 writeFileSync(pidFile, String(process.pid));
+${slow ? SLOW(slow) : ''}
 ${dies ? FAILS : SERVE}
 `;
 
 const SHARED = Array.from({ length: 120 }, () => randomBytes(6144).toString('base64'));
 
-function makeApp(dir, version, { dies = false, changed = 'one', handsOff = false } = {}) {
+function makeApp(dir, version, { dies = false, changed = 'one', handsOff = false, slow = false } = {}) {
     // Windows lets a just-killed process hold its folder for a moment.
     rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     const put = (rel, text) => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); };
     put('package.json', JSON.stringify({ name: 'terramentor', version, type: 'module' }));
     put('build.json', JSON.stringify({ version, commit: 'gate' }));
-    put('app.js', APP_JS(dies, handsOff));
+    put('app.js', APP_JS(dies, handsOff, slow));
     put('server/version.js', readFileSync(join(repoRoot, 'server/version.js')));
     put('server/instanceKey.js', readFileSync(join(repoRoot, 'server/instanceKey.js')));
     put('desktop/updateCore.js', withGateKeys(readFileSync(join(repoRoot, 'desktop/updateCore.js'), 'utf8')));
@@ -1137,6 +1145,7 @@ function runUpdater({ proofless = false, timeoutMs = 15_000, channels, app = app
         appRoot: app, waitPids: [], ports: [port], libraryId: 'gate-library', timeoutMs,
         relaunch: { target: process.execPath, args: appArgs },
         instanceKeyFile: keyFile,
+        startLockFile: join(scratch, 'start.lock'),
         logFile: join(scratch, 'updater.log'),
         ...(channels !== undefined ? { channels } : {}),
     };
@@ -1471,6 +1480,25 @@ await killApp();
     check('a server that cannot prove the instance key is not taken for the new version',
         r.result.ok === false && r.result.step === 'start' && r.result.failed === '1.4.3' && installedVersion() === '1.4.1', JSON.stringify(r.result));
     await killApp();
+}
+
+// 3g2b. A new version still preparing a large library when the limit passes is
+// waited for while it touches its start lock, and rolled back once it does not.
+{
+    const appS = join(scratch, 'slow');
+    makeApp(appS, '1.4.1');
+    const update = async (from, to, slow) => {
+        const src = join(scratch, `src-${to}`);
+        makeApp(src, to, { slow });
+        await appUpdate.stageUpdate({ appRoot: appS, current: from, platform: PLATFORM, latest: (await publish(to, src)).latest, fetchImpl: loopback, releaseKeys: GATE_KEYS, now: STAGE_NOW });
+        const r = runUpdater({ app: appS, timeoutMs: 2_000 });
+        await killApp();
+        return r.result;
+    };
+    const slow = await update('1.4.1', '1.4.7', 'works');
+    check('a start still at work past the limit is waited for, and the update stands', slow.ok === true && slow.startedInMs > 5000 && installedVersion(appS) === '1.4.7', JSON.stringify(slow));
+    const hung = await update('1.4.7', '1.4.8', 'hung');
+    check('…one whose lock is no longer touched is rolled back at the limit', hung.ok === false && /did not start within [2-9] seconds/.test(hung.reason) && installedVersion(appS) === '1.4.7', JSON.stringify(hung));
 }
 
 // 3g3. The new version's start hands itself on to a copy still holding the

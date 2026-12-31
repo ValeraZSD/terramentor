@@ -51,9 +51,10 @@ import {
     wireContext, writeRow,
 } from './syncWire.js';
 import {
-    CLOCK_WARN_MS, HELD_REASONS, LATER_REASONS, STAYS_GROUP, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, isoOf, keepVersion,
+    CLOCK_WARN_MS, HELD_REASONS, LATER_REASONS, STAYS_GROUP, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, groupsOf, isoOf, keepVersion,
     sameValues,
 } from './syncProtocol.js';
+import { SEEDS } from './syncMastery.js';
 import { REPLACED, UNSENT, WRITTEN } from './syncRestore.js';
 
 const INBOX_SQL = `
@@ -147,7 +148,51 @@ export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
         cached(db,`UPDATE sync_changes SET base = NULL WHERE tbl IN (${WIRE_LIST})`).run();
         // Every card goes whole: its counts as they stand, no step.
         cached(db, 'DELETE FROM sync_counts').run();
+        // A table marked for a compare goes up with the rest.
+        cached(db, "DELETE FROM sync_meta WHERE name LIKE 'compare:%'").run();
     })();
+}
+
+/**
+ * A table marked `compare:` was open to writing while its triggers were off
+ * (syncChanges.js liftChangeTriggers), so an edit made then has no line. Each
+ * of its rows gets the lines an edit of all of it would leave; the next push
+ * sends them, and the master takes what differs. Dated 1970, as nothing says
+ * when such an edit was made: one another copy recorded wins over it, and what
+ * was here is kept to look back at. Each compare a millisecond after the one
+ * before, or the master would take a second one for the first sent again. A
+ * head start withdrawn here did keep its time, and goes up as of that; a kind
+ * never placed says nothing. A row missing here is not sent as removed: it may
+ * as well never have come. Returns the lines written.
+ */
+function queueMarked(db) {
+    const marked = WIRE_TABLES.filter(t => metaOf(db, `compare:${t}`) !== null);
+    // A first copy down sends nothing yet (`startOver`): the marks wait for it.
+    if (!marked.length || firstCopyOf(db) === 'down') return 0;
+    const turn = (Number(metaOf(db, 'compared')) || 0) + 1;
+    const at = isoOf(turn);
+    let queued = 0;
+    db.transaction(() => {
+        setMeta(db, 'compared', String(turn));
+        for (const t of marked) {
+            const key = t === 'settings' ? 'x.key' : 'x.uuid';
+            const free = `${key} IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM sync_changes c WHERE c.tbl = '${t}' AND c.row_key = ${key} AND c.grp = '${NEW_LINE}')`;
+            for (const g of groupsOf(t).filter(name => name !== NEW_LINE && name !== GONE_LINE)) {
+                const seed = t === 'node_mastery' ? SEEDS[g] : null;
+                const when = seed ? `CASE WHEN x.${seed.prior} IS NULL THEN x.${seed.at} ELSE ? END` : '?';
+                queued += cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at)
+                    SELECT '${t}', ${key}, '${g}', r.rev, ${when} FROM "${t}" x JOIN sync_rows r ON r.tbl = '${t}' AND r.row_key = ${key}
+                    WHERE ${free}${seed ? ` AND (x.${seed.prior} IS NOT NULL OR strftime('%s', x.${seed.at}) IS NOT NULL)` : ''} ON CONFLICT (tbl, row_key, grp) DO NOTHING`).run(at).changes;
+            }
+            queued += cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at)
+                SELECT '${t}', ${key}, '${NEW_LINE}', NULL, ? FROM "${t}" x
+                WHERE ${free} AND NOT EXISTS (SELECT 1 FROM sync_rows r WHERE r.tbl = '${t}' AND r.row_key = ${key})
+                AND NOT EXISTS (SELECT 1 FROM sync_inbox i WHERE i.tbl = '${t}' AND i.row_key = ${key})`).run(at).changes;
+        }
+        cached(db, "DELETE FROM sync_meta WHERE name LIKE 'compare:%'").run();
+    })();
+    return queued;
 }
 
 /**
@@ -664,6 +709,7 @@ export async function replaceRound(db, master, { now = Date.now(), fault = null,
         db.transaction(() => {
             quietly(db, () => {
                 cached(db, `DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
+                cached(db, "DELETE FROM sync_meta WHERE name LIKE 'compare:%'").run();
                 removeAllButInbox(db, keptThere(hello));
                 out = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
                 setFirstCopy(db, 'down-files');
@@ -742,6 +788,7 @@ export async function syncRound(db, master, { now = Date.now(), fault = null, pa
     const { hello, base, previous, paused } = await meet(db, master, now, { askOnNewMaster });
     if (paused) return { paused };
     if (hello.restored || (previous && previous !== hello.master)) startOver(db, now);
+    queueMarked(db);
     setMeta(db, 'master', hello.master);
     setKnown(db, hello.head);
     // Rows are judged by the master's clock: a row it accepted is not "too far
