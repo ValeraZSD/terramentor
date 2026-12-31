@@ -1819,6 +1819,9 @@ function emptiedBy(before: Node[], after: Node[], parentId: number | null): Empt
     return top ? { id: top.id, title: top.title, parent_id: top.parent_id ?? null } : null;
 }
 
+/** The outline after a write that went through. A read that fails now must not say the write did. */
+const reread = (get: () => { refreshNodes: () => Promise<void> }) => get().refreshNodes().catch(() => undefined);
+
 /** Nodes, then the plan figures and the dashboard the course's shape feeds. */
 export async function refreshCourse() {
     const { refreshNodes, loadPaceData, loadDashboard, currentProjectId, projects } = useStore.getState();
@@ -3890,7 +3893,7 @@ export const useStore = create<AppState>((set, get) => ({
         const toast = createdToast(nodeData);
         try {
             const created = await api.createNode({ ...nodeData, project_id: projectId });
-            await get().refreshNodes();
+            await reread(get);
             get().addToast('success', i18n.t(toast));
             return created;
         } catch (e: any) {
@@ -3939,7 +3942,7 @@ export const useStore = create<AppState>((set, get) => ({
                 void api.getCheckpointFacts(id).then(f => { if (!fromDevice(f)) computerSaid(id, f, at); }).catch(() => { /* then it is as proven as it was */ });
             }
             rememberNodeText(id, updates);
-            await get().refreshNodes();
+            await reread(get);
             const projectId = get().currentProjectId;
             if (projectId) {
                 const project = get().projects.find(p => p.id === projectId);
@@ -3977,7 +3980,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.updateNode(id, { status: 'skipped' });
             computerSaid(id, { nodeStatus: 'skipped' });
-            await get().refreshNodes();
+            await reread(get);
             const projectId = get().currentProjectId;
             if (projectId) {
                 const project = get().projects.find(p => p.id === projectId);
@@ -4000,7 +4003,7 @@ export const useStore = create<AppState>((set, get) => ({
             const { removed } = await api.deleteNode(id);
             // Drop the deleted node from the URL/selection if it was open.
             if (selectedId === id) get().selectNode(null);
-            await refreshCourse();
+            await refreshCourse().catch(() => undefined);
             if (!removed) {
                 get().addToast('success', i18n.t('"{{title}}" deleted', { title }));
                 return;

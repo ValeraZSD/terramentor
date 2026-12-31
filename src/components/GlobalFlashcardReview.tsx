@@ -324,25 +324,32 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // The phone's reminder counts from what this session leaves due.
     useEffect(() => handOverReviews, []);
 
+    /** What a downloaded course's session heard is still due, once the computer was back (`askAgain`). */
+    const [stillDue, setStillDue] = useState<ReadonlySet<number> | null>(null);
     /** The due cards, without those rated here whose rating is still on its way. */
     const readDue = () => cardsAsRated((): Promise<EnrichedFlashcard[]> => fetchCards
         ? fetchCards()
         : projectId != null
             ? api.getDueFlashcards(projectId)
             : api.getAllDueFlashcards(), { due: true });
+    /** Each load of the session. The newest decides; an answer to an older one is dropped, or it would put other cards under the queue's places. */
+    const loads = useRef(0);
     const loadDueCards = async () => {
+        const load = ++loads.current;
+        setStillDue(null);
         setLoading(true);
         setLoadError(null);
         try {
             const due = await readDue();
+            if (load !== loads.current) return;
             setCards(due);
             setFromCopy(fromDevice(due));
         } catch (e: any) {
             // On screen, with a way to try again. A toast alone left `cards`
             // empty, and an empty session reads as "No cards due".
-            setLoadError(e ?? new Error(''));
+            if (load === loads.current) setLoadError(e ?? new Error(''));
         } finally {
-            setLoading(false);
+            if (load === loads.current) setLoading(false);
         }
     };
     /**
@@ -350,9 +357,10 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
      * the computer is back it is asked, and the cards still to come that it no
      * longer lists leave the session: rated again, they would be reviewed twice.
      */
-    const [stillDue, setStillDue] = useState<ReadonlySet<number> | null>(null);
     const askAgain = async () => {
+        const load = loads.current;
         const due = await readDue();
+        if (load !== loads.current) return;
         setFromCopy(fromDevice(due));
         setStillDue(new Set(due.map(c => c.id)));
     };
