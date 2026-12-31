@@ -5,7 +5,7 @@ import { parseNumber } from '../../../server/typedNumber.js';
 import { normalizeTyped, picksKey, sameSigns, sameTyped } from '../../../server/typedAnswer.js';
 
 // One copy for both sides: how a number and a typed text are read and marked.
-export { defaultTolerance, parseNumber } from '../../../server/typedNumber.js';
+export { defaultTolerance, parseNumber, statedTolerance, toleranceOf } from '../../../server/typedNumber.js';
 export { normalizeTyped, picksKey, sameTyped } from '../../../server/typedAnswer.js';
 
 /**

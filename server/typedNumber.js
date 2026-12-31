@@ -27,6 +27,8 @@ const RAISED = '⁰¹²³⁴⁵⁶⁷⁸⁹';
  */
 export const inPlainSigns = (raw) => String(raw ?? '')
     .replace(/\p{Cf}/gu, '')
+    // As LaTeX writes them: "4.5 \times 10^{3}", "90^\circ".
+    .replace(/\\(?:times|cdot)(?![a-z])/gi, '×').replace(/\^ ?\{([^{}]*)\}/g, '^$1').replace(/\^ ?(?:\\circ(?![a-z])|∘)/gi, '°')
     .replace(/[٠-٩۰-۹०-९๐-๙０-９]/g, plainDigit)
     .replace(/[−‒–﹣－]/g, '-').replace(/٫|．/g, '.').replace(/，/g, ',').replace(/٬/g, "'").replace(/⁄/g, '/').replace(/[٪％]/g, '%')
     .replace(/[⁺⁻]?[⁰¹²³⁴-⁹]+/g, power => `^${[...power].map(c => (c === '⁻' ? '-' : c === '⁺' ? '' : RAISED.indexOf(c))).join('')}`).replace(/⁻/g, '^-')
@@ -258,7 +260,8 @@ export function parseNumber(value) {
     const read = typedNumber(written);
     if (read && read.other === null) return read.value;
     const s = inPlainSigns(written);
-    if (!read && /^[-+]?[\d.,]+ ?(?:\^|\*\*)/.test(s)) return null;
+    // A raised letter is a scale ("45^o", "100^C"), any other power is not worked out.
+    if (!read && /^[-+]?[\d.,]+ ?(?:\^|\*\*)(?! ?[oCF](?![a-z]))/.test(s)) return null;
     const n = leadingNumber(s);
     return n !== null && Number.isFinite(n) ? n : null;
 }
@@ -272,8 +275,8 @@ const lastPlace = (digits, exponent = 0) => 0.5 * Math.pow(10, exponent - (digit
  * WRITTEN to ("9.81" means 9.805…9.815). `40` gets ±0.5, `1.5e3` gets ±50.
  *
  * A power of ten and a fraction are exact, so nothing near them is right, but a
- * fraction with no short decimal is typed rounded: from two figures on ("0.67"
- * for 2/3).
+ * fraction with no short decimal is typed rounded: "0.67" for 2/3, "3.3" for
+ * 10/3, "33.3" for 100/3, "143" for 1000/7.
  * @param {unknown} written
  */
 export function defaultTolerance(written) {
@@ -282,7 +285,8 @@ export function defaultTolerance(written) {
     if (value === null || /^[-+]?10(?:\^|\*\*)/.test(s)) return 0;
     if (/\d\/\d/.test(s)) {
         if (Number(value.toFixed(3)) === value) return 0;
-        return 0.5 * Math.pow(10, -Math.max(2, 1 - Math.floor(Math.log10(Math.abs(value)))));
+        const size = Math.floor(Math.log10(Math.abs(value)));
+        return 0.5 * Math.pow(10, -(size > 0 ? Math.max(0, 2 - size) : 1 - size));
     }
     const sci = s.match(/[eE]([-+]?\d+)|[×x*·⋅∙]10(?:\^|\*\*)?\(?([-+]?\d+)/);
     return sci ? lastPlace(s.slice(0, sci.index), Number(sci[1] ?? sci[2])) : lastPlace(s);
@@ -305,7 +309,8 @@ export function statedTolerance(raw) {
  * key's own precision. A stated distance of more than half the key accepts the
  * wrong order of magnitude, so it counts as none. So does the one that was
  * worked out from the first digits of a key now read whole: a stored "3×10⁸"
- * or "3/2" carries the ±0.5 of a plain 3.
+ * or "3/2" carries the ±0.5 of a plain 3. Beside a rounded "100/3" that same
+ * ±0.5 is a fair distance, so there it stands.
  * @param {unknown} written The key. @param {unknown} stated The question's `tolerance`.
  */
 export function toleranceOf(written, stated) {
@@ -316,7 +321,8 @@ export function toleranceOf(written, stated) {
     if (key !== 0 && said > Math.abs(key) * 0.5) return own;
     const text = String(written ?? '');
     const misread = /\d\s*[/⁄]\s*\d|[⁰¹²³⁴-⁹¼-¾⅐-⅞−^]/.test(text);
-    return misread && said === lastPlace(text) ? own : said;
+    if (!misread || said !== lastPlace(text)) return said;
+    return own > 0 && said > own && said <= Math.abs(key) * 0.02 ? said : own;
 }
 
 /**

@@ -10,6 +10,7 @@ import { getGateConfig } from './settingsStore.js';
 import { projectColourName } from './projectFields.js';
 import { canonicalRef, isOpenMockRef, listReports, resolveTarget } from './itemReports.js';
 import { shownKey } from './checkFeedback.js';
+import { toleranceOf } from './typedNumber.js';
 
 // Budgets for the parts that are not the topic's own context. It sits in front
 // of the cross-project snapshot, so it has to stay a briefing, not a dump.
@@ -183,7 +184,7 @@ function itemLine(target, shown, max = PAGE_ITEM_CHARS) {
             keyed.push(WITHHELD);
         } else {
             if (items.length) keyed.push(`Items in the right order: ${items.join(' → ')}`);
-            if (v.correct_answer !== undefined) keyed.push(`Answer key: ${clip(typeof v.correct_answer === 'string' ? v.correct_answer : JSON.stringify(v.correct_answer), 200)}${v.unit ? ` ${v.unit}` : ''}${v.tolerance != null ? ` (±${v.tolerance})` : ''}`);
+            if (v.correct_answer !== undefined) keyed.push(`Answer key: ${clip(typeof v.correct_answer === 'string' ? v.correct_answer : JSON.stringify(v.correct_answer), 200)}${v.unit ? ` ${v.unit}` : ''}${v.tolerance != null ? ` (±${toleranceOf(v.correct_answer, v.tolerance)})` : ''}`);
             if (v.explanation) after.push(`Explanation stored with it: ${clip(v.explanation, 300)}`);
         }
     } else if (target.kind === 'card') {
