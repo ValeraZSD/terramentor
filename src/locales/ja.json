@@ -4345,6 +4345,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "ここで設定されている AI モデルは画像を見られないため、写真の名前しか受け取りません。画像を見られるモデルは「設定 → AIとモデル」で選べます。",
   "The AI model took too long to answer. Try again.": "AIモデルの応答に時間がかかりすぎました。もう一度お試しください。",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "AIモデルが見つかりませんでした。設定 → AIとモデル で別のモデルを選んでください。",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "AIモデルの返信が、長さの上限に達して途中で切れました。もう一度試すか、設定 → AIとモデル で別のモデルを選んでください。",
   "The AI picks the size from your name, goal and material.": "AI が名前、目標、教材からサイズを選びます。",
   "The AI provider answered with an error ({{status}}).": "AIプロバイダーがエラーを返しました（{{status}}）。",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "AIプロバイダーがキーを受け付けませんでした。設定 → AIとモデル で確認してください。",

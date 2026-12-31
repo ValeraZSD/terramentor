@@ -216,37 +216,56 @@ function cleanSourceRefs(items, src) {
     }
 }
 
-const normalizeTitle = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+/** A section title without its spacing and punctuation, in any script; a mark that is all of a difference ("C++", "C#") stays. */
+const normalizeTitle = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}+#]+/gu, '');
 
 /**
  * Validate one BATCHED sub-element response into `Map<elementIndex,
  * subElements[]>`.
- * Matches by normalized title first; leftovers go to unmatched elements in order,
- * since a model that rewords a title still kept the order it was given.
- * Unplaceable groups are dropped; the caller falls back to the per-element prompt
- * for elements that came back empty.
+ *
+ * A group goes to the section it names; of two sections with one title, to the
+ * next one free. A title the model reworded names none, and is placed by order
+ * only where the order settles it: a group for every section, each named one in
+ * its own place, or as many such groups as sections left, with the whole answer
+ * then in section order. Anything else is dropped, never guessed: the caller
+ * asks again for each section that came back empty.
  */
-function validateSubElementBatch(data, elements) {
+export function validateSubElementBatch(data, elements) {
     const out = new Map();
     if (!data) return out;
     const groups = Array.isArray(data) ? data : (data.topics || data.elements || []);
     if (!Array.isArray(groups)) return out;
 
-    const byTitle = new Map(elements.map((e, i) => [normalizeTitle(e.title), i]));
-    const leftovers = [];
+    const byTitle = new Map();
+    elements.forEach((e, i) => {
+        const key = normalizeTitle(e.title);
+        if (key) byTitle.set(key, [...(byTitle.get(key) ?? []), i]);
+    });
+    const unnamed = [];
+    const placed = [];
 
-    for (const g of groups) {
-        if (!g || typeof g !== 'object') continue;
+    groups.forEach((g, at) => {
+        if (!g || typeof g !== 'object') return;
         const subs = validateSubElements({ subElements: g.subElements || g.sub_elements || g.children });
-        if (subs.length === 0) continue;
-        const idx = byTitle.get(normalizeTitle(g.element || g.title || g.topic));
-        if (idx != null && !out.has(idx)) out.set(idx, subs);
-        else leftovers.push(subs);
-    }
+        if (subs.length === 0) return;
+        const named = byTitle.get(normalizeTitle(g.element || g.title || g.topic));
+        if (!named) { unnamed.push({ at, subs }); return; }
+        const idx = named.find(i => !out.has(i));
+        if (idx === undefined) return;
+        out.set(idx, subs);
+        placed.push({ at, idx });
+    });
 
-    for (let i = 0; i < elements.length && leftovers.length > 0; i++) {
-        if (!out.has(i)) out.set(i, leftovers.shift());
+    const free = elements.map((_, i) => i).filter(i => !out.has(i));
+    let byOrder = [];
+    if (groups.length === elements.length && placed.every(p => p.at === p.idx)) {
+        byOrder = unnamed.map(u => ({ ...u, idx: u.at }));
+    } else if (unnamed.length === free.length) {
+        byOrder = unnamed.map((u, n) => ({ ...u, idx: free[n] }));
+        const answer = [...placed, ...byOrder].sort((a, b) => a.at - b.at);
+        if (answer.some((g, i) => i > 0 && g.idx < answer[i - 1].idx)) byOrder = [];
     }
+    for (const { idx, subs } of byOrder) if (!out.has(idx)) out.set(idx, subs);
     return out;
 }
 
@@ -260,19 +279,32 @@ const STRUCTURE_ATTEMPTS = 3;
 async function generateStructure(promptPair, validate, { signal, minItems = 1, label, answered, callId } = {}) {
     let best = [];
     let lastAnswer = '';
+    // A reply cut off at the length limit is asked for once more, not twice: it
+    // is the longest reply there is to pay for.
+    let cut = null;
     for (let attempt = 0; attempt < STRUCTURE_ATTEMPTS; attempt++) {
         if (signal?.aborted) throw new Error('Cancelled');
-        const resp = await structureCall(promptPair, {
-            signal, temperature: 0.2 + attempt * 0.15, label, answered, callId,
-        });
+        let resp;
+        try {
+            resp = await structureCall(promptPair, {
+                signal, temperature: 0.2 + attempt * 0.15, label, answered, callId,
+            });
+        } catch (err) {
+            if (!err?.cutShort) throw err;
+            lastAnswer = err.rawResponse;
+            if (cut) break;
+            cut = err;
+            continue;
+        }
         lastAnswer = resp;
+        cut = null;
         const data = validate(parseCreationJson(resp));
         if (data.length > best.length) best = data;
         if (data.length >= minItems) return data;
     }
     // No answer held a single item. What the model last said rides along, so
     // the failure record can show it (outlineError).
-    if (best.length === 0) best.lastAnswer = typeof lastAnswer === 'string' ? lastAnswer : '';
+    if (best.length === 0) Object.assign(best, { lastAnswer: typeof lastAnswer === 'string' ? lastAnswer : '', cut });
     return best;
 }
 
@@ -292,6 +324,8 @@ function outlineError(message, lastAnswer) {
  * `complete`.
  */
 export function outlineGapsError(gaps) {
+    // Every one of them for the same reason: that is the one to say.
+    if (gaps.every(g => g.cut)) return gaps[gaps.length - 1].cut;
     const named = gaps.slice(0, 4).map(g => g.what).join('; ');
     const more = gaps.length > 4 ? `; and ${gaps.length - 4} more` : '';
     return outlineError(
@@ -444,6 +478,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
         validateCategories,
         { signal: ctx.signal, minItems: 1, label: 'Phases', answered, callId: 'create.phases' }
     );
+    if (categories.cut) throw categories.cut;
     if (categories.length === 0) {
         throw outlineError(
             `None of the model's ${STRUCTURE_ATTEMPTS} answers to the phase plan could be parsed into phases, so the course has no outline. A model that ignores the requested format does this; another model in Settings → AI & Models usually avoids it.`,
@@ -525,7 +560,7 @@ export async function writeSections(ctx, catIdx, category) {
         { signal: ctx.signal, minItems: 1, label: 'Sections', answered, callId: 'create.sections' }
     );
     ctx.endCall('sections');
-    if (answer.length === 0) ctx.gaps.push({ what: `sections for "${category.title}"`, lastAnswer: answer.lastAnswer });
+    if (answer.length === 0) ctx.gaps.push({ what: `sections for "${category.title}"`, lastAnswer: answer.lastAnswer, cut: answer.cut });
     // A section another phase already has is dropped, and the phase keeps at
     // most its range's top; the rest of the run sees what was kept.
     cleanSourceRefs(answer, src);
@@ -653,7 +688,7 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
             { signal: ctx.signal, minItems: 1, label: 'Sub-elements', answered, callId: 'create.topics_one' }
         );
         ctx.endCall('topics');
-        if (subElements.length === 0) ctx.gaps.push({ what: `topics for "${element.title}"`, lastAnswer: subElements.lastAnswer });
+        if (subElements.length === 0) ctx.gaps.push({ what: `topics for "${element.title}"`, lastAnswer: subElements.lastAnswer, cut: subElements.cut });
     }
     // A topic the course already has is dropped, and a section keeps at most
     // its range's top: a count in a prompt is only a request, this holds the

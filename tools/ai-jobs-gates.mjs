@@ -61,7 +61,7 @@ function stub(name) {
             }
             if (step.status === 200) {
                 res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ choices: [{ message: { content: step.content ?? `from ${name}` } }] }));
+                res.end(JSON.stringify({ choices: [{ message: { content: step.content ?? `from ${name}` }, finish_reason: step.finish }] }));
                 return;
             }
             // Retry-After: 0, so the three tries of a busy endpoint do not sleep.
@@ -371,6 +371,17 @@ section('an Ollama stream with nothing in it');
     O.plan = [];
     const fine = await readStream({ job: 'conversation' });
     check('...while a stream with words in it ends as it always did', !fine.error && text(fine.parts) === 'from O', fine.error?.message);
+    // Its own word for the length limit: `done_reason` on the last part.
+    const cutPart = { message: { role: 'assistant', content: 'half an' }, done: true, done_reason: 'length' };
+    O.plan = [[cutPart]];
+    const cutStream = await readStream({ job: 'conversation' });
+    check('a local reply that hit the length limit ends in that failure', cutStream.error?.cutShort === true && text(cutStream.parts) === 'half an', cutStream.error?.message);
+    reset();
+    jobs.setJobRoute('questions', [{ connectionId: idO, model: '' }, { connectionId: idB, model: 'model-b' }]);
+    O.plan = [[cutPart]];
+    B.plan = [{ status: 200, text: 'whole' }];
+    const took = await ai.generateResponse('x', '', [], { job: 'questions', operation: 'quiz' }).catch(e => e);
+    check('...and one-shot the next model in the list writes it instead', typeof took === 'string' && !took.includes('half an') && B.hits.length === 1, took?.message ?? took);
     jobs.clearJobRoutes();
     await conns.removeConnection(idO);
     O.server.close();
@@ -459,6 +470,10 @@ jobs.setJobRoute('vision', [{ connectionId: idA, model: 'model-a', effort: '' }]
     const out = await transcribeImageToText(Buffer.from('png'), { timeout: 5000, answered: by }).catch(e => `error ${e.message}`);
     check('a model that reads nothing on a picture hands it to the next one', out === 'from B' && by.model === 'eyes' && A.hits.length === 1,
         `${out}, ${JSON.stringify(by)}`);
+    reset();
+    A.plan = [{ status: 200, content: 'half a pa', finish: 'error' }];
+    const broken = await transcribeImageToText(Buffer.from('png'), { timeout: 5000 }).catch(e => `error ${e.message}`);
+    check('...and so does one whose reading broke off halfway', broken === 'from B', broken);
     jobs.setJobRoute('vision', [{ connectionId: idA, model: 'model-a', effort: '' }]);
     reset();
     A.plan = [{ status: 200, content: '' }];

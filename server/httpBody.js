@@ -22,6 +22,8 @@
  * A body a model endpoint sends in one piece: a reply, a model list, an error.
  */
 export const MODEL_BODY_BYTES = 16 * 1024 * 1024;
+/** Said of a reply whose connection closed before the model had finished it. */
+export const BROKE_OFF = 'The reply broke off before it was finished';
 /** One line of a streamed reply. A single event carries one delta of a few
  *  hundred bytes; a megabyte with no newline is not an event, it is a fault. */
 export const STREAM_LINE_BYTES = 1024 * 1024;

@@ -1201,6 +1201,30 @@ if (bundle) {
         s.close();
     }
 
+    section('a refused status change belongs to the topic it was made on');
+    {
+        const s = await show('topic', {});
+        const { useStore, act } = s.w.__gate;
+        const topic = (id, status) => ({ id, project_id: 1, parent_id: null, title: `Topic ${id}`, status, is_note: 0, position: id, children: [], cards: 0 });
+        let refuse = null;
+        useStore.setState({ tree: [topic(7, 'not_started'), topic(8, 'completed')], currentProjectId: 1, updateNode: () => new Promise((ok) => { refuse = () => ok(false); }) });
+        const open = async (id) => { await act(async () => { useStore.setState({ selectedNodeId: id }); }); await s.flush(); };
+        const box = () => s.q('[role="combobox"]').find(b => /topic-status-label/.test(b.getAttribute('aria-labelledby')));
+        const status = () => [...box().querySelectorAll('span')].filter(e => !e.children.length && !e.closest('[aria-hidden]')).at(-1)?.textContent.trim();
+        const complete = async () => { await s.press(box()); await s.press(s.q('[role="option"]').find(o => o.textContent.trim() === 'Completed')); };
+        await open(7);
+        await complete();
+        await open(8);
+        check('fixture: the next topic is open, with its own status', status() === 'Completed' && !!refuse, status());
+        await act(async () => { refuse(); }); await s.flush();
+        check('refused after another topic was opened: that one keeps its status', status() === 'Completed', status());
+        await open(7);
+        await complete();
+        await act(async () => { refuse(); }); await s.flush();
+        check('refused while the topic is still open: it goes back to what is stored', status() === 'Not started', status());
+        s.close();
+    }
+
     section('a topic renamed on another computer while it is open here');
     {
         const s = await show('topic', {});

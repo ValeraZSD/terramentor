@@ -208,7 +208,8 @@ export default function DetailPanel() {
 
         // 3. If the backend rejected it (and store swallowed it to open the modal),
         // revert the local UI state so it doesn't falsely show as "Completed".
-        if (!success) {
+        // Only while the panel still shows that topic: the next one has its own.
+        if (!success && openTopic.current === selectedNodeId) {
             setStatus(node.status);
         }
     };
@@ -216,7 +217,7 @@ export default function DetailPanel() {
     const handleIsNoteChange = async (checked: boolean) => {
         if (!selectedNodeId) return;
         setIsNote(checked);
-        if (!await updateNode(selectedNodeId, { is_note: checked ? 1 : 0 })) setIsNote(!checked);
+        if (!await updateNode(selectedNodeId, { is_note: checked ? 1 : 0 }) && openTopic.current === selectedNodeId) setIsNote(!checked);
     };
 
     // Schedule-derived values

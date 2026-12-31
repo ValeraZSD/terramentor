@@ -373,6 +373,19 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [phase, itemMode, pos, order, feedback]);
 
+    const waitsForNext = !!feedback && !(feedback.correct && itemMode === 'choice');
+    // The box that was typed in is off by now, and focus is on the verdict:
+    // Enter goes on, as it checked. A held Enter does not run past the verdict.
+    useEffect(() => {
+        const box = verdict.ref.current;
+        if (!box || !waitsForNext) return;
+        const onEnter = (e: KeyboardEvent) => {
+            if (e.key === 'Enter' && !e.repeat && e.target === box) { e.preventDefault(); nextAfterFeedback(); }
+        };
+        box.addEventListener('keydown', onEnter);
+        return () => box.removeEventListener('keydown', onEnter);
+    });
+
     // ── Intro ────────────────────────────────────────────────────────────────
     if (phase === 'intro') {
         // What the clock will give, in the mode and scale chosen right now. A
@@ -703,7 +716,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                             ref={inputRef}
                             value={feedback ? feedback.given : typed}
                             onChange={e => { clock.input(); setTyped(e.target.value); }}
-                            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); feedback ? nextAfterFeedback() : gradeType(); } }}
+                            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); gradeType(); } }}
                             disabled={!!feedback || checking}
                             placeholder={spec.answerLabel ? t("Type the {{answerLabel}}…", { answerLabel: spec.answerLabel }) : t("Type your answer…")}
                             aria-label={t("Your answer")}
@@ -750,7 +763,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                 {feedback.correct ? t("Correct") : (feedback.given ? t("Not quite") : t("Time!"))}
                             </p>
                             {/* Correct choices auto-advance; everything else waits for Next. */}
-                            {!(feedback.correct && itemMode === 'choice') && (
+                            {waitsForNext && (
                                 <Button variant="primary" onClick={nextAfterFeedback}>
                                     {pos + 1 >= order.length ? t("See results") : t("Next")}
                                 </Button>
