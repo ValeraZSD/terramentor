@@ -20,7 +20,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     START_LOCK, START_LOCK_MAX_MS, claimStartLock, readStartLock, startLockLive, markStartLockUp,
-    releaseStartLock, settleStart, pidAlive, autostartPlan, beatStartLock,
+    releaseStartLock, settleStart, pidAlive, autostartPlan,
 } from '../desktop/lib.js';
 import { INSTANCE_KEY_FILE, OWNER_PROOF_HEADER, ownerProof, readInstanceKeyFile } from '../server/instanceKey.js';
 import { scratchApp } from './lib/scratchApp.mjs';
@@ -99,20 +99,18 @@ try {
     }
     {
         const f = lockIn(freshDir());
-        const a = claimStartLock(f);
-        const old = Date.now() / 1000 - 600;
-        const touched = () => nodeFs.statSync(f).mtimeMs / 1000 > old + 300;
+        const a = await settleStart({ lockFile: f, find: async () => null, beatMs: 50 });
+        const old = T / 1000;
+        const touched = () => nodeFs.statSync(f).mtimeMs !== T;
         utimesSync(f, old, old);
-        beatStartLock?.(f, a.token, { everyMs: 50 });
         // The start itself is synchronous: nothing on this thread runs meanwhile.
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
-        check('the lock is touched while the start blocks its own thread', touched(), true);
+        check('a launch that claimed the lock touches it while it blocks its own thread', touched(), true);
         markStartLockUp(f, a.token, {});
         await new Promise((r) => setTimeout(r, 300));
         utimesSync(f, old, old);
         await new Promise((r) => setTimeout(r, 300));
         check('…and no longer once it is up', touched(), false);
-        check('the launcher touches the lock it claimed', /beatStartLock\(startLockFile, startLockToken\)/.test(readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8')), true);
     }
     {
         const f = lockIn(freshDir());

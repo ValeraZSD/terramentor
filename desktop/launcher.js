@@ -18,7 +18,7 @@ import {
     startMenuShortcutAction, START_MENU_FOLDER,
     DEFAULT_WINDOW_MODE, launchCommand, launchTargetEnv, shouldOpenWindow, DEFAULT_AUTOSTART_WINDOW, LIBRARY_POINTER,
     LAST_LIBRARY, libraryFallbackNotice, userDataDir, relaunchCommand, launcherInstanceKey,
-    whenStarted, START_LOCK, settleStart, beatStartLock, markStartLockUp, releaseStartLock, writeLaunchPage,
+    whenStarted, START_LOCK, settleStart, markStartLockUp, releaseStartLock, writeLaunchPage,
     clearStaleWindowContent,
     profileFree,
     removeAsides,
@@ -606,7 +606,6 @@ async function startedMidSwap() {
         });
         if (settled.token) {
             startLockToken = settled.token;
-            beatStartLock(startLockFile, startLockToken);
             process.on('exit', () => releaseStartLock(startLockFile, startLockToken));
         }
         if (settled.stuck) {

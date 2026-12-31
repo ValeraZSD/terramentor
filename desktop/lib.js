@@ -872,7 +872,7 @@ const timer = setInterval(() => {
 /** Touch our lock while it says `starting`. From a thread of its own: the
  *  start is synchronous, so a timer on the main one would not run during it.
  *  Without a thread the lock is good for START_LOCK_MAX_MS, no longer. */
-export function beatStartLock(file, token, { everyMs = START_LOCK_BEAT_MS } = {}) {
+function beatStartLock(file, token, { everyMs = START_LOCK_BEAT_MS } = {}) {
     try {
         const beat = new Worker(BEAT, { eval: true, workerData: { file, token, everyMs } });
         beat.on('error', () => { /* no touch, no harm */ });
@@ -994,6 +994,7 @@ export async function settleStart({
     // When the probe finds a holder's server before its lock says `up`, the
     // holder's window decision is still coming: waited for this many polls.
     decisionPolls = 20,
+    beatMs = START_LOCK_BEAT_MS,
 }) {
     let waitedFor = null;
     let retriedUp = false;
@@ -1009,7 +1010,10 @@ export async function settleStart({
         }
         if (running) return { running, openedByHolder: waitedFor?.state === 'up' && waitedFor.window === true };
         const c = claim(lockFile);
-        if (c.claimed) return { token: c.token };
+        if (c.claimed) {
+            beatStartLock(lockFile, c.token, { everyMs: beatMs });
+            return { token: c.token };
+        }
         // Only a folder that cannot hold a lock starts unguarded. A lock that is
         // busy or held does not: that start may be about to serve this library.
         if (!c.lock && !c.busy) return {};

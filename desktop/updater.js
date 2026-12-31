@@ -158,14 +158,23 @@ async function waitHealthy({ version, run, restart = null }) {
     const from = Date.now();
     let until = from + (plan.timeoutMs || 120_000);
     let last = Math.max(until, from + 30 * 60_000);
+    // The computer slept: neither the start nor this wait went on meanwhile.
+    // Asked after every step of the wait, none of which takes 10 seconds.
     let looked = from;
+    const addSleep = () => {
+        const away = Date.now() - looked;
+        looked = Date.now();
+        if (away < 10_000) return;
+        until += away; last += away;
+        sayRunning();
+    };
     let handOffs = 0;
     let handedOffAt = null;
     while (Date.now() < until) {
-        looked = Date.now();
         for (const port of plan.ports || []) {
             const nonce = newNonce();
             const s = await probe(port, nonce);
+            addSleep();
             if (s && s.app === 'terramentor' && s.libraryId === plan.libraryId && (s.version === undefined || s.version === version)
                 && (!instanceKey || provesInstance(s, { key: instanceKey, nonce, port }))) return { ok: true, port };
         }
@@ -185,12 +194,7 @@ async function waitHealthy({ version, run, restart = null }) {
         // The few seconds are for a start that finishes between two looks.
         if (stillStarting()) until = Math.max(until, Math.min(last, Date.now() + 15_000));
         await pause(500);
-        // The computer slept: neither the start nor this wait went on meanwhile.
-        const away = Date.now() - looked;
-        if (away > 60_000) {
-            until += away; last += away;
-            sayRunning();
-        }
+        addSleep();
     }
     return { ok: false, why: 'timeout', seconds: Math.round((Date.now() - from) / 1000) };
 }
