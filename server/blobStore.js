@@ -149,7 +149,7 @@ export class LocalDiskDriver {
     adoptPart(hash) {
         const dest = this._pathFor(hash);
         makePrivateDir(path.dirname(dest));
-        if (fs.existsSync(dest)) this.dropPart(hash);
+        if (sizeOf(dest) === sizeOf(this._partFor(hash))) this.dropPart(hash);
         else fs.renameSync(this._partFor(hash), dest);
     }
 
