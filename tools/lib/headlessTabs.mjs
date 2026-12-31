@@ -65,6 +65,7 @@ export async function startTabs(exe, profile, { more = [], timeZone = null, trie
             const d = m.params.exceptionDetails;
             tabs.get(m.sessionId)?.errors.push(d.exception?.description ?? d.text);
         }
+        if (m.method === 'Log.entryAdded' && m.params.entry.source === 'network') tabs.get(m.sessionId)?.lost.push(`${m.params.entry.text} ${m.params.entry.url ?? ''}`);
         const p = m.id === undefined ? null : settle(m.id);
         if (!p) return;
         if (m.error) p.bad(new Error(`${m.error.message} (${p.method})`)); else p.ok(m.result);
@@ -80,20 +81,29 @@ export async function startTabs(exe, profile, { more = [], timeZone = null, trie
     async function open(url) {
         const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow: true });
         const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-        const errors = [];
-        tabs.set(sessionId, { errors });
+        /** `lost`: what the page asked for and did not get, in the browser's words. */
+        const errors = [], lost = [];
+        tabs.set(sessionId, { errors, lost });
         await send('Page.enable', {}, sessionId);
         await send('Runtime.enable', {}, sessionId);
+        await send('Log.enable', {}, sessionId);
         if (timeZone) await send('Emulation.setTimezoneOverride', { timezoneId: timeZone }, sessionId);
         /** Run `fn` in the page with these arguments (JSON) and return what it resolves to. */
         const run = async (fn, ...args) => {
             const r = await send('Runtime.evaluate', { expression: `(${fn})(${args.map(a => JSON.stringify(a) ?? 'undefined').join(', ')})`, awaitPromise: true, returnByValue: true }, sessionId);
-            if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+            if (r.exceptionDetails) {
+                const said = r.exceptionDetails.exception?.description ?? r.exceptionDetails.text;
+                // A page whose script never came, or a tab that went back past the app, fails far from the cause: name it.
+                const at = (await send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId)).result.value;
+                const why = [at?.startsWith('http') ? '' : `the tab is at ${at}`, said.startsWith('ReferenceError') && lost.length ? `not loaded: ${lost.slice(-3).join('; ')}` : ''].filter(Boolean);
+                throw new Error([said, ...why].join('\n    '));
+            }
             return r.result.value;
         };
         /** Go to `to` and wait until the new page has loaded. */
         const go = async (to) => {
-            let { loaderId } = await send('Page.navigate', { url: to }, sessionId), at;
+            let { loaderId, errorText } = await send('Page.navigate', { url: to }, sessionId), at;
+            if (errorText) lost.push(`${errorText} ${to}`);
             for (let i = 1; i <= 1200; i++) {
                 at = (await send('Page.getFrameTree', {}, sessionId)).frameTree.frame;
                 if (at.loaderId === loaderId) {
