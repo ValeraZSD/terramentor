@@ -371,6 +371,17 @@ section('an Ollama stream with nothing in it');
     O.plan = [];
     const fine = await readStream({ job: 'conversation' });
     check('...while a stream with words in it ends as it always did', !fine.error && text(fine.parts) === 'from O', fine.error?.message);
+    // Its own word for the length limit: `done_reason` on the last part.
+    const cutPart = { message: { role: 'assistant', content: 'half an' }, done: true, done_reason: 'length' };
+    O.plan = [[cutPart]];
+    const cutStream = await readStream({ job: 'conversation' });
+    check('a local reply that hit the length limit ends in that failure', cutStream.error?.cutShort === true && text(cutStream.parts) === 'half an', cutStream.error?.message);
+    reset();
+    jobs.setJobRoute('questions', [{ connectionId: idO, model: '' }, { connectionId: idB, model: 'model-b' }]);
+    O.plan = [[cutPart]];
+    B.plan = [{ status: 200, text: 'whole' }];
+    const took = await ai.generateResponse('x', '', [], { job: 'questions', operation: 'quiz' }).catch(e => e);
+    check('...and one-shot the next model in the list writes it instead', typeof took === 'string' && !took.includes('half an') && B.hits.length === 1, took?.message ?? took);
     jobs.clearJobRoutes();
     await conns.removeConnection(idO);
     O.server.close();

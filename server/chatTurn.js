@@ -209,12 +209,14 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
  * lookup is dropped (one continuation per turn).
  *
  * An abort propagates so the caller saves the partial, and so does a continuation
- * the model declined: the turn is declined with it. Any other failure is logged and
- * the reply stands without its continuation.
+ * the model declined: the turn is declined with it. One that broke after its first
+ * words (`begun()`) propagates too: they are on the screen, so the turn keeps them and
+ * says it failed. So does one with no reply before it, which leaves nothing to stand.
+ * Any other failure is logged and the reply stands without its continuation.
  *
  * @returns {Promise<string>} what the continuation added ('' when it wrote nothing)
  */
-async function runLateLookups({ tail, tools, calls, items, context, own = [], question = '', pageContext = '', message, system, history, emit, signal, answer, at = null, images = [], pictureCap = Infinity, onLeftOut, spent = 0 }) {
+async function runLateLookups({ tail, tools, calls, items, context, own = [], question = '', pageContext = '', message, system, history, emit, signal, answer, begun = () => false, at = null, images = [], pictureCap = Infinity, onLeftOut, spent = 0 }) {
     // `spent`: lookups an earlier, refused attempt at this turn already ran
     // (see runNativeAgentTurn's parameter of the same name).
     const remaining = MAX_CALLS_PER_TURN - spent - calls.length;
@@ -255,7 +257,7 @@ async function runLateLookups({ tail, tools, calls, items, context, own = [], qu
     try {
         return await answer(cont.user, contHistory);
     } catch (e) {
-        if (signal?.aborted || e?.finishReason === 'content_filter') throw e;
+        if (signal?.aborted || e?.finishReason === 'content_filter' || begun() || !tail.head.trim()) throw e;
         console.error('[tools] continuation failed:', e.message);
         return '';
     }
@@ -959,6 +961,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                     message: user, system, history, emit: emitTurn, signal, images, pictureCap: pictureRoom(), onLeftOut, spent: spentBeforeRetry,
                     // The answer had begun: the rows stand after what it wrote.
                     at: { reasoning: thinkingText.length, content: fullResponse.length },
+                    begun: () => fullResponse.length > tail.head.length,
                     answer: async (contUser, contHistory) => {
                         // The continuation streams through its own guard: a
                         // second request at its end is dropped, never shown and
@@ -1065,7 +1068,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), ...terminal() };
         }
         // Same on an outright failure: whatever arrived before it broke is kept,
-        // and a turn that arrived at nothing takes its question with it.
+        // and a turn that arrived at nothing takes its question with it. A
+        // lookup it asked for last never ran, and was never on the screen.
+        fullResponse = extractToolTail(fullResponse, ragTools).head;
         await holdSettings();
         saveAssistant();
         throw error;

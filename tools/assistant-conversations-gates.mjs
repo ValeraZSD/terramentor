@@ -63,6 +63,8 @@ const requests = [];
 let failNext = false;
 let downModel = null; // the model that answers 500, by name
 let answerText = 'A stub answer.';
+let refuseTools = false; // an endpoint without native tool calls
+let replies = []; // streamed replies to give first, as [text, finish_reason]
 const stub = createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
@@ -81,11 +83,15 @@ const stub = createServer((req, res) => {
             res.writeHead(500, { 'content-type': 'application/json' });
             return res.end('{"error":{"message":"stub: down on purpose"}}');
         }
-        const content = answerText;
+        if (refuseTools && body.tools) {
+            res.writeHead(400, { 'content-type': 'application/json' });
+            return res.end('{"error":{"message":"this model does not support tools"}}');
+        }
+        const [content, finish] = (body.stream && replies.shift()) || [answerText, 'stop'];
         if (body.stream) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
             res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
-            res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: finish }] })}\n\n`);
             res.write('data: [DONE]\n\n');
             return res.end();
         }
@@ -337,6 +343,31 @@ const otherLine = JSON.stringify(snap).match(/"otherActiveProjects":"((?:[^"\\]|
 ok('nine active projects: six listed and the other three named, with ids', active.length === 9 && snap.projects.length === 6
     && unlisted.length === 3 && unlisted.every(p => otherLine.includes(`${p.name} (projectId ${p.id})`)), otherLine || JSON.stringify(Object.keys(snap)));
 ok('...and never an archived one', !otherLine.includes('Shelved course'), otherLine);
+
+console.log('\n7. an answer cut off after a lookup it asked for');
+{
+    // Without native tool calls a reply asks for a lookup on its last line, and
+    // the rest of the answer is a second reply. That one can be cut too.
+    refuseTools = true;
+    const shown = (turn) => turn.frames.map(f => f.chunk ?? '').join('');
+    const cutAfter = async (first) => {
+        replies = [[first, 'stop'], ['The wave carries energy without', 'length']];
+        const turn = await ask('What does a wave carry?');
+        const stored = await messagesOf(turn.conversationId);
+        return { turn, failed: turn.frames.some(f => f.error), answer: stored.find?.(m => m.role === 'assistant')?.content ?? null, asked: replies.length === 0 };
+    };
+    const lookup = `project_state: ${project}`;
+    const lone = await cutAfter(lookup);
+    ok('what was shown of it is kept with its question, and the turn says it failed', lone.asked && lone.failed && lone.answer === 'The wave carries energy without',
+        JSON.stringify([lone.asked, lone.failed, lone.answer, shown(lone.turn)]));
+    const after = await cutAfter(`Two things.\n${lookup}`);
+    ok('…after the words that came before the lookup, too', after.asked && after.failed && after.answer === 'Two things.\n\nThe wave carries energy without', JSON.stringify([after.failed, after.answer]));
+    replies = [[`Two things.\n${lookup}`, 'length']];
+    const first = await ask('And what else?');
+    const kept = (await messagesOf(first.conversationId)).find(m => m.role === 'assistant')?.content;
+    ok('a reply cut at its lookup line keeps its words and not the line', first.frames.some(f => f.error) && kept === 'Two things.', JSON.stringify(kept));
+    refuseTools = false;
+}
 ok('...and the assistant turn carries that line', turnSys.includes(otherLine) && otherLine.length > 0);
 // Built with no `projectTool` (a turn that cannot read one of them), it gets no such line.
 ok('a snapshot built with no projectTool gets no list of ids', !('otherActiveProjects' in buildTodayBriefingContext()));

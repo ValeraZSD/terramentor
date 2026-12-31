@@ -854,7 +854,7 @@ export function readReplyShape(json, { thinkingChars = 0 } = {}) {
     const choice = json?.choices?.[0] || {};
     const details = json?.usage?.completion_tokens_details || {};
     return {
-        finishReason: typeof choice.finish_reason === 'string' ? choice.finish_reason : '',
+        finishReason: finishOf(choice.finish_reason),
         reasoningTokens: Number(details.reasoning_tokens) || 0,
         // The stream has no usage block to read, so it counts characters instead.
         thinkingChars: thinkingChars || (choice.message?.reasoning_content || choice.message?.reasoning || '').length,
@@ -916,18 +916,25 @@ function declinedReplyError(settings, shape, extra = {}) {
  * text on `rawResponse`: a one-shot call asks the next model, and a
  * conversation keeps what it already showed.
  *
- * Two replies end this way and are whole: JSON whose outer value closed before
- * the limit (a small model rambles on after it), and a round of tool calls
- * (its reader handles arguments that do not parse).
+ * Three replies end this way and are whole: JSON whose outer value closed before
+ * the limit (a small model rambles on after it), a page or a drawing that has
+ * its closing tag, and a round of tool calls (its reader handles arguments that
+ * do not parse).
  */
 const CUT = 'length';
 /** OpenRouter's word for a provider that failed halfway. */
 const FAILED_HALFWAY = 'error';
+/** Other services' words for the same two endings (Mistral's; DeepSeek's two). */
+const FINISH_WORDS = new Map([['model_length', CUT], ['insufficient_system_resource', FAILED_HALFWAY], ['aborted', FAILED_HALFWAY]]);
+const finishOf = (said) => (typeof said === 'string' ? FINISH_WORDS.get(said) ?? said : '');
 
-/** Whether a reply that is JSON from its first character closed its outer value. */
-export function closedJson(text) {
+/** Whether a reply that is JSON, a page or a drawing from its first character
+ *  was closed. A list box, a photo marker and a citation open a bracket too. */
+export function closedReply(text) {
     const t = String(text ?? '').trimStart().replace(/^```\w*\s*/, '');
-    if (!/^[{[]\s*["{[\]}]/.test(t)) return false;
+    const tag = /^<(?:!doctype\s+)?(html|svg)\b/i.exec(t)?.[1];
+    if (tag) return new RegExp(`</${tag}\\s*>`, 'i').test(t);
+    if (!/^(?:\{\s*"|\[\s*(?:\[\s*)?["{])/.test(t)) return false;
     let depth = 0, inString = false;
     for (let i = 0; i < t.length; i++) {
         const c = t[i];
@@ -942,8 +949,10 @@ export function closedJson(text) {
 }
 
 function cutShortReplyError(settings, shape, text, extra = {}) {
-    return tagAIError(
-        Object.assign(learnerError(k("The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.")), { rawResponse: text }),
+    const err = learnerError(k("The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models."));
+    // Not enumerable: a console.error of the failure does not print the reply.
+    Object.defineProperty(err, 'rawResponse', { value: text, writable: true, configurable: true });
+    return tagAIError(err,
         { ...shape, finishReason: CUT, provider: settings.provider, model: settings.model, cutShort: true, ...extra },
     );
 }
@@ -963,7 +972,7 @@ const answeredBy = (settings, json) => (wireOf(settings) === 'anthropic' && json
 
 // `unpaid` is the 402 an `affordableMaxTokens` request follows: a reply that
 // does not fit under that cap is the account's end, not the model's limit.
-async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, onModel, maxTokens, unpaid } = {}) {
+async function openAIChat(settings, messages, { temperature, top_p, signal, operation, timeoutMs = operationTimeoutMs(operation), onUsage, onModel, maxTokens, unpaid } = {}) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     await routingReady(settings);
@@ -977,13 +986,13 @@ async function openAIChat(settings, messages, { temperature, top_p, signal, oper
     }, { signal, label: `chat ${settings.model}`, fetchImpl: wireFetch(settings),
         // Never so long that the call runs out of time waiting: a timeout is
         // not handed to the next model, a refusal is.
-        waitMs: Math.min(AI_RETRY_NAMED_WAIT_MS, operationTimeoutMs(operation) / 2) });
+        waitMs: Math.min(AI_RETRY_NAMED_WAIT_MS, timeoutMs / 2) });
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
         if (affordable) {
             console.log(`[AI] chat ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
-            return openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, onModel, maxTokens: affordable, unpaid: { status: res.status, body, attempts: res.attemptsUsed } });
+            return openAIChat(settings, messages, { temperature, top_p, signal, operation, timeoutMs, onUsage, onModel, maxTokens: affordable, unpaid: { status: res.status, body, attempts: res.attemptsUsed } });
         }
         throw refusedError(settings, base, { status: res.status, body, attempts: res.attemptsUsed });
     }
@@ -993,7 +1002,7 @@ async function openAIChat(settings, messages, { temperature, top_p, signal, oper
     if (shape.finishReason === DECLINED) throw declinedReplyError(settings, shape, { endpoint: base });
     if (shape.finishReason === FAILED_HALFWAY) throw brokenOffError(settings, { endpoint: base, attempts: res.attemptsUsed });
     const content = json?.choices?.[0]?.message?.content?.trim() || '';
-    const cut = shape.finishReason === CUT && !closedJson(content);
+    const cut = shape.finishReason === CUT && !closedReply(content);
     if (cut && unpaid) throw refusedError(settings, base, unpaid);
     if (!content) throw emptyReplyError(settings, shape, { endpoint: base });
     if (cut) throw cutShortReplyError(settings, shape, content, { endpoint: base });
@@ -1126,7 +1135,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // it is the normal shape of an agentic round.
         if (callFragments.size) return { type: 'done' };
         const shape = { finishReason, reasoningTokens: 0, thinkingChars };
-        const cut = finishReason === CUT && !closedJson(answer);
+        const cut = finishReason === CUT && !closedReply(answer);
         if (cut && unpaid) throw refusedError(settings, base, unpaid);
         if (!answer) throw emptyReplyError(settings, shape, { endpoint: base, streamed: true });
         if (cut) throw cutShortReplyError(settings, shape, answer, { endpoint: base, streamed: true });
@@ -1232,7 +1241,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                     }
                 }
                 if (choice?.finish_reason) {
-                    finishReason = choice.finish_reason;
+                    finishReason = finishOf(choice.finish_reason);
                     if (!countsTokens && (usageSeen || !USAGE_AFTER_FINISH.has(wireOf(settings)))) break reading;
                     finishedAt = performance.now();
                 }
@@ -1789,7 +1798,9 @@ async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout 
     }
 }
 
-const cutShortError = () => tagAIError(new Error('The reading was cut at the model\'s length limit'), { cutShort: true });
+// A page read in circles until the limit beat the model; asking every other
+// model for it would pay for the longest reply there is each time.
+const cutShortError = () => tagAIError(new Error('The reading was cut at the model\'s length limit'), { cutShort: true, askNoOther: true });
 
 // Health & Models
 
@@ -1808,13 +1819,16 @@ export async function listModelsFor(settings) {
     } finally { clearTimeout(timer); }
 }
 
+/** How long the connection test waits for its one word. */
+const TEST_REPLY_MS = 60_000;
+
 /** One short answer from this settings object's model: the cheapest call that
  *  proves the key may spend (a list proves only that it may look). Asked at
  *  `low` whatever the learner chose — a test is not a job. */
 export async function tinyReplyFor(settings, { signal } = {}) {
     const ask = [{ role: 'user', content: 'Reply with the single word: ready' }];
     if (settings.provider === 'openai') {
-        return openAIChat({ ...settings, reasoningEffort: 'low' }, ask, { signal: signal ?? AbortSignal.timeout(60000), operation: 'default' });
+        return openAIChat({ ...settings, reasoningEffort: 'low' }, ask, { signal: signal ?? AbortSignal.timeout(TEST_REPLY_MS), timeoutMs: TEST_REPLY_MS });
     }
     const res = await createOllamaClient(settings).chat({
         model: settings.model, messages: ask, stream: false,
@@ -2209,7 +2223,7 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
             // fetch takes the combined signal directly — timeout and caller
             // cancellation both abort the HTTP request itself.
             content = await openAIChat(settings, messages, {
-                temperature, top_p, signal: timeoutController.signal, operation, onModel: options.onModel,
+                temperature, top_p, signal: timeoutController.signal, operation, timeoutMs, onModel: options.onModel,
                 onUsage: (u) => { usage = u; tellUsage(options.onUsage, u, settings); },
             });
         } else {
@@ -2261,7 +2275,7 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
         // The OpenAI path throws its own (it can read the usage block); this is
         // the local one, which knows only what Ollama returned.
         if (!content) throw emptyReplyError(settings, localShape || {});
-        if (localShape?.finishReason === CUT && !closedJson(content)) throw cutShortReplyError(settings, localShape, content, { endpoint: settings.ollamaUrl });
+        if (localShape?.finishReason === CUT && !closedReply(content)) throw cutShortReplyError(settings, localShape, content, { endpoint: settings.ollamaUrl });
         console.log(`[AI:${settings.provider}] Success, content length: ${content.length}`);
         const used = usageFacts(usage, wireOf(settings));
         logActivity({
@@ -2647,7 +2661,7 @@ async function* streamResponseRaw(
                 const shape = { finishReason: part.done_reason === CUT ? CUT : '', thinkingChars };
                 const where = { endpoint: settings.ollamaUrl, streamed: true };
                 if (!answer && (shape.finishReason || !thinkingChars)) throw emptyReplyError(settings, shape, where);
-                if (shape.finishReason && !closedJson(answer)) throw cutShortReplyError(settings, shape, answer, where);
+                if (shape.finishReason && !closedReply(answer)) throw cutShortReplyError(settings, shape, answer, where);
                 yield { type: 'done' };
             }
         }

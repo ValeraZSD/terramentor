@@ -19,6 +19,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { inspect } from 'node:util';
 
 const scratch = mkdtempSync(join(tmpdir(), 'ai-retry-gates-'));
 process.env.DB_PATH = join(scratch, 'scratch.db');
@@ -102,12 +103,12 @@ const check = (label, cond, extra = '') => {
 };
 const section = (name) => console.log(`\n${name}`);
 
-async function run(steps) {
+async function run(steps, timeout) {
     plan = [...steps];
     hits = [];
     const started = Date.now();
     try {
-        const content = await generateResponse('hi', '', [], { operation: 'chat' });
+        const content = await generateResponse('hi', '', [], { operation: 'chat', timeout });
         return { content, requests: hits.length, ms: Date.now() - started, error: null };
     } catch (e) {
         return { content: null, requests: hits.length, ms: Date.now() - started, error: e };
@@ -324,6 +325,21 @@ section('a reply cut off at the length limit is a failure, not an answer');
     check('JSON that closed before the limit is an answer', r.content?.startsWith(whole), r.error?.message);
     r = await run([{ empty: { content: '```json\n{"items":[{"t":"a"},{"t":"b', finishReason: 'length' } }]);
     check('…and JSON that did not is not', r.error?.cutShort === true, JSON.stringify(r.content));
+    r = await run([{ empty: { content: '<svg viewBox="0 0 9 9"><path d="M0 0"/></svg>\n\nThis drawing', finishReason: 'length' } }]);
+    check('…nor is a drawing that closed one cut short, unlike one that did not', r.content?.startsWith('<svg')
+        && (await run([{ empty: { content: '<svg viewBox="0 0 9 9"><path d="M0', finishReason: 'length' } }])).error?.cutShort === true, r.error?.message);
+    // Prose may open with a bracket of its own that closes at once.
+    for (const prose of ['[[photo:1]]\n\nThis photo shows the', '[ ] Read the chapter\n[ ] Work out the', '[1] says that the wave', '[[1]](https://example.org) says that']) {
+        r = await run([{ empty: { content: prose, finishReason: 'length' } }]);
+        check(`prose that opens with ${prose.slice(0, 9)} is cut short like any other`, r.error?.cutShort === true, JSON.stringify(r.content));
+    }
+    check('a failure printed to the log does not print the reply', !inspect(r.error).includes('says that') && r.error?.rawResponse.includes('says that'));
+    // The same two endings in other services' words.
+    for (const [word, sort] of [['model_length', e => e?.cutShort === true], ['insufficient_system_resource', e => e?.httpStatus === 502], ['aborted', e => e?.httpStatus === 502]]) {
+        r = await run([{ empty: { content: half, finishReason: word } }]);
+        const streamed = await runStream([{ stream: [{ content: half }], finish: word }]);
+        check(`"${word}" is no finished answer either, one-shot or streamed`, sort(r.error) && sort(streamed.error), `${r.error?.message ?? r.content} / ${streamed.error?.message}`);
+    }
     r = await runStream([{ stream: [{ tool_calls: [{ index: 0, id: 'c1', function: { name: 'x', arguments: '{"q":' } }] }], finish: 'length' }]);
     check('a round of tool calls is still its reader\'s to judge', !r.error, r.error?.message);
 }
@@ -355,6 +371,13 @@ section('Retry-After is honoured, up to a minute');
     // request open for an hour, nor to ask again inside a window it has closed.
     const r = await run([{ status: 429, retryAfter: 3600 }, { status: 200 }]);
     check('an hour-long Retry-After ends the call at once, asked only once', r.error?.httpStatus === 429 && r.requests === 1 && r.ms < 1000, `${r.requests} requests, ${r.ms}ms`);
+}
+
+{
+    // Waiting past the call's own deadline would end in a timeout, which no
+    // other model is asked after: half of it is the most a wait may take.
+    const r = await run([{ status: 429, retryAfter: 3 }, { status: 200 }], 4000);
+    check('a Retry-After longer than half the call\'s own time ends it at once with the refusal', r.error?.httpStatus === 429 && r.requests === 1 && r.ms < 1000, `${r.requests} requests, ${r.ms}ms, ${r.error?.message}`);
 }
 
 section('a model looping in its reasoning is stopped, not waited for');
