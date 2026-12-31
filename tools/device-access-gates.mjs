@@ -700,7 +700,9 @@ console.log('\n--- the first password, set from a device ---');
     ok('…nor a device the app does not know (it meets the setup screen)', (await call('/api/auth/status', { from: '192.168.1.99' })).body?.elsewhere === undefined);
     process.env.AUTH_ALLOW_OPEN_REMOTE = '1';
     const open = await call('/api/auth/status', { from: '192.168.1.99' });
+    const strangerFlip = await call('/api/devices/tailscale', { method: 'PUT', from: '192.168.1.99', body: { on: true } });
     delete process.env.AUTH_ALLOW_OPEN_REMOTE;
+    ok('…who cannot turn on the Tailscale sign-in, which would outlast that opening', strangerFlip.status === 403, `${strangerFlip.status}`);
     ok('…but a stranger let in by AUTH_ALLOW_OPEN_REMOTE is told it too', open.body?.authenticated === true && open.body?.elsewhere === true, JSON.stringify(open.body));
 
     const bare = await call('/api/auth/setup', { method: 'POST', from: PHONE, cookie: phoneCookie, body: { password: LONG } });

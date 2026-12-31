@@ -329,7 +329,7 @@ lists everything it refuses.
 | variable | meaning |
 |---|---|
 | `TERRAMENTOR_URL` | Where the app runs. Default `http://127.0.0.1:3001`. |
-| `TERRAMENTOR_API_KEY` | The library's API key, when it has a password. Read on stdio only. |
+| `TERRAMENTOR_API_KEY` | The library's API key, when it has a password. Read on stdio only. At the default address it is sent only to an app that shows it holds the library's `instance.key`; an address you set yourself is trusted. |
 | `DATA_DIR` | The library's folder, when the desktop app was started with `--data-dir`. Read on stdio only, to find `instance.key`. |
 
 The server sends the app your computer's time zone, so "today" in `get_due` is your day.

@@ -49,9 +49,11 @@ export function appOrigin(raw = DEFAULT_URL) {
  * comes from TERRAMENTOR_API_KEY; on the HTTP listener it is the caller's own
  * header, never the environment's (mcp/index.js). `keyHint` words the 401
  * message per transport. `ownerHeaders` (stdio only, mcp/owner.js) returns
- * fresh owner-proof headers for each request.
+ * fresh owner-proof headers for each request. `ownersApp` (stdio at the default
+ * address only) says whether the app there is the library's own, asked before the
+ * API key goes to it.
  */
-export function appClient({ origin, authorization = null, keyHint, clientName = () => null, timeZone = null, ownerHeaders = null }) {
+export function appClient({ origin, authorization = null, keyHint, clientName = () => null, timeZone = null, ownerHeaders = null, ownersApp = null }) {
     async function request(method, path, { query = null, body = null, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
         const url = new URL(path, origin);
         for (const [k, v] of Object.entries(query || {})) {
@@ -67,6 +69,10 @@ export function appClient({ origin, authorization = null, keyHint, clientName = 
 
         let res;
         try {
+            // An app too busy to answer this was not sent the request: false, not the timeout below.
+            if (authorization && ownersApp && !await ownersApp(origin).catch((e) => { if (e?.name === 'TimeoutError') return false; throw e; })) {
+                throw new AppError(`What answers at ${origin} did not show that it is the app with your library, so the API key was not sent to it. Start Terramentor and see which address it opens at, then set TERRAMENTOR_URL to that address. If the app keeps its library in a folder you picked yourself, set DATA_DIR to that folder too.`);
+            }
             res = await fetch(url, {
                 method, headers,
                 body: body ? JSON.stringify(body) : undefined,
@@ -75,6 +81,7 @@ export function appClient({ origin, authorization = null, keyHint, clientName = 
                 signal: AbortSignal.timeout(timeoutMs),
             });
         } catch (err) {
+            if (err instanceof AppError) throw err;
             // A request that waited out its time reached the app; it is not "not running".
             if (err?.name === 'TimeoutError') {
                 throw new AppTimeout(`Terramentor at ${origin} did not answer within ${Math.round(timeoutMs / 1000)} seconds. It may still be working on it.`);

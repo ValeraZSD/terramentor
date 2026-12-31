@@ -749,6 +749,11 @@ section('without the files of the cards');
     goTo('2026-08-09');
     db.function('files_here', media => 0); (await import('../server/cardFiles.js')).filesStayBehind(() => false);
     const { plan, waiting } = cu.reviewGate(); check('a new pile that is mostly pictures starts the catch-up anew: it does not end it', plan?.from === '2026-08-09' && waiting > 0 && waiting < 20, { plan, waiting });
+    // Nothing owed, and the next card due is one whose picture is not on this phone.
+    db.prepare("DELETE FROM settings WHERE key = 'catch_up'").run();
+    db.prepare("UPDATE flashcards SET next_review = CASE WHEN front = '' THEN ? ELSE ? END").run(at('2026-08-11'), at('2026-08-14'));
+    const { next } = (await import('../server/dueTimes.js')).reviewStart({ now: new Date(Date.now()) });
+    check('the next review it names is one that can be asked here', next === at('2026-08-14'), next);
 }
 
 console.log(`\ndays-off-gates: ${pass} passed, ${fail} failed`);

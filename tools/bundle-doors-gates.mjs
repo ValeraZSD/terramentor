@@ -400,6 +400,7 @@ console.log('\n--- an imported document\'s kind comes from its bytes ---');
             { title: 'a real picture labelled text', file_type: 'text', original_filename: 'pic', file_hash: 'h-png', content: '' },
             { title: 'no original, odd label', file_type: 'image/svg+xml', content: 'words' },
             { title: 'no original, known label', file_type: 'docx', content: 'words' },
+            { title: 'odd fields', file_type: 'text', content: 'words', status: 'processing', original_filename: { a: 1 }, file_size: 'big', page_count: -4 },
         ],
     };
     const z = new JSZip();
@@ -421,6 +422,9 @@ console.log('\n--- an imported document\'s kind comes from its bytes ---');
     same('a real picture is a picture whatever the label says', docs['a real picture labelled text']?.file_type, 'png');
     same('a document with no original and a label no document can have is text', docs['no original, odd label']?.file_type, 'text');
     same('...and one with a label a document can have keeps it', docs['no original, known label']?.file_type, 'docx');
+    same('a state, a name and sizes no document can have are not taken over',
+        db.prepare("SELECT status, original_filename, file_size, page_count FROM documents WHERE title = 'odd fields'").get(), { status: 'ready', original_filename: null, file_size: null, page_count: null });
+    same('...and the size of one with its original is counted', db.prepare("SELECT file_size FROM documents WHERE title = 'a real picture labelled text'").pluck().get(), png.length);
 }
 
 console.log('\n--- two Anki files of one course can be told apart ---');

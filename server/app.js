@@ -26,12 +26,12 @@ import { PAGE_HEADERS, STUDY_ENGINE_FILE, STUDY_ENGINE_HEADERS } from './pageHea
 import { SANDBOX_FRAME_PATH, sendSandboxFrame } from './sandboxFrame.js';
 import { RUNNER_FRAME_PATH, sendRunnerFrame } from './runnerFrame.js';
 import { appVersion } from './version.js';
-import { createDesktop, isDesktop, libraryFallbackFromEnv, NOT_DESKTOP } from './desktop.js';
+import { createDesktop, isDesktop, libraryFallbackFromEnv, NOT_DESKTOP, proofFor } from './desktop.js';
 import { createAppIconRouter } from './appIcon.js';
 import { createBootReportRouter } from './bootReport.js';
 import { createShellFallback } from './shellFallback.js';
 import { dataPaths } from './paths.js';
-import { loadInstanceKey } from './instanceKey.js';
+import { INSTANCE_KEY_FILE, loadInstanceKey, readInstanceKeyFile } from './instanceKey.js';
 import { getSetting } from './settingsStore.js';
 import { ANSWER_OUTCOME_HEADER, LATE_ANSWERS_VERSION, answerClock } from './answerTime.js';
 import { learnerClock } from './studyDay.js';
@@ -333,7 +333,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     if (desktop) {
         app.use(desktop.publicRouter);
         windowOpened = desktop.windowOpened;
-    } else app.get('/api/desktop/status', (req, res) => res.json(NOT_DESKTOP));
+    } else app.get('/api/desktop/status', (req, res) => res.json({ ...NOT_DESKTOP, ...proofFor(req, readInstanceKeyFile(path.join(dataPaths().dataDir, INSTANCE_KEY_FILE))) }));
 
     // The app's icon (server/appIcon.js): the manifest and icon PNGs, rendered from
     // the settings rows.

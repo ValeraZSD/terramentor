@@ -496,6 +496,10 @@ async function fetchCourse(id: number, had?: HeldCourse, following: Following = 
 }
 class Gone extends Error { }
 let lasting: Promise<boolean> | undefined;
+/** Ask the browser not to clear this site when the device runs short: once a page, and again after a no. */
+const askToLast = () => {
+    lasting ??= navigator.storage?.persist?.().catch(() => false).then(yes => { if (!yes) lasting = undefined; return yes; });
+};
 /** Firefox puts the question below to the learner; the other browsers settle it themselves. */
 const asksTheLearner = () => /\bFirefox\//.test(navigator.userAgent);
 /** The server's own word that there is no such course, which no gateway or older server says. */
@@ -570,9 +574,8 @@ export async function downloadCourse(id: number, { signal, onShare, quiet }: Fol
             // Stopped with all of its text here.
             if (signal?.aborted && !wasHere) await drop([course.uuid]);
             signal?.throwIfAborted();
-            // Asks the browser not to clear this site when the device runs short. It may say no, or ask the learner: once a page,
-            // and never over a course that came by itself.
-            if (!(quiet?.() && asksTheLearner())) lasting ??= navigator.storage?.persist?.().catch(() => false);
+            // It may say no, or ask the learner: never over a course that came by itself.
+            if (!(quiet?.() && asksTheLearner())) askToLast();
             return { course, wasHere, before };
         } catch (e) {
             await clearFiles().catch(() => { /* the next page does it */ });
@@ -745,5 +748,12 @@ if (typeof window !== 'undefined') {
     document.addEventListener('visibilitychange', lookIfOld);
     setInterval(lookIfOld, 60_000);
     // After the first screen has had the connection to itself.
-    void Promise.all([answersRead, listKnown()]).then(() => { if (heldCourses().length) void alone(sweepFiles); setTimeout(lookSoon, 5_000); });
+    void Promise.all([answersRead, listKnown()]).then(() => {
+        if (heldCourses().length) {
+            void alone(sweepFiles);
+            // A browser that said no may say yes now, once the app is on the Home Screen.
+            if (!asksTheLearner()) askToLast();
+        }
+        setTimeout(lookSoon, 5_000);
+    });
 }

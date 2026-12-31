@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import JSZip from 'jszip';
 import vaultStorage, { mediaStorage } from '../vaultStorage.js';
 import { NoRoomError, RoomHookError, answerRoomError, importsInTurn, isRoomError, keepFile, keepWhole, noRoomBody } from '../storageRoom.js';
-import { freeMediaFiles, freeVaultBlobs } from '../vaultBlobs.js';
+import { freeMediaFiles, rowsSettled } from '../vaultBlobs.js';
 import { assertZipSafe, extractText, MAX_FILE_BYTES, readZipEntry } from '../extract.js';
 import { LIBRARY_MANIFEST, parseLibraryManifest } from '../libraryArchive.js';
 import { queueRecovery } from '../pdfRecovery.js';
@@ -249,12 +249,14 @@ app.get('/api/export/:projectId/bundle', async (req, res) => {
 async function importBundleZip(zip, budget) {
     // A course is imported whole or not at all: the files it wrote before it
     // failed are taken back.
-    const written = { vault: [], media: [] };
+    const written = { vault: [], media: [], held: [] };
     return keepWhole(async () => {
         try {
-            return await writeBundle(zip, written, budget);
+            const imported = await writeBundle(zip, written, budget);
+            rowsSettled(written.held);
+            return imported;
         } catch (e) {
-            freeVaultBlobs(written.vault);
+            rowsSettled(written.held, written.vault);
             freeMediaFiles(written.media);
             throw e;
         }
@@ -279,6 +281,8 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
     const restoredHash = new Map();  // manifestHash -> actualHash
     const reExtracted = new Map();    // actualHash -> freshly re-extracted text
     const reKind = new Map();         // actualHash -> the kind the bytes read as
+    const sizes = new Map();          // actualHash -> its bytes
+    const pages = new Map();          // actualHash -> the pages it has
     // Charges the bytes that really arrived against the inflated-size budget:
     // the declared-size check alone can be lied about. An honest bundle passes
     // by construction.
@@ -304,8 +308,11 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
             }
             // The text kept beside the file takes room too, as at every other door.
             const { hash, fresh } = keepFile('vault', buf, { rowLater: true, text: read ? read.text : String(d.content ?? '') });
+            written.held.push(hash);
             if (fresh) written.vault.push(hash);
             restoredHash.set(d.file_hash, hash);
+            sizes.set(hash, buf.length);
+            if (read?.meta?.pageCount) pages.set(hash, read.meta.pageCount);
             if (read) {
                 // A scanned page has no text to extract, so the bundle's reading of it
                 // stands, unless this library has the file and can say for itself.
@@ -384,11 +391,16 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
                 const content = (realHash && reExtracted.has(realHash))
                     ? reExtracted.get(realHash)
                     : (typeof d.content === 'string' ? d.content : '');
+                // What the file says about itself is checked like a topic's fields: a
+                // state only the import knows, sizes counted from the bytes.
+                const whole = (n) => (Number.isSafeInteger(n) && n > 0 ? n : null);
+                const named = (v) => (typeof v === 'string' ? v.slice(0, 500) : '');
+                const status = d.status === 'failed' && !content ? 'failed' : 'ready';
                 const fileType = importedFileType(d.file_type, realHash, reKind);
                 const docRes = db.prepare(`INSERT INTO documents
                     (node_id, project_id, title, content, file_type, original_filename, file_hash, file_size, status, page_count)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-                    .run(nodeId, nodeId ? null : newProjectId, (d.title || 'document').substring(0, 500), content, fileType, d.original_filename || null, realHash, d.file_size || null, d.status || 'ready', d.page_count || null);
+                    .run(nodeId, nodeId ? null : newProjectId, named(d.title) || 'document', content, fileType, named(d.original_filename) || null, realHash, sizes.get(realHash) ?? whole(d.file_size), status, pages.get(realHash) ?? whole(d.page_count));
                 const docId = docRes.lastInsertRowid;
                 if (content) { chunkText(content).forEach((c, i) => insertChunk.run(docId, i, c)); importedDocIds.push(docId); }
                 if (fileType === 'pdf' && realHash) importedPdfIds.push(docId);

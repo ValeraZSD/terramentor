@@ -3535,6 +3535,9 @@ scenario('a course that comes by itself puts no question to the learner', async 
     statusOf(two, 'active');
     await p.go('/projects', true);
     c.check('a browser that settles it by itself is asked, once', await p.has(one, two) && (await asked()) === 1, [await p.held(), await asked()]);
+    // The browser may have said no then: the next page asks again, with nothing to download.
+    await p.go('/projects', true);
+    c.check('…and by the next page again, once', await until(asked) && (await asked()) === 1, await asked());
     p.noErrors();
 }, 'alone');
 
