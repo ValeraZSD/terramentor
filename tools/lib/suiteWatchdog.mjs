@@ -14,10 +14,27 @@
 // It acts only in the runner's direct child: a suite that starts Node with its
 // own `process.execArgv` passes this module on, and those processes are ended
 // with the suite's tree instead.
+//
+// And it keeps a suite's own servers from hanging up on it. Node closes a
+// connection that was idle for 5 seconds, and a suite with its server in the same
+// process sends its next request over one that it kept. Where one step holds the
+// process up for longer than that, as on a slow runner, both come due at once:
+// the request goes out on a connection being closed, and the suite dies of
+// `read ECONNRESET`. A minute is longer than any such step. A server given a
+// time of its own keeps it.
 
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { Server as HttpServer } from 'node:http';
+import { Server } from 'node:net';
 import { join } from 'node:path';
+
+const NODES_OWN_MS = 5_000, IDLE_MS = 60_000;
+const { listen } = Server.prototype;
+Server.prototype.listen = function (...args) {
+    if (this instanceof HttpServer && this.keepAliveTimeout === NODES_OWN_MS) this.keepAliveTimeout = IDLE_MS;
+    return listen.apply(this, args);
+};
 
 const runner = Number(process.env.RUN_GATES_PID);
 // The suite sees the environment it saw before the runner added this variable,
