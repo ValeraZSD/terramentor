@@ -328,9 +328,12 @@ for (const [script, titles] of [
 }
 ok('two sections with one title take their groups in order', filed(['Practice', 'Theory', 'Practice'], [['Practice', 'a'], ['Theory', 'b'], ['Practice', 'c']]) === 'a | b | c');
 ok('titles that differ by a sign are two titles', filed(['C++', 'C', 'C#'], [['C#', 'sharp'], ['C', 'plain'], ['C++', 'plus']]) === 'plus | plain | sharp');
-ok('a reworded title keeps its place', filed(['One', 'Two', 'Three'], [['One', 'a'], ['Second', 'b'], ['Three', 'c']]) === 'a | b | c');
+ok('a reworded title keeps its place', filed(['Один', 'Два', 'Три'], [['Один', 'a'], ['Второй', 'b'], ['Три', 'c']]) === 'a | b | c');
 ok('…and a reworded title in an answer that skips a section is asked again, not guessed',
     filed(['One', 'Two', 'Three'], [['One', 'a'], ['Third', 'c']]) === 'a | - | -', filed(['One', 'Two', 'Three'], [['One', 'a'], ['Third', 'c']]));
+ok('…nor by its place in an answer the named titles show was reordered',
+    filed(['One', 'Two', 'Three', 'Four'], [['Second', 'b'], ['Fourth', 'd'], ['One', 'a'], ['Three', 'c']]) === 'a | - | c | -'
+    && filed(['One', 'Two', 'Three', 'Four'], [['Fourth', 'd'], ['Third', 'c'], ['Two', 'b'], ['First', 'a']]) === '- | b | - | -');
 ok('a section answered twice does not fill its neighbour', filed(['One', 'Two', 'Three'], [['One', 'a'], ['One', 'more of a'], ['Three', 'c']]) === 'a | - | c');
 
 // ---- 7. a course with a date ----------------------------------------------------

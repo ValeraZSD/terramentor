@@ -225,8 +225,9 @@ const normalizeTitle = (s) => String(s ?? '').normalize('NFKC').toLowerCase().re
  *
  * A group goes to the section it names; of two sections with one title, to the
  * next one free. A title the model reworded names none, and is placed by order
- * only where the order settles it: a group for every section, or as many such
- * groups as sections left. Anything else is dropped, never guessed: the caller
+ * only where the order settles it: a group for every section, each named one in
+ * its own place, or as many such groups as sections left, with the whole answer
+ * then in section order. Anything else is dropped, never guessed: the caller
  * asks again for each section that came back empty.
  */
 export function validateSubElementBatch(data, elements) {
@@ -241,6 +242,7 @@ export function validateSubElementBatch(data, elements) {
         if (key) byTitle.set(key, [...(byTitle.get(key) ?? []), i]);
     });
     const unnamed = [];
+    const placed = [];
 
     groups.forEach((g, at) => {
         if (!g || typeof g !== 'object') return;
@@ -249,14 +251,21 @@ export function validateSubElementBatch(data, elements) {
         const named = byTitle.get(normalizeTitle(g.element || g.title || g.topic));
         if (!named) { unnamed.push({ at, subs }); return; }
         const idx = named.find(i => !out.has(i));
-        if (idx !== undefined) out.set(idx, subs);
+        if (idx === undefined) return;
+        out.set(idx, subs);
+        placed.push({ at, idx });
     });
 
     const free = elements.map((_, i) => i).filter(i => !out.has(i));
-    unnamed.forEach(({ at, subs }, n) => {
-        const idx = groups.length === elements.length ? at : unnamed.length === free.length ? free[n] : undefined;
-        if (idx !== undefined && !out.has(idx)) out.set(idx, subs);
-    });
+    let byOrder = [];
+    if (groups.length === elements.length && placed.every(p => p.at === p.idx)) {
+        byOrder = unnamed.map(u => ({ ...u, idx: u.at }));
+    } else if (unnamed.length === free.length) {
+        byOrder = unnamed.map((u, n) => ({ ...u, idx: free[n] }));
+        const answer = [...placed, ...byOrder].sort((a, b) => a.at - b.at);
+        if (answer.some((g, i) => i > 0 && g.idx < answer[i - 1].idx)) byOrder = [];
+    }
+    for (const { idx, subs } of byOrder) if (!out.has(idx)) out.set(idx, subs);
     return out;
 }
 
