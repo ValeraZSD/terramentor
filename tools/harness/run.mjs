@@ -1156,9 +1156,8 @@ check('a replay fills the course\'s circles as it reaches them, not before',
 }
 
 console.log('\n--- the replay flies, it does not cut ---');
-// A step is not a new leg appearing whole: the drawn path grows along its curve
-// and the arrow is at the end of it, so everything here is measured off the
-// newest stroke of ink, the one drawn at full strength, last.
+// The drawn path grows along its curve with the arrow at its end, so all here is
+// measured off the newest stroke of ink, the one drawn at full strength, last.
 renderWith({ trace, journeyStep: null });
 frameCourse();
 const FRAME_MS = 1000 / 60;
@@ -1166,8 +1165,7 @@ const FRAME_MS = 1000 / 60;
 const flightFrame = (ms) => {
     if (ms) advance(ms);
     reset();
-    // A settled map stops asking for frames — by design, and asserted higher up
-    // — so the measured frame is provoked the way `settle` provokes one.
+    // A settled map stops asking for frames, so the measured one is provoked as in `settle`.
     pointer('pointermove', 3, 3);
     flush(1);
     return snapshot();
@@ -1215,7 +1213,7 @@ check('...and it is further along at every later instant',
         `full before, leaving, on the way, landed: ${full.join(', ')}; colours ${lands(leaving) === lands(before) ? 'kept' : 'changed'} on leaving`);
 }
 {
-    // Frame by frame through every stop, a jump back and the end: a name comes in once and goes out once, and alone.
+    // Frame by frame through every stop, a jump back and the end.
     renderWith({ trace, journeyStep: null });
     flightFrame(FLOWN);
     const titles = new Set([...trace.points.values()].map(p => p.topic.title));
@@ -1224,8 +1222,7 @@ check('...and it is further along at every later instant',
         renderWith({ trace, journeyStep: step === null ? null : step + 1, playing: true });
         for (let ms = 0; ms < FLOWN; ms += FRAME_MS) {
             const names = flightFrame(0).texts, own = names.filter(t => t.weight === 700 && t.size === 13), now = own.length ? { t: own.map(t => t.t).join(' '), a: own[0].a } : {};
-            const beside = own.length && (titles.has(now.t) ? step !== null && names.find(t => !own.includes(t) && t.a > 0.25) : { t: 'another' });
-            if (beside) wrong.push(`${now.t} beside ${beside.t}`);
+            if (own.length && (!titles.has(now.t) || (step !== null && names.some(t => !own.includes(t) && t.a > 0.25)))) wrong.push(`${now.t} is not alone`);
             for (const by of now.t && was.t && now.t !== was.t ? [-was.a, now.a] : [(now.a ?? 0) - (was.a ?? 0)]) {
                 if (Math.abs(by) > 0.25) wrong.push(`${now.t ?? was.t} by ${by.toFixed(2)} in a frame`);
                 if (by && !way.endsWith(by > 0 ? '+' : '-')) way += by > 0 ? '+' : '-';
@@ -1234,12 +1231,11 @@ check('...and it is further along at every later instant',
         }
         if (was.t !== trace.points.get(trace.journey[step ?? -1])?.topic.title || (was.t && was.a !== 1)) wrong.push(`at stop ${step}: ${was.t} ${was.a}`);
     }
-    // Motion turned off while the map is open: there at once.
-    document.documentElement.setAttribute('data-motion', 'reduce');
+    document.documentElement.setAttribute('data-motion', 'reduce'); // turned off while the map is open
     renderWith({ trace, journeyStep: 1, playing: true });
     if (flightFrame(0).texts.find(t => t.weight === 700 && t.size === 13)?.a !== 1) wrong.push('still fades with motion off');
     document.documentElement.removeAttribute('data-motion');
-    check('each stop is named, by a name that comes in once and goes out once', !wrong.length && way === '+-'.repeat(trace.journey.length + 1), `${way}; ${wrong.slice(0, 4).join('; ')}`);
+    check('each stop is named, by a name that comes in once, goes out once and is alone', !wrong.length && way === '+-'.repeat(trace.journey.length + 1), `${way}; ${wrong.slice(0, 4).join('; ')}`);
 }
 check('mid-flight the arrow is between the two topics, at neither',
     !!whole && walked[1] > 1 && walked[1] < away(whole) - 1 && walked[2] < away(whole) - 1,
