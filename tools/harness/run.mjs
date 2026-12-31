@@ -1115,7 +1115,7 @@ const atEnd = settle();
 check('a replay at its first step draws no line at all',
     inkOf(atStart).length === 0, `${inkOf(atStart).length} strokes`);
 check('a replay at its last step draws the whole path', (() => {
-    renderWith({ trace, journeyStep: null });
+    renderWith({ trace, journeyStep: null }); settle(); // the region names come back first
     const whole = settle();
     return inkOf(whole).length === inkOf(atEnd).length && inkOf(atEnd).length > 0;
 })(), 'the finished replay and the resting path disagree');
@@ -1154,29 +1154,18 @@ check('a replay fills the course\'s circles as it reaches them, not before',
         `${seen} circles for ${outside.topics.length} topics found`);
     renderWith({ trace, journeyStep: null, matches: null });
 }
-check('the step on screen is named while the replay runs', (() => {
-    renderWith({ trace, journeyStep: 2 });
-    const mid = settle();
-    const title = trace.points.get(trace.journey[1]).topic.title;
-    return mid.texts.some(t => title.startsWith(t.t.replace(/…$/, '')) && t.t.length > 3);
-})(), 'the current step has no label');
 
 console.log('\n--- the replay flies, it does not cut ---');
-// The thing a replay has to say is that one topic was reached AFTER another,
-// and the only way a picture says "after" is by moving. A step is therefore not
-// a new leg appearing whole: the drawn path grows along its curve as time
-// passes and the arrow is at the end of what has been drawn.
-//
-// Everything here is measured off the newest stroke of ink — the one drawn at
-// full strength, last — whose far end IS the arrow's position.
+// The drawn path grows along its curve with the arrow at its end, so all here is
+// measured off the newest stroke of ink, the one drawn at full strength, last.
 renderWith({ trace, journeyStep: null });
 frameCourse();
+const FRAME_MS = 1000 / 60;
 /** Draw one measured frame, `ms` of flight after the last one. */
 const flightFrame = (ms) => {
     if (ms) advance(ms);
     reset();
-    // A settled map stops asking for frames — by design, and asserted higher up
-    // — so the measured frame is provoked the way `settle` provokes one.
+    // A settled map stops asking for frames, so the measured one is provoked as in `settle`.
     pointer('pointermove', 3, 3);
     flush(1);
     return snapshot();
@@ -1184,11 +1173,7 @@ const flightFrame = (ms) => {
 /** The leg being flown: the newest stroke of ink at full strength. */
 const head = (snap) => inkOf(snap).filter(s => s.a > 0.95).at(-1) || null;
 
-/**
- * Long enough that ANY leg has finished flying: the worst case is
- * `STEP_MAX_MS × FLIGHT_SHARE`. Asked of the module rather than typed, so a
- * change to either constant cannot quietly un-fix this.
- */
+/** Long enough that ANY leg has finished flying, asked of the module so a change to it cannot un-fix this. */
 const FLOWN = Math.ceil(globalThis.__coursePaths.STEP_MAX_MS * globalThis.__coursePaths.FLIGHT_SHARE) + 200;
 
 // A step the flight has completed, to measure the others against.
@@ -1214,9 +1199,7 @@ check('...and it is further along at every later instant',
     walked[1] > walked[0] && walked[2] > walked[1] && walked[3] >= walked[2],
     walked.map(v => v.toFixed(1)).join(' → '));
 {
-    // The last leg is flown like the others: the step clock is already at the
-    // end while the arrow is still on its way, and what it is flying to is not
-    // finished until it lands.
+    // The step clock is already at the end while the arrow is still on its way.
     const end = trace.journey.length;
     renderWith({ trace, journeyStep: end - 1 });
     const before = flightFrame(FLOWN);
@@ -1229,14 +1212,38 @@ check('...and it is further along at every later instant',
         full.join() === 'false,false,false,true' && lands(leaving) === lands(before) && lands(landed) !== lands(before),
         `full before, leaving, on the way, landed: ${full.join(', ')}; colours ${lands(leaving) === lands(before) ? 'kept' : 'changed'} on leaving`);
 }
+{
+    // Frame by frame through every stop, a jump back and the end.
+    renderWith({ trace, journeyStep: null });
+    flightFrame(FLOWN);
+    const titles = new Set([...trace.points.values()].map(p => p.topic.title));
+    let was = {}, way = '', wrong = [];
+    for (const step of [...trace.journey.keys(), 1, null]) {
+        renderWith({ trace, journeyStep: step === null ? null : step + 1, playing: true });
+        for (let ms = 0; ms < FLOWN; ms += FRAME_MS) {
+            const names = flightFrame(0).texts, own = names.filter(t => t.weight === 700 && t.size === 13), now = own.length ? { t: own.map(t => t.t).join(' '), a: own[0].a } : {};
+            if (own.length && (!titles.has(now.t) || (step !== null && names.some(t => !own.includes(t) && t.a > 0.25)))) wrong.push(`${now.t} is not alone`);
+            for (const by of now.t && was.t && now.t !== was.t ? [-was.a, now.a] : [(now.a ?? 0) - (was.a ?? 0)]) {
+                if (Math.abs(by) > 0.25) wrong.push(`${now.t ?? was.t} by ${by.toFixed(2)} in a frame`);
+                if (by && !way.endsWith(by > 0 ? '+' : '-')) way += by > 0 ? '+' : '-';
+            }
+            was = now;
+        }
+        if (was.t !== trace.points.get(trace.journey[step ?? -1])?.topic.title || (was.t && was.a !== 1)) wrong.push(`at stop ${step}: ${was.t} ${was.a}`);
+    }
+    document.documentElement.setAttribute('data-motion', 'reduce'); // turned off while the map is open
+    renderWith({ trace, journeyStep: 1, playing: true });
+    if (flightFrame(0).texts.find(t => t.weight === 700 && t.size === 13)?.a !== 1) wrong.push('still fades with motion off');
+    document.documentElement.removeAttribute('data-motion');
+    check('each stop is named, by a name that comes in once, goes out once and is alone', !wrong.length && way === '+-'.repeat(trace.journey.length + 1), `${way}; ${wrong.slice(0, 4).join('; ')}`);
+}
 check('mid-flight the arrow is between the two topics, at neither',
     !!whole && walked[1] > 1 && walked[1] < away(whole) - 1 && walked[2] < away(whole) - 1,
     `${walked[1].toFixed(1)}, ${walked[2].toFixed(1)} of ${away(whole).toFixed(1)}px`);
 check('and it lands exactly on the topic, not near it',
     !!whole && !!t3 && Math.hypot(t3.pts.at(-1).x - whole.pts.at(-1).x, t3.pts.at(-1).y - whole.pts.at(-1).y) < 0.5,
     t3 && whole ? `${Math.hypot(t3.pts.at(-1).x - whole.pts.at(-1).x, t3.pts.at(-1).y - whole.pts.at(-1).y).toFixed(2)}px off` : 'nothing drawn');
-// The route bends. A polyline turns its corners in a single frame however
-// smoothly the position is interpolated, which is the jump this replaced.
+// A polyline turns its corners in a single frame: the jump this replaced.
 check('the route between two topics is a curve, not a straight line', (() => {
     if (!whole) return false;
     const a = whole.pts[0], b = whole.pts.at(-1);
@@ -1246,14 +1253,9 @@ check('the route between two topics is a curve, not a straight line', (() => {
 })(), 'every point of the leg sits on its chord');
 
 // ---- the camera DRIFTS with the journey ---------------------------------
-// It follows a window — where the arrow is and the next few places it is going
-// — so it moves while the arrow flies, and moves across several legs rather
-// than restarting at each one. What it must never do is JUMP. And whatever it is
-// doing, the hop being flown has to stay on screen.
-//
-// Measured on the CAMERA: the names that would show it move are the ones a
-// replay quiets, and the picture's own movement is what the camera reports.
-const FRAME_MS = 1000 / 60;
+// It follows a window (the arrow and the next few places it is going), so it
+// moves across several legs and never jumps, and the hop flown stays on screen.
+// Measured on the CAMERA: a replay quiets the names that would show it move.
 const { FLAT_DX_DLON, FLAT_HALF_W, FLAT_HALF_H } = globalThis.__proj;
 /** About how many pixels one unit of the sheet is at zoom 1 in this frame. */
 const SHEET_UNIT = Math.max(900 / (2 * FLAT_HALF_W), 600 / (2 * FLAT_HALF_H));
@@ -1305,9 +1307,7 @@ idle(200);
 renderWith({ trace, journeyStep: 2 });
 const afterIdle = head(flightFrame(0));
 const wholeLeg = head(flightFrame(FLOWN));
-// Nothing drawn at all is the ideal answer here — the leg has not begun — so
-// the absence of a stroke passes, and only a stroke that is already a real part
-// of the leg fails.
+// No stroke at all is the ideal answer: the leg has not begun.
 check('a beat that passed with the loop idle is not flown through',
     !!wholeLeg && away(wholeLeg) > 20 && away(afterIdle) < away(wholeLeg) * 0.25,
     `${away(afterIdle).toFixed(1)} of ${away(wholeLeg).toFixed(1)}px on the first frame`);
