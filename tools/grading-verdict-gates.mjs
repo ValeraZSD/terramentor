@@ -125,6 +125,8 @@ const MUST_ASK = [
     ['one side of a two-word unit', 'mg/kg', 'mg'],
     ['one side of a paired name', 'tcp/ip', 'tcp'],
     ['a short alternative, which may be a unit', 'gold/au', 'au'],
+    ['half of a pair of words', 'push/pull', 'push'],
+    ['the other half', 'acid/base', 'base'],
     ['the article swapped (gender)', 'la tour', 'le tour'],
     ['the copula swapped', 'they are', 'they is'],
     ['brackets dropped', '2(x+3)', '2x+3'],
