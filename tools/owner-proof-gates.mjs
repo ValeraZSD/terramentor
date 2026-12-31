@@ -49,7 +49,7 @@
 import crypto from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { Agent, request } from 'node:http';
+import { Agent, createServer, request } from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -602,6 +602,26 @@ console.log('\n--- 8. the MCP server a harness starts ---');
     ok('with no key to read it is refused, and told what to set', none.error && !none.text.includes(PROJECT) && /did not find that library's key/.test(none.text) && /DATA_DIR/.test(none.text), none.text.slice(0, 200));
     ok('…and it made no key where it looked', !existsSync(join(elsewhere, 'instance.key')));
     rmSync(elsewhere, { recursive: true, force: true });
+
+    // Another account took the app's usual port before the app started: the API key is not handed to it.
+    const { ownersApp } = await import('../mcp/owner.js');
+    const { appClient } = await import('../mcp/app.js');
+    const sentTo = async (listener) => {
+        const got = [];
+        const s = createServer((req, res) => { got.push(req.headers.authorization ?? null); listener(req, res); });
+        await new Promise((r) => s.listen(0, '127.0.0.1', r));
+        const said = await appClient({ origin: `http://127.0.0.1:${s.address().port}`, authorization: 'Bearer sk_gate', keyHint: '', ownersApp: (at) => ownersApp(at, { env: { DATA_DIR: scratch } }) })
+            .get('/api/version').then(() => 'answered', (e) => e.message);
+        s.closeAllConnections(); s.close();
+        return { said, keys: got.filter(Boolean) };
+    };
+    const squatter = await sentTo((req, res) => res.end('{"desktop":true,"app":"terramentor","proof":"00"}'));
+    ok('a program that cannot show it holds the library is not sent the API key', squatter.keys.length === 0 && /the API key was not sent/.test(squatter.said), JSON.stringify(squatter));
+    delete process.env.TERRAMENTOR_DESKTOP;
+    const real = await sentTo(createApp());
+    process.env.TERRAMENTOR_DESKTOP = '1';
+    ok('…and the app is, started without the desktop launcher too', real.keys.join() === 'Bearer sk_gate' && real.said === 'answered', JSON.stringify(real));
+    ok('…asked at the default address only', /ownersApp: proveOwner && !process\.env\.TERRAMENTOR_URL \? ownersApp : null/.test(readFileSync(ENTRY, 'utf8')));
 
     // The HTTP listener answers any process on this computer: it must not vouch for them.
     const h = spawn(process.execPath, [...PRELOAD, ENTRY, '--http', '--port', '0'], { env: childEnv({ TERRAMENTOR_URL: appUrl, DATA_DIR: scratch }), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
