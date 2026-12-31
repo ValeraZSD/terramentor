@@ -1825,8 +1825,20 @@ let outlineMissed = false;
 /** The outline after a write that went through. A read that fails now must not say the write did: it is asked for again. */
 const reread = (read: () => Promise<void>) => read().catch(() => {
     outlineMissed = true;
-    void confirmUnreachable().then(gone => (gone ? undefined : refreshCourse())).catch(() => undefined);
+    void readMissed();
 });
+
+/** Pauses before the outline is asked for once more, while the computer answers and the read still fails. */
+const MISSED_PAUSES_MS = [2_000, 10_000, 30_000];
+async function readMissed(tries = 0): Promise<void> {
+    if (!outlineMissed || downloadedStays() || await confirmUnreachable()) return;
+    await refreshCourse().catch(() => {
+        if (tries < MISSED_PAUSES_MS.length) setTimeout(() => void readMissed(tries + 1), MISSED_PAUSES_MS[tries]);
+    });
+}
+
+/** A downloaded outline counts the answers that wait here, the computer's does not yet: it is read once they are sent (`onWaitingSent`). */
+const downloadedStays = () => fromHere.nodes && answersToSend();
 
 /** Nodes, then the plan figures and the dashboard the course's shape feeds. */
 export async function refreshCourse() {
@@ -4724,9 +4736,9 @@ async function readAgain(): Promise<void> {
     // The open topic's text is read again with the outline (`outlineReread`).
     void (async () => {
         await checksSent;
-        // It counts answers too: while some wait it stays, and is read once they are sent, above.
-        if (outlineMissed) await refreshCourse();
-        else if (fromHere.nodes && !answersToSend()) await getState().refreshNodes();
+        if (downloadedStays()) { /* read once they are sent, above */ }
+        else if (outlineMissed) await refreshCourse();
+        else if (fromHere.nodes) await getState().refreshNodes();
         const open = getState().selectedNodeId;
         if (open != null && fromDevice(getState().resources)) await getState().loadResources(open);
     })().catch(() => { /* the same */ });
