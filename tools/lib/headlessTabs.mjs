@@ -65,6 +65,8 @@ export async function startTabs(exe, profile, { more = [], timeZone = null, trie
             const d = m.params.exceptionDetails;
             tabs.get(m.sessionId)?.errors.push(d.exception?.description ?? d.text);
         }
+        // Another page: what the one before it did not get is no longer the reason.
+        if (m.method === 'Page.frameNavigated' && !m.params.frame.parentId) tabs.get(m.sessionId)?.lost.splice(0);
         if (m.method === 'Log.entryAdded' && m.params.entry.source === 'network') tabs.get(m.sessionId)?.lost.push(`${m.params.entry.text} ${m.params.entry.url ?? ''}`);
         const p = m.id === undefined ? null : settle(m.id);
         if (!p) return;
@@ -81,8 +83,9 @@ export async function startTabs(exe, profile, { more = [], timeZone = null, trie
     async function open(url) {
         const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow: true });
         const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-        /** `lost`: what the page asked for and did not get, in the browser's words. */
+        /** `lost`: what the page asked for and did not get, `unreached`: why the last address did not come, both in the browser's words. */
         const errors = [], lost = [];
+        let unreached = '';
         tabs.set(sessionId, { errors, lost });
         await send('Page.enable', {}, sessionId);
         await send('Runtime.enable', {}, sessionId);
@@ -94,16 +97,18 @@ export async function startTabs(exe, profile, { more = [], timeZone = null, trie
             if (r.exceptionDetails) {
                 const said = r.exceptionDetails.exception?.description ?? r.exceptionDetails.text;
                 // A page whose script never came, or a tab that went back past the app, fails far from the cause: name it.
-                const at = (await send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId)).result.value;
-                const why = [at?.startsWith('http') ? '' : `the tab is at ${at}`, said.startsWith('ReferenceError') && lost.length ? `not loaded: ${lost.slice(-3).join('; ')}` : ''].filter(Boolean);
+                const at = await send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId).then((r) => r.result.value, () => '');
+                const away = !!at && !at.startsWith('http');
+                const missing = [away && unreached, ...(said.startsWith('ReferenceError') ? lost.slice(-3) : [])].filter(Boolean);
+                const why = [away && `the tab is at ${at}`, missing.length && `not loaded: ${missing.join('; ')}`].filter(Boolean);
                 throw new Error([said, ...why].join('\n    '));
             }
             return r.result.value;
         };
         /** Go to `to` and wait until the new page has loaded. */
         const go = async (to) => {
-            let { loaderId, errorText } = await send('Page.navigate', { url: to }, sessionId), at;
-            if (errorText) lost.push(`${errorText} ${to}`);
+            const ask = async () => { const r = await send('Page.navigate', { url: to }, sessionId); unreached = r.errorText ? `${r.errorText} ${to}` : ''; return r.loaderId; };
+            let loaderId = await ask(), at;
             for (let i = 1; i <= 1200; i++) {
                 at = (await send('Page.getFrameTree', {}, sessionId)).frameTree.frame;
                 if (at.loaderId === loaderId) {
@@ -112,7 +117,7 @@ export async function startTabs(exe, profile, { more = [], timeZone = null, trie
                     // The page being left may step back in its history a moment later, as when a dialog closes.
                     // Where that comes just as the new page takes over, the tab returns to the old one.
                     console.log(`  (went to ${to} again: the tab was at ${at.url})`);
-                    ({ loaderId } = await send('Page.navigate', { url: to }, sessionId));
+                    loaderId = await ask();
                 }
                 await sleep(25);
             }
