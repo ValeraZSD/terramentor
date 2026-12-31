@@ -281,7 +281,7 @@ const AI_OTHER = k("The AI model didn't answer. Try again, or pick another one i
  */
 export function aiSentence(err) {
     // An extension's final refusal (server/extension.js) is its own sentence.
-    if (err.emptyReply === true || err.final === true) return ownWords(err);
+    if (err.emptyReply === true || err.cutShort === true || err.final === true) return ownWords(err);
     const status = Number(err.httpStatus);
     if (!Number.isInteger(status)) return null;
     referenced(err);

@@ -4345,6 +4345,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "Mô hình AI đang dùng không thể xem hình ảnh nên sẽ chỉ nhận được tên tệp ảnh. Bạn có thể chọn mô hình có khả năng xem ảnh trong Cài đặt → AI & Mô hình.",
   "The AI model took too long to answer. Try again.": "Mô hình AI phản hồi quá lâu. Hãy thử lại.",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "Không tìm thấy mô hình AI. Hãy chọn mô hình khác trong Cài đặt → AI & Mô hình.",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "Câu trả lời của mô hình AI bị cắt ở giới hạn độ dài trước khi viết xong. Hãy thử lại, hoặc chọn mô hình khác trong Cài đặt → AI & Mô hình.",
   "The AI picks the size from your name, goal and material.": "AI tự chọn quy mô phù hợp dựa trên tên, mục tiêu và tài liệu của bạn.",
   "The AI provider answered with an error ({{status}}).": "Nhà cung cấp AI đã trả về lỗi ({{status}}).",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "Nhà cung cấp AI không chấp nhận khóa của bạn. Hãy kiểm tra trong Cài đặt → AI & Mô hình.",

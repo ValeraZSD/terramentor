@@ -6,7 +6,7 @@ import { takeOpenedForNow, useStore } from '../store';
 import ProgressRing from './ProgressRing';
 import TreeItemRow from './TreeItemRow';
 import DropdownMenu from './DropdownMenu';
-import Modal from './Modal';
+import AddTopicDialog from './AddTopicDialog';
 import { TreeNode } from '../types';
 import type { FlatItem } from '../utils/treeDnd';
 import type { TopLevelWords } from '../utils/outlineWords';
@@ -27,12 +27,10 @@ import { useSiblingMove, useSidewaysInGrid } from '../hooks/useDragA11y';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDropFlash } from '../hooks/useDropFlash';
-import { flashAdded } from '../utils/dropFlash';
 import { countsInCards } from '../utils/projectShape';
 import { listStartRow } from '../utils/defaultExpansion';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { Button, IconButton } from './ui/Button';
-import { Field, TextInput } from './ui/Field';
 import { MenuItem } from './ui/Popover';
 import OwnLine from './ui/OwnLine';
 
@@ -62,18 +60,15 @@ export default function CategoryCard({ node, words, rows, rowDrag, rowTarget, dr
   const { t } = useTranslation();
   const move = useSiblingMove(node);
   const selectNode = useStore((s) => s.selectNode);
-  const createNode = useStore((s) => s.createNode);
   const deleteNode = useStore((s) => s.deleteNode);
   const expanded = useStore((s) => s.expanded);
   const toggleExpanded = useStore((s) => s.toggleExpanded);
-  const openForNow = useStore((s) => s.openForNow);
   const selectedNodeId = useStore((s) => s.selectedNodeId);
   const projects = useStore((s) => s.projects);
   const currentProjectId = useStore((s) => s.currentProjectId);
   const showConfirm = useStore((s) => s.showConfirm);
 
   const [showAddModal, setShowAddModal] = useState(false);
-  const [newItemTitle, setNewItemTitle] = useState('');
 
   const {
     attributes, listeners, setNodeRef, transform, transition, isDragging,
@@ -134,16 +129,6 @@ export default function CategoryCard({ node, words, rows, rowDrag, rowTarget, dr
     showRowRef.current = null;
     scrollIntoViewWithin(row, { boundary: list, block: 'nearest', padding: 8 });
   });
-
-  const handleAddChild = async () => {
-    if (!newItemTitle.trim()) return;
-    const created = await createNode({ title: newItemTitle, parent_id: node.id });
-    // Shows where the new row went, for this visit: no choice to keep.
-    openForNow(node.id, created?.id ?? null);
-    setShowAddModal(false);
-    setNewItemTitle('');
-    if (created) flashAdded(created.id);
-  };
 
   const handleDelete = async () => {
     const confirmed = await showConfirm({
@@ -318,23 +303,7 @@ export default function CategoryCard({ node, words, rows, rowDrag, rowTarget, dr
         )}
       </div>
 
-      <Modal isOpen={showAddModal} onClose={() => setShowAddModal(false)} title={t("Add topic")} footer={<>
-        <Button variant="quiet" onClick={() => setShowAddModal(false)}>{t("Cancel")}</Button>
-        <Button variant="primary" onClick={handleAddChild} disabled={!newItemTitle.trim()}>{t("Add")}</Button>
-      </>}>
-        <Field label={t("Topic name")}>
-          {(id) => (
-            <TextInput
-              id={id}
-              value={newItemTitle}
-              onChange={(e) => setNewItemTitle(e.target.value)}
-              placeholder={t("e.g., Fractions")}
-              autoFocus
-              onKeyDown={(e) => e.key === 'Enter' && handleAddChild()}
-            />
-          )}
-        </Field>
-      </Modal>
+      <AddTopicDialog isOpen={showAddModal} onClose={() => setShowAddModal(false)} parentId={node.id} />
     </>
   );
 }

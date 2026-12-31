@@ -932,7 +932,7 @@ export default function MasteryGateModal({
     // The shared dialog contract. Escape closes it only while nothing typed
     // would go with it: half-answered and not kept, the X is the deliberate way out.
     useDialogFocus(isOpen, dialogRef, {
-        onEscape: () => { if (locked || (!submitting && (submitted || answeredCount === 0 || onDisk))) leave(); },
+        onEscape: () => { if (locked || (!submitting && (submitted || Object.keys(answers).length === 0 || onDisk))) leave(); },
     });
 
     // The check, and reading its results back, is time on this topic. Waiting

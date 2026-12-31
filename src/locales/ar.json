@@ -6025,6 +6025,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "نموذج الذكاء الاصطناعي المعد هنا لا يرى الصور، لذا سيصله اسم الصورة فقط. يمكن اختيار نموذج يرى الصور في الإعدادات ← الذكاء الاصطناعي والنماذج.",
   "The AI model took too long to answer. Try again.": "استغرق نموذج الذكاء الاصطناعي وقتا طويلا في الرد. حاول مرة أخرى.",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "لم يعثر على نموذج الذكاء الاصطناعي. اختر نموذجا آخر في الإعدادات ← الذكاء الاصطناعي والنماذج.",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "انقطع رد نموذج الذكاء الاصطناعي عند حد الطول قبل أن يكتمل. يرجى إعادة المحاولة أو اختيار نموذج آخر في الإعدادات ← الذكاء الاصطناعي والنماذج.",
   "The AI picks the size from your name, goal and material.": "يختار الذكاء الاصطناعي الحجم من الاسم والهدف والمواد.",
   "The AI provider answered with an error ({{status}}).": "ردّ مزوّد الذكاء الاصطناعي بخطأ ({{status}}).",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "لم يقبل مزود الذكاء الاصطناعي مفتاحك. تحقق منه في الإعدادات ← الذكاء الاصطناعي والنماذج.",

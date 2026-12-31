@@ -522,8 +522,8 @@ console.log('\nthe board');
     // land; neither is them choosing to keep that branch open.
     const noCode = (rel) => src(rel).replace(/\/\/.*$/gm, '');
     const places = {
-        'src/components/CategoryCard.tsx': /openForNow\(node\.id, created\?\.id \?\? null\)/,
-        'src/components/TreeItemRow.tsx': /openForNow\(node\.id, created\?\.id \?\? null\)/,
+        // The dialog a section card and a topic row both open.
+        'src/components/AddTopicDialog.tsx': /openForNow\(parentId, created\.id\)/,
         'src/components/NodeTree.tsx': /openForNow\(placed\.parentId, activeId\)/,
         'src/components/Sidebar.tsx': /openForNow\(newParentId, currentActiveId\)/,
     };

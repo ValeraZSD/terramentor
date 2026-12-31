@@ -236,10 +236,10 @@ const buttons = (host, label) => [...host.querySelectorAll('button')].filter(b =
  * `answer` and submit; the server says `passed`. Returns the mounted dialog
  * and a log of which callback each way out called.
  */
-async function sitCheck({ status = 'in_progress', answer = '4', passed = true, set = 0, size = 4, before = null, props: more = {}, reply = {} } = {}) {
+async function sitCheck({ status = 'in_progress', answer = '4', passed = true, set = 0, size = 4, before = null, props: more = {}, reply = {}, ask = mcq } = {}) {
     const calls = [];
     globalThis.__api = {
-        drawMasteryCheck: async () => ({ size, bankSize: size, unverified: 0, minQuestions: 4, status, questions: Array.from({ length: size }, (_, i) => mcq(i, set)) }),
+        drawMasteryCheck: async () => ({ size, bankSize: size, unverified: 0, minQuestions: 4, status, questions: Array.from({ length: size }, (_, i) => ask(i, set)) }),
         submitMasteryCheck: async (_p, _n, score, total) => ({ passed, pass_threshold: 0.8, score, total, completed: passed || status === 'completed', ...reply }),
     };
     const host = document.createElement('div'); document.body.append(host);
@@ -353,6 +353,18 @@ console.log('--- why the score counts fewer than were asked ---');
 // Controls. Before the fix the X and Escape only ever closed, so every
 // "only closes" case below passes on that code too. They guard the other way:
 // that a check which finished nothing never takes the pass path.
+console.log('--- Escape before anything is answered ---');
+{
+    // A row to put in order arrives with an order in it, which is no answer yet.
+    const order = (i, set) => ({ ...mcq(i, set), type: 'sequence', options: [], items: ['b', 'a', 'c'], correct_answer: '["a","b","c"]' });
+    const m = await sitCheck({ ask: order, set: 40, before: (host) => pressEscape(host) });
+    check('a check opened on questions to put in order still closes', m.calls[0] === 'close', m.calls.join() || 'nothing called');
+    m.done();
+    const answered = await sitCheck({ set: 41, before: (host) => { act(() => { buttons(host, '4')[0]?.click(); }); pressEscape(host); } });
+    check('control: with an answer given it does not', answered.calls[0] !== 'close', answered.calls.join());
+    answered.done();
+}
+
 console.log('--- nothing to finish (controls) ---');
 {
     const m = await sitCheck({ answer: '3', passed: false });

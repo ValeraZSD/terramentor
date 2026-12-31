@@ -19,6 +19,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { inspect } from 'node:util';
 
 const scratch = mkdtempSync(join(tmpdir(), 'ai-retry-gates-'));
 process.env.DB_PATH = join(scratch, 'scratch.db');
@@ -48,7 +49,7 @@ const server = createServer((req, res) => {
             // ("temporarily rate-limited upstream").
             const tail = step.streamError
                 ? `data: ${JSON.stringify({ error: step.streamError, choices: [{ index: 0, delta: { content: '' }, finish_reason: 'error' }] })}\n\n`
-                : 'data: [DONE]\n\n';
+                : `${step.finish ? `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: step.finish }] })}\n\n` : ''}${step.hangUp ? '' : 'data: [DONE]\n\n'}`;
             let i = 0;
             let sent = 0;
             const tick = () => {
@@ -102,12 +103,12 @@ const check = (label, cond, extra = '') => {
 };
 const section = (name) => console.log(`\n${name}`);
 
-async function run(steps) {
+async function run(steps, timeout, call = {}) {
     plan = [...steps];
     hits = [];
     const started = Date.now();
     try {
-        const content = await generateResponse('hi', '', [], { operation: 'chat' });
+        const content = await generateResponse('hi', '', [], { operation: 'chat', timeout, ...call });
         return { content, requests: hits.length, ms: Date.now() - started, error: null };
     } catch (e) {
         return { content: null, requests: hits.length, ms: Date.now() - started, error: e };
@@ -244,17 +245,18 @@ section('a reply with no answer in it says why');
  * request with nothing streamed. Retrying is safe exactly while nothing has
  * been yielded — the rule the status retry already follows.
  */
-async function runStream(steps) {
+async function runStream(steps, call = {}) {
     plan = [...steps];
     hits = []; streamed = [];
-    let content = '', thinking = '', error = null;
+    let content = '', thinking = '', error = null, done = false;
     try {
-        for await (const part of streamResponse('hi', '', [], {})) {
+        for await (const part of streamResponse('hi', '', [], call)) {
+            done ||= part.type === 'done';
             if (part.type === 'content') content += part.content;
             if (part.type === 'thinking') thinking += part.content;
         }
     } catch (e) { error = e; }
-    return { content, thinking, error, requests: hits.length };
+    return { content, thinking, error, done, requests: hits.length };
 }
 const rateLimited = { code: 429, message: 'stub-model is temporarily rate-limited upstream. Please retry shortly.' };
 section('an error inside a 200 stream');
@@ -293,17 +295,92 @@ section('an error inside a 200 stream');
     const r = await runStream([{ stream: [{ reasoning_content: 'thinking…' }], streamError: rateLimited }, { stream: [{ content: 'other' }] }]);
     check('…nor after reasoning was shown', r.error !== null && r.requests === 1, `${r.requests} requests`);
 }
+{
+    const r = await runStream([{ stream: [], streamError: rateLimited }, { status: 429, retryAfter: 0 }, { status: 429, retryAfter: 0 }, { stream: [{ content: 'never asked' }] }]);
+    check('refusals in the stream and by status share one budget of 3 requests', r.error?.httpStatus === 429 && r.requests === 3, `${r.requests} requests, "${r.content}"`);
+}
 
-section('Retry-After is honoured, and capped');
+// `finish_reason: "length"` with text in it was once saved as a finished lesson, stopped mid-sentence.
+section('a reply cut off at the length limit is a failure, not an answer');
+{
+    const half = 'A wave carries energy without';
+    let r = await run([{ empty: { content: half, finishReason: 'length' } }]);
+    check('a one-shot reply that hit the limit is not returned', r.content === null && r.error?.cutShort === true, JSON.stringify(r.content));
+    check('…says so in a sentence the screen can translate', /cut off at its length limit/.test(r.error?.messageKey || ''), r.error?.message);
+    check('…keeps the text and the reason for the failure record', r.error?.rawResponse === half && r.error?.finishReason === 'length', JSON.stringify(r.error?.rawResponse));
+    check('…and is not paid for a second time', r.requests === 1, `${r.requests} requests`);
+    r = await runStream([{ stream: [{ content: half }], finish: 'length' }]);
+    check('a streamed one shows its text, then ends in that failure and not in "done"', r.error?.cutShort === true && r.content === half && !r.done, `${r.error?.message} ${r.content}`);
+    r = await runStream([{ stream: [{ content: 'whole.' }], finish: 'stop' }]);
+    check('a stream that says it finished still ends whole', !r.error && r.done && r.content === 'whole.', r.error?.message);
+    // JSON or a drawing that closed before the limit is the answer, whatever a small model rambled on with. Drawings
+    // nest, and may open with an XML line; prose may open with a bracket of its own that closes at once.
+    for (const [reply, closed] of [
+        ['{"items":[{"t":"a } b"}]}\n\nNote that the above', true], ['```json\n{"items":[{"t":"a"},{"t":"b', false],
+        ['<svg viewBox="0 0 9 9"><path d="M0 0"/></svg>\n\nThis drawing', true], ['<svg viewBox="0 0 9 9"><path d="M0', false],
+        ['<svg><svg viewBox="0 0 1 1"/><g></g></svg>\n\nThis drawing', true], ['<svg><svg></svg><path d="M0', false],
+        ['<?xml version="1.0"?>\n<svg><g></g></svg>\n\nThis drawing', true], ['<?xml version="1.0"?>\n<svg><g>', false],
+        ['[[photo:1]]\n\nThis photo shows the', false], ['[ ] Read the chapter\n[ ] Work out the', false],
+        ['[1] says that the wave', false], ['[[1]](https://example.org) says that', false],
+    ]) {
+        r = await run([{ empty: { content: reply, finishReason: 'length' } }]);
+        check(`${JSON.stringify(reply.slice(0, 34))} is ${closed ? 'a whole answer' : 'cut short'}`, closed ? r.content?.startsWith(reply.slice(0, 20)) : r.error?.cutShort === true, r.error?.message ?? r.content);
+    }
+    // An answer written to be read is not over where its first block is.
+    for (const opening of ['```json\n{"name":"x"}\n```', '<svg viewBox="0 0 9 9"></svg>', '```html\n<!doctype html><html></html>\n```']) {
+        const text = `${opening}\n\nThe name field is what npm uses to`;
+        const said = await runStream([{ stream: [{ content: text }], finish: 'length' }], { job: 'conversation' });
+        const explained = await run([{ empty: { content: text, finishReason: 'length' } }], undefined, { operation: 'explain' });
+        check(`a conversation or an explanation that opens with ${JSON.stringify(opening.slice(0, 12))} and stops halfway is cut short`,
+            said.error?.cutShort === true && explained.error?.cutShort === true, `${said.error?.message ?? 'whole'} / ${explained.error?.message ?? 'whole'}`);
+    }
+    const block = '```json\n{"items":[]}\n```\n\nThe list is';
+    for (const [call, prose] of [[{ operation: 'authoring', callId: 'feed.lesson' }, true], [{ operation: 'summary', job: 'courses', callId: 'create.summary' }, true],
+        [{ operation: 'summary', callId: 'atlas.region_name' }, false], [{ operation: 'summary', job: 'conversation', callId: 'assistant.lookup_decision' }, false],
+        [{ operation: 'assistant_check', job: 'conversation', callId: 'settings.asked' }, false]]) {
+        r = await run([{ empty: { content: block, finishReason: 'length' } }], undefined, call);
+        check(`${call.callId}: its closed block is ${prose ? 'the start of what is read' : 'the whole answer, whatever follows'}`, prose ? r.error?.cutShort === true : r.content?.startsWith('```json'), r.error?.message ?? r.content);
+    }
+    r = await run([{ empty: { content: 'It says that', finishReason: 'length' } }]);
+    check('a failure printed to the log does not print the reply', !inspect(r.error).includes('says that') && r.error?.rawResponse.includes('says that'));
+    // The same two endings in other services' words.
+    for (const [word, sort] of [['model_length', e => e?.cutShort === true], ['insufficient_system_resource', e => e?.httpStatus === 502], ['aborted', e => e?.httpStatus === 502]]) {
+        r = await run([{ empty: { content: half, finishReason: word } }]);
+        const streamed = await runStream([{ stream: [{ content: half }], finish: word }]);
+        check(`"${word}" is no finished answer either, one-shot or streamed`, sort(r.error) && sort(streamed.error), `${r.error?.message ?? r.content} / ${streamed.error?.message}`);
+    }
+    r = await runStream([{ stream: [{ tool_calls: [{ index: 0, id: 'c1', function: { name: 'x', arguments: '{"q":' } }] }], finish: 'length' }]);
+    check('a round of tool calls is still its reader\'s to judge', !r.error, r.error?.message);
+    // The app asked for the short reply itself: the account is the reason it was cut.
+    const poor = { status: 402, message: 'This request requires more credits. You requested up to 131072 tokens, but can only afford 5000.' };
+    r = await run([poor, { empty: { content: 'half', finishReason: 'length' } }]);
+    check('a reply cut at the cap the account can pay for is reported as the refusal it follows', r.error?.httpStatus === 402 && !r.error?.cutShort && /can only afford/.test(r.error?.responseBody || ''), `${r.error?.httpStatus} ${r.error?.message}`);
+    r = await runStream([poor, { stream: [{ content: 'half' }], finish: 'length' }]);
+    check('…streamed too', r.error?.httpStatus === 402 && r.content === 'half', `${r.error?.httpStatus} ${r.error?.message}`);
+    const opened = '```json\n{"name":"x"}\n```\n\nThe name';
+    r = await runStream([poor, { stream: [{ content: opened }], finish: 'length' }], { job: 'conversation' });
+    check('…and where the answer opens with a code block', r.error?.httpStatus === 402 && r.content === opened, r.error?.message ?? 'whole');
+    // Endpoints of the learner's own may never say a stream ended; the known services always do.
+    r = await runStream([{ stream: [{ content: 'no finish, no DONE' }], hangUp: true }]);
+    check('a local server that never says it finished is still believed', !r.error && r.content === 'no finish, no DONE', r.error?.message);
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run('ai_api_format', 'deepseek');
+    r = await runStream([{ stream: [{ content: 'half an ans' }], hangUp: true }, { stream: [{ content: 'other' }] }]);
+    check('a known service that hangs up halfway ends in a failure, and is not asked again', r.error?.httpStatus === 502 && r.requests === 1 && r.content === 'half an ans', `${r.requests} requests, ${r.error?.message}`);
+    db.prepare("DELETE FROM settings WHERE key = 'ai_api_format'").run();
+}
+
+section('Retry-After is honoured, up to a minute');
 {
     const r = await run([{ status: 429, retryAfter: 1 }, { status: 200 }]);
     check('a 1-second Retry-After is waited out', r.content === 'ok' && r.ms >= 950, `${r.ms}ms`);
 }
 {
-    // A free tier answering "3600" is telling us to give up, not to hold the
-    // request open for an hour. The cap is what keeps this from becoming a hang.
-    const r = await run([{ status: 429, retryAfter: 3600 }, { status: 200 }]);
-    check('an hour-long Retry-After is capped, not obeyed', r.content === 'ok' && r.ms < 20000, `${r.ms}ms`);
+    // A free tier answering "3600" is telling us to give up, not to hold the request open for an hour. And waiting past
+    // the call's own deadline would end in a timeout, which no other model is asked after: half of it is the most.
+    for (const [what, retryAfter, timeout] of [['An hour-long Retry-After', 3600], ['One longer than half the call\'s own time', 3, 4000]]) {
+        const r = await run([{ status: 429, retryAfter }, { status: 200 }], timeout);
+        check(`${what} ends the call at once with the refusal, asked only once`, r.error?.httpStatus === 429 && r.requests === 1 && r.ms < 1000, `${r.requests} requests, ${r.ms}ms, ${r.error?.message}`);
+    }
 }
 
 section('a model looping in its reasoning is stopped, not waited for');

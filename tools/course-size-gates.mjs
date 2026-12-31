@@ -309,6 +309,33 @@ ok('…and a dropped repeat hands its parts to the kept item of the same title, 
     JSON.stringify(toTwin?.map(t => t.sections)) === JSON.stringify([[1, 3], [2]]), JSON.stringify(toTwin));
 ok('…and without files nothing is added', keepFiled?.(null, all.map(x => ({ ...x })), [{ title: 'a', sections: [1] }])?.[0]?.sections.length === 1);
 
+// ---- several sections' topics in one answer --------------------------------------
+console.log('\n=== each section gets its own topics back ===');
+let placeBatch = null;
+try { ({ validateSubElementBatch: placeBatch } = await import(`${B}creationStages.js`)); } catch { /* old tree */ }
+// What section i holds, as "i:topic"; `named` is how the answer calls each group.
+const filed = (titles, groups) => {
+    const got = placeBatch?.({ topics: groups.map(([element, topic]) => ({ element, subElements: topic ? [{ title: topic, description: '' }] : [] })) }, titles.map(title => ({ title })));
+    return titles.map((_, i) => got?.get(i)?.map(s => s.title).join() ?? '-').join(' | ');
+};
+for (const [script, titles] of [
+    ['Cyrillic', ['Введение', 'Клетка', 'Генетика']], ['Greek', ['Εισαγωγή', 'Κύτταρο', 'Γενετική']], ['Arabic', ['مقدمة', 'الخلية', 'الوراثة']],
+    ['Chinese', ['导论', '细胞', '遗传学']], ['Hindi', ['परिचय', 'कोशिका', 'आनुवंशिकी']], ['English', ['Introduction', 'The cell', 'Genetics']],
+]) {
+    const groups = titles.map((t, i) => [t, `topic ${i}`]);
+    ok(`${script} titles: every section keeps its own`, filed(titles, groups) === 'topic 0 | topic 1 | topic 2', filed(titles, groups));
+    ok('…also when the answer is in another order', filed(titles, [groups[2], groups[0], groups[1]]) === 'topic 0 | topic 1 | topic 2', filed(titles, [groups[2], groups[0], groups[1]]));
+}
+ok('two sections with one title take their groups in order', filed(['Practice', 'Theory', 'Practice'], [['Practice', 'a'], ['Theory', 'b'], ['Practice', 'c']]) === 'a | b | c');
+ok('titles that differ by a sign are two titles', filed(['C++', 'C', 'C#'], [['C#', 'sharp'], ['C', 'plain'], ['C++', 'plus']]) === 'plus | plain | sharp');
+ok('a reworded title keeps its place', filed(['Один', 'Два', 'Три'], [['Один', 'a'], ['Второй', 'b'], ['Три', 'c']]) === 'a | b | c');
+ok('…and a reworded title in an answer that skips a section is asked again, not guessed',
+    filed(['One', 'Two', 'Three'], [['One', 'a'], ['Third', 'c']]) === 'a | - | -', filed(['One', 'Two', 'Three'], [['One', 'a'], ['Third', 'c']]));
+ok('…nor by its place in an answer the named titles show was reordered',
+    filed(['One', 'Two', 'Three', 'Four'], [['Second', 'b'], ['Fourth', 'd'], ['One', 'a'], ['Three', 'c']]) === 'a | - | c | -'
+    && filed(['One', 'Two', 'Three', 'Four'], [['Fourth', 'd'], ['Third', 'c'], ['Two', 'b'], ['First', 'a']]) === '- | b | - | -');
+ok('a section answered twice does not fill its neighbour', filed(['One', 'Two', 'Three'], [['One', 'a'], ['One', 'more of a'], ['Three', 'c']]) === 'a | - | c');
+
 // ---- 7. a course with a date ----------------------------------------------------
 console.log('\n=== the learner names the day they need it by ===');
 const DAY = 86400e3;

@@ -37,7 +37,7 @@
 
 import { createHash } from 'node:crypto';
 import { NOW_BLOCK_HEADING } from './chatContext.js';
-import { jsonResponse } from './httpBody.js';
+import { BROKE_OFF, jsonResponse } from './httpBody.js';
 
 const ANTHROPIC_VERSION = '2023-06-01';
 const OFFICIAL_ORIGIN = 'https://api.anthropic.com';
@@ -251,7 +251,7 @@ export async function anthropicModelEfforts(baseUrl, key, model, { fetchImpl = f
     return { levels: anthropicEffortLevels(caps), known: !!caps };
 }
 
-const FINISH = { end_turn: 'stop', stop_sequence: 'stop', pause_turn: 'stop', max_tokens: 'length', tool_use: 'tool_calls', refusal: 'content_filter' };
+const FINISH = { end_turn: 'stop', stop_sequence: 'stop', pause_turn: 'stop', max_tokens: 'length', model_context_window_exceeded: 'length', tool_use: 'tool_calls', refusal: 'content_filter' };
 export const finishReasonOf = (stop) => FINISH[stop] || (stop ? 'stop' : null);
 
 /** The attempts of a reply more than one model worked on; the plain figures
@@ -408,8 +408,11 @@ export function createStreamTranslator({ asked = '' } = {}) {
         },
         get usage() { return counted(); },
         get failure() { return failure; },
+        get ended() { return ended; },
         /** A refusal was said, and the stream has not given its end event. */
         get refusedUnended() { return stop === 'refusal' && !ended; },
+        /** The stream closed and the reply was not over: no reason to stop was given, and no error. */
+        get brokenOff() { return !ended && !stop && !failure; },
         /** The whole reply, as a non-streamed Messages response would have carried it. */
         message() {
             const content = blocks.filter(Boolean).map((b) => {
@@ -561,12 +564,17 @@ export function createAnthropicFetch({ fetchImpl = fetch, handover = true } = {}
             finally { reader.cancel().catch(() => { }); }
             const failed = translator.failure;
             if (failed) return jsonResponse(failed.status, { type: 'error', error: { type: failed.type, message: failed.message } });
+            if (translator.brokenOff) return jsonResponse(502, { error: { message: BROKE_OFF } });
             return jsonResponse(200, fromAnthropicMessage(translator.message()));
         }
 
         const encoder = new TextEncoder();
         const it = events();
         // Closed or broken off without its end event: the refusal is still said on, or the fragment reads as an answer.
+        const endReply = (controller) => {
+            if (translator.brokenOff) controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: { code: 502, message: BROKE_OFF } })}\n\n`));
+            else if (!translator.ended && !translator.failure) for (const l of translator.push({ type: 'message_stop' })) controller.enqueue(encoder.encode(l));
+        };
         const endRefusal = (controller) => {
             if (translator.refusedUnended) for (const l of translator.push({ type: 'message_stop' })) controller.enqueue(encoder.encode(l));
         };
@@ -580,7 +588,7 @@ export function createAnthropicFetch({ fetchImpl = fetch, handover = true } = {}
                     for (;;) {
                         const { done, value } = await it.next();
                         if (done) {
-                            endRefusal(controller);
+                            endReply(controller);
                             controller.close();
                             return;
                         }

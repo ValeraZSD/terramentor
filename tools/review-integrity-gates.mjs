@@ -95,16 +95,18 @@ await require('esbuild').build({
             globalThis.__kept = allAnswers;
             globalThis.__forget = () => Promise.all(allAnswers().map(a => forgetAnswer(a.id)));
             // fetchCards: how the session loads its cards (default: these cards).
+            // reload(): the course it is for changes, in the same mounted session.
             globalThis.__mount = (kind, cards, fetchCards) => {
                 const el = document.createElement('div');
                 document.body.appendChild(el);
                 const root = createRoot(el);
-                act(() => {
+                const show = (projectId) => act(() => {
                     root.render(kind === 'view'
                         ? React.createElement(View, { cards })
-                        : React.createElement(GlobalFlashcardReview, { fetchCards: fetchCards || (async () => cards), title: 'Gate', onClose: () => { globalThis.__closed = (globalThis.__closed || 0) + 1; }, onComplete: () => { } }));
+                        : React.createElement(GlobalFlashcardReview, { projectId, fetchCards: fetchCards || (async () => cards), title: 'Gate', onClose: () => { globalThis.__closed = (globalThis.__closed || 0) + 1; }, onComplete: () => { } }));
                 });
-                return { el, unmount: () => { act(() => root.unmount()); el.remove(); } };
+                show();
+                return { el, reload: () => show(null), unmount: () => { act(() => root.unmount()); el.remove(); } };
             };
         `,
         resolveDir: here,
@@ -651,6 +653,28 @@ console.log('\n--- GlobalFlashcardReview: a failed load is not an empty deck ---
     check('…and offers to try again', !!retry);
     await click(retry);
     check('trying again loads the session', attempts === 2 && text(doc.body).includes('Question 1'), `${attempts} loads`);
+    m.unmount();
+}
+
+console.log('\n--- GlobalFlashcardReview: an older load answered late does not replace the session ---');
+for (const how of ['loads', 'fails']) {
+    await reset();
+    const waiting = [];
+    const m = globalThis.__mount('global', null, () => new Promise((ok, no) => waiting.push({ ok, no })));
+    await flush();
+    const doc = window.document;
+    const older = waiting.length;
+    // Asked for again (another course) while the first answer is on its way.
+    m.reload();
+    await flush();
+    check('fixture: the session was asked for again', waiting.length > older, `${older} then ${waiting.length}`);
+    await act(async () => { waiting.at(-1).ok(mkCards()); });
+    await flush();
+    await key(' '); await key('4');
+    const before = text(doc.body);
+    await act(async () => { for (const w of waiting.slice(0, older)) how === 'loads' ? w.ok([{ ...mkCards()[0], id: 90, front: 'Other question' }]) : w.no(new Error('late')); });
+    await flush();
+    check(`the older one ${how}: the card in hand stays`, before.includes('Question 2') && text(doc.body) === before, text(doc.body).slice(0, 160));
     m.unmount();
 }
 

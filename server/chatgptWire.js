@@ -16,7 +16,7 @@
  * It arrives as a 402 saying where the limit is managed.
  */
 
-import { jsonResponse } from './httpBody.js';
+import { BROKE_OFF, jsonResponse } from './httpBody.js';
 
 const NO_TOOLS = 'This connection (a ChatGPT plan) does not take native tool calls; the lookups use the text protocol instead.';
 export const USAGE_LIMIT_MESSAGE = "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT → Settings → Usage, or switch connection in Terramentor's Settings.";
@@ -224,11 +224,12 @@ export function createChatgptFetch({ accessToken, fetchImpl = fetch, apiBase = '
             try { for await (const ev of frames()) translator.push(ev); } finally { reader.cancel().catch(() => { }); }
             const s = translator.state;
             if (s.error) return jsonResponse(s.error.status, { error: { code: s.error.code, message: s.error.message } });
+            if (!s.finish) return jsonResponse(502, { error: { message: BROKE_OFF } });
             const message = { role: 'assistant', content: s.text };
             if (s.reasoning) message.reasoning_content = s.reasoning;
             return jsonResponse(200, {
                 object: 'chat.completion', model: body.model,
-                choices: [{ index: 0, message, finish_reason: s.finish || 'stop' }],
+                choices: [{ index: 0, message, finish_reason: s.finish }],
                 usage: s.usage || usageOf({}),
             });
         }
@@ -243,7 +244,12 @@ export function createChatgptFetch({ accessToken, fetchImpl = fetch, apiBase = '
                 try {
                     for (;;) {
                         const { done, value } = await it.next();
-                        if (done) { controller.close(); return; }
+                        if (done) {
+                            const { finish, error } = translator.state;
+                            if (!finish && !error) controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: { code: 502, message: BROKE_OFF } })}\n\n`));
+                            controller.close();
+                            return;
+                        }
                         const lines = translator.push(value);
                         if (lines.length) { for (const l of lines) controller.enqueue(encoder.encode(l)); return; }
                     }

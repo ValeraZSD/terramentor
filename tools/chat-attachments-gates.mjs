@@ -471,9 +471,9 @@ ok('mid-answer, a reopened picture past the cap is cut — never one of the turn
     lateImages.length === 2 && lateImages.every((p, i) => p === own[i]) && /Not attached[^\n]*reopened\.png/.test(lateUser),
     `${lateImages.map(p => p.label).join(',')} ${lateUser.slice(-240)}`);
 
-// A continuation that breaks off leaves the reply as it stood; one the model declined ends the turn.
-const continuedWith = (error) => runLateLookups({
-    tail: { head: '', calls: [{ tool: 'open_attachment', arg: '2' }] },
+// A continuation that breaks off before its first word leaves the reply as it stood; one the model declined ends the turn.
+const continuedWith = (error, head = 'As far as I know,') => runLateLookups({
+    tail: { head, calls: [{ tool: 'open_attachment', arg: '2' }] },
     tools: [{ name: 'open_attachment', run: async () => ({ context: 'opened', count: 1, summary: 'opened' }) }],
     calls: [], items: [], context: [], message: 'q', system: 's', history: [],
     answer: async () => { throw error; },
@@ -481,6 +481,7 @@ const continuedWith = (error) => runLateLookups({
 const declinedLate = await continuedWith(Object.assign(new Error('declined'), { finishReason: 'content_filter' }));
 ok('a declined continuation is the turn\'s failure, not an empty answer', declinedLate.thrown?.finishReason === 'content_filter', JSON.stringify(declinedLate));
 ok('...while one that only broke off leaves the reply as it stood', (await continuedWith(new Error('socket hang up'))).text === '');
+ok('...and is the turn\'s failure where there is no reply to leave standing', (await continuedWith(new Error('socket hang up'), '')).thrown?.message === 'socket hang up');
 
 // ---- 6. Save ------------------------------------------------------------------------
 console.log('\n6. Save: into the library, with the model\'s words, on the learner\'s press');

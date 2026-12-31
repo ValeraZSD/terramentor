@@ -1080,6 +1080,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // reload": the text on screen is not in the database yet. `UpdatePrompt`
     // raises its banner instead and the update waits for the turn to finish.
     useEffect(() => (streaming ? holdReload('assistant-stream') : undefined), [streaming]);
+    // So is a message typed and not sent, with the caret back in the lesson.
+    const drafting = !!input.trim();
+    useEffect(() => (drafting ? holdReload('assistant-draft') : undefined), [drafting]);
 
     // The first open lists the conversations and opens the newest — unless a
     // running turn has already taken the panel to its own (the follow-up

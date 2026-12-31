@@ -5017,6 +5017,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "Modelul AI configurat aici nu poate vedea imagini, așa că va primi doar numele fotografiei. Un model care vede se alege în Setări → AI și modele.",
   "The AI model took too long to answer. Try again.": "Modelul AI a răspuns prea greu. Încercați din nou.",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "Modelul AI nu a fost găsit. Alegeți altul în Setări → AI și modele.",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "Răspunsul modelului AI a fost tăiat la limita lui de lungime înainte de a fi gata. Încercați din nou sau alegeți alt model în Setări → AI și modele.",
   "The AI picks the size from your name, goal and material.": "AI-ul alege dimensiunea în funcție de nume, obiectiv și material.",
   "The AI provider answered with an error ({{status}}).": "Furnizorul AI a răspuns cu o eroare ({{status}}).",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "Furnizorul AI nu a acceptat cheia dumneavoastră. Verificați-o în Setări → AI și modele.",

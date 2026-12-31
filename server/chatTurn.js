@@ -209,12 +209,14 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
  * lookup is dropped (one continuation per turn).
  *
  * An abort propagates so the caller saves the partial, and so does a continuation
- * the model declined: the turn is declined with it. Any other failure is logged and
- * the reply stands without its continuation.
+ * the model declined: the turn is declined with it. One that broke after its first
+ * words (`begun()`) propagates too: they are on the screen, so the turn keeps them and
+ * says it failed. So does one with no reply before it, which leaves nothing to stand.
+ * Any other failure is logged and the reply stands without its continuation.
  *
  * @returns {Promise<string>} what the continuation added ('' when it wrote nothing)
  */
-async function runLateLookups({ tail, tools, calls, items, context, own = [], question = '', pageContext = '', message, system, history, emit, signal, answer, at = null, images = [], pictureCap = Infinity, onLeftOut, spent = 0 }) {
+async function runLateLookups({ tail, tools, calls, items, context, own = [], question = '', pageContext = '', message, system, history, emit, signal, answer, begun = () => false, at = null, images = [], pictureCap = Infinity, onLeftOut, spent = 0 }) {
     // `spent`: lookups an earlier, refused attempt at this turn already ran
     // (see runNativeAgentTurn's parameter of the same name).
     const remaining = MAX_CALLS_PER_TURN - spent - calls.length;
@@ -255,7 +257,7 @@ async function runLateLookups({ tail, tools, calls, items, context, own = [], qu
     try {
         return await answer(cont.user, contHistory);
     } catch (e) {
-        if (signal?.aborted || e?.finishReason === 'content_filter') throw e;
+        if (signal?.aborted || e?.finishReason === 'content_filter' || begun() || !tail.head.trim()) throw e;
         console.error('[tools] continuation failed:', e.message);
         return '';
     }
@@ -720,27 +722,33 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         const guard = createTailGuard({ tools: ragTools, onChunk: t => emit({ chunk: t }) });
         // After what a refused attempt already showed, a new paragraph.
         let opening = true;
-        for await (const part of streamResponse(userPrompt, system, hist, { temperature: CHAT_TEMPERATURE, think, signal, images, job: 'conversation', callId: 'assistant.answer' })) {
-            let chunkText = '';
-            if (typeof part === 'string') {
-                chunkText = part;
-            } else if (part && typeof part === 'object') {
-                if (part.type === 'content' && part.content) {
-                    chunkText = part.content;
-                } else if (part.type === 'thinking' && part.content) {
-                    // Emit the running reasoning count and the raw delta, for the
-                    // live counter and the collapsible panel.
-                    const piece = said.reasoning && thinkingText === said.reasoning ? paragraphBreak(thinkingText, part.content) : part.content;
-                    thinkingChars += piece.length;
-                    thinkingText += piece;
-                    emit({ thinking: thinkingChars, thinkingChunk: piece });
+        try {
+            for await (const part of streamResponse(userPrompt, system, hist, { temperature: CHAT_TEMPERATURE, think, signal, images, job: 'conversation', callId: 'assistant.answer' })) {
+                let chunkText = '';
+                if (typeof part === 'string') {
+                    chunkText = part;
+                } else if (part && typeof part === 'object') {
+                    if (part.type === 'content' && part.content) {
+                        chunkText = part.content;
+                    } else if (part.type === 'thinking' && part.content) {
+                        // Emit the running reasoning count and the raw delta, for the
+                        // live counter and the collapsible panel.
+                        const piece = said.reasoning && thinkingText === said.reasoning ? paragraphBreak(thinkingText, part.content) : part.content;
+                        thinkingChars += piece.length;
+                        thinkingText += piece;
+                        emit({ thinking: thinkingChars, thinkingChunk: piece });
+                    }
+                }
+                if (chunkText && opening) { chunkText = paragraphBreak(said.content, chunkText); opening = false; }
+                if (chunkText) {
+                    fullResponse += chunkText;
+                    guard.feed(chunkText);
                 }
             }
-            if (chunkText && opening) { chunkText = paragraphBreak(said.content, chunkText); opening = false; }
-            if (chunkText) {
-                fullResponse += chunkText;
-                guard.feed(chunkText);
-            }
+        } catch (error) {
+            // Broken off: what is held and is no lookup is part of what is kept.
+            if (error?.finishReason !== 'content_filter') guard.end();
+            throw error;
         }
         const ended = guard.end();
         return { tailLength: ended.tailCalls.length ? ended.tailLength : 0 };
@@ -959,6 +967,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                     message: user, system, history, emit: emitTurn, signal, images, pictureCap: pictureRoom(), onLeftOut, spent: spentBeforeRetry,
                     // The answer had begun: the rows stand after what it wrote.
                     at: { reasoning: thinkingText.length, content: fullResponse.length },
+                    begun: () => fullResponse.length > tail.head.length,
                     answer: async (contUser, contHistory) => {
                         // The continuation streams through its own guard: a
                         // second request at its end is dropped, never shown and
@@ -1057,6 +1066,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             thinkingText = '';
             for (const c of toolCalls) if (c.at) c.at = { ...c.at, reasoning: 0, content: 0 };
         }
+        // What a lookup brought before the reply broke off is cited in the part that is kept.
+        ragSources = formatSourceContext(ragItems).sources;
         if (signal.aborted) {
             // Explicit Stop/cancel: keep the partial answer + reasoning in the
             // conversation so it can be continued (server-side context intact).
@@ -1065,7 +1076,10 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), ...terminal() };
         }
         // Same on an outright failure: whatever arrived before it broke is kept,
-        // and a turn that arrived at nothing takes its question with it.
+        // and a turn that arrived at nothing takes its question with it. A
+        // lookup it asked for last never ran, and was never on the screen.
+        // Native tools have no such guard: there every line was on the screen.
+        if (!tryNativeTools || nativeRefusedNow || !ragTools.length) fullResponse = extractToolTail(fullResponse, ragTools).head;
         await holdSettings();
         saveAssistant();
         throw error;
