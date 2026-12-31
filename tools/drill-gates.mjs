@@ -189,6 +189,35 @@ async function reviewRoundResults() {
     });
 }
 
+/** A typed round: how Enter checks an answer and then goes on. */
+async function typedRoundByEnter() {
+    return withPlayer(async ({ React, DrillPlayer, host, root }) => {
+        const spec = { modes: ['type'], items: CAPITALS.slice(0, 3) };
+        await React.act(() => root.render(React.createElement(DrillPlayer, { spec })));
+        await React.act(() => buttonIn(host, 'Start drill').click());
+        const settle = () => React.act(() => new Promise((r) => setTimeout(r, 30)));
+        const enter = async (extra = {}) => {
+            await React.act(() => { (document.activeElement ?? document.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...extra })); });
+            await settle();
+        };
+        const shown = () => spec.items.find((it) => host.textContent.includes(it.prompt))?.prompt;
+        await settle();
+        const first = shown();
+        const box = host.querySelector('input:not([type=checkbox])');
+        await React.act(() => {
+            Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(box, spec.items.find((it) => it.prompt === first).answer);
+            box.dispatchEvent(new window.Event('input', { bubbles: true }));
+        });
+        await React.act(() => box.focus());
+        await enter();
+        const checked = !!buttonIn(host, 'Next') && shown() === first;
+        await enter({ repeat: true });
+        const held = !!buttonIn(host, 'Next') && shown() === first;
+        await enter();
+        return { first, checked, held, after: shown(), waiting: !!buttonIn(host, 'Next') };
+    });
+}
+
 /** The drill from the screenshot that started this: five items, two answers. */
 const CLASSIFICATION = [
     { prompt: 'Galaxy spectral line shifts to red', answer: 'Receding' },
@@ -448,6 +477,14 @@ section('How long an item may take — typing gets time per letter, the learner 
 // and the server stores the name with the round's evidence, but only a name that
 // matches its own pattern. Two lists that must agree: a key the server drops is
 // a score that silently never comes back.
+section('A typed answer goes on by Enter, as it was checked');
+{
+    const r = await typedRoundByEnter();
+    check('fixture: Enter checks the typed answer', r.checked, JSON.stringify(r));
+    check('an Enter held down does not run past the verdict', r.held, JSON.stringify(r));
+    check('Enter on the verdict brings the next item', !r.waiting && !!r.after && r.after !== r.first, JSON.stringify(r));
+}
+
 section('A drill keeps its last full round');
 {
     const { httpLayer } = await import('./lib/serverSource.mjs');

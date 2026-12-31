@@ -373,6 +373,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [phase, itemMode, pos, order, feedback]);
 
+    const waitsForNext = !!feedback && !(feedback.correct && itemMode === 'choice');
+
     // ── Intro ────────────────────────────────────────────────────────────────
     if (phase === 'intro') {
         // What the clock will give, in the mode and scale chosen right now. A
@@ -703,7 +705,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                             ref={inputRef}
                             value={feedback ? feedback.given : typed}
                             onChange={e => { clock.input(); setTyped(e.target.value); }}
-                            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); feedback ? nextAfterFeedback() : gradeType(); } }}
+                            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); gradeType(); } }}
                             disabled={!!feedback || checking}
                             placeholder={spec.answerLabel ? t("Type the {{answerLabel}}…", { answerLabel: spec.answerLabel }) : t("Type your answer…")}
                             aria-label={t("Your answer")}
@@ -738,7 +740,11 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                 )}
 
                 {feedback && !currentOut && (
-                    <div ref={verdict.ref} tabIndex={-1} className={`mt-4 rounded-xl border p-3 outline-none ${feedback.correct
+                    <div ref={verdict.ref} tabIndex={-1}
+                        // The box that was typed in is off by now, and focus is here: Enter goes on, as it
+                        // checked. A held Enter does not run past the verdict.
+                        onKeyDown={e => { if (e.key === 'Enter' && !e.repeat && e.target === e.currentTarget && waitsForNext) { e.preventDefault(); nextAfterFeedback(); } }}
+                        className={`mt-4 rounded-xl border p-3 outline-none ${feedback.correct
                         ? 'bg-emerald-50 dark:bg-emerald-900/15 border-emerald-200 dark:border-emerald-800/50'
                         : 'bg-red-50 dark:bg-red-900/15 border-red-200 dark:border-red-800/50'}`}
                     >
@@ -750,7 +756,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                 {feedback.correct ? t("Correct") : (feedback.given ? t("Not quite") : t("Time!"))}
                             </p>
                             {/* Correct choices auto-advance; everything else waits for Next. */}
-                            {!(feedback.correct && itemMode === 'choice') && (
+                            {waitsForNext && (
                                 <Button variant="primary" onClick={nextAfterFeedback}>
                                     {pos + 1 >= order.length ? t("See results") : t("Next")}
                                 </Button>
