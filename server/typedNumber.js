@@ -30,6 +30,7 @@ export const inPlainSigns = (raw) => String(raw ?? '')
     // As LaTeX writes them: "4.5 \times 10^{3}", "90^\circ".
     .replace(/\\(?:times|cdot)(?![a-z])/gi, '×').replace(/\^ ?\{([^{}]*)\}/g, '^$1').replace(/\^ ?(?:\\circ(?![a-z])|∘)/gi, '°')
     .replace(/[٠-٩۰-۹०-९๐-๙０-９]/g, plainDigit)
+    .replace(/[＋＝＜＞＊／＾]/g, sign => String.fromCharCode(sign.charCodeAt(0) - 0xFEE0))
     .replace(/[−‒–﹣－]/g, '-').replace(/٫|．/g, '.').replace(/，/g, ',').replace(/٬/g, "'").replace(/⁄/g, '/').replace(/[٪％]/g, '%')
     // A raised zero is typed for a degree sign: "25⁰C", "90^0". Not after a ten: 10⁰ is 1.
     .replace(/(\d ?)(?:⁰|\^ ?0)(?= ?[CF](?![\p{L}\p{N}]))/gu, '$1°')
@@ -212,6 +213,9 @@ export function markedNumber(answer, key, keyValue) {
 /** "3.0 × 10^8", "3.0 x 10**8": how a physics answer is written outside a programming language. */
 const SCIENTIFIC = /[×x*·⋅∙]\s*10\s*(?:\^|\*\*)?\s*([-+]?\d+)/i;
 
+/** "2^10", "5**2", "-2^2", "2^(-1)": a power that is the whole key. */
+const WHOLE_POWER = /^([-+]?)(\d+) ?(?:\^|\*\*) ?(?:([-+]?\d+)|\(([-+]?\d+)\))$/;
+
 /** The number a text starts with, by the rules stored keys were written under.
  * @param {string} written */
 function leadingNumber(written) {
@@ -254,7 +258,8 @@ function leadingNumber(written) {
  *     trailing remainder is ignored and only the number in front is judged.
  *  * **A power, a fraction sign, a mixed number.** What only a learner's reader
  *     knows ("3×10⁸", "10^-3", "3½") is that number, never its first digits.
- *     "2^3", which neither reads, is no number: its first digit is not the answer.
+ *     So is a power of a whole number ("2^10"). Any other power ("2^x") is no
+ *     number: its first digit is not the answer.
  * @param {unknown} value @returns {number | null}
  */
 export function parseNumber(value) {
@@ -263,6 +268,11 @@ export function parseNumber(value) {
     const read = typedNumber(written);
     if (read && read.other === null) return read.value;
     const s = inPlainSigns(written);
+    const power = s.match(WHOLE_POWER);
+    if (!read && power) {
+        const worked = Number(power[2]) ** Number(power[3] ?? power[4]);
+        return Math.abs(worked) <= Number.MAX_SAFE_INTEGER ? (power[1] === '-' ? -worked : worked) : null;
+    }
     // A raised letter is a scale ("45^o", "100^C"), any other power is not worked out.
     if (!read && /^[-+]?[\d.,]+ ?(?:\^|\*\*)(?! ?[oCF](?![a-z]))/.test(s)) return null;
     const n = leadingNumber(s);
@@ -277,7 +287,7 @@ const lastPlace = (digits, exponent = 0) => 0.5 * Math.pow(10, exponent - (digit
  * Tolerance when none is given: half a unit in the last place the key was
  * WRITTEN to ("9.81" means 9.805…9.815). `40` gets ±0.5, `1.5e3` gets ±50.
  *
- * A power of ten and a fraction are exact, so nothing near them is right, but a
+ * A power and a fraction are exact, so nothing near them is right, but a
  * fraction with no short decimal is typed rounded: "0.67" for 2/3, "3.3" for
  * 10/3, "33.3" for 100/3, "143" for 1000/7.
  * @param {unknown} written
@@ -285,7 +295,7 @@ const lastPlace = (digits, exponent = 0) => 0.5 * Math.pow(10, exponent - (digit
 export function defaultTolerance(written) {
     const s = inPlainSigns(written).replace(/\s+/g, '');
     const value = parseNumber(written);
-    if (value === null || /^[-+]?10(?:\^|\*\*)/.test(s)) return 0;
+    if (value === null || /^[-+]?10(?:\^|\*\*)/.test(s) || WHOLE_POWER.test(s)) return 0;
     if (/\d\/\d/.test(s)) {
         if (Number(value.toFixed(3)) === value) return 0;
         const size = Math.floor(Math.log10(Math.abs(value)));

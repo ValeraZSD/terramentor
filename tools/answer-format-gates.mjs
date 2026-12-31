@@ -153,7 +153,10 @@ const NOTATIONS = [
     ['−5', -5, 'a typeset minus is a minus'],
     ['3 1/2', 3.5, 'a mixed number is not 31/2'],
     ['3½', 3.5, '…nor 3'],
-    ['2^3', null, 'a power left to work out is no key: neither 2 nor 23'],
+    ['2^3', 8, 'a power of a whole number is worked out: neither 2 nor 23'],
+    ['-2^2', -4, '…the sign after the power'],
+    ['2^x', null, 'a power that is no number is no key'],
+    ['2^3 + 1', null, '…nor is a sum'],
     ['90^\\circ', 90, 'a raised degree sign is a unit, not a power'],
     ['90^{\\circ}', 90, '…in braces'],
     ['45^o', 45, '…as a letter'],
@@ -407,7 +410,7 @@ for (const [typed, value, other = null] of TYPED_NUMBERS) {
     check(`${JSON.stringify(typed.slice(0, 20))} is ${value === null ? 'not one number' : value}${other === null ? '' : ` or ${other}`}, and marked so on both sides`,
         (read?.value ?? null) === value && (read?.other ?? null) === other && verdicts, JSON.stringify(read));
 }
-check('"1,25" is not an answer to 125, and a key typed as it is stored is', marked(125, '1,25') === 'false,false' && marked('3×10⁸', '3×10⁸') === 'true,true'
+check('"1,25" is not an answer to 125, and a key typed as it is stored is', marked(125, '1,25') === 'false,false' && marked('3×10⁸', '3×10⁸') === 'true,true' && marked('2^10', '2^10') === 'true,true' && marked('2^10', '1024') === 'true,true' && marked('2^10', '1023') === 'false,false'
     && !gradeLocally({ type: 'numeric', correct_answer: 5, tolerance: 0 }, '') && marked('1.250,', '1.250,') === 'false,false' && marked('1.250,', '1250') === 'true,true');
 
 // The box: what it says, and what it asks before the answer is marked.
@@ -540,6 +543,12 @@ const TYPED = [
         ['a unit under a bar, or with a hyphen for its dot', ['J/kg/K', 'J/(kg·K)'], ['W/m/K', 'W/(m·K)'], ['J-s', 'J·s'], ['V-m', 'V·m'], ['Ω-m', 'Ω·m'], ['c / a', 'c/a']],
         ['factors in another order', ['(x+2)(x-2)', '(x-2)(x+2)'], ['2(x+3)(x+1)', '2(x+1)(x+3)']],
         ['a sign written another way', ['Na+-K+ pump', 'Na+/K+ pump'], ['Na⁺-K⁺ pump', 'Na+/K+ pump'], ["<a href='#'>", '<a href="#">'], ['√ 2', '√2'], ['6.162', '6:162'], ['pH', 'pH ↑']],
+        ['plus or minus, typed as two signs', ['+-x', '±x'], ['x = a +- b', 'x = a ± b'], ['+-√2', '±√2'], ['(-b +- sqrt(D))/2a', '(-b ± √D)/2a'], ['+/-(a+b)', '±(a+b)'], ['stam + t', 'stam +-t']],
+        ['a minus inside brackets', ['f(−2)', 'f(-2)'], ['sin -x', 'sin(-x)'], ['books', 'book(-s)'], ['2 - (-3)', '2-(-3)']],
+        ['an arrow to the left', ['A <- B', 'A ← B'], ['A B', 'A ← B'], ['A <-> B', 'A ↔ B']],
+        ['a sign of a full-width keyboard', ['x＝2', 'x = 2'], ['x＞2', 'x > 2'], ['1＋1', '1+1']],
+        ['a sign of a program', ['a&&b', 'a && b'], ['if(!x)', 'if (!x)'], ['QA', 'Q&A'], ['important', '!important'], ['Stop', 'Stop!'], ['||v||=5', '||v|| = 5']],
+        ['the dot under a letter of Hindi or Bengali', ['फिल्म', 'फ़िल्म'], ['लडका', 'लड़का'], ['বাডি', 'বাড়ি']],
         ['a dash, a slash or a space of the keyboard', ['1914—1918', '1914-1918'], ['na', 'n/a'], ['IO', 'I/O'], ['B +', 'B+'], ['kmh', 'km/h']],
     ].flatMap(([why, ...pairs]) => pairs.map(([typed, key]) => [typed, key, true, why])),
     ...[
@@ -551,6 +560,8 @@ const TYPED = [
         ['v = u - at', 'v = u + at'], ['ΔG = ΔH + TΔS', 'ΔG = ΔH - TΔS'], ['T = mg - ma', 'T = mg + ma'], ['U + TΔS', 'U - TΔS'], ['y = mx - c', 'y = mx + c'], ['y=mx-c', 'y = mx + c'], ['b/2a', '-b/2a'],
         ['ca', 'c/a'], ['x ≥ 2', 'x → 2'], ['A ≥ B', 'A → B'], ['AB = CD', 'AB > CD'], ['Fe = Cu', 'Fe > Cu'], ['pH ↓', 'pH ↑'], ['(x-2)(x-2)', '(x-2)(x+2)'], ['3(x+3)(x+1)', '2(x+1)(x+3)'],
         ['x > 2', 'x => 2'], ['x → 2', 'x < -2'], ['File < Save', 'File > Save'], ['4·5', '4.5'], ['25 H2O', '2.5 H2O'], ['x=y', 'x = -y'], ['y = kx', 'y = -kx'], ['3-2', '3--2'], ['2x3', '2x+3'], ['x 2', 'x - 2'],
+        ['+-x', '-x'], ['x', '±x'], ['-x', '±x'], ['sin(x)', 'sin(-x)'], ['f(2)', 'f(-2)'], ['f(-2)', 'f(2)'], ['sqrt(x)', 'sqrt(-x)'], ['2x', '2(-x)'],
+        ['A ← B', 'A → B'], ['A <- B', 'A → B'], ['A -> B', 'A ← B'], ['x＜2', 'x > 2'], ['a || b', 'a && b'], ['a && b', 'a || b'], ['if (x)', 'if (!x)'], ['if (!x)', 'if (x)'],
     ].map(([typed, key]) => [typed, key, false, 'a sign that makes another answer, beside the ones that do not']),
 ];
 for (const [typed, key, expected, why] of TYPED) {
