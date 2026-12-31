@@ -1586,8 +1586,8 @@ for (const fractions of [['.1236Z'], ['.1236Z', '.1244Z'], ['.1244Z', '.1236Z']]
     w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.5)); await w.settle();
     w.later(); d2.stamp(() => unrecorded(d2, () => S.seedHere(d2, idOf(d2, 'nodes', X), 0))); await w.settle();
     check('...withdrawn while no line was written: withdrawn everywhere', [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
-    const numbered = logCount(w); w.later(); unrecorded(d2); await w.settle();
-    check('...and a compare with nothing to say about it numbers nothing', logCount(w) - numbered, 0);
+    const numbered = logCount(w); w.later(); unrecorded(d2, () => d2.run("UPDATE node_mastery SET placement_at = replace(placement_at, 'Z', '6Z') WHERE placement_prior IS NULL")); await w.settle();
+    check('...and a compare with nothing to say about it, its time kept finer than a millisecond, numbers nothing', logCount(w) - numbered, 0);
     // Within one second: withdrawn at .100 on one copy, placed again at .200 on
     // the other, the withdrawal arriving first. The later head start stands.
     w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));

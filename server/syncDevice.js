@@ -180,7 +180,7 @@ function queueMarked(db) {
                 AND NOT EXISTS (SELECT 1 FROM sync_changes c WHERE c.tbl = '${t}' AND c.row_key = ${key} AND c.grp = '${NEW_LINE}')`;
             for (const g of groupsOf(t).filter(name => name !== NEW_LINE && name !== GONE_LINE)) {
                 const seed = t === 'node_mastery' ? SEEDS[g] : null;
-                const when = seed ? `CASE WHEN x.${seed.prior} IS NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', x.${seed.at}) ELSE ? END` : '?';
+                const when = seed ? `CASE WHEN x.${seed.prior} IS NULL THEN x.${seed.at} ELSE ? END` : '?';
                 queued += cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at)
                     SELECT '${t}', ${key}, '${g}', r.rev, ${when} FROM "${t}" x JOIN sync_rows r ON r.tbl = '${t}' AND r.row_key = ${key}
                     WHERE ${free}${seed ? ` AND (x.${seed.prior} IS NOT NULL OR strftime('%s', x.${seed.at}) IS NOT NULL)` : ''} ON CONFLICT (tbl, row_key, grp) DO NOTHING`).run(at).changes;
