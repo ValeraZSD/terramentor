@@ -25,7 +25,8 @@ deadline, asks you to prove each topic rather than tick it off, and makes sure y
 you learn. The app on your computer is free and needs no account. The model is paid per use under your
 own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your own computer.
 Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
-[pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty-five languages.
+[pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty languages
+(twenty-five in the nightly builds).
 
 ![From an empty library to a marked answer: a short course on standing waves is drafted, its first lesson opens, the lesson's standing-wave animation plays, and a question is answered and marked.](docs/screenshots/hero.webp)
 
@@ -212,7 +213,7 @@ course's topics while it is drafted, photos from Wikimedia Commons for the topic
 looking, and a topic's links read when its lessons are written (all three on by default, three
 switches in Settings → AI & Models), and the search terms the assistant writes when an answer
 needs something looked up or a photo shown (on in a new library, one switch in Settings → Web & research).
-When you press Make the deck on a deck the assistant proposed, its words are looked up on Wikimedia
+From 2.1.0, when you press Make the deck on a deck the assistant proposed, its words are looked up on Wikimedia
 Commons for photos or recordings.
 Talk with the tutor and the screen teacher, off until you turn them on, connect to Google with your own Gemini key. [SECURITY.md](docs/SECURITY.md) lists every outbound connection.
 
@@ -257,7 +258,8 @@ npm run standalone
 ```
 
 Updates, the Docker password and phone access are in [docs/INSTALL.md](docs/INSTALL.md). The
-interface comes in twenty-five languages, Arabic, Persian and Hebrew right to left ([docs/I18N.md](docs/I18N.md)).
+interface comes in twenty languages, Arabic and Persian right to left; the nightly builds have five
+more, Hebrew among them ([docs/I18N.md](docs/I18N.md)).
 
 ## Documentation
 

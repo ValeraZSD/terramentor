@@ -1,6 +1,6 @@
 # Accessibility
 
-Last reviewed: 14 December 2026. This page describes the 1.9.0 release.
+Last reviewed: 1 January 2027. This page describes the 2.0.0 release.
 
 ## In short
 
@@ -54,10 +54,9 @@ The [conformance report](#conformance-report-wcag-22) at the end goes through ev
 - Seeing: Contrast (Standard, Higher, or System) and Motion (Full, Reduced, or System).
   Higher gives darker text and stronger borders and lines. Reduced stops movement in the app;
   only the ring that fades out round a dropped item stays.
-- Text spacing: letter, word and line spacing, each in three steps. The widest step uses at
-  least the spacing that WCAG 1.4.12 names.
-- Reading line puts a band under the line you point at in lessons and notes.
-- Sound and voice: Read aloud adds a speaker button to cards, questions, lessons, notes and
+- Reading and listening: letter, word and line spacing, each in three steps. The widest step uses
+  at least the spacing that WCAG 1.4.12 names. Reading line puts a band under the line you point
+  at in lessons and notes. Read aloud adds a speaker button to cards, questions, lessons, notes and
   assistant answers, using the voices installed on the device; nothing is sent anywhere.
   Reading speed goes from 50 to 200%. Play card recordings by themselves can be switched off.
 - Time and answers: Time limits gives timed drills and mock exams normal time, twice or three
@@ -94,7 +93,7 @@ Elsewhere in the app:
 - Back (a phone's Back button, the browser's Back, a mouse's back key) closes the topmost
   dialog, as Escape does, before it leaves the screen. In a dialog of steps, such as New
   course, Back goes to the previous step instead; Escape still closes the dialog.
-- In Arabic the page is laid out right to left: the page's direction is set with its
+- In Arabic and Persian the page is laid out right to left: the page's direction is set with its
   language, before the first screen is drawn.
 - In a card review session, each new card and, on Reveal answer, its answer are read out
   once. Space on a focused button presses that button instead of turning the card. While the
@@ -175,6 +174,10 @@ Each of these is in the code on the date above.
 - Practice for a topic learned by looking asks you to name what a photo shows. Until you
   answer, a screen reader hears only "Photo to recognise"; the photo's name and credit are
   read after the answer. This practice, and the photo flashcards made from it, need sight.
+- A card that hides part of a picture needs sight too: it asks what is under the cover. A cover
+  with no name says only "The answer is on the picture" when it is turned.
+- When you make such cards, a cover is moved by dragging or with the arrow keys, and resized by
+  dragging or with Shift and an arrow key, with no single-tap way.
 - In your own page background design, a tap adds a shape to the page, but moving it to where
   you want takes a drag or the arrow keys, with no single-tap way.
 - Content a model writes is not guaranteed to be accessible: lessons, diagrams, charts,
@@ -233,7 +236,7 @@ shrink; the file holds the current counts. Many are a rule that cannot see
 what a shared component renders, such as a `role="switch"` on the app's checkbox, which is a
 real checkbox underneath. Two rules that ask for a different tag rather than flag a barrier are
 off, with the reason in the gate. A comment that switches a rule off in one place fails it too,
-unless the gate lists that place with a reason (seven file-and-rule pairs in five files do today). Before trusting a run, the
+unless the gate lists that place with a reason (ten file-and-rule pairs in eight files do today). Before trusting a run, the
 gate checks that oxlint reports a planted image with no alt text.
 
 **A real screen reader.** `.github/workflows/screen-reader.yml` starts NVDA on a Windows
@@ -243,12 +246,12 @@ started by hand or when its own files change; it is not part of every build. It 
 Windows machine where a screen reader may take over the screen and the speakers for several
 minutes, which is why it runs on a CI runner and not in `npm test`.
 
-Latest result, 14 December 2026 on the 1.9.0 release, NVDA 2026.3 with Microsoft Edge (12 of
+Latest result, 1 January 2027 on the 2.0.0 release, NVDA 2026.3 with Microsoft Edge (12 of
 12 checks pass):
 
 - Card review: browse mode starts at the review itself ("Close review", the course, "1 of 6
   cards"); the page behind it is not read. After Reveal answer NVDA reads the answer and the
-  ratings with when each brings the card back, in words ("Good 10 minutes or less", "Easy 1.8
+  ratings with when each brings the card back, in words ("Good 10 minutes", "Easy 2
   months"). A rating is not confirmed aloud; the next question is read instead.
 - Quiz: an option is read with its text and its pressed state, and choosing one is answered
   by "Correct" and the answer. The first option is 19 presses of Tab from the top of the page;
@@ -304,9 +307,10 @@ Latest result, 14 December 2026 on the 1.9.0 release, NVDA 2026.3 with Microsoft
   so the same action looks the same everywhere.
 
 **What these do not cover.** The axe gate does not open the mastery check,
-drills, mock exams, paper practice, the search dialog, the welcome steps of a new
-library, the sign-in screen, or the Devices & security and Library & about sections of
-Settings. No check runs the app at 200% zoom, at 320 px wide, or with the widest text spacing
+drills, mock exams, paper practice, a talk with the tutor, the editor that hides parts of a
+picture, days off and the cards shown after a break, the search dialog, the welcome steps of a
+new library (signing in to an account among them), the sign-in screen, or the Account & sync,
+Devices & security and Library & about sections of Settings. No check runs the app at 200% zoom, at 320 px wide, or with the widest text spacing
 on. The gates that mount components (`a11y-behaviour-gates.mjs`, `keyboard-gates.mjs`,
 `dialog-gates.mjs`, `toast-gates.mjs`) do it in a simulated page (jsdom); others, such as
 `accessibility-settings-gates.mjs`, read source and CSS and mount no page. Only the NVDA run
@@ -315,7 +319,7 @@ uses a screen reader.
 ## Conformance report (WCAG 2.2)
 
 **Covers:** the Terramentor web app and the desktop app, which opens the same pages in a
-browser window, in the 1.9.0 release (13 December 2026).
+browser window, in the 2.0.0 release (31 December 2026).
 
 **Does not cover:** content written by a course's author or by a model (lessons, cards,
 diagrams, charts, animations, widgets, assistant answers, imported media, and the recordings and
@@ -335,7 +339,7 @@ has nothing the criterion is about.
 
 | Criterion | Conformance level | Remarks |
 |---|---|---|
-| 1.1.1 Non-text Content | Partially supports | Card pictures and AI charts have text; outline status icons and code-built sketches do not. A photo to recognise, in *Tell them apart* or on a photo flashcard, is named only after the answer, as the criterion allows for a test. |
+| 1.1.1 Non-text Content | Partially supports | Card pictures and AI charts have text; outline status icons and code-built sketches do not. A photo to recognise, in *Tell them apart* or on a photo flashcard, is named only after the answer, and a card that hides part of a picture asks what is hidden, as the criterion allows for a test. |
 | 1.2.1 Audio-only and Video-only (Prerecorded) | Partially supports | Card recordings have a play button but no place for a transcript. |
 | 1.2.2 Captions (Prerecorded) | Not applicable | The app has no video with sound of its own; linked videos play on their own site. |
 | 1.2.3 Audio Description or Media Alternative (Prerecorded) | Not applicable | The app has no prerecorded video of its own. |
@@ -358,7 +362,7 @@ has nothing the criterion is about.
 | 2.5.2 Pointer Cancellation | Supports | Controls act on release; Confirm before grading adds a second press for answers. |
 | 2.5.3 Label in Name | Supports | Buttons are named by the words they show. |
 | 2.5.4 Motion Actuation | Not applicable | Nothing responds to moving or shaking the device. |
-| 3.1.1 Language of Page | Supports | The page language, and its direction (right to left for Arabic), is set to the interface language before the first screen is drawn. |
+| 3.1.1 Language of Page | Supports | The page language, and its direction (right to left for Arabic and Persian), is set to the interface language before the first screen is drawn. |
 | 3.2.1 On Focus | Supports | No control acts on focus alone. |
 | 3.2.2 On Input | Supports | Changing a setting does not move to another screen. |
 | 3.2.6 Consistent Help | Supports | The assistant is always in the same place: the header on a wide window, the end of the bottom bar on a phone (hidden, like the rest of that bar, while the on-screen keyboard is up). Report a problem is always in Settings. |
@@ -387,13 +391,13 @@ has nothing the criterion is about.
 | 2.4.5 Multiple Ways | Supports | The header, search (Ctrl+K, or Cmd+K on a Mac) and the atlas index. |
 | 2.4.6 Headings and Labels | Supports | One main heading per screen; settings rows and fields are labelled. |
 | 2.4.7 Focus Visible | Partially supports | A ring shows keyboard focus; on an accent-coloured button it is the button's own colour. |
-| 2.4.11 Focus Not Obscured (Minimum) | Not evaluated | Pop-up notices, the task dock and the talk's floating button sit over the page and can cover part of the focused control; the floating button, put on a small control, can hide it fully until it is moved, by dragging or with the arrow keys. On Today the course's name stays pinned at the top on one line and what scrolls into view stops a fixed 3.25rem below the top, clear of it; this has not been checked at the widest text spacing. |
-| 2.5.7 Dragging Movements | Partially supports | Lists have Move earlier and Move later; panel resizing, photo corners, moving a shape in your own page background and moving the talk's floating button (which the arrow keys also move) need a drag. |
+| 2.4.11 Focus Not Obscured (Minimum) | Not evaluated | Pop-up notices, the task dock and the talk's floating button sit over the page and can cover part of the focused control; the floating button, put on a small control, can hide it fully until it is moved, by dragging or with the arrow keys. On Today the course's name stays pinned at the top, on more lines when it is long, and what scrolls into view stops below its measured height; this has not been checked at the widest text spacing. |
+| 2.5.7 Dragging Movements | Partially supports | Lists have Move earlier and Move later; panel resizing, photo corners, moving a shape in your own page background, moving or resizing a cover on a picture (which the arrow keys also do) and moving the talk's floating button (which the arrow keys also move) need a drag. |
 | 2.5.8 Target Size (Minimum) | Supports | axe reports no target-size failure on the scanned screens (a smaller target passes it when spaced apart). |
 | 3.1.2 Language of Parts | Partially supports | Course text carries its course's language; assistant answers do not. |
-| 3.2.3 Consistent Navigation | Supports | The header and its tabs are the same on every screen. |
+| 3.2.3 Consistent Navigation | Supports | The header and its tabs, or the bar at the bottom on a phone, are the same on every screen. |
 | 3.2.4 Consistent Identification | Supports | One set of shared controls, held by `control-gates.mjs`. |
 | 3.3.3 Error Suggestion | Not evaluated | Not yet reviewed form by form. |
 | 3.3.4 Error Prevention (Legal, Financial, Data) | Supports | Deleting something you study asks first, and a deleted course, topic, note, card, quiz or link comes back from Recently deleted in Settings; a card rating, an assistant change and a removed search link can be undone. |
-| 3.3.8 Accessible Authentication (Minimum) | Supports | Password fields accept pasting and password managers; there is no puzzle. |
+| 3.3.8 Accessible Authentication (Minimum) | Supports | Password fields accept pasting and password managers; there is no puzzle. Signing in to an account opens the page of the server you chose, which this report does not cover. |
 | 4.1.3 Status Messages | Partially supports | Card answers on every card surface, feed and drill verdicts, drill and mastery check results, assistant answers and the notice that the computer cannot be reached are announced; a rating and Undo in a review session are not. |

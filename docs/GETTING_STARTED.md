@@ -26,7 +26,8 @@ lessons, more slowly. For most people a hosted model is the quicker start.
 
 ## The welcome screen
 
-A new library opens on two or three short steps, and then on **New course**:
+A new library opens on two or three short steps, and then on **Courses**, where
+**New course** starts your first one (on Today, if you skip the model):
 
 1. **Language and theme.** Later, Settings → General → *Background pattern or photo* puts a pattern
    behind the pages, a design of your own made from shapes (*Your design*), or a photo of your
@@ -83,7 +84,7 @@ Cards come in a few kinds:
 - **Recall**: a question from a topic you did well on earlier, brought back so you remember it.
 - **Paper practice**: near the end of a topic, an exercise to work by hand. Photograph the page and
   it is marked against a rubric, or mark it yourself. It can be switched off in Settings →
-  Learning.
+  Learning → *Your feed*.
 - **Checkpoint**: the end of a topic, where you can complete it or take its mastery check.
 
 Overdue work is served first. After three days or more without studying, or after days off, a large
@@ -158,7 +159,7 @@ hosted model; on a model running on your own computer the next one waits its tur
 ## Scheduling and pace
 
 Set a start date and a deadline with **Set dates** in the menu of the course's card (or **Set
-Schedule** at the top of the course, **Plan** on a phone), and the app lays the open topics out over your study days.
+Schedule** at the top of the course, a calendar icon on a phone), and the app lays the open topics out over your study days.
 
 The app then judges the date against **your own pace**: the topics (in a card deck, the new cards)
 you closed each week across all your courses, your recent weeks and your best month. One word
@@ -251,7 +252,7 @@ Ways to bring things in, and to ask about them:
   documents, and teaches it. It can look up a course's progress for itself and read the documents
   in your library page by page. It can prepare a mastery check, a flashcard, a short course
   from a link, a list of words to learn (up to 100, without the ones you have, made into a new
-  deck), a deck on any other subject (up to 100 cards, or up to 50 with a free photo as the
+  deck), a deck on any other subject (from 2.1.0; up to 100 cards, or up to 50 with a free photo as the
   question or beside the answer: "40 European birds, with photos"), a change to a course (its name, colour, description, a topic's title) or to its
   outline (topics added, moved, described anew, removed or skipped, each step listed under its
   section first), or a problem report, but nothing is added, changed or sent until you press the

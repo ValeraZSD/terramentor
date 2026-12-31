@@ -41,8 +41,8 @@ On the phone:
 
 The computer has to stay on and awake while you use the app from the phone,
 except for the courses the phone has downloaded: the app on your Home Screen
-keeps their written lessons and their cards, with the pictures and sounds it
-has fetched, for when it cannot reach the computer.
+keeps their written lessons and their cards (from 2.1.0 with the pictures and
+sounds it has fetched) for when it cannot reach the computer.
 That is the whole thing. The rest of this page explains each step and what to do
 when one of them does not go to plan.
 
@@ -159,7 +159,7 @@ of it, and has the switch, *Automatic downloads*. A course you stop or remove
 stays away until you choose *Download* there or in its menu on the Courses page,
 or turn *Automatic downloads* off and on again. That menu is also how a browser
 tab gets a course. Nothing new is downloaded by itself while Android's Data Saver
-is on or the phone has no room. A course brings the pictures and sounds of its
+is on or the phone has no room. From 2.1.0 a course brings the pictures and sounds of its
 cards and lessons; one that comes by itself leaves them for later while the phone
 says it is on mobile data (an iPhone does not say).
 

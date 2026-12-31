@@ -1,7 +1,7 @@
 # Install, update and reach your library
 
 The first time Terramentor opens, a short welcome screen asks for your language and theme, a
-few lines about you, and a model, then opens New course. After that,
+few lines about you, and a model, then opens Courses, where you make your first one. After that,
 [First steps](GETTING_STARTED.md) is the five-minute tour of the app.
 
 ## Desktop app
@@ -92,7 +92,7 @@ checks waits, unmarked, until it is back. Step by step in [REMOTE_ACCESS.md](REM
 
 ## Interface language
 
-The interface is available in twenty-five languages (Settings → General → *Interface language*).
+The interface is available in twenty languages, twenty-five in the nightly builds (Settings → General → *Interface language*).
 Corrections and new languages are welcome; see [I18N.md](I18N.md).
 
 ## Updates

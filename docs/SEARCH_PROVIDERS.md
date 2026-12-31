@@ -90,7 +90,7 @@ Guard: `node tools/search-provider-gates.mjs` (no model, no network).
 
 ## Adding one
 
-Settings → Web & research → **Search links** → *Add one*: fill in the name, the address and the icon, or
+Settings → Web & research → **Search links** → *Add a search link*: fill in the name, the address and the icon, or
 press *Paste a manifest instead* and paste the JSON. Or:
 
 ```bash
