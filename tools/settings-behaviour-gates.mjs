@@ -1052,6 +1052,18 @@ section('a field still holding what was typed is saved when its screen goes');
     await mounted('WebAnswersSection', web, async (el) => { await type(await address(el), 'http://search.lan:8080'); });
     await flush();
     check('an address typed when the screen goes is saved, once', JSON.stringify(sets.filter(([k]) => k === 'searxng_url')) === '[["searxng_url","http://search.lan:8080"]]', JSON.stringify(sets));
+
+    // Back presses blur the field first, and the screen goes while that save is still out.
+    const keys = [];
+    globalThis.__api = { ...globalThis.__api, setSearchKey: (p, v) => { keys.push(v); return new Promise(() => { }); } };
+    await mounted('WebAnswersSection', web, async (el) => {
+        await address(el);
+        const key = [...el.querySelectorAll('label')].find((l) => /Tavily/.test(l.textContent))?.control;
+        await type(key, 'made-up-key');
+        await act(async () => { key.blur(); });
+    });
+    await flush();
+    check('a search key whose save is still out when the screen goes is sent once', JSON.stringify(keys) === '["made-up-key"]', JSON.stringify(keys));
     globalThis.__api = undefined;
 }
 

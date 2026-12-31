@@ -182,10 +182,12 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     // provider key above.
     const handleSearchKeyBlur = async (p: SearchProvider) => {
         const value = searchKeyInputs[p].trim();
-        if (!value || value === savedSearchKeysRef.current[p]) return;
+        const before = savedSearchKeysRef.current[p];
+        if (!value || value === before) return;
+        // Before the answer: the screen left right after the field must not send and test the key again.
+        savedSearchKeysRef.current = { ...savedSearchKeysRef.current, [p]: value };
         try {
             await api.setSearchKey(p, value);
-            savedSearchKeysRef.current = { ...savedSearchKeysRef.current, [p]: value };
             setSearchKeySaved(s => ({ ...s, [p]: true }));
             announce(tr("Search key saved"));
             // Saving is the moment the answer is wanted, and a key is typed
@@ -193,6 +195,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             // leaving a green-looking row that has never been asked anything.
             testSearchKey(p);
         } catch (e: any) {
+            if (savedSearchKeysRef.current[p] === value) savedSearchKeysRef.current = { ...savedSearchKeysRef.current, [p]: before };
             addToast('error', tr("The key wasn't saved"), e?.message);
         }
     };

@@ -404,6 +404,26 @@ section('a draft whose editor is left is saved, and a refused one is there on th
         await leave(r);
     }
 
+    // The stored text changed under the draft (an edit applied from the chat): leaving must not write over it.
+    saves = []; saveMode = 'sync';
+    r = open(34);
+    await startEditing('Typed over the old text');
+    const rewritten = h(React.Fragment, null, h(MarkdownNotes, { value: 'Rewritten since', onChange() { }, onSave, label: 'My notes', nodeId: 34 }), h(ConfirmDialog));
+    act(() => r.render(rewritten));
+    await leave(r);
+    r = open(34, 'Rewritten since');
+    await flush();
+    check('a draft whose stored text changed since is not written on leaving, and is there on the way back', saves.length === 0 && textarea()?.value === 'Typed over the old text',
+        JSON.stringify([saves, textarea()?.value]));
+    await leave(r);
+    check('…nor on the next leave', saves.length === 0, JSON.stringify(saves));
+    r = open(34, 'Rewritten since');
+    await flush();
+    click(buttonNamed(/Retry/));
+    await flush();
+    check('…only when it is asked for', JSON.stringify(saves) === '["Typed over the old text"]', JSON.stringify(saves));
+    await leave(r);
+
     // Left while its Save is still on the way: one write, and its refusal keeps the text.
     saves = []; saveMode = 'deferred';
     r = open(33);
@@ -449,6 +469,13 @@ section('"Add topic": one press adds one topic, and a refused one keeps its name
     await act(async () => { answer({ id: 77 }); });
     await flush();
     check('an added topic closes it and empties the box', closed === 1 && nameBox()?.value === '', `${closed} close(s), ${nameBox()?.value}`);
+    type(nameBox(), 'Decimals');
+    press('Enter', {}, nameBox());
+    globalThis.__setState({ wrapAsk: { topic: { id: 5, title: 'Numbers', parent_id: null }, add: 'Decimals' } });
+    await act(async () => { answer(null); });
+    await flush();
+    check('where the app asks to put the section in a phase first, that question takes over', closed === 2 && nameBox()?.value === '', `${closed} close(s), ${nameBox()?.value}`);
+    globalThis.__setState({ wrapAsk: null });
     act(() => r.unmount());
 }
 

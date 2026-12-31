@@ -46,8 +46,8 @@ interface MarkdownNotesProps {
 
 type ViewMode = 'preview' | 'edit';
 
-/** Drafts whose editor was left and whose write was then refused, by field and topic: that field opens on them again. */
-const leftDrafts = new Map<string, string>();
+/** Drafts whose editor was left and that were not written, by field and topic, each with the text it was typed over: that field opens on them again. */
+const leftDrafts = new Map<string, { text: string; over: string }>();
 
 export default function MarkdownNotes({ value, onChange, onSave, placeholder, label, icon: Icon = FileText, badge, nodeId, surface, explainTitle, locked = false }: MarkdownNotesProps) {
     const { t: tr } = useTranslation();
@@ -66,7 +66,9 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
     const draftKey = nodeId == null ? '' : `${surface ?? label}:${nodeId}`;
     const [left] = useState(() => leftDrafts.get(draftKey));
     const [mode, setMode] = useState<ViewMode>(left === undefined ? 'preview' : 'edit');
-    const [localValue, setLocalValue] = useState(left ?? value);
+    const [localValue, setLocalValue] = useState(left?.text ?? value);
+    // The stored text the draft was typed over.
+    const over = useRef(left?.over ?? value);
     const [justSaved, setJustSaved] = useState(false);
     const [isDirty, setIsDirty] = useState(left !== undefined);
     const [saving, setSaving] = useState(false);
@@ -95,6 +97,7 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
     useEffect(() => {
         if (isDirtyRef.current && syncedFor.current === nodeId) return;
         syncedFor.current = nodeId;
+        over.current = value;
         setLocalValue(value);
         setIsDirty(false);
     }, [value, nodeId]);
@@ -134,6 +137,7 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
 
     const enterEdit = useCallback(() => {
         if (locked) return;
+        over.current = value;
         setLocalValue(value);
         setIsDirty(false);
         setSaveFailed(false);
@@ -162,7 +166,7 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
         } catch {
             ok = false;
         }
-        if (gone.current && !ok && draftKey) leftDrafts.set(draftKey, localValue);
+        if (gone.current && !ok && draftKey) leftDrafts.set(draftKey, { text: localValue, over: over.current });
         if (seq !== saveSeq.current || gone.current) return;
         savingRef.current = false;
         setSaving(false);
@@ -177,22 +181,23 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
 
     // The editor left with a draft in it (another topic opened, Back, another
     // view): the draft is saved, as every other field of the panel is. A write
-    // refused then is not lost either; the field opens on it next time. An app
-    // update waits for it.
+    // refused then is not lost either; the field opens on it next time. So does
+    // a draft whose stored text was changed since by something else: written
+    // unasked, it would undo that. An app update waits for it.
     useEffect(() => (isDirty ? holdReload('notes-draft') : undefined), [isDirty]);
     const gone = useRef(false);
-    const atHand = useRef({ text: '', dirty: false, save: onSave, key: '' });
-    atHand.current = { text: localValue, dirty: isDirty, save: onSave, key: draftKey };
+    const atHand = useRef({ text: '', stored: '', dirty: false, save: onSave, key: '' });
+    atHand.current = { text: localValue, stored: value, dirty: isDirty, save: onSave, key: draftKey };
     useEffect(() => {
         gone.current = false;
         leftDrafts.delete(atHand.current.key);
         return () => {
             gone.current = true;
-            const { text, dirty, save, key } = atHand.current;
+            const { text, stored, dirty, save, key } = atHand.current;
             if (!dirty || savingRef.current) return;
-            void Promise.resolve().then(() => save(text)).catch(() => false).then(ok => {
-                if (ok === false && key) leftDrafts.set(key, text);
-            });
+            const keep = () => { if (key) leftDrafts.set(key, { text, over: over.current }); };
+            if (key && stored !== over.current) { keep(); return; }
+            void Promise.resolve().then(() => save(text)).catch(() => false).then(ok => { if (ok === false) keep(); });
         };
     }, []);
 

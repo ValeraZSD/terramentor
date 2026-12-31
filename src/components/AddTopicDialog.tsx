@@ -23,8 +23,12 @@ export default function AddTopicDialog({ isOpen, onClose, parentId }: { isOpen: 
         const created = await createNode({ title, parent_id: parentId });
         busy.current = false;
         setAdding(false);
-        // Refused: the dialog stays open with what was typed (the toast says why).
-        if (!created) return;
+        if (!created) {
+            // Under a studied topic the question about a phase takes over, with the name; this dialog behind it would add the topic twice.
+            if (useStore.getState().wrapAsk) { onClose(); setTitle(''); }
+            // Refused: the dialog stays open with what was typed (the toast says why).
+            return;
+        }
         // Shows where the new row went, for this visit: no choice to keep.
         openForNow(parentId, created.id);
         onClose();
