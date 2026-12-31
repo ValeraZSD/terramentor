@@ -1020,7 +1020,9 @@ async function main() {
     const manifest = JSON.parse(readFileSync(MANIFEST, 'utf8'));
     const name = (s) => basename(s.file).replace(/\.[^.]+$/, '');
     const picked = manifest.shots.filter((s) => !opts.only || opts.only.includes(name(s)));
-    if (opts.only && picked.length !== opts.only.length) throw new Error(`--only: no picture named ${opts.only.filter((n) => !picked.some((s) => name(s) === n)).join(', ')}`);
+    // A clip and its still share a name (hero.avif, hero.webp), and a run that names it takes both.
+    const unknown = (opts.only ?? []).filter((n) => !picked.some((s) => name(s) === n));
+    if (unknown.length) throw new Error(`--only: no picture named ${unknown.join(', ')}`);
     const statesOf = (s) => ({ shot: s, states: s.clip ? Object.keys(s.scenes) : [s.state] });
     const entries = picked.map(statesOf);
     // A screen can carry what earlier screens did to the library (a finished check,
@@ -1069,7 +1071,7 @@ async function main() {
     try {
         const { prepare } = await import(pathToFileURL(FIXTURE).href);
         await visit('fixture', fixture, walk, manifest.viewport, browserPath, async (entry, state, page) => {
-            seen.set(`${name(entry.shot)}/${state}`, screenItems(await page.evaluate(COLLECT), cat));
+            seen.set(`${entry.shot.file}/${state}`, screenItems(await page.evaluate(COLLECT), cat));
             if (opts.debug) writeFileSync(join(opts.debug, `${name(entry.shot)}-${state}.png`), await page.png());
         }, prepare);
     } finally {
@@ -1080,8 +1082,8 @@ async function main() {
     if (opts.accept) {
         for (const s of picked) {
             if (opts.accept.length && !opts.accept.includes(name(s))) continue;
-            if (s.clip) for (const scene of Object.keys(s.scenes)) s.scenes[scene] = recordOf(seen.get(`${name(s)}/${scene}`));
-            else s.screen = recordOf(seen.get(`${name(s)}/${s.state}`));
+            if (s.clip) for (const scene of Object.keys(s.scenes)) s.scenes[scene] = recordOf(seen.get(`${s.file}/${scene}`));
+            else s.screen = recordOf(seen.get(`${s.file}/${s.state}`));
         }
         writeFileSync(MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`);
         console.log(`recorded the screens of ${opts.accept.length ? opts.accept.join(', ') : 'every picture'} in ${seconds} s`);
@@ -1092,7 +1094,7 @@ async function main() {
     for (const s of picked) {
         const states = s.clip ? Object.entries(s.scenes) : [[s.state, s.screen]];
         for (const [state, recorded] of states) {
-            const { added, gone } = compareScreen(recorded, seen.get(`${name(s)}/${state}`));
+            const { added, gone } = compareScreen(recorded, seen.get(`${s.file}/${state}`));
             if (!added.length && !gone.length) continue;
             stale++;
             console.log(`\ndocs/screenshots/${s.file}${s.clip ? ` (scene "${state}")` : ''} shows a screen that changed:`);

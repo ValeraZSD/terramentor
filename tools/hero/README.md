@@ -1,9 +1,9 @@
 # The README hero clip
 
-`docs/screenshots/hero.webp` is one continuous take of the app on a scratch library: an empty
-library, the New course form with a callout on Course material (your own files and links), the
-course drafted by the model (as a captioned time-lapse), Start Studying, the first lesson with its
-animation drawn on Draw it (a second time-lapse), then its question answered and marked. These two
+The README's hero is one continuous take of the app on a scratch library: a library of courses,
+the New course form, where the title brings its icon and colour, with a callout on Course material
+(your own files and links), the course written on the globe (as a captioned time-lapse), Start
+Studying, the first lesson with its animation, then its question answered and checked. These two
 scripts film it again without spending anything on the model.
 
 | file | what it does |
@@ -17,34 +17,51 @@ scripts film it again without spending anything on the model.
 - A screen recorder module exporting `record(options, script)`, with the cursor, caption and
   progress-bar post pass the clip uses. Its path is `--recorder` (or `HERO_RECORDER`).
 - Microsoft Edge or Google Chrome; Python 3 with Pillow and NumPy for the recorder's post pass.
+- A library to start from (`--from`): a folder whose `library.db` holds the courses already on the
+  globe, with the app that uses it closed. It is copied, never written, and a take on a copy reaches no
+  address outside this machine but the model's. Without one the take starts empty, and the new course stands
+  on a globe of its own.
 - A folder of recorded model replies (`--cassettes`), one `<hash>.json` per call:
   `{ "ms": <how long the real call took>, "label": <the system prompt's text (blocks joined with
   newlines), every run of whitespace made one space, first 90 characters>, "stream": true|false,
   "sse": <the raw reply> }`. The hash is the first 24 hex characters of the SHA-256 of
   `JSON.stringify({ model, system, messages, tools: tools || null })`, so a call without tools
-  hashes `"tools":null`. Recordings are not kept in the
+  hashes `"tools":null`. The topic vectors the globe needs are recorded beside them, one
+  `embed-<hash>.json` per text. Recordings are not kept in the
   repository; `serve.mjs --record` makes them (see below).
 
 ## Filming
 
 ```sh
 npm run build
-node tools/hero/film.mjs --recorder <demo.mjs> --cassettes <dir> \
+node tools/hero/film.mjs --recorder <demo.mjs> --cassettes <dir> --from <library folder> \
   --fallback-log <take>/replay.jsonl --order-logs <take>/replay.jsonl \
   --no-fallback "^(You are a curriculum designer|You are a sharp, concrete tutor|You are a subject expert checking|You write ONE question|You audit the MODEL ANSWER)" \
-  --wait-feed --stepped --out hero.webp
+  --wait-feed --stepped --out hero.mp4
 ```
 
 - `--work <dir>` holds the take's library, frames, server log and checks; without it a new
   temporary folder is used. Every take needs a new library.
 - `--stepped` films frame by frame on a virtual clock (below). Without it the take is filmed in
   real time and a busy machine shows as stutters in the clip.
-- `--wait-feed` cuts, after the course is drafted, until every topic's lesson is written, so the
-  feed never shows a writer at work. The cut is invisible: the finished run is the same picture
+- `--wait-feed` cuts, after the course is drafted, until the first topic's lesson is written, so
+  the feed never shows a writer at work. The cut is invisible: the finished run is the same picture
   before and after it.
 - `--until created|opened` stops after that scene (for trying a change quickly).
-- `HERO_NAME`, `HERO_DESCRIPTION` change the course typed in; `LAPSE` and `DRAW_LAPSE` the
-  time-lapse speeds (3 and 4).
+- `HERO_NAME`, `HERO_DESCRIPTION` and `HERO_SIZE` (Auto, Short, Medium or Long) change the course
+  asked for, `HERO_HOLD` how long its animation is watched (8500 ms), `LAPSE` and `DRAW_LAPSE` the
+  time-lapse speeds (6 and 4). In a stepped take the course's time-lapse runs the server's clock
+  faster than the film's (`/__film/pace?x=6`), so replies arrive sooner while the globe and the
+  cursor move at their own pace.
+
+The clip in the README is an AVIF, a fifteenth of the size of the same clip as an animated WebP, with a still
+(`hero.webp`, the checked answer) for browsers without it. Film to an `.mp4`, then make both from the
+take's lossless `mid.mkv` (its path is in the result the script prints):
+
+```sh
+ffmpeg -i mid.mkv -c:v libaom-av1 -cpu-used 6 -row-mt 1 -crf 28 -b:v 0 -pix_fmt yuv420p -loop 0 -f avif hero.avif
+ffmpeg -sseof -1 -i mid.mkv -frames:v 1 -c:v libwebp -quality 90 hero.webp
+```
 
 ### Why replies need three ways to match
 
@@ -67,7 +84,10 @@ ANTHROPIC_API_KEY=... node tools/hero/film.mjs ... --record --max-usd 4 --max-re
 `--max-usd` (default 0) and `--max-real` (default 0) cap the spending; the server refuses calls
 past either. Every call is logged in `<work>/library/replay.jsonl` with how it was answered.
 
-`--record` refuses to start without a `--max-usd` above 0. Calls still running count against
+With `--record-url http://127.0.0.1:<port>` the recording calls go to a server on this machine that
+speaks the same API, with no key; nothing is priced then, and `--max-real` still caps the calls.
+
+Otherwise `--record` refuses to start without a `--max-usd` above 0. Calls still running count against
 the cap at the average cost of the calls so far, so several calls started together cannot pass
 it together.
 
