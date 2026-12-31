@@ -541,13 +541,13 @@ export function savedKeyOf(kind, origin) {
     return '';
 }
 
-/** The model a saved connection of `kind` last had (the one in use first, else
- *  the last used), for a sign-in that puts that connection in use. */
-export function savedModelOf(kind) {
+/** The saved connection of `kind` that a sign-in puts in use (the one in use
+ *  first, else the last used): its id and model, or null when none is saved. */
+export function savedConnectionOf(kind) {
     const activeId = reconcile();
     const rows = allRows().filter(r => r.kind === kind);
     rows.sort((a, b) => Number(b.id === activeId) - Number(a.id === activeId) || String(b.used_at ?? '').localeCompare(String(a.used_at ?? '')));
-    return rows[0]?.model || '';
+    return rows[0] ? { id: rows[0].id, model: rows[0].model || '' } : null;
 }
 
 /** The keyring as the client may see it: no key, no token, ever. */
