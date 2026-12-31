@@ -20,7 +20,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     START_LOCK, START_LOCK_MAX_MS, claimStartLock, readStartLock, startLockLive, markStartLockUp,
-    releaseStartLock, settleStart, pidAlive, autostartPlan,
+    releaseStartLock, settleStart, pidAlive, autostartPlan, beatStartLock,
 } from '../desktop/lib.js';
 import { INSTANCE_KEY_FILE, OWNER_PROOF_HEADER, ownerProof, readInstanceKeyFile } from '../server/instanceKey.js';
 import { scratchApp } from './lib/scratchApp.mjs';
@@ -83,6 +83,36 @@ try {
         claimStartLock(f, { pid: 111, alive, now: () => T - START_LOCK_MAX_MS - 1 });
         const c = claimStartLock(f, { pid: 222, alive, now: at });
         check('a start older than the limit (a hung holder) is taken over', [c.claimed, readStartLock(f).pid], [true, 222]);
+    }
+    {
+        // A start that copies or compacts a large library runs past the limit;
+        // its lock is touched while it works.
+        const takenOver = (startedAgo, touchedAgo) => {
+            const f = lockIn(freshDir());
+            claimStartLock(f, { pid: 111, alive, now: () => T - startedAgo * 60_000 });
+            utimesSync(f, T / 1000 - touchedAgo, T / 1000 - touchedAgo);
+            return claimStartLock(f, { pid: 222, alive, now: at }).claimed;
+        };
+        check('a start past the limit that still touches its lock is waited for', takenOver(10, 5), false);
+        check('…one that stopped touching it is taken over', takenOver(10, 120), true);
+        check('…and so is one still at it after an hour', takenOver(60, 5), true);
+    }
+    {
+        const f = lockIn(freshDir());
+        const a = claimStartLock(f);
+        const old = Date.now() / 1000 - 600;
+        const touched = () => nodeFs.statSync(f).mtimeMs / 1000 > old + 300;
+        utimesSync(f, old, old);
+        beatStartLock?.(f, a.token, { everyMs: 50 });
+        // The start itself is synchronous: nothing on this thread runs meanwhile.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+        check('the lock is touched while the start blocks its own thread', touched(), true);
+        markStartLockUp(f, a.token, {});
+        await new Promise((r) => setTimeout(r, 300));
+        utimesSync(f, old, old);
+        await new Promise((r) => setTimeout(r, 300));
+        check('…and no longer once it is up', touched(), false);
+        check('the launcher touches the lock it claimed', /beatStartLock\(startLockFile, startLockToken\)/.test(readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8')), true);
     }
     {
         const f = lockIn(freshDir());

@@ -18,7 +18,7 @@ import {
     startMenuShortcutAction, START_MENU_FOLDER,
     DEFAULT_WINDOW_MODE, launchCommand, launchTargetEnv, shouldOpenWindow, DEFAULT_AUTOSTART_WINDOW, LIBRARY_POINTER,
     LAST_LIBRARY, libraryFallbackNotice, userDataDir, relaunchCommand, launcherInstanceKey,
-    whenStarted, START_LOCK, settleStart, markStartLockUp, releaseStartLock, writeLaunchPage,
+    whenStarted, START_LOCK, settleStart, beatStartLock, markStartLockUp, releaseStartLock, writeLaunchPage,
     clearStaleWindowContent,
     profileFree,
     removeAsides,
@@ -51,12 +51,13 @@ process.env.NODE_ENV ||= 'production';
 
 /** Whether the updater that wrote `.update/updater.pid` is still at work: its
  *  process answers (EPERM means it exists under another account, which still
- *  counts), and the file is younger than any update takes, so a pid the system
+ *  counts), and the file is younger than any update takes (the updater waits
+ *  up to 30 minutes for a start on a large library), so a pid the system
  *  has since given to something else does not keep a dead swap "in progress". */
 function updaterRunning(now = Date.now()) {
     let pid = 0, started = 0;
     try { [pid, started] = readFileSync(join(updateDir, 'updater.pid'), 'utf8').trim().split(/\s+/).map(Number); } catch { return false; }
-    if (!pid || !(now - started < 15 * 60_000)) return false;
+    if (!pid || !(now - started < 60 * 60_000)) return false;
     try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 
@@ -539,6 +540,8 @@ function startUpdater(request) {
         instanceKeyFile: join(keyDir, INSTANCE_KEY_FILE),
         logFile: logFile ? join(dirname(logFile), 'updater.log') : null,
         timeoutMs: 120_000,
+        // Where the new version says it is still starting, past that limit.
+        startLockFile,
         // Which channels' releases it may install: the updater checks the
         // staged manifest's signed channel against these before moving anything.
         channels: request?.channels,
@@ -603,6 +606,7 @@ async function startedMidSwap() {
         });
         if (settled.token) {
             startLockToken = settled.token;
+            beatStartLock(startLockFile, startLockToken);
             process.on('exit', () => releaseStartLock(startLockFile, startLockToken));
         }
         if (settled.stuck) {

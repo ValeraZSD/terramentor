@@ -6,6 +6,7 @@
 // platform from one machine. `launcher.js` is the thin script that runs them.
 
 import { existsSync, statSync, renameSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync, linkSync, rmSync, readlinkSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
 import { rm as rmAsync } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -800,13 +801,22 @@ export function uninstallVersionUpdate(queried, version) {
 // The lock is `{ pid, at, state, token }`. `starting` while the server comes
 // up, `up` once the launch has decided about its window (`window` says whether
 // it opened one). Only a `starting` lock whose process is alive and younger
-// than START_LOCK_MAX_MS holds anyone back: a dead holder, a hung one, or an
+// than START_LOCK_MAX_MS, or still touched by it (`beatStartLock`), holds
+// anyone back: a dead holder, a hung one, or an
 // `up` one (a running server, which `findRunningInstance` answers for) is
 // taken over. The lock is a courtesy, never a requirement: a folder it cannot
 // be written to means the launch goes ahead unguarded, as before.
 
 export const START_LOCK = 'start.lock';
 export const START_LOCK_MAX_MS = 180_000;
+/** A start on a large library copies or compacts it first, about 40 s a GB
+ *  measured, so one still touching its lock is given longer than the limit
+ *  above. Not for ever: the touching goes on when the start itself hangs. */
+const START_LOCK_CAP_MS = 30 * 60_000;
+const START_LOCK_BEAT_MS = 5_000;
+/** A lock touched within this time belongs to a start still at work. The
+ *  updater reads the same sign in the same way (updater.js `stillStarting`). */
+const START_LOCK_FRESH_MS = 45_000;
 /** An unreadable lock younger than this is one being written right now. */
 const START_LOCK_WRITE_MS = 10_000;
 
@@ -835,11 +845,39 @@ export function readStartLock(file, fs = lockFs) {
 }
 
 /** Whether `lock` is a start still in progress, which a later launch waits for.
- *  A start stamped in the future (the clock went back) holds nobody. */
-export function startLockLive(lock, { now = Date.now(), alive = pidAlive } = {}) {
+ *  A start stamped in the future (the clock went back) holds nobody.
+ *  `touchedAt` is when its file was last touched (`lockTouchedAt`). */
+export function startLockLive(lock, { now = Date.now(), alive = pidAlive, touchedAt = NaN } = {}) {
     if (!lock || lock.state !== 'starting') return false;
-    const age = now - Date.parse(lock.at);
-    return Number.isFinite(age) && age > -START_LOCK_WRITE_MS && age < START_LOCK_MAX_MS && alive(lock.pid);
+    const within = (at, max) => now - at > -START_LOCK_WRITE_MS && now - at < max;
+    const at = Date.parse(lock.at);
+    return (within(at, START_LOCK_MAX_MS) || (within(at, START_LOCK_CAP_MS) && within(touchedAt, START_LOCK_FRESH_MS))) && alive(lock.pid);
+}
+
+function lockTouchedAt(file, fs = lockFs) {
+    try { return fs.statSync(file).mtimeMs; } catch { return NaN; }
+}
+
+// Runs as its own thread (CommonJS, from a string: no file to ship or find).
+const BEAT = `
+const { workerData: w } = require('node:worker_threads');
+const fs = require('node:fs');
+const timer = setInterval(() => {
+    let lock;
+    try { lock = JSON.parse(fs.readFileSync(w.file, 'utf8')); } catch { return; }
+    if (lock?.token !== w.token || lock.state !== 'starting') { clearInterval(timer); return; }
+    try { fs.utimesSync(w.file, new Date(), new Date()); } catch { /* the next one */ }
+}, w.everyMs);`;
+
+/** Touch our lock while it says `starting`. From a thread of its own: the
+ *  start is synchronous, so a timer on the main one would not run during it.
+ *  Without a thread the lock is good for START_LOCK_MAX_MS, no longer. */
+export function beatStartLock(file, token, { everyMs = START_LOCK_BEAT_MS } = {}) {
+    try {
+        const beat = new Worker(BEAT, { eval: true, workerData: { file, token, everyMs } });
+        beat.on('error', () => { /* no touch, no harm */ });
+        beat.unref();
+    } catch { /* the same */ }
 }
 
 /**
@@ -867,7 +905,7 @@ export function claimStartLock(file, { pid = process.pid, now = Date.now, alive 
                 let age = Infinity;
                 try { age = now() - fs.statSync(file).mtimeMs; } catch { /* gone: claim again */ }
                 if (age < START_LOCK_WRITE_MS) return { claimed: false, busy: true };
-            } else if (startLockLive(lock, { now: now(), alive })) {
+            } else if (startLockLive(lock, { now: now(), alive, touchedAt: lockTouchedAt(file, fs) })) {
                 return { claimed: false, lock };
             }
             // Stale. Moved aside under a name of our own rather than deleted,
@@ -934,7 +972,7 @@ export async function settleStart({
     lockFile, find,
     claim = (f) => claimStartLock(f),
     read = (f) => readStartLock(f),
-    live = (lock) => startLockLive(lock),
+    live = (lock) => startLockLive(lock, { touchedAt: lockTouchedAt(lockFile) }),
     serving = (lock) => lock?.state === 'up' && pidAlive(lock.pid),
     sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
     onWait = () => {},
