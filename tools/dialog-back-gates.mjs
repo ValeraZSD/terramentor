@@ -229,22 +229,21 @@ check('one Back then leaves the page', path() === '/', path());
 await goTo('/projects');
 
 section('2b. closed on a busy device: the step back over its entry lands late');
-// A busy phone or computer can take over a second to land one. It is held here and let go by hand: until then no second step may be asked for (the two would add up and leave the page), and the late one is not a Back.
-const realGo = w.history.go.bind(w.history);
-let held = [];
-const LATE_MS = 1_300;
+// Held here and let go by hand: until then no second step may be asked for (the two would add up and leave the page), and the late one is not a Back.
+const realGo = w.history.go.bind(w.history), held = [];
 const letGo = async () => { await act(async () => { for (const delta of held.splice(0)) realGo(delta); }); await settle(); };
+const closeAndWait = async () => {
+    await set({ a: true }); await settle();
+    await press('Close dialog', titled('Dialog A'));
+    await act(async () => { await new Promise(r => setTimeout(r, 1_300)); });
+};
 w.history.go = (delta) => { held.push(delta); };
-await set({ a: true }); await settle();
-await press('Close dialog', titled('Dialog A'));
-await act(async () => { await new Promise(r => setTimeout(r, LATE_MS)); });
+await closeAndWait();
 check('one step is asked for, and no other while it has not landed', held.join() === '-1', held.join());
 await letGo();
 check('the page stays', path() === '/projects' && logged() === 'close', path());
 if (path() !== '/projects') await goTo('/projects');
-await set({ a: true }); await settle();
-await press('Close dialog', titled('Dialog A'));
-await act(async () => { await new Promise(r => setTimeout(r, LATE_MS)); });
+await closeAndWait();
 await set({ a: true }); await ask();
 logged();
 const waiting = held.length === 1;

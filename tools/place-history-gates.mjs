@@ -28,13 +28,11 @@
 //      no dialog open, and the next Back goes on from there;
 //   6d. a step back the browser lands only after a second still lands once,
 //      on its page: nothing is pushed for it meanwhile;
-//   6f. a page opened, or gone back to, while the step back over a closed
-//      dialog's entry has not landed: that page is where the learner ends;
 //   6e. a dialog opened as soon as a step back has landed gets its Back entry;
 //   7. a move that carries router state (New course from a link) is pushed
 //      as asked;
-//   7b. of two moves asked for while a step back is on its way the learner's
-//      last page wins, not an address the app rewrites by itself;
+//   7b. while the step back over a closed dialog's entry has not landed, the
+//      last page asked for wins, not an address the app rewrites by itself;
 //   8. source: no screen calls react-router's `useNavigate` itself; they take
 //      `useAppNavigate`, the one that keeps the rule.
 //
@@ -256,20 +254,6 @@ check('and stays on Projects', at() === '/projects', at());
 await back();
 check('the next Back is Today', at() === '/', at());
 
-section('6f. a move right after a dialog closed, on a busy device');
-for (const [what, asked, lands, behind] of [['a new page', 'atlas', '/atlas', '/projects'], ['a page behind', 'today', '/', null]]) {
-    await tab('projects');
-    await set({ a: true }); await settle();
-    goDelay = 1300;
-    await set({ a: false }); await settle();
-    await tab(asked);
-    await act(async () => { await new Promise(r => setTimeout(r, 3200)); });
-    await settle();
-    goDelay = 30;
-    check(`${what}: it is where the learner ends`, at() === lands && !dialogOpen(), at());
-    if (behind) { await back(); check('and Back is the page the dialog was on', at() === behind, at()); }
-}
-
 section('7. a move with router state is pushed as asked');
 await tab('projects');
 const len7 = w.history.length;
@@ -277,8 +261,8 @@ await link('/projects', { state: { create: true } });
 check('New course from a link: one new entry on Projects', w.history.length === len7 + 1 && at() === '/projects', { before: len7, after: w.history.length });
 check('the new entry carries the state the link asked for', w.history.state?.usr?.create === true, w.history.state);
 
-section('7b. two moves while a step back is on its way');
-const meanwhile = async (moves) => {
+section('7b. moves while the step back over a closed dialog is on its way');
+const meanwhile = async (what, lands, moves) => {
     await tab('projects');
     await set({ a: true }); await settle();
     goDelay = 1300;
@@ -287,14 +271,14 @@ const meanwhile = async (moves) => {
     await act(async () => { await new Promise(r => setTimeout(r, 3200)); });
     await settle();
     goDelay = 30;
+    check(what, at() === lands && !dialogOpen(), at());
 };
-await meanwhile(async () => { await tab('atlas'); await link('/projects?tab=all', { replace: true }); });
-check('an address the app rewrites by itself does not take its place', at() === '/atlas', at());
-await meanwhile(async () => {
-    await tab('atlas');
-    w.addEventListener('popstate', () => { useStore.getState().setView('settings'); }, { once: true });
-});
-check('one asked for just as the step lands is the newer one', at() === '/settings', at());
+await meanwhile('a new page is where the learner ends', '/atlas', () => tab('atlas'));
+await back();
+check('and Back is the page the dialog was on', at() === '/projects', at());
+await meanwhile('so is a page behind', '/', () => tab('today'));
+await meanwhile('an address the app rewrites by itself does not take its place', '/atlas', async () => { await tab('atlas'); await link('/projects?tab=all', { replace: true }); });
+await meanwhile('one asked for just as the step lands is the newer one', '/settings', async () => { await tab('atlas'); w.addEventListener('popstate', () => { useStore.getState().setView('settings'); }, { once: true }); });
 
 section('8. no screen navigates around the rule');
 const offenders = [];
