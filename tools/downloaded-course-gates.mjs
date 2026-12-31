@@ -1960,7 +1960,7 @@ async function realPhone(c, name, away) {
     };
     /** The same, where every row after it is about that screen. */
     p.opensAt = async (path, words) => {
-        if (await p.coldStart(path, words) === null) throw new Error(`${path} never said "${words}": ${await p.tab.run(() => document.body?.innerText.slice(0, 400)).catch((e) => e.message)}`);
+        if (await p.coldStart(path, words) === null) throw new Error(`${path} never said "${words}": ${await p.tab.run(() => document.body?.innerText.replace(/\s+/g, ' ').slice(0, 2_000)).catch((e) => e.message)}`);
     };
     p.press = async (...what) => until(() => p.tab.run(onScreen.press, ...what), 15_000);
     p.keep = async (id) => {
