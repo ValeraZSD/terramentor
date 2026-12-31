@@ -187,9 +187,20 @@ async function waitHealthy({ version, run, restart = null }) {
         await pause(500);
         // The computer slept: neither the start nor this wait went on meanwhile.
         const away = Date.now() - looked;
-        if (away > 60_000) { until += away; last += away; }
+        if (away > 60_000) {
+            until += away; last += away;
+            sayRunning();
+        }
     }
     return { ok: false, why: 'timeout', seconds: Math.round((Date.now() - from) / 1000) };
+}
+
+/** Read by the launcher: a swap journal with a LIVE updater is work in progress,
+ *  one without is a swap that was cut short (launcher.js). With the time, so a pid
+ *  the system has since handed to some other process is recognised as stale by its
+ *  age; written again after a sleep, which is no age. */
+function sayRunning() {
+    writeFileSync(join(upd, 'updater.pid'), `${process.pid} ${Date.now()}`);
 }
 
 function start() {
@@ -223,11 +234,7 @@ function finish(result) {
 }
 
 (async () => {
-    // Read by the launcher: a swap journal with a LIVE updater is work in
-    // progress, one without is a swap that was cut short (launcher.js).
-    // With the time it started, so a pid the system has since handed to some
-    // other process is recognised as stale by its age (launcher.js).
-    writeFileSync(join(upd, 'updater.pid'), `${process.pid} ${Date.now()}`);
+    sayRunning();
     process.on('exit', () => { try { rmSync(join(upd, 'updater.pid'), { force: true }); } catch { /* gone */ } });
     const ready = readJson(join(upd, 'ready.json'));
     const installed = readJson(join(appRoot, 'package.json'))?.version || '0.0.0';
