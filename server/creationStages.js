@@ -216,37 +216,47 @@ function cleanSourceRefs(items, src) {
     }
 }
 
-const normalizeTitle = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+/** A section title without its spacing and punctuation, in any script; a mark that is all of a difference ("C++", "C#") stays. */
+const normalizeTitle = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}+#]+/gu, '');
 
 /**
  * Validate one BATCHED sub-element response into `Map<elementIndex,
  * subElements[]>`.
- * Matches by normalized title first; leftovers go to unmatched elements in order,
- * since a model that rewords a title still kept the order it was given.
- * Unplaceable groups are dropped; the caller falls back to the per-element prompt
- * for elements that came back empty.
+ *
+ * A group goes to the section it names; of two sections with one title, to the
+ * next one free. A title the model reworded names none, and is placed by order
+ * only where the order settles it: a group for every section, or as many such
+ * groups as sections left. Anything else is dropped, never guessed: the caller
+ * asks again for each section that came back empty.
  */
-function validateSubElementBatch(data, elements) {
+export function validateSubElementBatch(data, elements) {
     const out = new Map();
     if (!data) return out;
     const groups = Array.isArray(data) ? data : (data.topics || data.elements || []);
     if (!Array.isArray(groups)) return out;
 
-    const byTitle = new Map(elements.map((e, i) => [normalizeTitle(e.title), i]));
-    const leftovers = [];
+    const byTitle = new Map();
+    elements.forEach((e, i) => {
+        const key = normalizeTitle(e.title);
+        if (key) byTitle.set(key, [...(byTitle.get(key) ?? []), i]);
+    });
+    const unnamed = [];
 
-    for (const g of groups) {
-        if (!g || typeof g !== 'object') continue;
+    groups.forEach((g, at) => {
+        if (!g || typeof g !== 'object') return;
         const subs = validateSubElements({ subElements: g.subElements || g.sub_elements || g.children });
-        if (subs.length === 0) continue;
-        const idx = byTitle.get(normalizeTitle(g.element || g.title || g.topic));
-        if (idx != null && !out.has(idx)) out.set(idx, subs);
-        else leftovers.push(subs);
-    }
+        if (subs.length === 0) return;
+        const named = byTitle.get(normalizeTitle(g.element || g.title || g.topic));
+        if (!named) { unnamed.push({ at, subs }); return; }
+        const idx = named.find(i => !out.has(i));
+        if (idx !== undefined) out.set(idx, subs);
+    });
 
-    for (let i = 0; i < elements.length && leftovers.length > 0; i++) {
-        if (!out.has(i)) out.set(i, leftovers.shift());
-    }
+    const free = elements.map((_, i) => i).filter(i => !out.has(i));
+    unnamed.forEach(({ at, subs }, n) => {
+        const idx = groups.length === elements.length ? at : unnamed.length === free.length ? free[n] : undefined;
+        if (idx !== undefined && !out.has(idx)) out.set(idx, subs);
+    });
     return out;
 }
 
