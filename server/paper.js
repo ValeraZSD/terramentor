@@ -39,6 +39,7 @@ import { getNodeLanguage } from './language.js';
 import { verifyQuestion } from './feedQuality.js';
 import { isUnverified, markUnverified, feedRowIsProof } from './questionTrust.js';
 import vaultStorage from './vaultStorage.js';
+import { rowsSettled } from './vaultBlobs.js';
 import { readSetting } from './statements.js';
 import { holdReading, isMet, isUnread, joinReadings, mergeReading, noteLook, openPart, readingOf, totals, unreadOf } from './paperReading.js';
 
@@ -466,7 +467,12 @@ export const paperSubject = (feedItemId) => `practice|fi-${feedItemId}|`;
  *   the photo, so the same one may be sent again
  *   'no_vision'  no trustworthy vision model; the card self-marks
  */
-export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, imageBuffer, signal, claim = null, timing = null }) {
+export async function gradePaperAttempt(attempt) {
+    const held = [];
+    try { return await markPhoto(attempt, held); } finally { rowsSettled(held); }
+}
+
+async function markPhoto({ nodeId, feedItemId = null, exercise, imageBuffer, signal, claim = null, timing = null }, held) {
     const mode = exercise.mode === 'photo' ? 'photo' : 'document';
 
     const { use, model } = await decidePaperVision();
@@ -478,19 +484,20 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     // the attempt retryable without a re-shoot.
     // Not asked for room (storageRoom.js): an answer is never refused for it.
     const { hash } = vaultStorage.put(imageBuffer, { rowLater: true });
+    held.push(hash);
 
     // The transcription follows the page; the feedback is read by the learner, so
     // it follows the PROJECT's language.
     const lang = getNodeLanguage(nodeId);
     // An earlier photo settled some points (paperReading.js): this one is asked
     // about the rest. The same photo to the same model is not looked at twice.
-    const held = readingOf(feedItemId);
+    const earlier = readingOf(feedItemId);
     const seen = (reading) => !!reading?.photos.some(p => p.hash === hash && p.model === model);
     const partly = (reading) => ({
         status: 'unreadable', imageHash: hash, unread: reading.open,
         ...unreadable(k('Part of your work could not be read, so it is not marked yet.')),
     });
-    if (seen(held)) return partly(held);
+    if (seen(earlier)) return partly(earlier);
     // Read again: another photo may have settled points while this one was with the model.
     const nothing = (text, feedback = '') => {
         // No answer, or a model that saw no image, is not a look: the photo may be sent again.
@@ -504,11 +511,11 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
             ...(feedback ? { reason: feedback } : unreadable(k('Nothing in that photo could be read. Check the light, and that the whole page is in the frame.'))),
         };
     };
-    const asked = openPart(exercise, held);
+    const asked = openPart(exercise, earlier);
     let transcription = '';
     let grade = null;
     try {
-        const pass = await gradePage(asked, imageBuffer, { signal, model, lang, earlier: held });
+        const pass = await gradePage(asked, imageBuffer, { signal, model, lang, earlier });
         grade = pass.grade;
         transcription = grade ? grade.transcription : pass.raw;
         // A model that cannot actually see the image refuses in prose rather than
@@ -534,10 +541,10 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
             return { status: 'error', imageHash: hash, ...keyed('Could not read the photo: {{why}}', { why: publicMessage(err) }) };
         }
         // A close-up of one line can be a few characters: no length rule there.
-        if (held ? !transcription || isBlankOrRefusal(transcription) : isUnreadable(transcription)) {
+        if (earlier ? !transcription || isBlankOrRefusal(transcription) : isUnreadable(transcription)) {
             return nothing(transcription);
         }
-        grade = await gradeTranscription(asked, transcription, { signal, lang, earlier: held });
+        grade = await gradeTranscription(asked, transcription, { signal, lang, earlier });
     }
 
     if (!grade) {

@@ -471,10 +471,10 @@ const previewed = (hash) => [...staging.values()].some(row => row.byHash.has(has
  *  preview and no library saved before a sync names. In turn, so no import
  *  under way loses one it found. */
 export function releaseStaged(id) {
-    importsInTurn(async () => {
-        const row = staging.get(id);
-        if (!row) return;
-        dropStaged(id);
+    const row = staging.get(id);
+    if (!row) return Promise.resolve();
+    dropStaged(id);
+    return importsInTurn(async () => {
         freeMediaFiles([...row.byHash.keys()].filter(hash => !previewed(hash)));
     }).catch(err => console.warn('[Anki] a preview was not let go:', err.message));
 }

@@ -5,11 +5,11 @@ import { logActivity } from '../activityLog.js';
 import { scheduleNodeSync } from '../nodeEmbeddings.js';
 import { scheduleSearchWords } from '../searchWords.js';
 import {
-    buildPreview, commitImport, dropStaged, getStaged, parseApkg, releaseStaged, stageImport, sweepOrphanMedia,
+    buildPreview, commitImport, dropStaged, getStaged, parseApkg, releaseStaged, stageImport,
 } from '../ankiImport.js';
 import multer from 'multer';
 import { mediaStorage } from '../vaultStorage.js';
-import { answerRoomError, importsInTurn } from '../storageRoom.js';
+import { answerRoomError } from '../storageRoom.js';
 import { buildProjectApkg } from '../ankiExport.js';
 import { arrivedFinished } from '../completion.js';
 import { studyDay } from '../studyDay.js';
@@ -20,9 +20,6 @@ import { errorBody, keyed } from '../clientError.js';
 import { projectFieldError } from './projectRows.js';
 
 const app = routeTable('anki');
-
-/** Media no card names goes, but never between a course file's pictures and its rows. */
-const sweepInTurn = () => importsInTurn(async () => sweepOrphanMedia({ allowEmpty: true }));
 
 // Two phases on purpose: `inspect` parses and reports, `commit` writes. Nothing
 // touches the library until the learner has SEEN what the import produces, which
@@ -86,11 +83,11 @@ app.post('/api/import/anki/commit', wrap(async (req, res) => {
             color: pickedColor,
             icon: pickedIcon,
         });
-        dropStaged(stagingId);
+        // Declining media leaves the preview's files with no card: they go now,
+        // without this answer waiting for an import under way.
+        if (includeMedia === false) void releaseStaged(stagingId);
+        else dropStaged(stagingId);
         arrivedFinished(result.projectId);
-        // Declining media leaves the extracted blobs unreferenced; reclaim now
-        // rather than at the next restart, without waiting for an import under way.
-        if (includeMedia === false) void sweepInTurn();
         scheduleNodeSync();   // map the imported deck into the topic space
         scheduleSearchWords();
         logActivity({
@@ -109,11 +106,9 @@ app.post('/api/import/anki/commit', wrap(async (req, res) => {
 // Cancelling is explicit so a staged parse is released rather than waiting out
 // its TTL.
 app.delete('/api/import/anki/:stagingId', wrap(async (req, res) => {
-    dropStaged(req.params.stagingId);
-    // Media is written to the blob store during inspect, so a cancelled import
-    // leaves bytes nothing points at. Reclaim them now rather than at restart.
-    const { removed, bytes } = await sweepInTurn();
-    res.json({ success: true, mediaRemoved: removed, bytesFreed: bytes });
+    // The files it wrote go with it, and no others.
+    await releaseStaged(req.params.stagingId);
+    res.json({ success: true });
 }));
 
 // The exit door: cards, their media and earned intervals leave in the format
