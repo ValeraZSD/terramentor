@@ -82,7 +82,7 @@ COPY --chown=node:node --from=deps  /app/node_modules ./node_modules
 COPY --chown=node:node --from=build /app/dist ./dist
 COPY --chown=node:node server ./server
 COPY --chown=node:node public ./public
-COPY --chown=node:node package.json ./
+COPY --chown=node:node package.json LICENSE THIRD_PARTY_NOTICES.md ./
 # The MCP server an agent in another app starts (docs/MCP.md), run with
 # `docker exec -i terramentor node mcp/index.js`.
 COPY --chown=node:node mcp ./mcp

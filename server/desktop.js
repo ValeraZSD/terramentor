@@ -324,11 +324,7 @@ export function createDesktop({
             autostartWindow: autostartWindow(),
             trayHosted,
         };
-        const nonce = req?.query?.nonce;
-        if (instanceKey && validNonce(nonce) && req.socket?.localPort) {
-            answer.proof = instanceProof(instanceKey, nonce, req.socket.localPort);
-        }
-        return answer;
+        return { ...answer, ...proofFor(req, instanceKey) };
     };
 
     /** Everything about this install, for the panel that shows it. Behind the
@@ -572,6 +568,12 @@ export function createDesktop({
     });
 
     return { publicRouter: pub, protectedRouter, status, stop, state, tick, windowOpened };
+}
+
+/** The answer to a challenge that came with the question (server/instanceKey.js), for a server that holds the key. */
+export function proofFor(req, key) {
+    const nonce = req?.query?.nonce;
+    return key && validNonce(nonce) && req.socket?.localPort ? { proof: instanceProof(key, nonce, req.socket.localPort) } : {};
 }
 
 /** What a non-desktop server answers, so the client has one shape to read. */

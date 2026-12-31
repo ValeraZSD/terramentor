@@ -1118,8 +1118,8 @@ export interface QuizQuestion {
     /**
      * `fill_in`: other answers that are equally correct — a synonym, a second
      * admissible spelling, a word order that is also right. Compared the same
-     * way the key is (`normalizeTyped`), so a variant that differs only in
-     * capitals or punctuation is redundant and is dropped on the way in.
+     * way the key is (`sameTyped`), so a variant that differs only in capitals
+     * or the punctuation of words is redundant and is dropped on the way in.
      * `assemble`: other complete arrangements that are equally right, each
      * written as `correct_answer` is (a JSON list, one piece per gap).
      */

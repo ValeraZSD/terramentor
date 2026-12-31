@@ -100,7 +100,8 @@ app.delete('/api/devices/:id', (req, res) => {
 app.put('/api/devices/tailscale', (req, res) => {
     // Whether the owner's Tailscale sign-in lets anyone in is the computer's to
     // decide, like the serve route above.
-    if (!ownerPresent(req)) return res.status(403).json(keyed('Only on the computer itself, or with the password'));
+    // Not a passing stranger's either: it would outlast the opening.
+    if (!ownerPresent(req) || passingStranger(req)) return res.status(403).json(keyed('Only on the computer itself, or with the password'));
     const on = req.body && req.body.on;
     if (typeof on !== 'boolean') return res.status(400).json(apiError('`on` must be true or false'));
     setTailscaleTrust(on);

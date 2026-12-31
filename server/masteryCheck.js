@@ -165,7 +165,7 @@ export function recordMasteryCheck({ nodeId, score, total, questions, asked, att
         // holds is left out), `counted` their places in `asked`. `completed` is the topic's state after this
         // check.
         return {
-            ...result, passed, raw_score_pct: Math.round((proven.score / proven.total) * 100), pass_threshold: checkPass,
+            ...result, passed, raw_score_pct: Math[passed ? 'round' : 'floor']((proven.score * 100) / proven.total), pass_threshold: checkPass,
             proven_score: proven.score, proven_total: proven.total,
             ...(proven.counted ? { counted: proven.counted } : {}),
             completed, filled_on_atlas: filled,

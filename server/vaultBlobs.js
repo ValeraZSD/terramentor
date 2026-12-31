@@ -13,6 +13,8 @@ import { savedLibraryReader } from './syncLibrary.js';
 
 const savedNames = savedLibraryReader(dirname(DB_PATH));
 const STORES = { vault: vaultStorage, media: mediaStorage };
+/** Originals whose last row went while something was about to name them again (`rowsSettled`). */
+const waiting = new Set();
 
 function free(store, hashes) {
     const going = [...new Set((hashes || []).filter(Boolean))].filter(hash => !fileNamed(db, store, hash));
@@ -25,8 +27,25 @@ function free(store, hashes) {
     for (const hash of going) if (!saved[store].has(hash)) STORES[store].remove(hash);
 }
 
-/** Delete each blob no row names any more, and what its scanned pages were read as. Callers delete their rows FIRST. */
-export const freeVaultBlobs = (hashes) => free('vault', hashes);
+/**
+ * Delete each blob no row names any more, and what its scanned pages were read as. Callers delete their rows FIRST.
+ * One an import or a photo being marked is about to name (blobStore.js `awaitsRow`) waits for `rowsSettled`.
+ */
+export function freeVaultBlobs(hashes) {
+    const held = (hash) => !!hash && vaultStorage.awaitsRow(hash);
+    free('vault', (hashes || []).filter(hash => !held(hash)));
+    for (const hash of (hashes || []).filter(held)) waiting.add(hash);
+}
+
+/**
+ * The work that put these originals for a later row (`rowLater`) has ended, one
+ * entry a put. What was to be deleted meanwhile, and `fresh`, the files it wrote
+ * and names nowhere, go now unless a row names them.
+ */
+export function rowsSettled(hashes, fresh = []) {
+    for (const hash of hashes) vaultStorage.rowSettled(hash);
+    freeVaultBlobs([...fresh, ...hashes.filter(hash => waiting.delete(hash))]);
+}
 
 /** The same for the media store: card media and topics' photos. */
 export const freeMediaFiles = (hashes) => free('media', hashes);

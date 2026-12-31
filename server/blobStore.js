@@ -48,7 +48,7 @@ export const ROW_LATER_MS = 60 * 60_000;
 export class LocalDiskDriver {
     constructor(root) {
         this.root = root;
-        /** @type {Map<string, number>} files put for a row that comes later -> when */
+        /** @type {Map<string, { at: number, n: number }>} files put for a row that comes later -> when last, and by how many */
         this.rowLater = new Map();
         // The originals and the card media are the learner's own files:
         // owner-only, the vault folder above them included (privateFiles.js).
@@ -75,7 +75,9 @@ export class LocalDiskDriver {
         }
     }
 
-    // Idempotent: identical bytes are a no-op returning the same hash.
+    // Idempotent: identical bytes are a no-op returning the same hash. A file of
+    // another length under that name was cut short (a power cut, a bad disk)
+    // and is written again.
     // `rowLater`: the row that names the file is written after an await, so
     // until then a clean-up must not take the file for one nobody names
     // (syncFreed.js). In memory: a restart ends the work it waits for too.
@@ -83,7 +85,7 @@ export class LocalDiskDriver {
         const hash = sha256(buffer);
         if (rowLater) this._holdForRow(hash);
         const dest = this._pathFor(hash);
-        if (!fs.existsSync(dest)) {
+        if (sizeOf(dest) !== buffer.length) {
             makePrivateDir(path.dirname(dest));
             // Temp file then rename, so a crash cannot leave a half-written
             // blob under its final name.
@@ -95,17 +97,24 @@ export class LocalDiskDriver {
     }
 
     _holdForRow(hash, now = Date.now()) {
-        for (const [h, at] of this.rowLater) {
+        for (const [h, { at }] of this.rowLater) {
             if (now - at <= ROW_LATER_MS) break; // oldest first
             this.rowLater.delete(h);
         }
+        const n = (this.rowLater.get(hash)?.n ?? 0) + 1;
         this.rowLater.delete(hash); // to the end: the newest
-        this.rowLater.set(hash, now);
+        this.rowLater.set(hash, { at: now, n });
+    }
+
+    /** One of those who put this file for a later row is done: its row is written, or never will be. */
+    rowSettled(hash) {
+        const held = this.rowLater.get(hash);
+        if (held && --held.n <= 0) this.rowLater.delete(hash);
     }
 
     /** Was this file put for a row that may still come? */
     awaitsRow(hash, now = Date.now()) {
-        const at = this.rowLater.get(hash);
+        const at = this.rowLater.get(hash)?.at;
         return at != null && now - at <= ROW_LATER_MS;
     }
 
@@ -149,7 +158,7 @@ export class LocalDiskDriver {
     adoptPart(hash) {
         const dest = this._pathFor(hash);
         makePrivateDir(path.dirname(dest));
-        if (fs.existsSync(dest)) this.dropPart(hash);
+        if (sizeOf(dest) === sizeOf(this._partFor(hash))) this.dropPart(hash);
         else fs.renameSync(this._partFor(hash), dest);
     }
 

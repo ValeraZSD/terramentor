@@ -472,7 +472,7 @@ section('3h. paper: a vision mark and a self mark');
     check('…parts right of parts from the rubric, on its evidence row', JSON.parse(vrows[0]?.measures || '{}').partsRight === 1
         && JSON.parse(vrows[0].measures).parts === 2 && vrows[0].evidence_id === lastEvidence(n), JSON.stringify(vrows[0]));
     driven.add('paper.js#recordSelfGrade');
-    driven.add('paper.js#gradePaperAttempt');
+    driven.add('paper.js#markPhoto');
 }
 
 // ============================================================================

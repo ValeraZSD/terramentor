@@ -122,12 +122,17 @@ export function sameUpToFiller(a, b) {
  * The answers a slash key names: "gold/au" and "colour/color" are two ways to
  * say one answer, so either is the whole of it. Only words split, and only a
  * word of four letters or more stands for the key alone: "km/h", "mg/kg",
- * "tcp/ip" and "1/2" are one answer each, and "au" goes to the checker.
+ * "tcp/ip" and "1/2" are one answer each, and "au" goes to the checker. Two
+ * such words are one answer only when they are spellings of one word, the same
+ * but for a vowel ("colour/color", "gray/grey"): "push"
+ * is half of "push/pull", and the checker reads the question to know that.
  */
 function keyAlternatives(key) {
     const parts = key.split('/').map(s => s.trim());
     if (parts.length < 2 || !parts.every(p => /^[\p{L}\p{M}\s]+$/u.test(p))) return [key];
-    return [key, ...parts.filter(p => p.replace(/[^\p{L}]/gu, '').length >= 4)];
+    const long = parts.filter(p => p.replace(/[^\p{L}]/gu, '').length >= 4);
+    const frame = (s) => s.toLowerCase().replace(/[aeiou\s]/g, '');
+    return long.every(p => frame(p) === frame(long[0])) ? [key, ...long] : [key];
 }
 
 /**

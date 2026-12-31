@@ -18,7 +18,7 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { localhostHostValidation, localhostOriginValidation, toNodeHandler } from '@modelcontextprotocol/node';
 import { appClient, appOrigin, isLoopbackHost } from './app.js';
-import { ownerHeaders } from './owner.js';
+import { ownerHeaders, ownersApp } from './owner.js';
 import { buildServer } from './tools.js';
 
 const VERSION = (() => {
@@ -70,6 +70,8 @@ const clientFor = ({ authorization, keyHint, clientName, proveOwner = false }) =
         timeZone,
         // Only to an app on this computer: the proof means nothing anywhere else.
         ownerHeaders: proveOwner && isLoopbackHost(new URL(origin).hostname) ? ownerHeaders : null,
+        // An address the person named is theirs to name; the default is a port anyone may take.
+        ownersApp: proveOwner && !process.env.TERRAMENTOR_URL ? ownersApp : null,
     });
 };
 

@@ -1239,7 +1239,7 @@ export default function MasteryGateModal({
                                         </h3>
                                         {otherThanShown}
                                         <p className="mt-1 text-body text-normal">
-                                            {t("You scored {{score}}/{{total}} ({{round}}%)", { score: result.score, total: result.total, round: Math.round((result.score / result.total) * 100) })}
+                                            {t("You scored {{score}}/{{total}} ({{round}}%)", { score: result.score, total: result.total, round: Math[result.passed ? 'round' : 'floor']((result.score * 100) / result.total) })}
                                         </p>
                                         {!(result.passed && checkRefused) && <p className="mt-0.5 text-help text-secondary">
                                             {!result.passed

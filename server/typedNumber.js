@@ -3,8 +3,8 @@
 //
 // Generous about notation, strict about value. What it cannot read whole is
 // null ("3 or 4" is not 3), and the box asks for it again before it is marked.
-// A stored KEY is read by `parseNumber` (answerFormats.js), which stays as it
-// is, so no key and no past mark changes with this file.
+// A stored KEY is read by `parseNumber`, at the end: older rules, kept where the
+// two readers differ on what a key means, so no key changes its number.
 //
 // No lookbehind: this ships to browsers that did not all have it.
 
@@ -25,10 +25,16 @@ const RAISED = '⁰¹²³⁴⁵⁶⁷⁸⁹';
  * The text with one way to write each sign: ASCII digits, `-`, `^` for a raised power, `/` for a fraction.
  * @param {unknown} raw
  */
-const inPlainSigns = (raw) => String(raw ?? '')
+export const inPlainSigns = (raw) => String(raw ?? '')
     .replace(/\p{Cf}/gu, '')
+    // As LaTeX writes them: "4.5 \times 10^{3}", "90^\circ".
+    .replace(/\\(?:times|cdot)(?![a-z])/gi, '×').replace(/\^ ?\{([^{}]*)\}/g, '^$1').replace(/\^ ?(?:\\circ(?![a-z])|∘)/gi, '°')
     .replace(/[٠-٩۰-۹०-९๐-๙０-９]/g, plainDigit)
+    .replace(/[＋＝＜＞＊／＾]/g, sign => String.fromCharCode(sign.charCodeAt(0) - 0xFEE0))
     .replace(/[−‒–﹣－]/g, '-').replace(/٫|．/g, '.').replace(/，/g, ',').replace(/٬/g, "'").replace(/⁄/g, '/').replace(/[٪％]/g, '%')
+    // A raised zero is typed for a degree sign: "25⁰C", "90^0". Not after a ten: 10⁰ is 1.
+    .replace(/(\d ?)(?:⁰|\^ ?0)(?= ?[CF](?![\p{L}\p{N}]))/gu, '$1°')
+    .replace(/(^|[^\d.,^])(?!10+(?!\d))(\d{2,}(?:[.,]\d+)?) ?(?:⁰|\^ ?0)(?=\s*$)/g, '$1$2°')
     .replace(/[⁺⁻]?[⁰¹²³⁴-⁹]+/g, power => `^${[...power].map(c => (c === '⁻' ? '-' : c === '⁺' ? '' : RAISED.indexOf(c))).join('')}`).replace(/⁻/g, '^-')
     .replace(/[¼-¾⅐-⅞]/g, part => ` ${part.normalize('NFKC').replace('⁄', '/')} `)
     .replace(/\s+/g, ' ').trim();
@@ -202,4 +208,157 @@ export function markedNumber(answer, key, keyValue) {
     const typed = String(answer ?? '').trim();
     if (typed && typed === String(key ?? '').trim() && read?.other !== keyValue) return keyValue;
     return read?.value ?? null;
+}
+
+/** "3.0 × 10^8", "3.0 x 10**8": how a physics answer is written outside a programming language. */
+const SCIENTIFIC = /[×x*·⋅∙]\s*10\s*(?:\^|\*\*)?\s*([-+]?\d+)/i;
+
+/** "2^10", "5**2", "-2^2", "2^(-1)": a power that is the whole key. */
+const WHOLE_POWER = /^([-+]?)(\d+) ?(?:\^|\*\*) ?(?:([-+]?\d+)|\(([-+]?\d+)\))$/;
+
+/** The number a text starts with, by the rules stored keys were written under.
+ * @param {string} written */
+function leadingNumber(written) {
+    // "≈ 9.8", "= 9.8", "$5": packaging around the number.
+    let s = written.replace(/^[=~≈≃]+\s*/, '').replace(/^[$€£¥]\s*/, '').trim();
+    // Fold "× 10^8" into an exponent before the separator rules touch anything.
+    const sci = s.match(SCIENTIFIC);
+    if (sci) s = `${s.slice(0, sci.index).trim()}e${sci[1]}`;
+    // Grouping characters, repeatedly: one pass only reaches every other gap in
+    // "1 000 000".
+    let prev;
+    do { prev = s; s = s.replace(/(\d)[\s'’_](\d)/g, '$1$2'); } while (s !== prev);
+
+    const dots = s.split('.').length - 1;
+    const commas = s.split(',').length - 1;
+    if (dots && commas) {
+        const dec = Math.max(s.lastIndexOf('.'), s.lastIndexOf(','));
+        s = s.slice(0, dec).replace(/[.,]/g, '') + '.' + s.slice(dec + 1);
+    } else if (commas > 1) s = s.replace(/,/g, '');
+    else if (dots > 1) s = s.replace(/\./g, '');
+    else if (commas === 1) s = s.replace(',', '.');
+
+    const frac = s.match(/^([-+]?(?:\d+\.?\d*|\.\d+))\s*\/\s*((?:\d+\.?\d*|\.\d+))$/);
+    if (frac) return Number(frac[2]) ? Number(frac[1]) / Number(frac[2]) : null;
+    const m = s.match(/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/);
+    return m ? Number(m[0]) : null;
+}
+
+/**
+ * Read a number as a stored KEY writes it, or null. Generous about NOTATION,
+ * strict about VALUE:
+ *
+ *  * **A decimal comma.** `,` and `.` are both decimal points.
+ *  * **Grouped digits.** A space, apostrophe or underscore between two digits only
+ *     groups them.
+ *  * **Both separators, or one twice.** The LAST separator is the decimal point and the
+ *     rest group; one repeated separator groups. A single separator is the decimal
+ *     point.
+ *  * **A typed unit.** The unit is displayed beside the box and never graded, so a
+ *     trailing remainder is ignored and only the number in front is judged.
+ *  * **A power, a fraction sign, a mixed number.** What only a learner's reader
+ *     knows ("3×10⁸", "10^-3", "3½") is that number, never its first digits.
+ *     So is a power of a whole number ("2^10"). Any other power ("2^x") is no
+ *     number: its first digit is not the answer.
+ * @param {unknown} value @returns {number | null}
+ */
+export function parseNumber(value) {
+    const written = String(value ?? '').trim();
+    if (!written) return null;
+    const read = typedNumber(written);
+    if (read && read.other === null) return read.value;
+    const s = inPlainSigns(written);
+    const power = s.match(WHOLE_POWER);
+    if (!read && power) {
+        const worked = Number(power[2]) ** Number(power[3] ?? power[4]);
+        return Math.abs(worked) <= Number.MAX_SAFE_INTEGER ? (power[1] === '-' ? -worked : worked) : null;
+    }
+    // A raised letter is a scale ("45^o", "100^C"), any other power is not worked out.
+    if (!read && /^[-+]?[\d.,]+ ?(?:\^|\*\*)(?! ?[oCF](?![a-z]))/.test(s)) return null;
+    const n = leadingNumber(s);
+    return n !== null && Number.isFinite(n) ? n : null;
+}
+
+/** Half a unit in the last decimal of the digits in front: the tolerance of a plain number.
+ * @param {string} digits @param {number} exponent */
+const lastPlace = (digits, exponent = 0) => 0.5 * Math.pow(10, exponent - (digits.match(/[.,](\d+)/)?.[1].length ?? 0));
+
+/**
+ * Tolerance when none is given: half a unit in the last place the key was
+ * WRITTEN to ("9.81" means 9.805…9.815). `40` gets ±0.5, `1.5e3` gets ±50.
+ *
+ * A power and a fraction are exact, so nothing near them is right, but a
+ * fraction with no short decimal is typed rounded: "0.67" for 2/3, "3.3" for
+ * 10/3, "33.3" for 100/3, "143" for 1000/7.
+ * @param {unknown} written
+ */
+export function defaultTolerance(written) {
+    const s = inPlainSigns(written).replace(/\s+/g, '');
+    const value = parseNumber(written);
+    if (value === null || /^[-+]?10(?:\^|\*\*)/.test(s) || WHOLE_POWER.test(s)) return 0;
+    if (/\d\/\d/.test(s)) {
+        if (Number(value.toFixed(3)) === value) return 0;
+        const size = Math.floor(Math.log10(Math.abs(value)));
+        return 0.5 * Math.pow(10, -(size > 0 ? Math.max(0, 2 - size) : 1 - size));
+    }
+    const sci = s.match(/[eE]([-+]?\d+)|[×x*·⋅∙]10(?:\^|\*\*)?\(?([-+]?\d+)/);
+    return sci ? lastPlace(s.slice(0, sci.index), Number(sci[1] ?? sci[2])) : lastPlace(s);
+}
+
+/**
+ * The tolerance a question states, NaN when it states none. `Number(null)`,
+ * `Number('  ')` and `Number(false)` are all 0: a "none given" must read as
+ * missing, or it becomes an exact-match tolerance of 0.
+ * @param {unknown} raw
+ */
+export function statedTolerance(raw) {
+    if (typeof raw === 'number') return raw;
+    if (typeof raw === 'string' && raw.trim() !== '') return Number(raw);
+    return NaN;
+}
+
+/**
+ * How far off an answer to this key may be: what the question states, else the
+ * key's own precision. A stated distance of more than half the key accepts the
+ * wrong order of magnitude, so it counts as none. So does the one that was
+ * worked out from the first digits of a key now read whole: a stored "3×10⁸"
+ * or "3/2" carries the ±0.5 of a plain 3. Beside a rounded "100/3" that same
+ * ±0.5 is a fair distance, so there it stands.
+ * @param {unknown} written The key. @param {unknown} stated The question's `tolerance`.
+ */
+export function toleranceOf(written, stated) {
+    const key = parseNumber(written);
+    const own = defaultTolerance(written);
+    const said = statedTolerance(stated);
+    if (key === null || !Number.isFinite(said) || said < 0) return own;
+    if (key !== 0 && said > Math.abs(key) * 0.5) return own;
+    const text = String(written ?? '');
+    const misread = /\d\s*(?:[/⁄]|\*\*)\s*\d|[⁰¹²³⁴-⁹¼-¾⅐-⅞−^]/.test(text);
+    if (!misread || said !== lastPlace(text)) return said;
+    return own > 0 && said > own && said <= Math.abs(key) * 0.02 ? said : own;
+}
+
+/**
+ * How far a numeric answer may be from its key and still be right: the
+ * tolerance plus a hair of slack for binary floating point (0.1 + 0.2 is not
+ * 0.3, and a difference of exactly the tolerance must still pass).
+ * That slack is a share of a tiny key, or 0 would be right for 1.6×10⁻¹⁹.
+ * @param {number} tolerance @param {number} [key]
+ */
+export function numericWindow(tolerance, key = 1) {
+    return tolerance * (1 + 1e-9) + Math.min(1e-12, Math.abs(key) * 1e-9);
+}
+
+/** The same distance from what a question states: the graders and the instrument checks share it.
+ * @param {unknown} written The key. @param {unknown} stated */
+export const markingWindow = (written, stated) => numericWindow(toleranceOf(written, stated), parseNumber(written) || 1);
+
+/**
+ * Is a typed number right? The one rule behind both graders.
+ * @param {unknown} answer @param {unknown} written The key. @param {unknown} stated The question's `tolerance`.
+ */
+export function numberIsRight(answer, written, stated) {
+    const key = parseNumber(written);
+    const given = markedNumber(answer, written, key);
+    return key !== null && given !== null && Math.abs(given - key) <= markingWindow(written, stated);
 }

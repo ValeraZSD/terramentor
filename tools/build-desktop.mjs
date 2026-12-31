@@ -182,7 +182,7 @@ for (const rel of [...sharedSources, ...RUNTIME_DATA]) {
     cpSync(join(repoRoot, rel), join(appDir, rel), { recursive: true });
 }
 log(`▸ shipped from src/: ${[...sharedSources, ...RUNTIME_DATA].join(', ')}`);
-for (const f of ['package.json', 'package-lock.json', 'LICENSE']) copyFileSync(join(repoRoot, f), join(appDir, f));
+for (const f of ['package.json', 'package-lock.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) copyFileSync(join(repoRoot, f), join(appDir, f));
 
 // --- 3. production node_modules, server-side closure only ------------------------
 // The staging folder has no .npmrc, so scripts are turned off here by name: npm would

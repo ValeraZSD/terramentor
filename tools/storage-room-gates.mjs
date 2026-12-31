@@ -447,6 +447,42 @@ for (const [name, go] of [
     ok('a library names the course that had no room by its key, for the screen to say in its language', r.status === 200 && r.json?.imported?.length === 1 && f?.reason === 'no_room' && f.messageKey === KEY && f.params?.used === 99.5 && !r.json.warnings.some(w => w.includes('Gate:')), r.text.slice(0, 400));
 }
 
+{
+    // An original whose last other row goes while an import, or a photo being marked, is about to name it again.
+    const { freeVaultBlobs, rowsSettled } = await import('../server/vaultBlobs.js');
+    const named = png(), at = sha(named);
+    db.prepare("INSERT INTO documents (project_id, title, content, file_type, file_hash) VALUES (?, 'Mine', '', 'png', ?)").run(cid, at);
+    vaultStorage.put(named);
+    const deleteMine = () => { db.prepare('DELETE FROM documents WHERE file_hash = ?').run(at); freeVaultBlobs([at]); };
+    room(() => { deleteMine(); return null; });
+    const taken = await upload('/api/import/bundle', 'bundle', 'c.studyvault', await courseFile({ name: 'Same file', docs: [named, png()] }));
+    ok('a document deleted while a course with the same file is imported leaves the course its file', taken.status === 200 && asked().length === 1 && vaultStorage.exists(at), `${taken.status}, asked ${asked().length}`);
+    deleteMine();
+    ok('…and the file goes at once with its last row after that', !vaultStorage.exists(at));
+    for (let i = 0; i < 2; i++) vaultStorage.put(named, { rowLater: true });
+    freeVaultBlobs([at]);
+    rowsSettled([at]);
+    const one = vaultStorage.exists(at);
+    rowsSettled([at]);
+    ok('…a file two wait for goes when both are done', one && !vaultStorage.exists(at), one);
+
+    // A preview that is cancelled takes back its own pictures alone.
+    const stray = png(), own = png();
+    mediaStorage.put(stray);
+    room();
+    const preview = (await upload('/api/import/anki/inspect', 'deck', 'x.apkg', await deck([own]))).json?.stagingId;
+    await api('DELETE', `/api/import/anki/${preview}`);
+    ok('a cancelled deck takes back its own pictures and no other file', !mediaStorage.exists(sha(own)) && mediaStorage.exists(sha(stray)));
+    mediaStorage.remove(sha(stray));
+
+    // A file cut short on the disk is written again by the next copy of it.
+    vaultStorage.put(named);
+    writeFileSync(vaultStorage.pathFor(at), named.subarray(0, 20));
+    vaultStorage.put(named);
+    ok('a stored file that was cut short is made whole by the same file', vaultStorage.readBuffer(at).equals(named));
+    vaultStorage.remove(at);
+}
+
 section('4. a file the library holds already is not asked about');
 {
     const again = png();

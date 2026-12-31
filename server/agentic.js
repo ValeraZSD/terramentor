@@ -88,6 +88,23 @@ export function normalizeChoice(s) {
         .trim();
 }
 
+/**
+ * The option a loosely written key means, or null. Read as closely as it can
+ * be: as written, then its capitals aside, then its enumerator aside. A reading
+ * that fits two options names neither ("mW" beside "MW"; "3.5", whose "3." is
+ * no enumerator, beside "2.5").
+ */
+export function optionMeant(options, key) {
+    const tidy = (s) => String(s ?? '').replace(/\s+/g, ' ').replace(/[.!?;,]+$/, '').trim();
+    const bare = (s) => tidy(s).replace(/^[([]?(?:[a-dA-D][)\].:\-]|\d(?:[)\]:]|[.\-](?!\d)))\s*/, '');
+    for (const read of [tidy, (s) => tidy(s).toLowerCase(), bare, (s) => bare(s).toLowerCase(), normalizeChoice]) {
+        const target = read(key);
+        const found = target ? [...new Set(options.filter(o => read(o) === target))] : [];
+        if (found.length) return found.length === 1 ? found[0] : null;
+    }
+    return null;
+}
+
 const MEDIA_HASH_RE = /^[a-f0-9]{64}$/;
 
 /**

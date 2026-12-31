@@ -1895,7 +1895,7 @@ console.log('\n--- both packages ship mcp/ and what server/ imports from src/ --
     const ships = (copies, rel) => copies.some((src) => rel === src || rel.startsWith(`${src.replace(/\/$/, '')}/`));
     const dockerfile = readFileSync(join(repoRoot, 'Dockerfile'), 'utf8');
     const copies = runtimeCopies(dockerfile);
-    for (const rel of [...RUNTIME_DIRS, ...shared, ...RUNTIME_DATA]) {
+    for (const rel of [...RUNTIME_DIRS, ...shared, ...RUNTIME_DATA, 'LICENSE', 'THIRD_PARTY_NOTICES.md']) {
         ok(`the image copies ${rel}`, ships(copies, rel), copies.join(' '));
     }
     // The check above, against a Dockerfile that lost one line.

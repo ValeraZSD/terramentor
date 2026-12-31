@@ -139,6 +139,16 @@ function fileOf(stores, req) {
     return null;
 }
 
+/**
+ * Is the file here whole? One of another length than the sender's is read
+ * through: cut short on this disk, it is taken again; the sender's own copy may
+ * be the damaged one.
+ */
+function wholeHere(store, hash, size) {
+    const here = store.size(hash);
+    return here === size || (!!here && digestOf((at, n) => store.readRange(hash, at, n), here) === hash);
+}
+
 const sizeOk = (n) => Number.isSafeInteger(n) && n > 0;
 
 /**
@@ -166,7 +176,7 @@ export function masterFiles(db, stores, req, { allow = null, now = Date.now() } 
         // desktop's mark on a file the master may clear, and tell any device
         // what is stored here.
         if (!namedHere(db, f.store, f.hash)) return { refused: 'not_named' };
-        if (store.exists(f.hash)) return { have: true };
+        if (wholeHere(store, f.hash, f.size)) return { have: true };
         const room = allow?.({ store: f.store, hash: f.hash, size: f.size, device: req.device });
         if (room) return { refused: room };
         const from = settlePart(store, f.store, f.hash, f.size);
@@ -213,7 +223,7 @@ export function masterFilePut(db, stores, req, bytes, { allow = null } = {}) {
     const store = stores[s];
     // Named first, as above.
     if (!namedHere(db, s, hash)) return { refused: 'not_named' };
-    if (store.exists(hash)) return { stored: true };
+    if (wholeHere(store, hash, size)) return { stored: true };
     const room = allow?.({ store: s, hash, size, device: req.device });
     if (room) return { refused: room };
     let have = store.partSize(hash);

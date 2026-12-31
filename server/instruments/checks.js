@@ -7,7 +7,7 @@
 // stops the run; later ones report as not run.
 
 import { randomBytes } from 'node:crypto';
-import { gradeLocally, normalizeTyped, numericWindow } from '../answerFormats.js';
+import { gradeLocally, markingWindow, normalizeTyped, numericWindow } from '../answerFormats.js';
 import { sameOption } from '../questionOptions.js';
 import { binomialTail, clopperPearsonUpper, signTest } from './stats.js';
 import { CHECK, CONTRACT, LIMITS, finding, validateManifest, validateCode, instrumentVersion, buildPlan, nestingOf } from './contract.js';
@@ -131,7 +131,7 @@ export function numbersIn(text) {
  */
 export function showsKey(text, key, manifest) {
     if (manifest.input.kind !== 'numeric') return containsTokens(text, String(key));
-    const near = numericWindow(manifest.input.tolerance) + Math.abs(key) * 1e-12;
+    const near = markingWindow(key, manifest.input.tolerance) + Math.abs(key) * 1e-12;
     return numbersIn(text).some((n) => Math.abs(n - key) <= near);
 }
 
@@ -181,7 +181,6 @@ const printed = (text, unit) => {
  * first.
  */
 export function hintsIn(entries, manifest, field) {
-    const near = numericWindow(manifest.input.tolerance);
     const unit = String(manifest.input.unit ?? '').trim();
     const numbers = entries.map((e) => printed(field(e.item) ?? '', unit));
     const seen = new Map();
@@ -191,7 +190,7 @@ export function hintsIn(entries, manifest, field) {
     let first = null;
     entries.forEach((e, i) => {
         const key = Number(e.item.key);
-        const hint = numbers[i].find((n) => !label(n) && Math.abs(n - key) <= near + Math.abs(key) * 1e-12);
+        const hint = numbers[i].find((n) => !label(n) && Math.abs(n - key) <= markingWindow(key, manifest.input.tolerance) + Math.abs(key) * 1e-12);
         if (hint === undefined) return;
         seeds++;
         first ??= { entry: e, number: hint };
@@ -270,7 +269,7 @@ export function claimAllowance(manifest, claim) {
     const { min, max, tolerance } = manifest.input;
     const allowed = Math.max(CHECK.claimShareOfTolerance * tolerance, CHECK.claimFloorShare * (max - min));
     if (claim.value !== undefined) return { allowed, finer: false };
-    const reach = numericWindow(tolerance);
+    const reach = numericWindow(tolerance, Math.max(Math.abs(min), Math.abs(max)) || 1);
     return allowed <= reach ? { allowed, finer: false } : { allowed: reach, finer: true };
 }
 
@@ -293,19 +292,18 @@ export function guessersFor(manifest, items) {
         const { min, max, tolerance: tol } = manifest.input;
         const span = max - min;
         const keys = items.map((it) => it.key);
-        // A guess hits what the app's grader marks right: the tolerance plus
-        // its own slack, which on a range of tiny numbers can be most of the
-        // range (and then check 3 says so).
-        const reach = numericWindow(tol);
-        const within = (answer, key) => Math.abs(answer - key) <= reach;
+        // A guess hits what the app's grader marks right, a window of its own for each key.
+        const reachOf = (key) => markingWindow(key, tol);
+        const within = (answer, key) => Math.abs(answer - key) <= reachOf(key);
         const hitsOf = (answer) => keys.filter((k) => within(answer, k)).length;
-        add('uniform', keys.reduce((s, k) => s + (Math.min(max, k + reach) - Math.max(min, k - reach)) / span, 0));
-        // The best single answer: the window of width twice the reach that
-        // holds the most keys.
+        add('uniform', keys.reduce((s, k) => s + (Math.min(max, k + reachOf(k)) - Math.max(min, k - reachOf(k))) / span, 0));
+        // The best single answer: the place where the most windows overlap.
         const sorted = [...keys].sort((x, y) => x - y);
+        const starts = keys.map((k) => k - reachOf(k)).sort((x, y) => x - y);
+        const ends = keys.map((k) => k + reachOf(k)).sort((x, y) => x - y);
         let best = 0;
-        for (let i = 0, j = 0; i < sorted.length; i++) {
-            while (sorted[i] - sorted[j] > 2 * reach) j++;
+        for (let i = 0, j = 0; i < starts.length; i++) {
+            while (ends[j] < starts[i]) j++;
             best = Math.max(best, i - j + 1);
         }
         add('best constant', best);
