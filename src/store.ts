@@ -1819,8 +1819,14 @@ function emptiedBy(before: Node[], after: Node[], parentId: number | null): Empt
     return top ? { id: top.id, title: top.title, parent_id: top.parent_id ?? null } : null;
 }
 
-/** The outline after a write that went through. A read that fails now must not say the write did. */
-const reread = (get: () => { refreshNodes: () => Promise<void> }) => get().refreshNodes().catch(() => undefined);
+/** The outline could not be read after a write: it is read when the computer answers again (`readAgain`). */
+let outlineMissed = false;
+
+/** The outline after a write that went through. A read that fails now must not say the write did: it is asked for again. */
+const reread = (read: () => Promise<void>) => read().catch(() => {
+    outlineMissed = true;
+    void confirmUnreachable().then(gone => (gone ? undefined : refreshCourse())).catch(() => undefined);
+});
 
 /** Nodes, then the plan figures and the dashboard the course's shape feeds. */
 export async function refreshCourse() {
@@ -3893,7 +3899,7 @@ export const useStore = create<AppState>((set, get) => ({
         const toast = createdToast(nodeData);
         try {
             const created = await api.createNode({ ...nodeData, project_id: projectId });
-            await reread(get);
+            await reread(get().refreshNodes);
             get().addToast('success', i18n.t(toast));
             return created;
         } catch (e: any) {
@@ -3923,7 +3929,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
         // Written: a refetch that fails now must not say the wrap failed.
         set({ wrapAsk: null });
-        await refreshCourse().catch(() => undefined);
+        await reread(refreshCourse);
         get().addToast('success', ask.topic.parent_id == null ? i18n.t('Phase created') : i18n.t('Section created'));
         const moved = ask.move == null ? undefined : before.find(n => n.id === ask.move);
         if (moved && wrapped.removed?.[0]) offerUndoMove(moved, wrapped.removed[0], wrapped.container.id);
@@ -3942,7 +3948,7 @@ export const useStore = create<AppState>((set, get) => ({
                 void api.getCheckpointFacts(id).then(f => { if (!fromDevice(f)) computerSaid(id, f, at); }).catch(() => { /* then it is as proven as it was */ });
             }
             rememberNodeText(id, updates);
-            await reread(get);
+            await reread(get().refreshNodes);
             const projectId = get().currentProjectId;
             if (projectId) {
                 const project = get().projects.find(p => p.id === projectId);
@@ -3980,7 +3986,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             await api.updateNode(id, { status: 'skipped' });
             computerSaid(id, { nodeStatus: 'skipped' });
-            await reread(get);
+            await reread(get().refreshNodes);
             const projectId = get().currentProjectId;
             if (projectId) {
                 const project = get().projects.find(p => p.id === projectId);
@@ -4003,7 +4009,7 @@ export const useStore = create<AppState>((set, get) => ({
             const { removed } = await api.deleteNode(id);
             // Drop the deleted node from the URL/selection if it was open.
             if (selectedId === id) get().selectNode(null);
-            await refreshCourse().catch(() => undefined);
+            await reread(refreshCourse);
             if (!removed) {
                 get().addToast('success', i18n.t('"{{title}}" deleted', { title }));
                 return;
@@ -4079,6 +4085,7 @@ export const useStore = create<AppState>((set, get) => ({
         const nodes = await api.getNodes(projectId);
         if (get().currentProjectId !== projectId) return;
         fromHere.nodes = fromDevice(nodes);
+        outlineMissed = false;
         const tree = buildTree(nodes);
         const before = new Set(get().nodes.map(n => n.id));
         set({ nodes, tree });
@@ -4718,7 +4725,8 @@ async function readAgain(): Promise<void> {
     void (async () => {
         await checksSent;
         // It counts answers too: while some wait it stays, and is read once they are sent, above.
-        if (fromHere.nodes && !answersToSend()) await getState().refreshNodes();
+        if (outlineMissed) await refreshCourse();
+        else if (fromHere.nodes && !answersToSend()) await getState().refreshNodes();
         const open = getState().selectedNodeId;
         if (open != null && fromDevice(getState().resources)) await getState().loadResources(open);
     })().catch(() => { /* the same */ });

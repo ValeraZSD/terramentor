@@ -602,6 +602,22 @@ for (const [name, call, wire] of [
         else check(`${name}: control, a refused write still says so`, errors.length === 1, JSON.stringify(errors));
     }
 }
+for (const gone of [false, true]) {
+    const s = freshStore();
+    let there = !gone, reads = 0;
+    s.window.fetch = async () => { if (!there) throw new TypeError('Synthetic no answer'); return new Response('{}', { headers: { 'content-type': 'application/json' } }); };
+    s.window.AbortController = AbortController;
+    s.api.updateNode = async () => ({ success: true });
+    s.api.getNodes = async () => { if (!reads++) throw new TypeError('Synthetic no answer'); return [{ ...node(11, 7), title: 'Renamed' }]; };
+    s.useStore.setState({ currentProjectId: 7, projects: [{ id: 7, name: 'c' }], nodes: [node(11, 7)], loadPaceData: async () => { }, loadDashboard: async () => { }, loadProjects: async () => { } });
+    await s.get().updateNode(11, { title: 'Renamed' }); await settle();
+    if (gone) {
+        check('no computer: the outline is not asked for while it is away', reads === 1, `${reads} read(s)`);
+        there = true;
+        await new Promise(r => setTimeout(r, 2300)); await settle();
+    }
+    check(`${gone ? '… and is read once it answers again' : 'one read lost: the outline is asked for again'}`, reads === 2 && s.get().nodes[0].title === 'Renamed', `${reads} read(s), ${s.get().nodes[0].title}`);
+}
 
 // ---------------------------------------------------------------------------
 // addToast(type, message, details?) — the two update setters had the first two
