@@ -18,7 +18,7 @@ import { getProjectLanguage, languageDirective, languageDirectiveForResponse, le
 // call — provider, model id, operation, duration, how much came back — never
 // the prompt or the answer.
 import { logActivity, failureFacts } from './activityLog.js';
-import { formatAuthoring, normalizeTyped, readPieces, FORM_FLAG_RULE } from './answerFormats.js';
+import { formatAuthoring, readPieces, FORM_FLAG_RULE } from './answerFormats.js';
 import { markedByKey } from './answerTokens.js';
 import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
 import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageLine } from './promptContext.js';

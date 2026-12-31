@@ -12,9 +12,13 @@
  *
  * Adding a format = one entry here, one input component on the client.
  */
-import { normalizeChoice, sanitizeExplanation, LATEX_NR_COMMANDS } from './agentic.js';
+import { optionMeant, sanitizeExplanation, LATEX_NR_COMMANDS } from './agentic.js';
 import { sameOption } from './questionOptions.js';
-import { markedNumber } from './typedNumber.js';
+import { numberIsRight, parseNumber, toleranceOf } from './typedNumber.js';
+import { normalizeTyped, picksKey, sameSigns, sameTyped } from './typedAnswer.js';
+
+export { defaultTolerance, numericWindow, parseNumber, statedTolerance, toleranceOf } from './typedNumber.js';
+export { normalizeTyped, picksKey, sameTyped } from './typedAnswer.js';
 
 const text = (v) => (typeof v === 'string' ? v.trim() : '');
 
@@ -103,47 +107,17 @@ function decodeTemplateNewlines(s) {
     return s.split(/(\$\$?[^$]*\$\$?)/).map((bit, i) => (i % 2 ? bit : bit.replace(/\\r\\n|\\[nr][a-zA-Z]*/g, rowBreak))).join('');
 }
 
-const closedMatch = (q, answer) => text(answer).toLowerCase() === text(q.correct_answer).toLowerCase();
+const closedMatch = (q, answer) => picksKey(q.options, q.correct_answer, answer);
 
-/**
- * How far a numeric answer may be from its key and still be right: the
- * tolerance plus a hair of slack for binary floating point (0.1 + 0.2 is not
- * 0.3, and a difference of exactly the tolerance must still pass). Exported
- * so the instrument checks score blind guesses by the same window.
- */
-export function numericWindow(tolerance) {
-    return tolerance * (1 + 1e-9) + 1e-12;
+/** Is a typed answer the key or one of the author's declared variants (`sameTyped`)? */
+export function typedIsRight(question, answer) {
+    return [question?.correct_answer, ...(Array.isArray(question?.accept) ? question.accept : [])]
+        .some(written => sameTyped(written, answer));
 }
 
 /**
- * One typed answer, reduced to what is graded: spelling, and only spelling.
- *
- * Folds:
- *  * **Case.** A gap at a sentence start is capitalised and the learner cannot
- *     know which the key was.
- *  * **Punctuation, by DELETION, not substitution**, so `don't` and `dont` are
- *     one answer, as are `e-mail` and `email`.
- *  *  **Runs of whitespace.**
- *
- * It does NOT fold diacritics (`één` is not `een`); a genuine spelling variant
- * is listed in `accept`.
- *
- * NFC first: a combining acute and a precomposed `é` differ to `===`, and which
- * arrives depends on the keyboard.
- */
-export function normalizeTyped(value) {
-    return String(value ?? '')
-        .normalize('NFC')
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\s]+/gu, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-}
-
-/**
- * Every spelling a `fill_in` question accepts, normalised — the key and the
- * author's declared variants. Exported because the client mirrors the grader
- * and `answer-format-gates.mjs` runs both against one table.
+ * Every spelling a `fill_in` question accepts, by its words alone
+ * (`normalizeTyped`): the key and the author's declared variants.
  */
 export function acceptedAnswers(question) {
     const all = [question?.correct_answer, ...(Array.isArray(question?.accept) ? question.accept : [])];
@@ -254,7 +228,8 @@ export function spellingSlipOf(question, answer) {
         const key = normalizeTyped(w);
         if (!key) continue;
         const keyWords = key.split(' ');
-        if (keyWords.length === words.length && keyWords.every((k, i) => isSlipOf(words[i], k))) {
+        // A sign left out or changed is no slip of the hand: x > ten is not x < ten.
+        if (keyWords.length === words.length && keyWords.every((k, i) => isSlipOf(words[i], k)) && sameSigns(w, answer)) {
             return String(w).trim();
         }
     }
@@ -281,88 +256,6 @@ export function readFormFlag(raw) {
 
 /** How many alternative spellings one question may declare. */
 export const MAX_ACCEPTED_ANSWERS = 8;
-
-/** "3.0 × 10^8", "3.0 x 10**8" — how a physics answer is written outside a programming language. */
-const SCIENTIFIC = /[×x*]\s*10\s*(?:\^|\*\*)?\s*([-+]?\d+)/i;
-
-/**
- * Read a number as a stored KEY writes it, or null. What a learner types is read by
- * `typedNumber` (typedNumber.js), which knows more ways to write one; this stays as it
- * is, so no stored key changes its value. Generous about NOTATION, strict about VALUE:
- *
- *  *  **A decimal comma.** `,` and `.` are both decimal points.
- *  * **Grouped digits.** A space, apostrophe or underscore between two digits only
- *     groups them.
- *  * **Both separators, or one twice.** The LAST separator is the decimal point and the
- *     rest group; one repeated separator groups. A single separator is the decimal
- *     point.
- *  * **A typed unit.** The unit is displayed beside the box and never graded, so a
- *     trailing remainder is ignored and only the number in front is judged.
- *
- * A simple fraction (`3/4`) is read as one.
- */
-export function parseNumber(value) {
-    let s = String(value ?? '').trim();
-    if (!s) return null;
-    // "≈ 9.8", "= 9.8", "$5" — approximation marks, a stray equals and a leading
-    // currency symbol are packaging around the number, not part of it.
-    s = s.replace(/^[=~≈≃]+\s*/, '').replace(/^[$€£¥]\s*/, '').trim();
-    // Fold "× 10^8" into an exponent before the separator rules touch anything.
-    const sci = s.match(SCIENTIFIC);
-    if (sci) s = `${s.slice(0, sci.index).trim()}e${sci[1]}`;
-    // Grouping characters, repeatedly: one pass only reaches every other gap in
-    // "1 000 000". (No lookbehind — this logic is mirrored in TypeScript and
-    // shipped to browsers that did not all have it.)
-    let prev;
-    do { prev = s; s = s.replace(/(\d)[\s'’_](\d)/g, '$1$2'); } while (s !== prev);
-
-    const dots = s.split('.').length - 1;
-    const commas = s.split(',').length - 1;
-    if (dots && commas) {
-        const dec = Math.max(s.lastIndexOf('.'), s.lastIndexOf(','));
-        s = s.slice(0, dec).replace(/[.,]/g, '') + '.' + s.slice(dec + 1);
-    } else if (commas > 1) s = s.replace(/,/g, '');
-    else if (dots > 1) s = s.replace(/\./g, '');
-    else if (commas === 1) s = s.replace(',', '.');
-
-    const frac = s.match(/^([-+]?(?:\d+\.?\d*|\.\d+))\s*\/\s*((?:\d+\.?\d*|\.\d+))$/);
-    if (frac) {
-        const denominator = Number(frac[2]);
-        if (!denominator) return null;
-        const n = Number(frac[1]) / denominator;
-        return Number.isFinite(n) ? n : null;
-    }
-
-    const m = s.match(/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/);
-    if (!m) return null;
-    const n = Number(m[0]);
-    return Number.isFinite(n) ? n : null;
-}
-
-/**
- * Tolerance when none is given: half a unit in the last place the key was
- * WRITTEN to ("9.81" means 9.805…9.815). `40` gets ±0.5, `1.5e3` gets ±50.
- */
-export function defaultTolerance(written) {
-    const s = text(written).replace(/\s+/g, '');
-    if (parseNumber(s) === null) return 0;
-    const sci = s.match(/[eE]([-+]?\d+)$|[×x*]10(?:\^|\*\*)?([-+]?\d+)$/);
-    const exponent = sci ? Number(sci[1] ?? sci[2]) : 0;
-    const mantissa = sci ? s.slice(0, sci.index) : s;
-    const decimals = mantissa.match(/[.,](\d+)/);
-    return 0.5 * Math.pow(10, exponent - (decimals ? decimals[1].length : 0));
-}
-
-/**
- * The tolerance a question states, NaN when it states none. `Number(null)`,
- * `Number('  ')` and `Number(false)` are all 0: a "none given" must read as
- * missing, or it becomes an exact-match tolerance of 0.
- */
-export function statedTolerance(raw) {
-    if (typeof raw === 'number') return raw;
-    if (typeof raw === 'string' && raw.trim() !== '') return Number(raw);
-    return NaN;
-}
 
 /**
  * A fence tag that is a VISUAL, not a language the learner could write. The
@@ -605,10 +498,8 @@ export const ANSWER_FORMATS = {
             if (opts.length < 2) return null; // degenerate MCQ — ungradeable
             let correct = raw.correct_answer;
             if (!opts.includes(correct)) {
-                const target = normalizeChoice(correct);
-                const match = opts.find(o => normalizeChoice(o) === target);
-                if (!match) return null; // can't identify the key — drop, never guess A
-                correct = match;
+                correct = optionMeant(opts, correct);
+                if (correct === null) return null; // can't identify the key — drop, never guess A
             }
             // Resolve "the first option" / "option B" against the text they point
             // at, and cut any self-arguing tail — BEFORE the shuffle, while the
@@ -665,8 +556,8 @@ export const ANSWER_FORMATS = {
      * 'ai'`, so it costs a model call and cannot sit on a saved quiz, which
      * must reach a verdict with no model.
      *
-     * It grades `normalizeTyped` equality against the key or any `accept`
-     * variant: spelling only. An answer that could be phrased several ways is a
+     * It grades `sameTyped` against the key or any `accept` variant: spelling,
+     * and the signs that make another answer. An answer that could be phrased several ways is a
      * `short_answer`.
      */
     fill_in: {
@@ -677,7 +568,7 @@ export const ANSWER_FORMATS = {
         grading: 'local',
         authoring: {
             shape: '{"question": "... ___ ...", "type": "fill_in", "correct_answer": "<the answer, written exactly>", "accept": ["<another answer that is equally correct>"], "explanation": "..."}',
-            rule: `A question answered by TYPING a short answer that has ONE definite written form — the missing word in a sentence, the form of a verb, the article, the term for a definition, the translation of a single word, the sentence that was dictated. Mark a gap in the sentence with "___". "correct_answer" is that answer ALONE, written exactly as it should be: no quotation marks, no "the answer is", no alternatives inside it. "accept" lists any OTHER answer that is equally correct — a synonym, a second admissible spelling, a word order that is also right — because a learner who was right and was marked wrong stops trusting the whole course; leave it out when there genuinely is only one. Capitals and punctuation are NOT graded and spelling IS. Never use this when the answer is something the learner could correctly phrase several ways, or when it is a number: those are "short_answer" and "numeric". ${FORM_FLAG_RULE}`,
+            rule: `A question answered by TYPING a short answer that has ONE definite written form — the missing word in a sentence, the form of a verb, the article, the term for a definition, the translation of a single word, the sentence that was dictated. Mark a gap in the sentence with "___". "correct_answer" is that answer ALONE, written exactly as it should be: no quotation marks, no "the answer is", no alternatives inside it. "accept" lists any OTHER answer that is equally correct — a synonym, a second admissible spelling, a word order that is also right — because a learner who was right and was marked wrong stops trusting the whole course; leave it out when there genuinely is only one. Capitals and punctuation are NOT graded; spelling IS, and so is a sign that changes the answer (a minus, <, ^). Never use this when the answer is something the learner could correctly phrase several ways, or when it is a number: those are "short_answer" and "numeric". ${FORM_FLAG_RULE}`,
         },
         normalize(raw) {
             const key = text(raw.correct_answer);
@@ -690,15 +581,14 @@ export const ANSWER_FORMATS = {
                 explanation: sanitizeExplanation(text(raw.explanation)),
             };
             if (Array.isArray(raw.accept)) {
-                const seen = [normalizeTyped(key)];
+                const seen = [key];
                 const accept = [];
                 for (const variant of raw.accept) {
                     const written = text(variant);
-                    const norm = normalizeTyped(written);
                     // A variant that grades the same as the key already counts;
                     // keeping it would only pad the key's margin ("also: Het").
-                    if (!norm || seen.includes(norm)) continue;
-                    seen.push(norm);
+                    if (!normalizeTyped(written) || seen.some(s => sameTyped(s, written))) continue;
+                    seen.push(written);
                     accept.push(written);
                     if (accept.length >= MAX_ACCEPTED_ANSWERS) break;
                 }
@@ -708,9 +598,7 @@ export const ANSWER_FORMATS = {
             return out;
         },
         grade(q, answer, { forgiveSpelling = false } = {}) {
-            const given = normalizeTyped(answer);
-            if (!given) return false;
-            if (acceptedAnswers(q).includes(given)) return true;
+            if (typedIsRight(q, answer)) return true;
             return forgiveSpelling && spellingSlipOf(q, answer) !== null;
         },
     },
@@ -750,20 +638,11 @@ export const ANSWER_FORMATS = {
             // order of magnitude) falls back to the key's own precision rather
             // than failing the question — an unanswerable card measures nothing,
             // and this one is still gradeable.
-            // `statedTolerance` reads a model's "none given" as missing.
-            const stated = statedTolerance(raw.tolerance);
-            const honest = Number.isFinite(stated) && stated >= 0
-                && (key === 0 || stated <= Math.abs(key) * 0.5);
-            out.tolerance = honest ? stated : defaultTolerance(written);
+            out.tolerance = toleranceOf(written, raw.tolerance);
             return out;
         },
         grade(q, answer) {
-            const key = parseNumber(q.correct_answer);
-            const given = markedNumber(answer, q.correct_answer, key);
-            if (given === null || key === null) return false;
-            const stated = statedTolerance(q.tolerance);
-            const tol = Number.isFinite(stated) && stated >= 0 ? stated : defaultTolerance(q.correct_answer);
-            return Math.abs(given - key) <= numericWindow(tol);
+            return numberIsRight(answer, q.correct_answer, q.tolerance);
         },
     },
 
@@ -1019,8 +898,7 @@ export function hasUsableKey(q) {
     switch (q.type) {
         case 'multiple_choice': {
             const opts = Array.isArray(q.options) ? q.options.filter(o => text(o)) : [];
-            const k = text(key).toLowerCase();
-            return opts.length >= 2 && !!k && opts.some(o => text(o).toLowerCase() === k);
+            return opts.length >= 2 && !!text(key) && opts.some(o => picksKey(opts, key, o));
         }
         case 'true_false':
             return /^(true|false)$/i.test(text(String(key ?? '')));

@@ -7,7 +7,7 @@
 // (`answer_log.measures`, server/answerLog.js). Nothing here decides a
 // verdict: the graders do that (server/answerFormats.js).
 
-import { parseNumber, readPieces } from './answerFormats.js';
+import { parseNumber, picksKey, readPieces } from './answerFormats.js';
 import { markedNumber } from './typedNumber.js';
 
 const text = (v) => (v == null ? '' : String(v));
@@ -35,8 +35,8 @@ const BY_FORMAT = {
     multiple_choice(q, response) {
         const options = Array.isArray(q.options) ? q.options : [];
         return {
-            chose: options.findIndex(o => norm(o) === norm(response)),
-            key: options.findIndex(o => norm(o) === norm(q.correct_answer)),
+            chose: options.findIndex(o => picksKey(options, o, response)),
+            key: options.findIndex(o => picksKey(options, q.correct_answer, o)),
         };
     },
     true_false(_q, response) {

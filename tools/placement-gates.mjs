@@ -33,7 +33,7 @@ const { default: db } = await import(B + 'database.js');
 const {
     leafSequence, probeCandidates, selectProbeTargets, computeSeeds, priorFromAnswer,
     createProbe, setProbeQuestions, recordProbeAnswer, finishProbe, discardProbe,
-    probeAvailability, getProbe, withdrawPlacement, applyProbeSeeds,
+    probeAvailability, getProbe, withdrawPlacement, applyProbeSeeds, answerProbeQuestion,
     PLACEMENT_CEILING, PLACEMENT_MIN_PRIOR, DIRECT_PRIOR, PROPAGATION_DISCOUNT,
     MAX_PROBE_QUESTIONS, MIN_PROBE_CANDIDATES,
 } = await import(B + 'placement.js');
@@ -439,6 +439,28 @@ console.log('\n--- "Not now" is per project, and reversible ---');
     check('a damaged row reads as nothing dismissed, never a throw', !isPlacementDismissed(102));
     setPlacementDismissed(103, true);
     check('...and the next write repairs it', isPlacementDismissed(103));
+}
+
+{
+    // "2.5" and "3.5" are two answers, not "5" twice behind an enumerator.
+    const close = mkProject('Close options');
+    const closePhase = mkNode(close, 'Only', null, 0);
+    for (let i = 0; i < 4; i++) mkNode(close, `t${i}`, closePhase, i);
+    const p = createProbe(close, { limit: 4 });
+    const rows = [
+        { options: ['3.5', '2.5', '4.5'], picked: '2.5', right: false },
+        { options: ['MW', 'mW', 'kW'], picked: 'mW', right: false },
+        { options: ['3.5', '2.5', '4.5'], picked: '3.5', right: true },
+        { options: ['MW', 'mW', 'kW'], picked: 'MW', right: true },
+    ];
+    setProbeQuestions(p.id, p.targets.map((t, i) => ({
+        node_id: t.node_id, seq: t.seq, type: 'multiple_choice',
+        question: `Which one? ${i}`, options: rows[i].options, correct_answer: rows[i].options[0], explanation: 'because',
+    })));
+    for (const [i, { options, picked, right }] of rows.entries()) {
+        const said = await answerProbeQuestion(p.id, i, picked);
+        check(`"${picked}" is ${right ? 'right' : 'wrong'} where the key is "${options[0]}"`, said.correct === right, JSON.stringify(said));
+    }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

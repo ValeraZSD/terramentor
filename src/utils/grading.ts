@@ -2,10 +2,10 @@ import { api } from '../api';
 import { QuizQuestion } from '../types';
 import { useStore } from '../store';
 import {
-    formatOf, parseSequence, parseNumber, defaultTolerance, normalizeTyped, acceptedAnswers, spellingSlipOf,
-    readPieces, arrangementsOf, foldPiece, formTested,
+    formatOf, parseSequence, typedIsRight, spellingSlipOf, readPieces, arrangementsOf, foldPiece, formTested,
 } from '../components/answer/formats';
-import { markedNumber } from '../../server/typedNumber.js';
+import { numberIsRight } from '../../server/typedNumber.js';
+import { normalizeTyped, picksKey, sameTyped } from '../../server/typedAnswer.js';
 import { testsToGradeBy, runnableLanguage } from '../runner/languages';
 import { runVerdict } from '../runner/verdict';
 import { loadRunner } from '../runner/load';
@@ -111,24 +111,13 @@ export function gradeLocally(
             && a.every((p, i) => typeof given[i] === 'string' && foldPiece(given[i]) === foldPiece(p)));
     }
     if (question.type === 'fill_in') {
-        const given = normalizeTyped(answer);
-        // An empty box is not an accidental match against an empty key: a key
-        // with nothing gradeable in it never survives normalisation.
-        if (!given) return false;
-        if (acceptedAnswers(question).includes(given)) return true;
+        if (typedIsRight(question, answer)) return true;
         return !!forgiveSpelling && spellingSlipOf(question, answer) !== null;
     }
     if (question.type === 'numeric') {
-        const key = parseNumber(question.correct_answer);
-        const given = markedNumber(answer, question.correct_answer, key);
-        if (given === null || key === null) return false;
-        const stated = Number(question.tolerance);
-        const tol = Number.isFinite(stated) && stated >= 0 ? stated : defaultTolerance(question.correct_answer);
-        // The same hair of slack the server allows: 0.1 + 0.2 is not 0.3, and a
-        // difference of exactly the tolerance must still pass.
-        return Math.abs(given - key) <= tol * (1 + 1e-9) + 1e-12;
+        return numberIsRight(answer, question.correct_answer, question.tolerance);
     }
-    return norm(answer) === norm(question.correct_answer);
+    return picksKey(question.options, question.correct_answer, answer);
 }
 
 /**
@@ -198,7 +187,7 @@ export async function gradeAnswer(
         // On a form task every letter counts, but capitals and punctuation
         // only when the task is about them, which a bare comparison cannot
         // tell: the server's fallback leaves both out the same way.
-        const same = form ? normalizeTyped(answer) === normalizeTyped(question.correct_answer) : norm(answer) === norm(question.correct_answer);
+        const same = form ? sameTyped(question.correct_answer, answer) : norm(answer) === norm(question.correct_answer);
         const refused = (err as { data?: { modelPermission?: boolean } } | null)?.data?.modelPermission === true;
         return { correct: same, answer, gradedBy: 'fallback', explanation: question.explanation, ...(refused ? { refusal: (err as Error).message } : {}) };
     }

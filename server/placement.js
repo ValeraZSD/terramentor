@@ -36,11 +36,11 @@ import { measureAnswer } from './answerMeasures.js';
 import { layTopicDates } from './scheduling.js';
 import { AI_PROMPTS, aiProvenanceFields, questionSource, generateResponse, checkAnswerWithAI, graderUnreached } from './ai.js';
 import { nodeContext } from './promptContext.js';
-import { parseQuestionReply, normalizeChoice, sanitizeExplanation } from './agentic.js';
+import { parseQuestionReply, normalizeChoice, optionMeant, sanitizeExplanation } from './agentic.js';
 import { questionDefects, verifyQuestion } from './feedQuality.js';
 import { getProjectLanguage, getNodeLanguage } from './language.js';
 import { isUnverified, settleFormFlag } from './questionTrust.js';
-import { formTested, readFormFlag } from './answerFormats.js';
+import { formTested, picksKey, readFormFlag } from './answerFormats.js';
 import { KeyedError } from './clientError.js';
 
 // An unfinished probe seeds only what it measured.
@@ -633,9 +633,8 @@ function normalizeProbeQuestion(raw, type, nodeId = null) {
         if (opts.length < 2) return null;
         q.options = opts;
         if (!opts.includes(q.correct_answer)) {
-            const target = normalizeChoice(q.correct_answer);
-            const match = opts.find(o => normalizeChoice(o) === target);
-            if (!match) return null;              // cannot identify the key — drop, never guess
+            const match = optionMeant(opts, q.correct_answer);
+            if (match === null) return null;      // cannot identify the key — drop, never guess
             q.correct_answer = match;
         }
         // Before the shuffle, while the model's own ordering still holds.
@@ -785,7 +784,11 @@ export async function answerProbeQuestion(probeId, questionIndex, userAnswer, { 
     let correct = false;
     let explanation = q.explanation || '';
     if (q.type === 'multiple_choice') {
-        correct = normalizeChoice(userAnswer) === normalizeChoice(q.correct_answer);
+        // A picked option is compared as it stands: with its "2." taken for an
+        // enumerator, 2.5 and 3.5 were one answer.
+        correct = (q.options ?? []).includes(userAnswer)
+            ? picksKey(q.options, q.correct_answer, userAnswer)
+            : normalizeChoice(userAnswer) === normalizeChoice(q.correct_answer);
     } else {
         const testsForm = formTested(q);
         const graded = await checkAnswerWithAI(q.question, q.correct_answer, String(userAnswer ?? ''), {

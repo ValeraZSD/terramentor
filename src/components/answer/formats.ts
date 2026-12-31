@@ -1,6 +1,12 @@
 import type { QuizQuestion } from '../../types';
 import { k } from '../../i18n';
 import { isRtl } from '../../utils/direction';
+import { parseNumber } from '../../../server/typedNumber.js';
+import { normalizeTyped, picksKey, sameSigns, sameTyped } from '../../../server/typedAnswer.js';
+
+// One copy for both sides: how a number and a typed text are read and marked.
+export { defaultTolerance, parseNumber } from '../../../server/typedNumber.js';
+export { normalizeTyped, picksKey, sameTyped } from '../../../server/typedAnswer.js';
 
 /**
  * The answer formats, as the CLIENT knows them — the mirror of
@@ -186,26 +192,13 @@ export function answerAsText(question: Pick<QuizQuestion, 'type' | 'template'>, 
     return stored;
 }
 
-/**
- * One typed answer, reduced to the thing that is actually being graded —
- * letters, digits and word boundaries, so spelling and only spelling.
- *
- * The mirror of `normalizeTyped` in `server/answerFormats.js`, which carries
- * the reasoning for every fold (case, all punctuation by DELETION so `don't`
- * and `dont` are one answer, whitespace runs, NFC; never diacritics).
- * `answer-format-gates.mjs` runs both against one table, because this side
- * grades the feed and the quiz while the server grades the placement probe.
- */
-export function normalizeTyped(value: string | null | undefined): string {
-    return String(value ?? '')
-        .normalize('NFC')
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\s]+/gu, '')
-        .replace(/\s+/g, ' ')
-        .trim();
+/** Is a typed answer the key or one of its `accept` variants? */
+export function typedIsRight(question: Pick<QuizQuestion, 'correct_answer' | 'accept'>, answer: string): boolean {
+    return [question?.correct_answer, ...(Array.isArray(question?.accept) ? question.accept : [])]
+        .some(written => sameTyped(written, answer));
 }
 
-/** Every spelling a `fill_in` question accepts, normalised: the key and `accept`. */
+/** Every spelling a `fill_in` question accepts, by its words alone: the key and `accept`. */
 export function acceptedAnswers(question: Pick<QuizQuestion, 'correct_answer' | 'accept'>): string[] {
     const all = [question?.correct_answer, ...(Array.isArray(question?.accept) ? question.accept : [])];
     const out: string[] = [];
@@ -289,7 +282,7 @@ export function spellingSlipOf(question: Pick<QuizQuestion, 'type' | 'correct_an
         const key = normalizeTyped(w);
         if (!key) continue;
         const keyWords = key.split(' ');
-        if (keyWords.length === words.length && keyWords.every((k, i) => isSlipOf(words[i], k))) {
+        if (keyWords.length === words.length && keyWords.every((k, i) => isSlipOf(words[i], k)) && sameSigns(w, answer)) {
             return String(w).trim();
         }
     }
@@ -303,53 +296,6 @@ export function spellingSlipOf(question: Pick<QuizQuestion, 'type' | 'correct_an
  */
 export function correctVerdict(question: Pick<QuizQuestion, 'type' | 'correct_answer' | 'accept'>, answer: string): string {
     return spellingSlipOf(question, answer) !== null ? k("Correct, with a spelling slip") : k("Correct");
-}
-
-/** "3.0 × 10^8", "3.0 x 10**8" — how a physics answer is written outside a programming language. */
-const SCIENTIFIC = /[×x*]\s*10\s*(?:\^|\*\*)?\s*([-+]?\d+)/i;
-
-/**
- * Read a number as a stored key writes it, or null. What a learner types is
- * read by `typedNumber` (server/typedNumber.js, which both sides import).
- *
- * The mirror of `parseNumber` in `server/answerFormats.js` — that file carries
- * the reasoning for every rule here, and `answer-format-gates.mjs` runs both
- * against one table, because `0,5` must mean the same number on both.
- *
- * Deliberately no lookbehind: this ships to browsers, and Safari only grew it
- * in 16.4 — a regex the parser cannot compile takes the whole bundle down, not
- * just this question.
- */
-export function parseNumber(value: string | number | null | undefined): number | null {
-    let s = String(value ?? '').trim();
-    if (!s) return null;
-    s = s.replace(/^[=~≈≃]+\s*/, '').replace(/^[$€£¥]\s*/, '').trim();
-    const sci = s.match(SCIENTIFIC);
-    if (sci) s = `${s.slice(0, sci.index).trim()}e${sci[1]}`;
-    let prev: string;
-    do { prev = s; s = s.replace(/(\d)[\s'’_](\d)/g, '$1$2'); } while (s !== prev);
-
-    const dots = s.split('.').length - 1;
-    const commas = s.split(',').length - 1;
-    if (dots && commas) {
-        const dec = Math.max(s.lastIndexOf('.'), s.lastIndexOf(','));
-        s = s.slice(0, dec).replace(/[.,]/g, '') + '.' + s.slice(dec + 1);
-    } else if (commas > 1) s = s.replace(/,/g, '');
-    else if (dots > 1) s = s.replace(/\./g, '');
-    else if (commas === 1) s = s.replace(',', '.');
-
-    const frac = s.match(/^([-+]?(?:\d+\.?\d*|\.\d+))\s*\/\s*((?:\d+\.?\d*|\.\d+))$/);
-    if (frac) {
-        const denominator = Number(frac[2]);
-        if (!denominator) return null;
-        const n = Number(frac[1]) / denominator;
-        return Number.isFinite(n) ? n : null;
-    }
-
-    const m = s.match(/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/);
-    if (!m) return null;
-    const n = Number(m[0]);
-    return Number.isFinite(n) ? n : null;
 }
 
 const SUPERSCRIPT: Record<string, string> = {
@@ -369,21 +315,6 @@ const SUPERSCRIPT: Record<string, string> = {
 export function prettyUnit(unit: string | null | undefined): string {
     return String(unit ?? '').replace(/\^\(?([-+]?\d+)\)?/g,
         (_, digits: string) => [...digits].map(c => SUPERSCRIPT[c] ?? c).join(''));
-}
-
-/**
- * Half a unit in the last place the key was written to — the mirror of
- * `defaultTolerance` in `server/answerFormats.js`, used when a question carries
- * no tolerance of its own.
- */
-export function defaultTolerance(written: string | number | null | undefined): number {
-    const s = String(written ?? '').replace(/\s+/g, '');
-    if (parseNumber(s) === null) return 0;
-    const sci = s.match(/[eE]([-+]?\d+)$|[×x*]10(?:\^|\*\*)?([-+]?\d+)$/);
-    const exponent = sci ? Number(sci[1] ?? sci[2]) : 0;
-    const mantissa = sci ? s.slice(0, sci.index) : s;
-    const decimals = mantissa.match(/[.,](\d+)/);
-    return 0.5 * Math.pow(10, exponent - (decimals ? decimals[1].length : 0));
 }
 
 /**
@@ -460,8 +391,7 @@ export function hasUsableKey(q: Partial<QuizQuestion> | null | undefined): boole
     switch (q.type) {
         case 'multiple_choice': {
             const opts = Array.isArray(q.options) ? q.options.filter(o => str(o)) : [];
-            const k = str(key).toLowerCase();
-            return opts.length >= 2 && !!k && opts.some(o => str(o).toLowerCase() === k);
+            return opts.length >= 2 && !!str(key) && opts.some(o => picksKey(opts, key, o));
         }
         case 'true_false':
             return /^(true|false)$/i.test(String(key ?? '').trim());

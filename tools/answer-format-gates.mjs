@@ -46,7 +46,7 @@ const B = new URL('../server/', import.meta.url).href;
 const {
     ANSWER_FORMATS, FORMAT_IDS, GUESS_BY_FORMAT, normalizeQuestionFormat, gradeLocally, formatAuthoring,
     codeLanguageIn, countsProcedure, sameCode, parseNumber, defaultTolerance,
-    normalizeTyped, acceptedAnswers, MAX_ACCEPTED_ANSWERS, servedInKeyOrder, ASSEMBLE_LIMITS,
+    normalizeTyped, acceptedAnswers, hasUsableKey, MAX_ACCEPTED_ANSWERS, servedInKeyOrder, ASSEMBLE_LIMITS,
 } = await import(B + 'answerFormats.js');
 const { parseObjectResponse } = await import(B + 'agentic.js');
 const { normalizeFeedQuestion } = await import(B + 'feed.js');
@@ -146,6 +146,15 @@ const NOTATIONS = [
     ['abc', null, 'words are not a number'],
     ['', null, 'nor is nothing'],
     ['1/0', null, 'nor is a division by zero'],
+    ['3×10⁸', 3e8, 'raised digits are the exponent, not decoration'],
+    ['3.0 × 10^−8', 3e-8, '…and so is a typeset minus'],
+    ['6.02·10²³', 6.02e23, '…after a raised dot too'],
+    ['10^-3', 0.001, 'a power of ten is not 10'],
+    ['−5', -5, 'a typeset minus is a minus'],
+    ['3 1/2', 3.5, 'a mixed number is not 31/2'],
+    ['3½', 3.5, '…nor 3'],
+    ['2^3', null, 'a power left to work out is no key: neither 2 nor 23'],
+    ['1,250', 1.25, 'a key with two readings keeps the one it was always marked by'],
 ];
 for (const [written, expected, why] of NOTATIONS) {
     const s = parseNumber(written);
@@ -164,7 +173,10 @@ for (const [written, shown] of UNITS) {
 check('prettifying a unit never changes the graded value',
     gradeLocally({ type: 'numeric', correct_answer: '-5.0', unit: 'm/s^2', tolerance: 0.1 }, '-5') === true);
 
-const TOLERANCES = [['9.81', 0.005], ['40', 0.5], ['0.00450', 0.000005], ['1.5e3', 50], ['0', 0.5]];
+const TOLERANCES = [['9.81', 0.005], ['40', 0.5], ['0.00450', 0.000005], ['1.5e3', 50], ['0', 0.5], ['3.0 × 10^−8', 5e-10], ['3×10⁸', 5e7], ['2/3', 0.005], ['1/30', 0.0005]];
+for (const exact of ['3/2', '1/4', '7/8', '10^-3']) {
+    check(`with no tolerance stated, ${exact} is exact`, defaultTolerance(exact) === 0 && client.defaultTolerance(exact) === 0, `${defaultTolerance(exact)}`);
+}
 for (const [written, expected] of TOLERANCES) {
     check(`with no tolerance stated, ${written} means ±${expected} (half a unit in its last place)`,
         Math.abs(defaultTolerance(written) - expected) < expected * 1e-9
@@ -312,6 +324,7 @@ const AGREE = [
     [{ type: 'numeric', correct_answer: '3.0e8', tolerance: 1e6 }, '2.99 × 10^8'],
     [{ type: 'multiple_choice', correct_answer: 'Paris' }, ' paris '],
     [{ type: 'true_false', correct_answer: 'True' }, 'true'],
+    [{ type: 'numeric', correct_answer: '9.81', tolerance: null }, '9.812'],
 ];
 for (const [q, answer] of AGREE) {
     const server = gradeLocally(q, answer);
@@ -319,6 +332,40 @@ for (const [q, answer] of AGREE) {
     check(`client and server agree on ${JSON.stringify(answer)} against ${q.correct_answer}${q.tolerance === undefined ? ' (no tolerance stated)' : ''}`,
         server === clientVerdict, `server ${server}, client ${clientVerdict}`);
 }
+
+// ---------------------------------------------------------------------------
+section('the same verdict on both sides, on a question as it is stored');
+
+// `tolerance` as an older question carries it: half a unit in the last decimal
+// of the digits in front, which for a key read whole is the wrong distance.
+const n = (correct_answer, tolerance) => ({ type: 'numeric', correct_answer, tolerance });
+const genes = { type: 'multiple_choice', options: ['AA', 'Aa', 'aa'], correct_answer: 'aa' };
+const power = { type: 'multiple_choice', options: ['5 mW', '5 MW', '5 kW'], correct_answer: '5 MW' };
+const STORED = [
+    [n('3×10⁸', 0.5), '3e8', true], [n('3×10⁸', 0.5), '300000000', true], [n('3×10⁸', 0.5), '3', false], [n('3×10⁸', 0.5), '3×10⁸', true],
+    [n('3.0 × 10^−8', 0.05), '3e-8', true], [n('3.0 × 10^−8', 0.05), '0', false], [n('3.0 × 10^−8', 0.05), '3', false],
+    [n('10^-3', 0.5), '0.001', true], [n('10^-3', 0.5), '10', false],
+    [n('3/2', 0.5), '1.5', true], [n('3/2', 0.5), '3/2', true], [n('3/2', 0.5), '1', false], [n('3/2', 0.5), '2', false],
+    [n('2/3', 0.5), '0.67', true], [n('2/3', 0.5), '0.6', false], [n('1/4', undefined), '0', false],
+    [n('3 1/2', 0.5), '3.5', true], [n('3 1/2', 0.5), '15.5', false],
+    // What the author stated stands.
+    [n('3/2', 0.1), '1.45', true], [n('19.6', 0.5), '20', true], [n('3.0e8', 1e6), '2.99e8', true],
+    [genes, 'aa', true], [genes, 'AA', false], [genes, 'Aa', false], [power, '5 MW', true], [power, '5 mW', false],
+    // A capital that decides nothing is still forgiven.
+    [{ type: 'multiple_choice', options: ['Paris', 'Rome'], correct_answer: 'paris' }, 'Paris', true],
+];
+for (const [q, typed, expected] of STORED) {
+    const verdicts = [gradeLocally(q, typed), gradeLocallyClient(q, typed)];
+    check(`${JSON.stringify(typed)} for ${q.correct_answer}${q.options ? ` among ${q.options.join(', ')}` : ` (stored ±${q.tolerance})`} is ${expected ? 'right' : 'wrong'}`,
+        verdicts.every(v => v === expected), verdicts.join());
+}
+check('a key that fits two options only by its capitals is no key, on both sides',
+    hasUsableKey({ ...genes, options: ['AA', 'aa'], correct_answer: 'aA' }) === false
+    && client.hasUsableKey({ ...genes, options: ['AA', 'aa'], correct_answer: 'aA' }) === false && hasUsableKey(genes) && client.hasUsableKey(genes));
+const meant = (options, correct_answer) => normalizeQuestionFormat({ question: 'Which?', type: 'multiple_choice', options, correct_answer, explanation: 'x' })?.correct_answer ?? null;
+check('a loosely written key names the option with its capitals', meant(['5 mW', '5 MW'], 'B) 5 MW.') === '5 MW');
+check('…a decimal is no enumerator', meant(['2.5', '3.5'], '3.5.') === '3.5', String(meant(['2.5', '3.5'], '3.5.')));
+check('…and a key that could be either is dropped', meant(['5 mW', '5 MW'], '5 mw') === null);
 
 // ---------------------------------------------------------------------------
 section('numeric: a number typed the ordinary way');
@@ -393,7 +440,7 @@ for (const [why, text, style, course, said] of [
 ]) check(why, saidOf(text, style, course) === said, saidOf(text, style, course));
 box.setNumberPreference(POINT);
 check('an answer marked before this reading, with another verdict, is left alone',
-    box.markedReading({ ...ask, correct_answer: '3.5' }, '3 1/2', false, '.').state === 'plain' && box.markedReading({ ...ask, correct_answer: '3 1/2' }, '3 1/2', true, '.').state === 'plain'
+    box.markedReading({ ...ask, correct_answer: '3.5' }, '3 1/2', false, '.').state === 'plain' && box.markedReading({ ...ask, correct_answer: '3 or 4' }, '3 or 4', true, '.').state === 'plain'
     && box.markedReading({ ...ask, correct_answer: '7' }, '3 1/2', false, '.').state === 'read');
 {
     await box.boot();
@@ -457,6 +504,42 @@ const TYPED = [
     ['gewerk', 'gewerkt', false, 'a missing letter is a spelling mistake'],
     ['', 'om', false, 'an empty box answers nothing'],
     ['   ', 'om', false, '…nor does a box of spaces'],
+    // A sign that makes another answer is graded.
+    ['3', '-3', false, 'a minus left out is another number'],
+    ['+3', '-3', false, '…and so is a plus'],
+    ['−3', '-3', true, 'a typeset minus is the same minus'],
+    ['3', '+3', true, 'a plus in front of a number says nothing'],
+    ['x < 2', 'x > 2', false, 'a relation reversed'],
+    ['x>2', 'x > 2', true, 'spacing around a sign is typography'],
+    ['x >= 2', 'x ≥ 2', true, 'a relation as a keyboard has it'],
+    ['x > 2', 'x ≥ 2', false, '…is not the strict one'],
+    ['10^3', '10^-3', false, 'an exponent with its minus left out'],
+    ['10⁻³', '10^-3', true, 'raised digits'],
+    ['103', '10^3', false, 'a power is not the digits side by side'],
+    ['x2', 'x²', true, 'a square typed without its caret'],
+    ['x+2', 'x-2', false, 'the wrong operator'],
+    ['x-2', 'x - 2', true, 'the right one, closed up'],
+    ['0,5', '0.5', true, 'a decimal comma'],
+    ['05', '0.5', false, 'a decimal mark left out'],
+    ['450', '4,50', false, '…of a price'],
+    ['1250', '1,250', true, 'a mark that may only part thousands'],
+    ['10.30', '10:30', true, 'a clock time either way'],
+    ['12', '1/2', false, 'a fraction bar left out'],
+    ['Na', 'Na+', false, 'a charge left out'],
+    ['Ca2+', 'Ca²⁺', true, 'a charge typed on one line'],
+    ['Cl+', 'Cl-', false, 'the wrong charge'],
+    ['H2O', 'H₂O', true, 'a lowered digit'],
+    ['C', 'C#', false, 'a sharp is part of the name'],
+    ['A ∩ B', 'A ∪ B', false, 'any other mathematical sign'],
+    ['कताब', 'किताब', false, 'a vowel sign is a letter in Hindi'],
+    ['كتاب', 'كِتاب', true, 'a vowel mark in Arabic may be left out'],
+    // And what looks like a sign in ordinary words is not.
+    ['covid19', 'COVID-19', true, 'a hyphen inside a name'],
+    ['t', '-t', true, 'the dash before an ending'],
+    ['ctrl-c', 'Ctrl+C', true, 'two keys pressed together'],
+    ['strong', '<strong>', true, 'the brackets around a tag'],
+    ['31/12/2026', '31-12-2026', true, 'a date, whatever parts it'],
+    ['its', "it's", true, 'an apostrophe'],
 ];
 for (const [typed, key, expected, why] of TYPED) {
     const q = { type: 'fill_in', correct_answer: key };
@@ -492,6 +575,8 @@ const fill = normalizeQuestionFormat(rawFill);
 check('a sound gap normalises', fill?.correct_answer === 'om');
 check('a variant that grades the same as the key is dropped, not stored twice',
     JSON.stringify(fill?.accept) === JSON.stringify(['omstreeks']), JSON.stringify(fill?.accept));
+check('a variant that differs by a sign is kept: it is another answer',
+    JSON.stringify(normalizeQuestionFormat({ ...rawFill, correct_answer: '3', accept: ['-3', '+3'] })?.accept) === JSON.stringify(['-3']));
 check('a key with nothing gradeable in it is refused, never served',
     normalizeQuestionFormat({ ...rawFill, correct_answer: '...' }) === null);
 check('…and so is an empty one', normalizeQuestionFormat({ ...rawFill, correct_answer: '   ' }) === null);
@@ -1099,7 +1184,6 @@ section('A stored key the grader cannot read is never served');
 // The normalisers keep broken keys out of anything this app writes; a stored
 // row can still carry one (an import, a hand edit, an older rule). Both graders
 // mark such a key WRONG, so it must be skipped, never asked.
-const { hasUsableKey } = await import(B + 'answerFormats.js');
 const keyTable = [
     [{ type: 'multiple_choice', options: ['a', 'b', 'c'], correct_answer: 'b' }, true],
     [{ type: 'multiple_choice', options: ['a', 'b', 'c'], correct_answer: 'B ' }, true],

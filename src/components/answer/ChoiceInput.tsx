@@ -7,12 +7,12 @@ import { useTranslation } from 'react-i18next';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { choiceColumns, visualLength } from './choiceLayout';
+import { picksKey } from './formats';
 import { useStore } from '../../store';
 import { DOUBLE_PRESS_MS } from '../../hooks/useConfirmPress';
 import { usePointerVerb } from '../../utils/platform';
 import { ownDirection } from '../../utils/direction';
 
-const norm = (s: string) => s.toLowerCase().trim();
 
 /** Past this, an option is prose and gets a row of its own. */
 const COMPACT_CHARS = 32;
@@ -75,7 +75,7 @@ export default function ChoiceInput({ question, value, onChange, onCommit, disab
         && options.every(o => visualLength(o) <= COMPACT_CHARS);
     const tiled = columns > 1 || cssTwoUp;
 
-    const keyOf = (option: string) => !!result && norm(option) === norm(question.correct_answer);
+    const keyOf = (option: string) => !!result && picksKey(options, question.correct_answer, option);
     const missOf = (option: string) => !!result && !keyOf(option) && option === result.answer;
 
     const paint = (option: string) => {

@@ -25,7 +25,7 @@ import db from './database.js';
 import { masteryCheckTarget } from './today.js';
 import { drawForCheck } from './questionLog.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
-import { formTested, gradeLocally, hasUsableKey, normalizeCodeTests, normalizeTyped } from './answerFormats.js';
+import { formTested, gradeLocally, hasUsableKey, normalizeCodeTests, sameTyped } from './answerFormats.js';
 import { getNodeLanguage } from './language.js';
 import { missedOf, missedText, shownAnswer, shownKey } from './checkFeedback.js';
 import { checkAnswerWithAI, graderUnreached } from './ai.js';
@@ -188,8 +188,8 @@ async function gradeOne(q, raw, { form = false, forgiveSpelling = false, nodeId 
     } catch {
         // A form task: every letter counts, capitals and punctuation do not,
         // as in checkAnswerWithAI's own fallback. Only a match is a verdict.
-        const norm = (s) => testsForm ? normalizeTyped(s) : String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
-        return norm(answer) === norm(q.correct_answer)
+        const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+        return (testsForm ? sameTyped(q.correct_answer, answer) : norm(answer) === norm(q.correct_answer))
             ? { correct: true, answer, explanation: text(q.explanation) }
             : { correct: false, unmarked: true, answer, explanation: '' };
     }
