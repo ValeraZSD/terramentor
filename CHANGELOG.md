@@ -4,7 +4,7 @@ Every release up to 1.5.0 is one line. From 1.6.0 on, a release opens with its b
 on its line, then a short list of highlights, then one paragraph naming everything.
 Versions are [semantic](https://semver.org/). Git tags start at 1.0.0; the entries before it are dated history.
 
-## [2.0.0] - 2026-12-31
+## [2.0.0] - 2027-01-01
 
 **Your library on every computer and in any browser, talk with your tutor, and study on your phone while the computer is off.**
 
