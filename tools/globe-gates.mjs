@@ -837,8 +837,8 @@ console.log('\n--- the sea and the land\'s lines');
         stdin: {
             contents: `export * from './src/components/atlas/globeSea.ts';
 export { courseFill, accentHue, GLOBE_PALEST } from './src/components/atlas/atlasColors.ts';
-export { groundOf } from './src/components/atlas/cityLook.ts';
-export { regionNamesShown } from './src/components/atlas/atlasSettings.ts';
+export { groundOf, mixCss } from './src/components/atlas/cityLook.ts';
+export { regionNamesShown, replayHushes } from './src/components/atlas/atlasSettings.ts';
 export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
             resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts',
         },
@@ -970,16 +970,16 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
     check('…and the pre-fix ground and zoom fade did not (the control)', oldDrawnWorst < S.SEA_LAND_CONTRAST,
         oldDrawnWorst.toFixed(3));
 
-    // The names switch is about a traced course; with none, names always show.
-    check('region names show with no course traced, whatever the switch says',
-        S.regionNamesShown(false, false) && S.regionNamesShown(true, false));
-    check('…and the switch still hides them over a traced course',
-        !S.regionNamesShown(false, true) && S.regionNamesShown(true, true));
+    check('region names show with no course traced, whatever the switch says, and the switch hides them over a traced one',
+        [[false, false], [true, false], [true, true]].every(a => S.regionNamesShown(...a)) && !S.regionNamesShown(false, true));
+    check('a replay hushes the other names while it runs and on its last topic, not when it is paused or over',
+        S.replayHushes(3, 9, true) && S.replayHushes(9, 9, false) && !S.replayHushes(3, 9, false) && !S.replayHushes(null, 9, true));
     check('the sea keeps the tint\'s HUE — its volume and lightness are what move', hueKept);
     check('a green page + a green accent is parted',
         ratio(lum(S.terraSea({ dark: false, tint: '#caf2d9', untinted: SURF.light.untinted })),
             lum(S.courseFill(S.accentHue('#047857'), 0, false))) >= S.SEA_LAND_CONTRAST - 1e-3);
-    // The names rule is only a rule if the map asks it, with its trace.
+    check('one colour turns into another: the first at the start, the second at the end, neither half way',
+        [0, 0.5, 1].map(t => S.mixCss('rgb(192, 86, 30)', 'rgb(47, 111, 208)', t)).map(c => ['rgb(192, 86, 30)', 'rgb(47, 111, 208)'].indexOf(c)).join() === '0,-1,1');
     check('GlobeMap.tsx decides its names through regionNamesShown(…, !!tracing)',
         /regionNamesShown\(\s*\w+,\s*!!tracing\s*\)/.test(readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8')));
     check('a border shows ≥1.3:1 on the palest land, every accent, both modes',

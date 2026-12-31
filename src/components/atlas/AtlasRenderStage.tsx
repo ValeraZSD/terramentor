@@ -263,6 +263,7 @@ export default function AtlasRenderStage({
         dark, themeTint, accent, colorMode, hues,
         trace,
         journeyStep: step,
+        playing: replay.playing,
         pace,
         regionNames: settings.regionNames,
         capture,

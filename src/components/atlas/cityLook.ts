@@ -126,6 +126,9 @@ function toCss([L, a, b]: Lab): string {
 const parse = (css: string): Rgb => (css.match(/\d+/g) ?? ['0', '0', '0']).slice(0, 3).map(Number) as Rgb;
 const mix = (p: Lab, q: Lab, t: number): Lab => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
 
+/** One colour on its way to another, as even in the middle as at the ends. */
+export const mixCss = (from: string, to: string, t: number): string => toCss(mix(toLab(parse(from)), toLab(parse(to)), t));
+
 export interface GroundTopic { id: number; projectId: number; /** 0 untouched, 0.5 under way, 1 done. */ share: number }
 export interface Ground { country: string; cities: Map<number, string> }
 

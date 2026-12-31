@@ -324,3 +324,5 @@ Wikimedia Commons keeps its author's licence and credit, and text a model wrote 
 under your model provider's terms and your country's copyright law. You may say a course was made
 with Terramentor; you may not sell it as an official Terramentor course or use the name and logo as
 its brand ([TRADEMARKS.md](TRADEMARKS.md)).
+
+This project is tested with BrowserStack.
