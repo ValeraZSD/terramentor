@@ -260,7 +260,7 @@ export function judge(manifest, item, answer, { widen = false } = {}) {
         const x = numberIn(answer);
         if (x === null) return { right: false, value: null };
         const range = manifest.input.max - manifest.input.min;
-        const window = Math.max(numericWindow(manifest.input.tolerance), widen ? MODEL_CHECK.widenShare * range : 0);
+        const window = Math.max(numericWindow(manifest.input.tolerance, Number(item.key) || 1), widen ? MODEL_CHECK.widenShare * range : 0);
         return { right: Math.abs(x - Number(item.key)) <= window, value: x };
     }
     return { right: gradeLocally(questionOf(manifest, item), String(answer ?? '')) === true, value: null };
