@@ -499,7 +499,8 @@ export function createSyncDriver(deps) {
                 amend({ sent: true });
                 const done = await master.replace(deviceId(db), s.choiceMaster);
                 if (done?.refused) { backup.drop(); amend({ sent: false }); s.paused = done; return; }
-                backup.keep();
+                // The copy stays, as promised before a first sync, and pushes no older one
+                // out: this library is still here, and they may be of others.
                 s.choiceMaster = typeof done?.master === 'string' ? done.master : null;
             } catch (err) {
                 backup.drop();
