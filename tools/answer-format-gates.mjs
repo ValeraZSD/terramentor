@@ -186,9 +186,7 @@ check('prettifying a unit never changes the graded value',
     gradeLocally({ type: 'numeric', correct_answer: '-5.0', unit: 'm/s^2', tolerance: 0.1 }, '-5') === true);
 
 const TOLERANCES = [['9.81', 0.005], ['40', 0.5], ['0.00450', 0.000005], ['1.5e3', 50], ['0', 0.5], ['3.0 × 10^−8', 5e-10], ['3×10⁸', 5e7], ['2/3', 0.005], ['1/30', 0.0005], ['10/3', 0.05], ['50/3', 0.05], ['1000/7', 0.5]];
-for (const exact of ['3/2', '1/4', '7/8', '10^-3']) {
-    check(`with no tolerance stated, ${exact} is exact`, defaultTolerance(exact) === 0 && client.defaultTolerance(exact) === 0, `${defaultTolerance(exact)}`);
-}
+for (const exact of ['3/2', '1/4', '7/8', '10^-3']) check(`with no tolerance stated, ${exact} is exact`, defaultTolerance(exact) === 0 && client.defaultTolerance(exact) === 0, `${defaultTolerance(exact)}`);
 for (const [written, expected] of TOLERANCES) {
     check(`with no tolerance stated, ${written} means ±${expected} (half a unit in its last place)`,
         Math.abs(defaultTolerance(written) - expected) < expected * 1e-9
@@ -530,8 +528,7 @@ const TYPED = [
         ],
         ['punctuation inside ordinary words',
             ['col.legi', 'col·legi'], ['parallel', 'paral·lel'], ['Lehrerinnen', 'Lehrer*innen'], ['the cell wall', 'the **cell** wall'], ['ed', '-ed'],
-            ['e/en', '-e/-en'], ['-s', 's'], ['covid19', 'COVID-19'], ['t', '-t'], ['ctrl-c', 'Ctrl+C'], ['strong', '<strong>'], ['31/12/2026', '31-12-2026'],
-            ['its', "it's"]
+            ['e/en', '-e/-en'], ['-s', 's'], ['covid19', 'COVID-19'], ['t', '-t'], ['ctrl-c', 'Ctrl+C'], ['strong', '<strong>'], ['31/12/2026', '31-12-2026'], ['its', "it's"]
         ],
         ['the minus of a unit typed without its caret', ['m s-1', 'm s^-1'], ['mol dm-3', 'mol dm⁻³'], ['s-1', 's^-1']],
         ['the dot between two units', ['Nm/s', 'N·m/s'], ['N·m/s', 'Nm/s'], ['W/mK', 'W/(m·K)'], ['N-m', 'N·m'], ['kW-h', 'kW·h']],
@@ -548,8 +545,7 @@ const TYPED = [
         ['plus or minus, typed as two signs', ['+-x', '±x'], ['x = a +- b', 'x = a ± b'], ['+-√2', '±√2'], ['(-b +- sqrt(D))/2a', '(-b ± √D)/2a'], ['+/-(a+b)', '±(a+b)'], ['stam + t', 'stam +-t']],
         ['a minus inside brackets', ['f(−2)', 'f(-2)'], ['sin -x', 'sin(-x)'], ['books', 'book(-s)'], ['2 - (-3)', '2-(-3)']],
         ['an arrow to the left', ['A <- B', 'A ← B'], ['A B', 'A ← B'], ['A <-> B', 'A ↔ B']],
-        ['a sign of a full-width keyboard', ['x＝2', 'x = 2'], ['x＞2', 'x > 2'], ['1＋1', '1+1']],
-        ['a sign of a program', ['a&&b', 'a && b'], ['if(!x)', 'if (!x)'], ['QA', 'Q&A'], ['important', '!important'], ['Stop', 'Stop!'], ['||v||=5', '||v|| = 5']],
+        ['a sign of a full-width keyboard, or of a program', ['x＝2', 'x = 2'], ['x＞2', 'x > 2'], ['1＋1', '1+1'], ['a&&b', 'a && b'], ['if(!x)', 'if (!x)'], ['QA', 'Q&A'], ['important', '!important'], ['Stop', 'Stop!'], ['||v||=5', '||v|| = 5']],
         ['the dot under a letter of Hindi or Bengali', ['फिल्म', 'फ़िल्म'], ['लडका', 'लड़का'], ['বাডি', 'বাড়ি']],
         ['a dash, a slash or a space of the keyboard', ['1914—1918', '1914-1918'], ['na', 'n/a'], ['IO', 'I/O'], ['B +', 'B+'], ['kmh', 'km/h']],
     ].flatMap(([why, ...pairs]) => pairs.map(([typed, key]) => [typed, key, true, why])),
