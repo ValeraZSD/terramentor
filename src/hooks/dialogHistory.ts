@@ -49,7 +49,7 @@ let traversing = false;
 const STEP_DROPPED_MS = 10_000;
 let traverseTimer: ReturnType<typeof setTimeout> | null = null;
 /** The last move asked for meanwhile; it runs once the step has landed. */
-let nextMove: (() => void) | null = null;
+let nextMove: { run: () => void; rewrites: boolean } | null = null;
 let scheduled = false;
 let listening = false;
 
@@ -89,7 +89,7 @@ function reconcile() {
     if (traversing) return;
     const move = nextMove;
     nextMove = null;
-    move?.();
+    move?.run();
 }
 
 function matchMarks() {
@@ -216,10 +216,15 @@ export function dialogHistoryTraversing(dropped: () => void) {
     startTraversal(dropped);
 }
 
-/** While a step back is under way, keeps `move` until it has landed (the last
- *  one asked for wins) and returns true; false when nothing is under way. */
-export function afterHistoryStep(move: () => void): boolean {
-    if (!traversing) return false;
-    nextMove = move;
+/** While a step back is under way, keeps `run` until it has landed and returns
+ *  true; false when nothing is under way. The last move asked for wins, but one
+ *  that only `rewrites` the page's own address never takes a page's place. */
+export function afterHistoryStep(run: () => void, rewrites: boolean): boolean {
+    if (!traversing) {
+        // The step has landed, and what waited for it has yet to run: this is newer.
+        nextMove = null;
+        return false;
+    }
+    if (!rewrites || nextMove?.rewrites !== false) nextMove = { run, rewrites };
     return true;
 }

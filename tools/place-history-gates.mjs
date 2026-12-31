@@ -33,6 +33,8 @@
 //   6e. a dialog opened as soon as a step back has landed gets its Back entry;
 //   7. a move that carries router state (New course from a link) is pushed
 //      as asked;
+//   7b. of two moves asked for while a step back is on its way the learner's
+//      last page wins, not an address the app rewrites by itself;
 //   8. source: no screen calls react-router's `useNavigate` itself; they take
 //      `useAppNavigate`, the one that keeps the rule.
 //
@@ -274,6 +276,25 @@ const len7 = w.history.length;
 await link('/projects', { state: { create: true } });
 check('New course from a link: one new entry on Projects', w.history.length === len7 + 1 && at() === '/projects', { before: len7, after: w.history.length });
 check('the new entry carries the state the link asked for', w.history.state?.usr?.create === true, w.history.state);
+
+section('7b. two moves while a step back is on its way');
+const meanwhile = async (moves) => {
+    await tab('projects');
+    await set({ a: true }); await settle();
+    goDelay = 1300;
+    await set({ a: false }); await settle();
+    await moves();
+    await act(async () => { await new Promise(r => setTimeout(r, 3200)); });
+    await settle();
+    goDelay = 30;
+};
+await meanwhile(async () => { await tab('atlas'); await link('/projects?tab=all', { replace: true }); });
+check('an address the app rewrites by itself does not take its place', at() === '/atlas', at());
+await meanwhile(async () => {
+    await tab('atlas');
+    w.addEventListener('popstate', () => { useStore.getState().setView('settings'); }, { once: true });
+});
+check('one asked for just as the step lands is the newer one', at() === '/settings', at());
 
 section('8. no screen navigates around the rule');
 const offenders = [];

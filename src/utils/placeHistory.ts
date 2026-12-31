@@ -151,7 +151,7 @@ export function placeNavigate(navigate: NavigateFunction): NavigateFunction {
         if (typeof to === 'number') return navigate(to);
         // A step back is landing, to a page behind or over the entry of a
         // dialog or menu that closed: once it has.
-        if (afterHistoryStep(() => { go(to, options); })) return;
+        if (afterHistoryStep(() => { go(to, options); }, !!options?.replace)) return;
         // A move that carries state means something beyond its address
         // (open the New course window, came from the list): passed on as asked.
         if (!installed || (options && 'state' in options)) return navigate(to, options);
