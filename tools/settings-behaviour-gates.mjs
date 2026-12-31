@@ -1023,6 +1023,39 @@ section('SearXNG: leaving the address unchanged saves nothing and says nothing')
 }
 
 // ---------------------------------------------------------------------------
+section('a field still holding what was typed is saved when its screen goes');
+{
+    const sets = [];
+    const type = async (input, value) => { await act(async () => { input.focus(); }); await setInput(input, value); };
+    globalThis.__api = { setSetting: async (k, v) => { sets.push([k, v]); } };
+    globalThis.__setState({ addToast() { } });
+    const learning = () => h(LearningSettings, { active: true, snapshot: { ok: true, values: { decay_days: '30' } } });
+    const decayOf = (el) => [...el.querySelectorAll('label')].find((l) => /Days before a proven topic fades/.test(l.textContent))?.control;
+    await mounted('LearningSettings', learning, async (el) => { await flush(); await act(async () => { decayOf(el).focus(); }); });
+    await flush();
+    check('a number only stood in writes nothing', sets.length === 0, JSON.stringify(sets));
+    await mounted('LearningSettings', learning, async (el) => { await flush(); await type(decayOf(el), '45'); });
+    await flush();
+    check('a number typed when the screen goes is saved, once', JSON.stringify(sets) === '[["decay_days","45"]]', JSON.stringify(sets));
+
+    sets.length = 0;
+    const web = () => h(WebAnswersSection, { active: true, snapshot: { ok: true, values: { searxng_url: 'http://localhost:8080' } } });
+    const address = async (el) => {
+        await flush();
+        const find = () => el.querySelector('input[placeholder="http://localhost:8080"]');
+        if (!find()) await press(buttonNamed(el, /Advanced search/i));
+        return find();
+    };
+    await mounted('WebAnswersSection', web, async (el) => { const input = await address(el); await act(async () => { input.focus(); }); });
+    await flush();
+    check('an address only stood in writes nothing', sets.length === 0, JSON.stringify(sets));
+    await mounted('WebAnswersSection', web, async (el) => { await type(await address(el), 'http://search.lan:8080'); });
+    await flush();
+    check('an address typed when the screen goes is saved, once', JSON.stringify(sets.filter(([k]) => k === 'searxng_url')) === '[["searxng_url","http://search.lan:8080"]]', JSON.stringify(sets));
+    globalThis.__api = undefined;
+}
+
+// ---------------------------------------------------------------------------
 section('welcome: the "another hosted provider" card does not claim an OpenRouter library');
 {
     globalThis.__api = {

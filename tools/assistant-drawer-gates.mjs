@@ -47,7 +47,7 @@ const bundle = (await esbuild.build({
     stdin: {
         contents: `
             import { useStore } from './src/store'; import { useAboutYou } from './src/utils/aboutYou';
-            import AssistantDrawer from './src/components/AssistantDrawer';
+            import AssistantDrawer from './src/components/AssistantDrawer'; import { canReloadNow } from './src/utils/freshness';
             import * as overlays from './src/components/overlays';
             import * as talk from './src/components/talk/talk'; import TalkFloat from './src/components/talk/TalkFloat'; import { placeAt, spotAt } from './src/components/talk/floatPlace'; import { useInertPage } from './src/hooks/useInertPage'; import { useDialogFocus } from './src/hooks/useDialogFocus'; import TalkGuide from './src/components/talk/TalkGuide';
             import { MemoryRouter } from 'react-router-dom';
@@ -69,7 +69,7 @@ const bundle = (await esbuild.build({
                 act(() => root.render(createElement(MemoryRouter, null, createElement(Part))));
                 return root;
             };
-            window.__gate = { useStore, useAboutYou, mount, mountOverlay, mountTalk, TalkGuide, talk, useTalk: talk.useTalk, act, drawer, placeAt, spotAt,
+            window.__gate = { canReloadNow, useStore, useAboutYou, mount, mountOverlay, mountTalk, TalkGuide, talk, useTalk: talk.useTalk, act, drawer, placeAt, spotAt,
                 /** A card review, which has no Escape, and a dialog: each over the page and the assistant, with one button. */
                 Review: () => { const ref = useRef(null); useInertPage(true); useDialogFocus(true, ref); return createElement('div', { ref, tabIndex: -1, 'data-owns-keyboard': '' }, createElement('button', null, 'Flip')); },
                 Dialog: () => { const ref = useRef(null); useDialogFocus(true, ref, { onEscape: () => { window.__escaped = true; } }); return createElement('div', { ref, tabIndex: -1, role: 'dialog', 'aria-modal': 'true' }, createElement('button', null, 'First'), createElement('button', null, 'Last')); } };`,
@@ -1023,6 +1023,9 @@ section('a refused question stays in the log, and Try again sends it again witho
         ta.dispatchEvent(new p.w.Event('input', { bubbles: true }));
         await settle();
     });
+    // The caret is back in the page: nothing but the draft itself holds an update.
+    await p.act(async () => { ta.blur(); });
+    check('an app update waits for a draft typed and not sent', p.w.__gate.canReloadNow() === false);
     await p.fire(p.button(/^Try again/), 'click');
     const resent = p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url)).at(-1);
     const body = resent ? JSON.parse(resent.body) : {};

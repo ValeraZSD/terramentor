@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
+import { useSaveOnLeaving } from '../../hooks/useSaveOnLeaving';
 import { useStore } from '../../store';
 import { api } from '../../api';
 import { Trash2 } from 'lucide-react';
@@ -253,6 +254,11 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         searxngSkipBlurRef.current = true;
         field.blur();
     };
+
+    useSaveOnLeaving(() => {
+        void handleSearxngSave();
+        for (const p of Object.keys(searchKeyInputs) as SearchProvider[]) void handleSearchKeyBlur(p);
+    });
 
     const handleTestSearxng = async () => {
         if (!searxngUrl.trim()) {

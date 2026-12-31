@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
 import { valueSaver } from '../../utils/switchSaver';
+import { useSaveOnLeaving } from '../../hooks/useSaveOnLeaving';
 import { useStore } from '../../store';
 import { api } from '../../api';
 import { Lock } from 'lucide-react';
@@ -63,12 +64,16 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
     // settings are read again whenever the assistant changes one, and what that
     // brings must not land on top of it.
     const typing = useRef<{ field: string; from: string } | null>(null);
-    const field = (name: string, value: string, set: (v: string) => void, save: () => void) => ({
-        value,
-        onFocus: () => { typing.current = { field: name, from: value }; enteredWith.current = value; },
-        onChange: (e: ChangeEvent<HTMLInputElement>) => set(e.target.value),
-        onBlur: () => { typing.current = null; save(); },
-    });
+    const typed = useRef<Record<string, () => void>>({});
+    const field = (name: string, value: string, set: (v: string) => void, save: () => void) => {
+        typed.current[name] = save;
+        return {
+            value,
+            onFocus: () => { typing.current = { field: name, from: value }; enteredWith.current = value; },
+            onChange: (e: ChangeEvent<HTMLInputElement>) => set(e.target.value),
+            onBlur: () => { typing.current = null; save(); },
+        };
+    };
 
     // This tab's half of the one settings read (see settingsSnapshot.ts).
     useEffect(() => {
@@ -104,6 +109,11 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             addToast('error', tr("That wasn't saved"), e?.message);
         }
     };
+
+    useSaveOnLeaving(() => {
+        void handleProfileBlur();
+        if (typing.current) typed.current[typing.current.field]?.();
+    });
 
     const saveOffersLines = async (on: boolean) => {
         setOffersLines(on);

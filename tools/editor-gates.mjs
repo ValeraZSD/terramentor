@@ -78,7 +78,7 @@ const stubs = {
             (cb) => { g.__st.subs.add(cb); return () => g.__st.subs.delete(cb); },
             () => sel(g.__st.state));
         useStore.getState = () => g.__st.state;`,
-    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => globalThis.__api[name](...args) });`,
+    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => globalThis.__api[name](...args) }); export const newAttemptId = () => 'attempt'; export const setSignedOutHandler = () => { }; export const EVIDENCE_CHANGED = 'evidence';`,
     // The preview renders markdown; what matters here is the text it was given.
     'Markdown': `import { createElement } from 'react'; export default function Markdown({ content }) { return createElement('div', { 'data-markdown': '' }, content); }`,
 };
@@ -103,7 +103,9 @@ await esbuild.build({
     stdin: {
         contents: `
             export { default as MarkdownNotes } from '${from('MarkdownNotes')}';
-            export { default as ConfirmDialog } from './src/components/ConfirmDialog';`,
+            export { default as ConfirmDialog } from './src/components/ConfirmDialog';
+            export { default as AddTopicDialog } from './src/components/AddTopicDialog';
+            export { canReloadNow } from './src/utils/freshness';`,
         resolveDir: root,
         loader: 'tsx',
     },
@@ -116,7 +118,7 @@ await esbuild.build({
 });
 const React = require('react');
 const { createRoot } = require('react-dom/client');
-const { MarkdownNotes, ConfirmDialog } = require(out);
+const { MarkdownNotes, ConfirmDialog, AddTopicDialog, canReloadNow } = require(out);
 const h = React.createElement;
 const doc = window.document;
 const act = (fn) => React.act(fn);
@@ -287,7 +289,7 @@ press('S', { ctrlKey: true, shiftKey: true, code: 'KeyS' }, textarea());
 press('s', { ctrlKey: true, code: 'KeyS', repeat: true }, textarea());
 await flush();
 check('Ctrl+Shift+S and a held-down repeat save nothing', saves.length === 2 && !!textarea(), JSON.stringify(saves));
-act(() => notesRoot3.unmount());
+act(() => notesRoot3.unmount()); await flush(); // the draft left in it is saved
 
 section('Escape while an input method is composing belongs to the input method');
 {
@@ -350,6 +352,104 @@ section('a draft is kept when the same topic\'s text is read again and changed')
     await flush();
     check('another topic still resets the editor to its own text', !textarea() && /Topic 21/.test(host.textContent) && !/Draft for topic 20/.test(host.textContent), host.textContent.slice(0, 80));
     act(() => root6.unmount());
+}
+
+section('a draft whose editor is left is saved, and a refused one is there on the way back');
+{
+    const open = (nodeId, value = 'Stored text') => {
+        const r = createRoot(host);
+        act(() => r.render(h(React.Fragment, null, h(MarkdownNotes, { value, onChange() { }, onSave, label: 'My notes', nodeId }), h(ConfirmDialog))));
+        return r;
+    };
+    const leave = async (r) => { act(() => r.unmount()); await flush(); };
+    await flush();
+    saves = []; saveMode = 'sync';
+    let r = open(30);
+    await leave(r);
+    check('an editor left as it was writes nothing', saves.length === 0, JSON.stringify(saves));
+    r = open(30);
+    await startEditing('Typed, then another topic');
+    act(() => textarea().blur());
+    check('an app update waits while a draft is open', !canReloadNow());
+    await leave(r);
+    check('a draft left behind is written, once', JSON.stringify(saves) === '["Typed, then another topic"]', JSON.stringify(saves));
+    check('…and an update may go ahead', canReloadNow());
+    r = open(30, 'Typed, then another topic');
+    await flush();
+    check('…and the topic opened again reads as saved', !textarea(), textarea()?.value);
+    await leave(r);
+
+    for (const refused of ['throw', 'deferred']) {
+        saves = []; saveMode = refused;
+        r = open(31);
+        await startEditing(`Refused by ${refused}`);
+        await leave(r);
+        if (refused === 'deferred') { await act(async () => { pending?.(false); }); await flush(); }
+        const other = open(32);
+        await flush();
+        check(`${refused}: another topic does not show that draft`, !textarea(), textarea()?.value);
+        await leave(other);
+        r = open(31);
+        await flush();
+        check(`${refused}: the topic opened again holds the draft, in the editor`, textarea()?.value === `Refused by ${refused}`, textarea()?.value ?? 'editor closed');
+        check('…and says it was not saved', /not saved/i.test(host.querySelector('[role="alert"]')?.textContent ?? ''));
+        saveMode = 'sync';
+        click(buttonNamed(/Retry/));
+        await flush();
+        check('…and Retry writes it', saves.at(-1) === `Refused by ${refused}` && !textarea(), JSON.stringify(saves));
+        await leave(r);
+        r = open(31);
+        await flush();
+        check('…after which the topic opens on its stored text', !textarea(), textarea()?.value);
+        await leave(r);
+    }
+
+    // Left while its Save is still on the way: one write, and its refusal keeps the text.
+    saves = []; saveMode = 'deferred';
+    r = open(33);
+    await startEditing('Left mid-save');
+    click(buttonNamed(/Save/));
+    await leave(r);
+    check('leaving during a save is not a second write', saves.length === 1, JSON.stringify(saves));
+    await act(async () => { pending?.(false); });
+    await flush();
+    r = open(33);
+    await flush();
+    check('…and if it is refused the text is kept', textarea()?.value === 'Left mid-save', textarea()?.value ?? 'editor closed');
+    saveMode = 'sync';
+    click(buttonNamed(/Retry/));
+    await flush();
+    await leave(r);
+}
+
+section('"Add topic": one press adds one topic, and a refused one keeps its name');
+{
+    const asked = [];
+    let answer = null;
+    let closed = 0;
+    globalThis.__setState({
+        createNode: (data) => { asked.push(data); return new Promise((res) => { answer = res; }); },
+        openForNow() { },
+    });
+    const r = createRoot(host);
+    act(() => r.render(h(AddTopicDialog, { isOpen: true, onClose: () => { closed++; }, parentId: 5 })));
+    const nameBox = () => doc.querySelector('[role="dialog"] input');
+    type(nameBox(), 'Fractions');
+    press('Enter', { isComposing: true }, nameBox());
+    check('Enter that ends a composition adds nothing', asked.length === 0, `${asked.length} asked`);
+    press('Enter', {}, nameBox());
+    press('Enter', {}, nameBox());
+    check('Enter pressed twice adds one topic, under its section', JSON.stringify(asked) === '[{"title":"Fractions","parent_id":5}]', JSON.stringify(asked));
+    check('…and the dialog waits for the answer', closed === 0, `${closed} close(s)`);
+    await act(async () => { answer(null); });
+    await flush();
+    check('a refused add leaves the dialog open with the name in it', closed === 0 && nameBox()?.value === 'Fractions', `${closed} close(s), ${nameBox()?.value}`);
+    press('Enter', {}, nameBox());
+    check('…from which it can be sent again', asked.length === 2, `${asked.length} asked`);
+    await act(async () => { answer({ id: 77 }); });
+    await flush();
+    check('an added topic closes it and empties the box', closed === 1 && nameBox()?.value === '', `${closed} close(s), ${nameBox()?.value}`);
+    act(() => r.unmount());
 }
 
 section('the word count counts words in languages written without spaces');

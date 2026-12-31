@@ -804,7 +804,12 @@ section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit ke
         globalThis.IS_REACT_ACT_ENVIRONMENT = false;
         save();
         await settle();
+        // The emptied address is sent as the page closes, and answered.
         await s.close();
+        await settle();
+        check('…and it is sent when the page closes', s.puts.at(-1) === '', JSON.stringify(s.puts));
+        save();
+        await settle();
     }
 
     // Settings opened while B is out; the learner empties the field before
