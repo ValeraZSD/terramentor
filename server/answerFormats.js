@@ -17,7 +17,7 @@ import { sameOption } from './questionOptions.js';
 import { numberIsRight, parseNumber, toleranceOf } from './typedNumber.js';
 import { normalizeTyped, picksKey, sameSigns, sameTyped } from './typedAnswer.js';
 
-export { defaultTolerance, numericWindow, parseNumber, statedTolerance, toleranceOf } from './typedNumber.js';
+export { defaultTolerance, markingWindow, numericWindow, parseNumber, statedTolerance, toleranceOf } from './typedNumber.js';
 export { normalizeTyped, picksKey, sameTyped } from './typedAnswer.js';
 
 const text = (v) => (typeof v === 'string' ? v.trim() : '');

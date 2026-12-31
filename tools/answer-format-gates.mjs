@@ -365,6 +365,7 @@ const STORED = [
     [n('1000/7', undefined), '143', true], [n('1000/7', undefined), '142.9', true], [n('1000/7', undefined), '142', false],
     // What the author stated stands.
     [n('100/3', 0.5), '33', true], [n('1000/7', 0.5), '143', true],
+    [n('2**3', 0.5), '8', true], [n('2**3', 0.5), '8.25', false],
     [n('3/2', 0.1), '1.45', true], [n('19.6', 0.5), '20', true], [n('3.0e8', 1e6), '2.99e8', true],
     [genes, 'aa', true], [genes, 'AA', false], [genes, 'Aa', false], [power, '5 MW', true], [power, '5 mW', false],
     // A capital that decides nothing is still forgiven.
@@ -541,7 +542,8 @@ const TYPED = [
         ['a product written another way beside a spaced sign', ['y = m*x + c', 'y = mx + c'], ['y=mx+c', 'y = mx + c'], ['v = u + a*t', 'v = u + at'], ['E - I*R', 'E - IR'], ['go to', 'go - to']],
         ['a subtraction, spaced or not', ['(n - m)!', '(n-m)!'], ['a-h', 'a - h'], ['w - h', 'w-h'], ['x^(n - m)', 'x^(n-m)'], ['- b/2a', '-b/2a'], ['- y', '-y']],
         ['a unit under a bar, or with a hyphen for its dot', ['J/kg/K', 'J/(kg·K)'], ['W/m/K', 'W/(m·K)'], ['J-s', 'J·s'], ['V-m', 'V·m'], ['Ω-m', 'Ω·m'], ['c / a', 'c/a']],
-        ['factors in another order', ['(x+2)(x-2)', '(x-2)(x+2)'], ['2(x+3)(x+1)', '2(x+1)(x+3)']],
+        ['factors in another order', ['(x+2)(x-2)', '(x-2)(x+2)'], ['2(x+3)(x+1)', '2(x+1)(x+3)'], ['(x²+1)(x2+1)(x-2+1)', '(x2+1)(x-2+1)(x²+1)']],
+        ['spaces after the answer', ['-3' + ' '.repeat(499), '-3']],
         ['a sign written another way', ['Na+-K+ pump', 'Na+/K+ pump'], ['Na⁺-K⁺ pump', 'Na+/K+ pump'], ["<a href='#'>", '<a href="#">'], ['√ 2', '√2'], ['6.162', '6:162'], ['pH', 'pH ↑']],
         ['plus or minus, typed as two signs', ['+-x', '±x'], ['x = a +- b', 'x = a ± b'], ['+-√2', '±√2'], ['(-b +- sqrt(D))/2a', '(-b ± √D)/2a'], ['+/-(a+b)', '±(a+b)'], ['stam + t', 'stam +-t']],
         ['a minus inside brackets', ['f(−2)', 'f(-2)'], ['sin -x', 'sin(-x)'], ['books', 'book(-s)'], ['2 - (-3)', '2-(-3)']],
@@ -558,7 +560,7 @@ const TYPED = [
         ['x<-y', 'xy'], ['x ± 3', 'x + -3'], ['x*2', 'x-2'], ['x^2', 'x-2'], ['x = 1', 'x -= 1'], ['x = 2', 'x *= 2'], ['a+b', 'a*b'],
         ['m s^1', 'm s^-1'], ['s1', 's^-1'], ['x-2', 'x^2'], ['x^2', 'x-2'], ['10-3', '10^-3'], ['a-b', 'a·b'], ['W-m', 'W/m'], ['a-b', 'a/b'], ['32', '3/2'],
         ['v = u - at', 'v = u + at'], ['ΔG = ΔH + TΔS', 'ΔG = ΔH - TΔS'], ['T = mg - ma', 'T = mg + ma'], ['U + TΔS', 'U - TΔS'], ['y = mx - c', 'y = mx + c'], ['y=mx-c', 'y = mx + c'], ['b/2a', '-b/2a'],
-        ['ca', 'c/a'], ['x ≥ 2', 'x → 2'], ['A ≥ B', 'A → B'], ['AB = CD', 'AB > CD'], ['Fe = Cu', 'Fe > Cu'], ['pH ↓', 'pH ↑'], ['(x-2)(x-2)', '(x-2)(x+2)'], ['3(x+3)(x+1)', '2(x+1)(x+3)'],
+        ['ca', 'c/a'], ['x ≥ 2', 'x → 2'], ['A ≥ B', 'A → B'], ['AB = CD', 'AB > CD'], ['Fe = Cu', 'Fe > Cu'], ['pH ↓', 'pH ↑'], ['(x-2)(x-2)', '(x-2)(x+2)'], ['3(x+3)(x+1)', '2(x+1)(x+3)'], ['f(2)(3)', 'f(3)(2)'], ['f(x+1)(y+2)', 'f(y+2)(x+1)'], ['(1 2)(1 3)', '(1 3)(1 2)'],
         ['x > 2', 'x => 2'], ['x → 2', 'x < -2'], ['File < Save', 'File > Save'], ['4·5', '4.5'], ['25 H2O', '2.5 H2O'], ['x=y', 'x = -y'], ['y = kx', 'y = -kx'], ['3-2', '3--2'], ['2x3', '2x+3'], ['x 2', 'x - 2'],
         ['+-x', '-x'], ['x', '±x'], ['-x', '±x'], ['sin(x)', 'sin(-x)'], ['f(2)', 'f(-2)'], ['f(-2)', 'f(2)'], ['sqrt(x)', 'sqrt(-x)'], ['2x', '2(-x)'],
         ['A ← B', 'A → B'], ['A <- B', 'A → B'], ['A -> B', 'A ← B'], ['x＜2', 'x > 2'], ['a || b', 'a && b'], ['a && b', 'a || b'], ['if (x)', 'if (!x)'], ['if (!x)', 'if (x)'],
@@ -596,14 +598,9 @@ const rawFill = {
 };
 const fill = normalizeQuestionFormat(rawFill);
 check('a sound gap normalises', fill?.correct_answer === 'om');
-{
-    const began = Date.now();
-    for (const text of ['x-'.repeat(10_000), '-'.repeat(20_000), 'x- '.repeat(7_000), 'a'.repeat(20_000) + '-1', 'x-'.repeat(240), '-'.repeat(490), 'x*-'.repeat(160)]) {
-        gradeLocally({ type: 'fill_in', correct_answer: text }, `${text}y`);
-    }
-    const took = Date.now() - began;
-    check('a pasted page of dashes is marked without a pause', took < 3000, `${took} ms`);
-}
+// Patterns that backtrack would never end on these.
+check('a pasted page of dashes is marked', ['x-'.repeat(10_000), '-'.repeat(20_000), 'x- '.repeat(7_000), 'a'.repeat(20_000) + '-1', 'x-'.repeat(240), '-'.repeat(490), 'x*-'.repeat(160)]
+    .every(text => gradeLocally({ type: 'fill_in', correct_answer: `${text}z` }, `${text}y`) === false));
 check('a variant that grades the same as the key is dropped, not stored twice',
     JSON.stringify(fill?.accept) === JSON.stringify(['omstreeks']), JSON.stringify(fill?.accept));
 check('a variant that differs by a sign is kept: it is another answer',

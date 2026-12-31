@@ -241,25 +241,34 @@ function sameMarked(a, b) {
  */
 export function sameTyped(written, answer) {
     if (!normalizeTyped(written) || !normalizeTyped(answer)) return false;
-    return sameMarked(markedText(written), markedText(answer)) || sameFactors(factorsOf(written), factorsOf(answer));
+    // Folded first: spaces after an answer do not make it a long text.
+    const [a, b] = [written, answer].map(text => String(text).replace(/\s+/g, ' ').trim());
+    return sameMarked(markedText(a), markedText(b)) || sameFactors(factorsOf(a), factorsOf(b));
 }
 
-/** "2(x-2)(x+2)": what stands before the brackets, and each bracket. @param {unknown} value */
+/** "2(x-2)(x+2)": what stands before the brackets, and each bracket. Only a product of sums:
+ * in "f(2)(3)" and in the cycles "(1 2)(1 3)" the order is part of the answer. @param {unknown} value */
 function factorsOf(value) {
     const s = String(value ?? '').replace(/\s+/g, '');
-    if (s.length > LONGEST || !/^[\p{L}\p{N}]*(?:\([^()]+\)){2,}$/u.test(s)) return null;
+    if (s.length > LONGEST || !/^\d*[xyz]?(?:\([^()]*[\p{L}\p{N}][-+−–][^()]+\)){2,}$/u.test(s)) return null;
     const [front, ...rest] = s.split('(');
     return [front, ...rest].map(part => markedText(part));
 }
 /** The same factors, in any order. @param {string[] | null} a @param {string[] | null} b */
 function sameFactors(a, b) {
     if (!a || !b || a.length !== b.length || !sameMarked(a[0], b[0])) return false;
-    const left = b.slice(1);
-    return a.slice(1).every(factor => {
-        const at = left.findIndex(other => sameMarked(factor, other));
-        if (at >= 0) left.splice(at, 1);
-        return at >= 0;
+    const others = b.slice(1);
+    /** @type {string[]} */
+    const taken = [];
+    // One factor may match two others ("x2" is x² and x-2): the one that took a place moves on if it can.
+    const place = (/** @type {string} */ factor, /** @type {Set<number>} */ tried) => others.some((other, i) => {
+        if (tried.has(i) || !sameMarked(factor, other)) return false;
+        tried.add(i);
+        if (taken[i] !== undefined && !place(taken[i], tried)) return false;
+        taken[i] = factor;
+        return true;
     });
+    return a.slice(1).every(factor => place(factor, new Set()));
 }
 
 const signsOf = (/** @type {unknown} */ value) => markedText(value).replace(/[\p{L}\p{N}\p{M}\s]+/gu, '');

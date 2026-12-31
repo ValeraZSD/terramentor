@@ -664,6 +664,13 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     const gradedMiddle = fineKeys.filter((k) => gradeLocally({ type: 'numeric', correct_answer: String(k), tolerance: 1e-17 }, String(5e-16)) === true).length;
     check('the blind guessers hit what the app\'s grader marks right, however tiny the range',
         fineGuess.find((g) => g.name === 'middle of the range').hits === gradedMiddle && gradedMiddle === 1 && fineGuess.find((g) => g.name === 'best constant').hits === 1, short({ gradedMiddle, fineGuess }));
+    // A tolerance over half a key is cut by the grader, and a key of 0 has a window of its own.
+    for (const [input, keys, guess, most] of [[{ min: 0, max: 4, tolerance: 1 }, [1, 2, 3], 2, 2], [{ min: 0, max: 1e-15, tolerance: 0 }, [0, 1e-16, 2e-16], 1e-16, 2]]) {
+        const hits = guessersFor({ input: { kind: 'numeric', ...input } }, keys.map((key) => ({ key })));
+        const marked = keys.filter((k) => gradeLocally({ type: 'numeric', correct_answer: String(k), tolerance: input.tolerance }, String(guess)) === true).length;
+        check(`the blind guessers use each key's own window (${keys})`, marked === most && ['median', 'best constant'].every((name) => hits.find((g) => g.name === name).hits === most), short({ marked, hits }));
+    }
+    check('a prompt shows a key only within the distance the grader accepts', showsKey('about 1.8', 1, { input: { kind: 'numeric', min: 0, max: 4, tolerance: 1 } }) === false);
     const typed = guessersFor({ input: { kind: 'fill_in' } }, ['e-mail', 'e.mail', 'email!', 'post', 'post'].map((key) => ({ key })));
     check('typed keys the grader reads as one answer count as one for the most-common-key guesser', typed.find((g) => g.name === 'most common key').hits === 3, short(typed));
     const tiny = attempt(() => firstBetterFurther([{ distance: 0, result: { e: 0 } }, { distance: 3, result: { e: -3e-12 } }], 'e', true, 100));

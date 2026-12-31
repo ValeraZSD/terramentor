@@ -333,7 +333,7 @@ export function toleranceOf(written, stated) {
     if (key === null || !Number.isFinite(said) || said < 0) return own;
     if (key !== 0 && said > Math.abs(key) * 0.5) return own;
     const text = String(written ?? '');
-    const misread = /\d\s*[/⁄]\s*\d|[⁰¹²³⁴-⁹¼-¾⅐-⅞−^]/.test(text);
+    const misread = /\d\s*(?:[/⁄]|\*\*)\s*\d|[⁰¹²³⁴-⁹¼-¾⅐-⅞−^]/.test(text);
     if (!misread || said !== lastPlace(text)) return said;
     return own > 0 && said > own && said <= Math.abs(key) * 0.02 ? said : own;
 }
@@ -341,14 +341,17 @@ export function toleranceOf(written, stated) {
 /**
  * How far a numeric answer may be from its key and still be right: the
  * tolerance plus a hair of slack for binary floating point (0.1 + 0.2 is not
- * 0.3, and a difference of exactly the tolerance must still pass). Exported
- * so the instrument checks score blind guesses by the same window.
+ * 0.3, and a difference of exactly the tolerance must still pass).
  * That slack is a share of a tiny key, or 0 would be right for 1.6×10⁻¹⁹.
  * @param {number} tolerance @param {number} [key]
  */
 export function numericWindow(tolerance, key = 1) {
     return tolerance * (1 + 1e-9) + Math.min(1e-12, Math.abs(key) * 1e-9);
 }
+
+/** The same distance from what a question states: the graders and the instrument checks share it.
+ * @param {unknown} written The key. @param {unknown} stated */
+export const markingWindow = (written, stated) => numericWindow(toleranceOf(written, stated), parseNumber(written) || 1);
 
 /**
  * Is a typed number right? The one rule behind both graders.
@@ -357,5 +360,5 @@ export function numericWindow(tolerance, key = 1) {
 export function numberIsRight(answer, written, stated) {
     const key = parseNumber(written);
     const given = markedNumber(answer, written, key);
-    return key !== null && given !== null && Math.abs(given - key) <= numericWindow(toleranceOf(written, stated), key || 1);
+    return key !== null && given !== null && Math.abs(given - key) <= markingWindow(written, stated);
 }
