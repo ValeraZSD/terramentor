@@ -1838,7 +1838,9 @@ console.log('--- settings the deployment keeps for itself ---');
     put(d2, 'feed_practice', '0');
     d2.run('DELETE FROM sync_rows');
     d2.run("UPDATE sync_meta SET value = '0' WHERE name = 'pulled'");
+    d2.run("INSERT INTO sync_meta (name, value) VALUES ('compare:nodes', '1')");
     const swap = await replaceRound(d2.db, w.net, { now: d2.time(), pageRows: 5 });
+    check('...and a mark to compare the library it replaced goes with that library', d2.one("SELECT COUNT(*) AS n FROM sync_meta WHERE name LIKE 'compare:%'").n, 0);
     check('taking the account\'s library in place of this one keeps the computer\'s own value of such a setting, and no other',
         [swap.swapped, get(d2, EFFORT), get(d2, 'feed_practice'), get(d2, 'decay_days')], [true, 'high', null, '50']);
 

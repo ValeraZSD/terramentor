@@ -163,7 +163,8 @@ export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
  */
 function queueMarked(db) {
     const marked = WIRE_TABLES.filter(t => metaOf(db, `compare:${t}`) !== null);
-    if (!marked.length) return 0;
+    // A first copy down sends nothing yet (`startOver`): the marks wait for it.
+    if (!marked.length || firstCopyOf(db) === 'down') return 0;
     const at = isoOf(0);
     let queued = 0;
     db.transaction(() => {
@@ -700,6 +701,7 @@ export async function replaceRound(db, master, { now = Date.now(), fault = null,
         db.transaction(() => {
             quietly(db, () => {
                 cached(db, `DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
+                cached(db, "DELETE FROM sync_meta WHERE name LIKE 'compare:%'").run();
                 removeAllButInbox(db, keptThere(hello));
                 out = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
                 setFirstCopy(db, 'down-files');
