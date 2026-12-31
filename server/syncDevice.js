@@ -158,16 +158,19 @@ export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
  * of its rows gets the lines an edit of all of it would leave; the next push
  * sends them, and the master takes what differs. Dated 1970, as nothing says
  * when such an edit was made: one another copy recorded wins over it, and what
- * was here is kept to look back at. A row missing here is not sent as removed:
+ * was here is kept to look back at. Each compare a millisecond after the one
+ * before, or the master would take a second one for the first sent again. A row missing here is not sent as removed:
  * it may as well never have come. Returns the lines written.
  */
 function queueMarked(db) {
     const marked = WIRE_TABLES.filter(t => metaOf(db, `compare:${t}`) !== null);
     // A first copy down sends nothing yet (`startOver`): the marks wait for it.
     if (!marked.length || firstCopyOf(db) === 'down') return 0;
-    const at = isoOf(0);
+    const turn = (Number(metaOf(db, 'compared')) || 0) + 1;
+    const at = isoOf(turn);
     let queued = 0;
     db.transaction(() => {
+        setMeta(db, 'compared', String(turn));
         for (const t of marked) {
             const key = t === 'settings' ? 'x.key' : 'x.uuid';
             const free = `${key} IS NOT NULL

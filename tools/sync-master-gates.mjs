@@ -165,6 +165,10 @@ console.log('--- the round ---');
     check('...an edit the other computer recorded stands, and what was here is kept', [d1.one('SELECT front FROM flashcards WHERE uuid = ?', C).front, w.same(), kept(d1).map(k => k.data.front), kept(d2)], ['From the other one', [0, 0], ['Front'], []]);
     // The topic, the card, and the five rows of the course.
     check('...only the rows that differ get a new number, and the marks are gone', [logCount(w) - before, d1.one("SELECT COUNT(*) AS n FROM sync_meta WHERE name LIKE 'compare:%'").n], [7, 0]);
+    // The same edit once more, after the other computer took it back.
+    w.later(); d2.stamp(() => d2.run('UPDATE flashcards SET review_count = 0 WHERE uuid = ?', C)); await w.settle();
+    liftChangeTriggers(d1.db); d1.run('UPDATE flashcards SET review_count = 2 WHERE uuid = ?', C); liftChangeTriggers(d1.db); restoreChangeTriggers(d1.db);
+    check('...and a second compare is no resend of the first', [await w.settle(), d2.one('SELECT review_count FROM flashcards WHERE uuid = ?', C).review_count, w.same()], [true, 2, [0, 0]]);
     w.close();
 }
 {
