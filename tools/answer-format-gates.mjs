@@ -598,10 +598,17 @@ const TYPED = [
         ['the dot of a hydrate', ['CuSO4.5H2O', 'CuSO4·5H2O'], ['CuSO4·5H2O', 'CuSO4.5H2O'], ['CuSO4 5H2O', 'CuSO₄·5H₂O'], ['CaSO4.0.5H2O', 'CaSO4·0.5H2O']],
         ['the dash of a word ending', ['y', '-y'], ['ch', '-ch'], ['ω', '-ω'], ['the suffix y', 'the suffix -y'], ['stem + ed', 'stem + -ed'], ['V + ing', 'V + -ing'], ['ge + stam + t', 'ge- + stam + -t'], ['t d', '-t / -d'], ['t / d', '-t / -d']],
         ['the arrow of a menu path', ['File → Save', 'File > Save'], ['File -> Save', 'File > Save'], ['File Save', 'File > Save']],
+        ['a product written another way beside a spaced sign', ['y = m*x + c', 'y = mx + c'], ['y=mx+c', 'y = mx + c'], ['v = u + a*t', 'v = u + at'], ['E - I*R', 'E - IR'], ['go to', 'go - to']],
+        ['a subtraction, spaced or not', ['(n - m)!', '(n-m)!'], ['a-h', 'a - h'], ['w - h', 'w-h'], ['x^(n - m)', 'x^(n-m)'], ['- b/2a', '-b/2a'], ['- y', '-y']],
+        ['a unit under a bar, or with a hyphen for its dot', ['J/kg/K', 'J/(kg·K)'], ['W/m/K', 'W/(m·K)'], ['J-s', 'J·s'], ['V-m', 'V·m'], ['Ω-m', 'Ω·m'], ['c / a', 'c/a']],
+        ['factors in another order', ['(x+2)(x-2)', '(x-2)(x+2)'], ['2(x+3)(x+1)', '2(x+1)(x+3)']],
+        ['a sign written another way', ['Na+-K+ pump', 'Na+/K+ pump'], ['Na⁺-K⁺ pump', 'Na+/K+ pump'], ["<a href='#'>", '<a href="#">'], ['√ 2', '√2'], ['6.162', '6:162'], ['pH', 'pH ↑']],
         ['a dash, a slash or a space of the keyboard', ['1914—1918', '1914-1918'], ['na', 'n/a'], ['IO', 'I/O'], ['B +', 'B+'], ['kmh', 'km/h']],
     ].flatMap(([why, ...pairs]) => pairs.map(([typed, key]) => [typed, key, true, why])),
     ...[
         ['m s^1', 'm s^-1'], ['s1', 's^-1'], ['x-2', 'x^2'], ['x^2', 'x-2'], ['10-3', '10^-3'], ['a-b', 'a·b'], ['W-m', 'W/m'], ['a-b', 'a/b'], ['32', '3/2'],
+        ['v = u - at', 'v = u + at'], ['ΔG = ΔH + TΔS', 'ΔG = ΔH - TΔS'], ['T = mg - ma', 'T = mg + ma'], ['U + TΔS', 'U - TΔS'], ['y = mx - c', 'y = mx + c'], ['y=mx-c', 'y = mx + c'], ['b/2a', '-b/2a'],
+        ['ca', 'c/a'], ['x ≥ 2', 'x → 2'], ['A ≥ B', 'A → B'], ['AB = CD', 'AB > CD'], ['Fe = Cu', 'Fe > Cu'], ['pH ↓', 'pH ↑'], ['(x-2)(x-2)', '(x-2)(x+2)'], ['3(x+3)(x+1)', '2(x+1)(x+3)'],
         ['x > 2', 'x => 2'], ['x → 2', 'x < -2'], ['File < Save', 'File > Save'], ['4·5', '4.5'], ['25 H2O', '2.5 H2O'], ['x=y', 'x = -y'], ['y = kx', 'y = -kx'], ['3-2', '3--2'], ['2x3', '2x+3'], ['x 2', 'x - 2'],
     ].map(([typed, key]) => [typed, key, false, 'a sign that makes another answer, beside the ones that do not']),
 ];

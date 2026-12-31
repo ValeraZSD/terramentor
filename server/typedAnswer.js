@@ -40,10 +40,18 @@ const MAYBE = Object.freeze({
     TIMES: '\uE004', // "N·m", "2·x", "Lehrer*innen": a space, or nothing
     PLUS: '\uE005', // "+3", "B +": a plus, a space, or nothing
     PER: '\uE006', // "km/h", "Nm/s": a slash, a space, or nothing
-    ARROW: '\uE007', // "A → B", "File > Save", "x => 0": any arrow, a ≥, an equals sign, or nothing
+    ARROW: '\uE007', // "A → B": any arrow, an equals sign (a reaction), a space, or nothing
+    UNIT: '\uE008', // "N-m", "kW-h": the dot of a unit, a minus, a space, or nothing
+    IMPLIES: '\uE009', // "x => 0": an arrow, or the ≥ typed backwards
+    MENU: '\uE00A', // "File > Save": an arrow, a space, or nothing
+    UP: '\uE00B', // "pH ↑": or nothing
+    DOWN: '\uE00C',
 });
 /** @type {Record<string, string>} What each may stand for besides nothing. */
-const STANDS_FOR = { [MAYBE.HYPHEN]: '-', [MAYBE.POWER]: '^', [MAYBE.GROUP]: '.', [MAYBE.COLON]: './', [MAYBE.TIMES]: ' ', [MAYBE.PLUS]: '+ ', [MAYBE.PER]: '/ ', [MAYBE.ARROW]: ' =≥' };
+const STANDS_FOR = { [MAYBE.HYPHEN]: '- ', [MAYBE.POWER]: '^', [MAYBE.GROUP]: '.', [MAYBE.COLON]: './', [MAYBE.TIMES]: ' ', [MAYBE.PLUS]: '+ ', [MAYBE.PER]: '/ ', [MAYBE.ARROW]: ' =', [MAYBE.UNIT]: '- ', [MAYBE.IMPLIES]: ' =≥', [MAYBE.MENU]: ' ', [MAYBE.UP]: ' ', [MAYBE.DOWN]: ' ' };
+/** Two marks that are one sign written two ways. */
+const ALIKE = new Set([[MAYBE.UNIT, MAYBE.TIMES], [MAYBE.UNIT, MAYBE.HYPHEN], [MAYBE.ARROW, MAYBE.IMPLIES], [MAYBE.ARROW, MAYBE.MENU], [MAYBE.IMPLIES, MAYBE.MENU], [MAYBE.COLON, MAYBE.GROUP]]
+    .flatMap(([a, b]) => [a + b, b + a]));
 const POINT = '\uE010';
 /** The longest text read by its signs. A longer one is prose, compared by its words. */
 const LONGEST = 500;
@@ -53,7 +61,7 @@ const LONGEST = 500;
 const VOWEL_MARKS = /[\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Thai}\p{Script=Lao}\p{Script=Tibetan}\p{Script=Myanmar}\p{Script=Khmer}]/u;
 
 /** What a minus before letters belongs to, and not the dash of an ending ("-ed", "-s"): x, π, kx, a/b, e^x, cos x. */
-const MATHS = /^\s*(?:[bcdfghjkmnpqrstvw]?x(?!\p{L})|[βγδζθκλμξπρτφχψ][a-z]{0,2}(?!\p{L})|(?:infty|infinity)(?!\p{L})|(?:sqrt|sin|cos|tan|cot|sec|csc|log|ln|exp)(?=\s*(?:[\d^\uE001]|\p{L}(?!\p{L})))|\p{L}(?:\s*[\d^+=<>≤≥≠\uE001\uE004]|\s-\s*\S|-\d|\/\p{L}(?!\p{L})))/u;
+const MATHS = /^\s*(?:[bcdfghjkmnpqrstvw]?x(?!\p{L})|[βγδζθκλμξπρτφχψ][a-z]{0,2}(?!\p{L})|(?:infty|infinity)(?!\p{L})|(?:sqrt|sin|cos|tan|cot|sec|csc|log|ln|exp)(?=\s*(?:[\d^\uE001]|\p{L}(?!\p{L})))|\p{L}(?:\s*[\d^+=<>≤≥≠\uE001\uE004]|\s-\s*\S|-\d|\/(?:\d|\p{L}(?!\p{L}))))/u;
 
 /** What stands beside a sign: a number, one letter (a variable), a word, another sign, or nothing. */
 /** @param {string} text @param {boolean} before @returns {'num' | 'one' | 'word' | 'sign' | 'none'} */
@@ -63,12 +71,12 @@ function neighbour(text, before) {
     if (letters) return letters.replace(/\p{M}/gu, '').length > 1 ? 'word' : 'one';
     const ch = before ? s.slice(-1) : s.slice(0, 1);
     if (/[\p{N}∞]/u.test(ch) || (!before && /^\p{Sc}\s*\d/u.test(s))) return 'num';
-    return /[-+*/^=<>≤≥≠±\uE000-\uE007]/.test(ch) ? 'sign' : 'none';
+    return /[-+*/^=<>≤≥≠±\uE000-\uE00C]/.test(ch) ? 'sign' : 'none';
 }
 
 /** What a `-`, `+` or `/` is where it stands: the sign, a sign that may be left out, or typography ('').
- * @param {string} sign @param {string} left @param {string} right */
-function signHere(sign, left, right) {
+ * @param {string} sign @param {string} left @param {string} right @param {boolean} formula */
+function signHere(sign, left, right, formula) {
     const a = neighbour(left, true);
     // "V + -ing", "-t / -d": the dash of an ending is no sign beside this one.
     const ending = sign !== '-' && /^\s+-\p{L}/u.test(right) && !MATHS.test(right.replace('-', ''));
@@ -76,6 +84,8 @@ function signHere(sign, left, right) {
     const open = /\s$/.test(left);
     const apart = /^\s/.test(right);
     const amount = (/** @type {string} */ side) => side === 'num' || side === 'one';
+    // "u + at", "E - IR": beside one letter or two a spaced sign may be a term's. Left out it is forgiven, the other one is not.
+    const term = a === 'one' || b === 'one' || /(^|[^\p{L}])\p{L}{2}\s*$/u.test(left) || /^\s*\p{L}{2}(?!\p{L})/u.test(right);
     if (sign === '/') {
         if (ending) return MAYBE.PER;
         if (amount(a) && amount(b)) return '/';
@@ -89,8 +99,10 @@ function signHere(sign, left, right) {
         if (b === 'none') return a === 'none' ? '' : MAYBE.PLUS;
         if (a === 'none' || a === 'sign' || (ending && a === 'one' && b === 'one')) return MAYBE.PLUS;
         if (open && !apart && a === 'word') return '';
-        return a !== 'num' && b !== 'num' && (a === 'word' || b === 'word') ? '' : '+';
+        return a !== 'num' && b !== 'num' && (a === 'word' || b === 'word') ? (term ? MAYBE.PLUS : '') : '+';
     }
+    // "Na+-K+ pump": the dash between two ions is the slash of "Na+/K+".
+    if (/\p{L}\+$/u.test(left) && /^\p{L}{1,2}\d*\+(?![\p{L}\p{N}])/u.test(right)) return MAYBE.PER;
     if (closes && !(amount(a) && amount(b))) return a === 'num' ? '-' : MAYBE.HYPHEN;
     if (b === 'none') return '';
     if (a === 'none' || a === 'sign' || (open && !apart)) {
@@ -101,6 +113,7 @@ function signHere(sign, left, right) {
     // "3--2" is three minus minus two.
     if (a === 'num' && (b === 'num' || /^-[\d.]/.test(right))) return '-';
     if (amount(a) && amount(b)) return open ? '-' : MAYBE.HYPHEN;
+    if (term && (open ? apart : formula)) return MAYBE.HYPHEN;
     return !open && (a === 'num' || b === 'num') ? MAYBE.HYPHEN : '';
 }
 
@@ -111,25 +124,27 @@ function signHere(sign, left, right) {
  */
 function markedText(value) {
     if (String(value ?? '').length > LONGEST) return normalizeTyped(value);
-    let s = inPlainSigns(String(value ?? '').normalize('NFC')).toLowerCase()
+    let s = inPlainSigns(String(value ?? '').normalize('NFC'))
+        // "N-m", "kW-h": the hyphen some write for the dot between two units. By its capital: n-m is a subtraction.
+        .replace(/(^|[^\p{L}])(k?[NJ]|[kMGm]?W|m?[AV]|Pa|Ω|T)[-‐‑](?=[msh](?!\p{L}))/gu, `$1$2${MAYBE.UNIT}`)
+        .toLowerCase()
         // "H₂O" is typed "H2O".
         .replace(/[₀-₉]/g, d => String(d.charCodeAt(0) - 0x2080)).replace(/[₊⁺]/g, '+').replace(/₋/g, '-')
-        .replace(/[‐‑—]/g, '-').replace(/∆/g, 'δ').replace(/♯/g, '#').replace(/♭/g, 'b').replace(/√/g, 'sqrt').replace(/÷/g, '/').replace(/∶/g, ':')
+        .replace(/[‐‑—]/g, '-').replace(/∆/g, 'δ').replace(/♯/g, '#').replace(/♭/g, 'b').replace(/√\s*/g, 'sqrt').replace(/÷/g, '/').replace(/∶/g, ':')
         // "<strong>" is typed "strong", an arrow is typed any way.
-        .replace(/<\/?([a-z][a-z0-9-]*)((?:\s+[a-z-]+="[^"]*")*)\s*\/?>/g, '$1$2')
+        .replace(/<\/?([a-z][a-z0-9-]*)((?:\s+[a-z-]+=(?:"[^"]*"|'[^']*'))*)\s*\/?>/g, '$1$2')
         // But "x<-y" is less than minus y.
+        .replace(/↑/g, MAYBE.UP).replace(/↓/g, MAYBE.DOWN).replace(/(^|[^<=-])=>/g, `$1${MAYBE.IMPLIES}`)
         .replace(/<?[-=]{1,2}>|<-(?!\s*\d|[.,∞\p{Sc}]|\p{L}(?!\p{L})|sqrt)|[←-⇿⟵-⟿]/gu, MAYBE.ARROW)
         // "File > Save": between two words it points.
-        .replace(/(\p{L}{2}\s*)>(?=\s*\p{L}{2})/gu, `$1${MAYBE.ARROW}`)
+        .replace(/(\p{L}{2}\s*)>(?=\s*\p{L}{2})/gu, `$1${MAYBE.MENU}`)
         .replace(/<=|=<|[≦⩽]/g, '≤').replace(/>=|[≧⩾]/g, '≥').replace(/!=|=?\/=|<>/g, '≠').replace(/\+(?:\s?\/\s?)?-(?=\s*\d)/g, '±')
         // "x -= 1" and "x *= 2" are not "x = 1".
         .replace(/-=/g, '\uE012=').replace(/\*=/g, '\uE013=')
         // "CuSO4·5H2O": the dot of a hydrate, also typed as a full stop.
         .replace(/([\p{L})\]]\d*)\s*[.×*·⋅∙•∗]\s*(?=[\d.,/]*\s*h2o)/gu, `$1${MAYBE.TIMES}`)
-        // "N-m", "kW-h": the hyphen some write for the dot between two units.
-        .replace(/(^|[^\p{L}])(k?n|[kmg]?w|m?a|pa)-(?=[msh](?!\p{L}))/gu, `$1$2${MAYBE.TIMES}`)
         // "n/a", "w/o", "I/O": a word written short.
-        .replace(/(^|[^\p{L}\p{N}])([niwc])\/([ao])(?![\p{L}\p{N}/^])/gu, '$1$2$3')
+        .replace(/(^|[^\p{L}\p{N}])(n(?=\/a)|[iwc](?=\/o))\/([ao])(?![\p{L}\p{N}/^])/gu, '$1$2$3')
         // "the **cell** wall": the marks of bold and italic text.
         .replace(/(^|[^\p{L}\p{N}*])(\*{1,3})([^\s*](?:[^*]*[^\s*])?)\2(?![\p{L}\p{N}*])/gu, '$1$3')
         .replace(/[()[\]{}]/g, '')
@@ -147,10 +162,11 @@ function markedText(value) {
         .replace(/ ?\^ ?\+?/g, '^')
         .replace(/([^\s^])\^(?=[-\p{L}\p{N}])/gu, (_, base) => `${base}${/\d/.test(base) ? '^' : MAYBE.POWER}`)
         .replace(/^\s*[=≈~]+/, '');
+    const formula = s.includes('=');
     let out = '';
     for (let i = 0; i < s.length; i++) {
         const ch = s[i];
-        out += ch === '-' || ch === '+' || ch === '/' ? signHere(ch, out.slice(-60), s.slice(i + 1, i + 60)) : ch;
+        out += ch === '-' || ch === '+' || ch === '/' ? signHere(ch, out.slice(-60), s.slice(i + 1, i + 60), formula) : ch;
     }
     return out
         .replace(/(^|[^\p{L}\p{N}])(\p{L})#/gu, '$1$2\uE011')
@@ -158,7 +174,7 @@ function markedText(value) {
         // Any other mathematical sign is its own ("A ∪ B" is not "A ∩ B").
         .replace(/[^\p{L}\p{N}\p{M}\p{Sm}\s/^\uE000-\uE013-]+|[≈~|]/gu, '')
         .replace(/\p{M}/gu, m => (VOWEL_MARKS.test(m) ? m : ''))
-        .replace(/\s*([-+/^\p{Sm}\uE001-\uE013])\s*/gu, '$1')
+        .replace(/\s*([-+/^\p{Sm}\uE001-\uE013])\s*/gu, '$1').replace(/(^| )\uE000 /g, '\uE000')
         .replace(/\s+/g, ' ').trim();
 }
 
@@ -168,9 +184,13 @@ function markedText(value) {
  */
 function sameMarked(a, b) {
     if (a === b) return true;
-    if (!/[\uE000-\uE007]/.test(a + b)) return false;
+    if (!/[\uE000-\uE00C]/.test(a + b)) return false;
     /** @type {Set<number>} */
     const failed = new Set();
+    // "J/(kg·K)" is typed "J/kg/K": under a bar, times and per are one.
+    const slash = /[/\uE006]/;
+    const perAgain = (/** @type {number} */ i, /** @type {number} */ j) =>
+        ((a[i] === MAYBE.TIMES && slash.test(b[j] ?? '')) || (b[j] === MAYBE.TIMES && slash.test(a[i] ?? ''))) && slash.test(a.slice(0, i)) && slash.test(b.slice(0, j));
     /** @param {number} i @param {number} j @returns {boolean} */
     const from = (i, j) => {
         while (i < a.length && j < b.length && a[i] === b[j]) { i++; j++; }
@@ -181,9 +201,14 @@ function sameMarked(a, b) {
         const y = STANDS_FOR[b[j]];
         // Both wrote a sign there, and not the same one: "x-2" and "x·2". But "s^-1" is typed "s-1".
         if (x && y) {
+            if (ALIKE.has(a[i] + b[j])) return from(i + 1, j + 1);
+            if (perAgain(i, j)) return from(i + 1, j + 1);
+            // One of them is left out and the other is the next sign: "ge- + stam".
+            if ((a[i + 1] === b[j] && from(i + 1, j)) || (b[j + 1] === a[i] && from(i, j + 1))) return true;
             if (a[i] === MAYBE.POWER && b[j] === MAYBE.HYPHEN) return a[i + 1] === '-' && from(i + 2, j + 1);
             return b[j] === MAYBE.POWER && a[i] === MAYBE.HYPHEN && b[j + 1] === '-' && from(i + 1, j + 2);
         }
+        if (perAgain(i, j) && from(i + 1, j + 1)) return true;
         const plain = (/** @type {string | undefined} */ ch) => (ch === POINT ? '.' : ch ?? ' ');
         if ((x && (from(i + 1, j) || (x.includes(plain(b[j])) && from(i + 1, j + 1))))
             || (y && (from(i, j + 1) || (y.includes(plain(a[i])) && from(i + 1, j + 1))))) return true;
@@ -200,7 +225,25 @@ function sameMarked(a, b) {
  */
 export function sameTyped(written, answer) {
     if (!normalizeTyped(written) || !normalizeTyped(answer)) return false;
-    return sameMarked(markedText(written), markedText(answer));
+    return sameMarked(markedText(written), markedText(answer)) || sameFactors(factorsOf(written), factorsOf(answer));
+}
+
+/** "2(x-2)(x+2)": what stands before the brackets, and each bracket. @param {unknown} value */
+function factorsOf(value) {
+    const s = String(value ?? '').replace(/\s+/g, '');
+    if (s.length > LONGEST || !/^[\p{L}\p{N}]*(?:\([^()]+\)){2,}$/u.test(s)) return null;
+    const [front, ...rest] = s.split('(');
+    return [front, ...rest].map(part => markedText(part));
+}
+/** The same factors, in any order. @param {string[] | null} a @param {string[] | null} b */
+function sameFactors(a, b) {
+    if (!a || !b || a.length !== b.length || !sameMarked(a[0], b[0])) return false;
+    const left = b.slice(1);
+    return a.slice(1).every(factor => {
+        const at = left.findIndex(other => sameMarked(factor, other));
+        if (at >= 0) left.splice(at, 1);
+        return at >= 0;
+    });
 }
 
 const signsOf = (/** @type {unknown} */ value) => markedText(value).replace(/[\p{L}\p{N}\p{M}\s]+/gu, '');
