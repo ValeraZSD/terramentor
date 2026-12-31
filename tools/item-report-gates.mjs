@@ -851,6 +851,11 @@ ok('a results row that is not on screen keeps their answer, its verdict and the 
     longRow.includes('Their answer, as their screen reports it: 72 m') && longRow.includes('Marked wrong on their screen') && longRow.includes('Answer key: 126 m'),
     longRow.slice(0, 700));
 const order = buildPageContext({ nodeId: t1, items: [{ ref: `q:${QL1.uuid}`, current: true }] }).text.match(/Items to put in order: (.*)/)?.[1] ?? '';
+{
+    const [rounded] = bankOf(addBank(t1, [{ question: 'Work out 10 divided by 3.', type: 'numeric', correct_answer: '10/3', unit: '', tolerance: 0.5, explanation: '.' }]));
+    const told = buildPageContext({ nodeId: t1, items: [{ ref: `q:${rounded.uuid}`, current: true, answer: '3', correct: false }] }).text;
+    ok('the distance named beside a number is the one it was marked with', told.includes('10/3 (±0.05)'), told.slice(-500));
+}
 ok('an unanswered sequence is listed in an order that is never the key, numbered steps included',
     order.split(' | ').length === 4 && order !== steps.items.join(' | '), order);
 // Two items have two orders, so a fixed shuffle lands on the key about half

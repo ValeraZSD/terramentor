@@ -5,7 +5,7 @@ import SyntaxHighlighter, { highlightLanguage } from '../codeLanguages';
 import oneDark from 'react-syntax-highlighter/dist/esm/styles/prism/one-dark';
 import oneLight from 'react-syntax-highlighter/dist/esm/styles/prism/one-light';
 import type { QuizQuestion } from '../../types';
-import { formatOf, parseSequence, prettyUnit, parseNumber } from './formats';
+import { formatOf, parseSequence, prettyUnit, parseNumber, statedTolerance, toleranceOf } from './formats';
 import { AssembledKey } from './AssembleInput';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { writtenDecimals } from '../../utils/numberFormat';
@@ -73,7 +73,7 @@ export default function AnswerKey({ question }: { question: QuizQuestion }) {
     // quantity — and the tolerance, because "you said 9.7, the answer is 9.81"
     // leaves the learner unable to tell a rounding slip from a real error.
     if (question.type === 'numeric') {
-        const tolerance = Number(question.tolerance);
+        const tolerance = Number.isFinite(statedTolerance(question.tolerance)) ? toleranceOf(question.correct_answer, question.tolerance) : 0;
         // The key is written in the reader's own separators, but keeps the
         // DECIMALS it was authored with: a key of "4.170" claims three
         // significant figures, and reprinting it as 4,17 would quietly say the
@@ -88,7 +88,7 @@ export default function AnswerKey({ question }: { question: QuizQuestion }) {
                 <span className="font-medium tabular-nums">
                     {key}{question.unit ? ` ${prettyUnit(question.unit)}` : ''}
                 </span>
-                {Number.isFinite(tolerance) && tolerance > 0 && (
+                {tolerance > 0 && (
                     <span className="text-slate-500 dark:text-slate-400">
                         {' '}{t("(anything within {{tolerance}} counts)", { tolerance: num(tolerance) })}
                     </span>

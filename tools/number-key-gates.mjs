@@ -233,6 +233,7 @@ const WRONG_KEYS = [
     ['a gap: two time signatures', fill('A bar with two groups of three eighth notes is written ___.', '3/4', '6/8')],
     ['a gap: another symbol', fill('The solution for y is ___.', 'y = 3', 'x = 3')],
     ['a choice: another option', choice(TRIANGLE, ['17 cm', '13 cm', '7 cm', '60 cm'], '13 cm')],
+    ['a choice: an option that differs in its capitals', choice('Which is one million watts?', ['mW', 'MW', 'kW', 'W'], 'MW')],
     ['a choice: the same number in another unit', choice(TRIANGLE, ['13 m', '13 cm', '7 cm', '60 cm'], '13 cm')],
     ['a choice: a number with no unit', choice(TRIANGLE, ['13 m', '13 cm', '7 cm', '60 cm'], '13')],
     ['a choice: how many figures are written', choice('Which of these is written to four significant figures?', ['3.43', '3.430', '3.4', '3.4300'], '3.430')],

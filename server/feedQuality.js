@@ -2,7 +2,7 @@ import db from './database.js';
 import { generateResponse, AI_PROMPTS } from './ai.js';
 import { parseObjectOrNull } from './agentic.js';
 import {
-    sameCode, parseNumber, normalizeTyped,
+    sameCode, parseNumber, normalizeTyped, picksKey,
     readPieces, templateParts, bankHolds, servedInKeyOrder, assemblyAgrees, ASSEMBLE_LIMITS,
 } from './answerFormats.js';
 import {
@@ -874,8 +874,11 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '',
         }
         // True/false is compared strictly: the verifier answers exactly 'True' or
         // 'False', and containment would let 'it is not true' agree.
+        // Another option given word for word is another answer, whatever it
+        // equals once capitals are folded ("mW" is not "MW").
         const agrees = question.type === 'true_false'
             ? String(parsed.answer ?? '').trim().toLowerCase() === String(question.correct_answer).trim().toLowerCase()
+            : question.type === 'multiple_choice' && question.options?.includes(parsed.answer) ? picksKey(question.options, question.correct_answer, parsed.answer)
             : (question.type === 'numeric' ? numberKeyAgrees(parsed.answer, question, { language: locale }) : null)
                 ?? sameAnswer(parsed.answer, question.correct_answer, { stem: question.question, options: question.options, language: locale });
         if (!agrees) {

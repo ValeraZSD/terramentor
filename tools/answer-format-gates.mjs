@@ -46,7 +46,7 @@ const B = new URL('../server/', import.meta.url).href;
 const {
     ANSWER_FORMATS, FORMAT_IDS, GUESS_BY_FORMAT, normalizeQuestionFormat, gradeLocally, formatAuthoring,
     codeLanguageIn, countsProcedure, sameCode, parseNumber, defaultTolerance,
-    normalizeTyped, acceptedAnswers, MAX_ACCEPTED_ANSWERS, servedInKeyOrder, ASSEMBLE_LIMITS,
+    normalizeTyped, acceptedAnswers, hasUsableKey, MAX_ACCEPTED_ANSWERS, servedInKeyOrder, ASSEMBLE_LIMITS,
 } = await import(B + 'answerFormats.js');
 const { parseObjectResponse } = await import(B + 'agentic.js');
 const { normalizeFeedQuestion } = await import(B + 'feed.js');
@@ -79,7 +79,7 @@ writeFileSync(stub, 'export const api = new Proxy({}, { get: () => () => { throw
 // whole store would bring the app's start-up with it. The runner itself has
 // its own gate, `code-runner-gates.mjs`, in a real browser.
 const storeStub = join(scratch, 'store-stub.js');
-writeFileSync(storeStub, 'const state = { codeRunner: false, projects: [] };\nexport const useStore = Object.assign((pick) => pick(state), { getState: () => state });\n');
+writeFileSync(storeStub, 'const state = { codeRunner: false, projects: [] };\nexport const useStore = Object.assign((pick) => pick(state), { getState: () => state });\nexport const isDarkTheme = () => false;\n');
 // `contents`: a module written here instead of a file, resolved from the repo
 // root, so a component and the React that renders it are one bundle (one
 // React: a second copy breaks every hook).
@@ -146,6 +146,27 @@ const NOTATIONS = [
     ['abc', null, 'words are not a number'],
     ['', null, 'nor is nothing'],
     ['1/0', null, 'nor is a division by zero'],
+    ['3×10⁸', 3e8, 'raised digits are the exponent, not decoration'],
+    ['3.0 × 10^−8', 3e-8, '…and so is a typeset minus'],
+    ['6.02·10²³', 6.02e23, '…after a raised dot too'],
+    ['10^-3', 0.001, 'a power of ten is not 10'],
+    ['−5', -5, 'a typeset minus is a minus'],
+    ['3 1/2', 3.5, 'a mixed number is not 31/2'],
+    ['3½', 3.5, '…nor 3'],
+    ['2^3', 8, 'a power of a whole number is worked out: neither 2 nor 23'],
+    ['-2^2', -4, '…the sign after the power'],
+    ['2^x', null, 'a power that is no number is no key'],
+    ['2^3 + 1', null, '…nor is a sum'],
+    ['90^\\circ', 90, 'a raised degree sign is a unit, not a power'],
+    ['90^{\\circ}', 90, '…in braces'],
+    ['45^o', 45, '…as a letter'],
+    ['100^∘C', 100, '…with its scale'],
+    ['4.5 \\times 10^{3}', 4500, 'a power of ten as LaTeX writes it'],
+    ['90⁰', 90, 'a raised zero typed for a degree sign'],
+    ['37 ⁰C', 37, '…with its scale'],
+    ['90^0', 90, '…typed on one line'],
+    ['10⁰', 1, '…but after a ten it is the power'],
+    ['1,250', 1.25, 'a key with two readings keeps the one it was always marked by'],
 ];
 for (const [written, expected, why] of NOTATIONS) {
     const s = parseNumber(written);
@@ -164,7 +185,8 @@ for (const [written, shown] of UNITS) {
 check('prettifying a unit never changes the graded value',
     gradeLocally({ type: 'numeric', correct_answer: '-5.0', unit: 'm/s^2', tolerance: 0.1 }, '-5') === true);
 
-const TOLERANCES = [['9.81', 0.005], ['40', 0.5], ['0.00450', 0.000005], ['1.5e3', 50], ['0', 0.5]];
+const TOLERANCES = [['9.81', 0.005], ['40', 0.5], ['0.00450', 0.000005], ['1.5e3', 50], ['0', 0.5], ['3.0 × 10^−8', 5e-10], ['3×10⁸', 5e7], ['2/3', 0.005], ['1/30', 0.0005], ['10/3', 0.05], ['50/3', 0.05], ['1000/7', 0.5]];
+for (const exact of ['3/2', '1/4', '7/8', '10^-3']) check(`with no tolerance stated, ${exact} is exact`, defaultTolerance(exact) === 0 && client.defaultTolerance(exact) === 0, `${defaultTolerance(exact)}`);
 for (const [written, expected] of TOLERANCES) {
     check(`with no tolerance stated, ${written} means ±${expected} (half a unit in its last place)`,
         Math.abs(defaultTolerance(written) - expected) < expected * 1e-9
@@ -312,6 +334,7 @@ const AGREE = [
     [{ type: 'numeric', correct_answer: '3.0e8', tolerance: 1e6 }, '2.99 × 10^8'],
     [{ type: 'multiple_choice', correct_answer: 'Paris' }, ' paris '],
     [{ type: 'true_false', correct_answer: 'True' }, 'true'],
+    [{ type: 'numeric', correct_answer: '9.81', tolerance: null }, '9.812'],
 ];
 for (const [q, answer] of AGREE) {
     const server = gradeLocally(q, answer);
@@ -319,6 +342,45 @@ for (const [q, answer] of AGREE) {
     check(`client and server agree on ${JSON.stringify(answer)} against ${q.correct_answer}${q.tolerance === undefined ? ' (no tolerance stated)' : ''}`,
         server === clientVerdict, `server ${server}, client ${clientVerdict}`);
 }
+
+// ---------------------------------------------------------------------------
+section('the same verdict on both sides, on a question as it is stored');
+
+// `tolerance` as an older question carries it: half a unit in the last decimal
+// of the digits in front, which for a key read whole is the wrong distance.
+const n = (correct_answer, tolerance) => ({ type: 'numeric', correct_answer, tolerance });
+const genes = { type: 'multiple_choice', options: ['AA', 'Aa', 'aa'], correct_answer: 'aa' };
+const power = { type: 'multiple_choice', options: ['5 mW', '5 MW', '5 kW'], correct_answer: '5 MW' };
+const STORED = [
+    [n('3×10⁸', 0.5), '3e8', true], [n('3×10⁸', 0.5), '300000000', true], [n('3×10⁸', 0.5), '3', false], [n('3×10⁸', 0.5), '3×10⁸', true],
+    [n('3.0 × 10^−8', 0.05), '3e-8', true], [n('3.0 × 10^−8', 0.05), '0', false], [n('3.0 × 10^−8', 0.05), '3', false],
+    [n('1.6×10⁻¹⁹', undefined), '0', false], [n('1.6×10⁻¹⁹', undefined), '1.6e-13', false], [n('1.6×10⁻¹⁹', undefined), '1.602e-19', true], [n('10⁻¹⁹', undefined), '0', false],
+    [n('10^-3', 0.5), '0.001', true], [n('10^-3', 0.5), '10', false],
+    [n('3/2', 0.5), '1.5', true], [n('3/2', 0.5), '3/2', true], [n('3/2', 0.5), '1', false], [n('3/2', 0.5), '2', false],
+    [n('2/3', 0.5), '0.67', true], [n('2/3', 0.5), '0.6', false], [n('1/4', undefined), '0', false],
+    [n('3 1/2', 0.5), '3.5', true], [n('3 1/2', 0.5), '15.5', false],
+    [n('10/3', 0.5), '3.3', true], [n('10/3', 0.5), '3', false], [n('50/3', 0.5), '16.7', true], [n('100/3', undefined), '33.3', true],
+    [n('1000/7', undefined), '143', true], [n('1000/7', undefined), '142.9', true], [n('1000/7', undefined), '142', false],
+    // What the author stated stands.
+    [n('100/3', 0.5), '33', true], [n('1000/7', 0.5), '143', true],
+    [n('2**3', 0.5), '8', true], [n('2**3', 0.5), '8.25', false],
+    [n('3/2', 0.1), '1.45', true], [n('19.6', 0.5), '20', true], [n('3.0e8', 1e6), '2.99e8', true],
+    [genes, 'aa', true], [genes, 'AA', false], [genes, 'Aa', false], [power, '5 MW', true], [power, '5 mW', false],
+    // A capital that decides nothing is still forgiven.
+    [{ type: 'multiple_choice', options: ['Paris', 'Rome'], correct_answer: 'paris' }, 'Paris', true],
+];
+for (const [q, typed, expected] of STORED) {
+    const verdicts = [gradeLocally(q, typed), gradeLocallyClient(q, typed)];
+    check(`${JSON.stringify(typed)} for ${q.correct_answer}${q.options ? ` among ${q.options.join(', ')}` : ` (stored ±${q.tolerance})`} is ${expected ? 'right' : 'wrong'}`,
+        verdicts.every(v => v === expected), verdicts.join());
+}
+check('a key that fits two options only by its capitals is no key, on both sides',
+    hasUsableKey({ ...genes, options: ['AA', 'aa'], correct_answer: 'aA' }) === false
+    && client.hasUsableKey({ ...genes, options: ['AA', 'aa'], correct_answer: 'aA' }) === false && hasUsableKey(genes) && client.hasUsableKey(genes));
+const meant = (options, correct_answer) => normalizeQuestionFormat({ question: 'Which?', type: 'multiple_choice', options, correct_answer, explanation: 'x' })?.correct_answer ?? null;
+check('a loosely written key names the option with its capitals', meant(['5 mW', '5 MW'], 'B) 5 MW.') === '5 MW');
+check('…a decimal is no enumerator', meant(['2.5', '3.5'], '3.5.') === '3.5', String(meant(['2.5', '3.5'], '3.5.')));
+check('…and a key that could be either is dropped', meant(['5 mW', '5 MW'], '5 mw') === null);
 
 // ---------------------------------------------------------------------------
 section('numeric: a number typed the ordinary way');
@@ -347,7 +409,7 @@ for (const [typed, value, other = null] of TYPED_NUMBERS) {
     check(`${JSON.stringify(typed.slice(0, 20))} is ${value === null ? 'not one number' : value}${other === null ? '' : ` or ${other}`}, and marked so on both sides`,
         (read?.value ?? null) === value && (read?.other ?? null) === other && verdicts, JSON.stringify(read));
 }
-check('"1,25" is not an answer to 125, and a key typed as it is stored is', marked(125, '1,25') === 'false,false' && marked('3×10⁸', '3×10⁸') === 'true,true'
+check('"1,25" is not an answer to 125, and a key typed as it is stored is', marked(125, '1,25') === 'false,false' && marked('3×10⁸', '3×10⁸') === 'true,true' && marked('2^10', '2^10') === 'true,true' && marked('2^10', '1024') === 'true,true' && marked('2^10', '1023') === 'false,false'
     && !gradeLocally({ type: 'numeric', correct_answer: 5, tolerance: 0 }, '') && marked('1.250,', '1.250,') === 'false,false' && marked('1.250,', '1250') === 'true,true');
 
 // The box: what it says, and what it asks before the answer is marked.
@@ -393,7 +455,7 @@ for (const [why, text, style, course, said] of [
 ]) check(why, saidOf(text, style, course) === said, saidOf(text, style, course));
 box.setNumberPreference(POINT);
 check('an answer marked before this reading, with another verdict, is left alone',
-    box.markedReading({ ...ask, correct_answer: '3.5' }, '3 1/2', false, '.').state === 'plain' && box.markedReading({ ...ask, correct_answer: '3 1/2' }, '3 1/2', true, '.').state === 'plain'
+    box.markedReading({ ...ask, correct_answer: '3.5' }, '3 1/2', false, '.').state === 'plain' && box.markedReading({ ...ask, correct_answer: '3 or 4' }, '3 or 4', true, '.').state === 'plain'
     && box.markedReading({ ...ask, correct_answer: '7' }, '3 1/2', false, '.').state === 'read');
 {
     await box.boot();
@@ -457,6 +519,48 @@ const TYPED = [
     ['gewerk', 'gewerkt', false, 'a missing letter is a spelling mistake'],
     ['', 'om', false, 'an empty box answers nothing'],
     ['   ', 'om', false, '…nor does a box of spaces'],
+    // A sign that makes another answer is graded. What looks like one in ordinary words is not.
+    ...[
+        ['the same sign written another way, or one that says nothing',
+            ['−3', '-3'], ['3', '+3'], ['x>2', 'x > 2'], ['x >= 2', 'x ≥ 2'], ['10⁻³', '10^-3'], ['x2', 'x²'], ['x-2', 'x - 2'], ['0,5', '0.5'], ['1250', '1,250'],
+            ['10.30', '10:30'], ['Ca2+', 'Ca²⁺'], ['H2O', 'H₂O'], ['كتاب', 'كِتاب'], ['x', '+x'], ['-3 $', '-$3'], ['x<-y', 'x < -y'], ['x<-π', 'x < -π'],
+            ['x<-.5', 'x < -.5'], ['A -> B', 'A → B'], ['Nm', 'N·m'], ['N m', 'N·m'], ['N*m', 'N·m'], ['kWh', 'kW·h'], ['2x', '2·x'], ['ab', 'a*b']
+        ],
+        ['punctuation inside ordinary words',
+            ['col.legi', 'col·legi'], ['parallel', 'paral·lel'], ['Lehrerinnen', 'Lehrer*innen'], ['the cell wall', 'the **cell** wall'], ['ed', '-ed'],
+            ['e/en', '-e/-en'], ['-s', 's'], ['covid19', 'COVID-19'], ['t', '-t'], ['ctrl-c', 'Ctrl+C'], ['strong', '<strong>'], ['31/12/2026', '31-12-2026'], ['its', "it's"]
+        ],
+        ['the minus of a unit typed without its caret', ['m s-1', 'm s^-1'], ['mol dm-3', 'mol dm⁻³'], ['s-1', 's^-1']],
+        ['the dot between two units', ['Nm/s', 'N·m/s'], ['N·m/s', 'Nm/s'], ['W/mK', 'W/(m·K)'], ['N-m', 'N·m'], ['kW-h', 'kW·h']],
+        ['a reaction arrow or an implication', ['2H2 + O2 => 2H2O', '2H2 + O2 → 2H2O'], ['2H2 + O2 = 2H2O', '2H2 + O2 → 2H2O'], ['N2 + 3H2 <=> 2NH3', 'N2 + 3H2 ⇌ 2NH3'], ['x => 0', 'x → 0'], ['x => 0', 'x ≥ 0']],
+        ['the dot of a hydrate', ['CuSO4.5H2O', 'CuSO4·5H2O'], ['CuSO4·5H2O', 'CuSO4.5H2O'], ['CuSO4 5H2O', 'CuSO₄·5H₂O'], ['CaSO4.0.5H2O', 'CaSO4·0.5H2O']],
+        ['the dash of a word ending', ['y', '-y'], ['ch', '-ch'], ['ω', '-ω'], ['the suffix y', 'the suffix -y'], ['stem + ed', 'stem + -ed'], ['V + ing', 'V + -ing'], ['ge + stam + t', 'ge- + stam + -t'], ['t d', '-t / -d'], ['t / d', '-t / -d']],
+        ['the arrow of a menu path', ['File → Save', 'File > Save'], ['File -> Save', 'File > Save'], ['File Save', 'File > Save']],
+        ['a product written another way beside a spaced sign', ['y = m*x + c', 'y = mx + c'], ['y=mx+c', 'y = mx + c'], ['v = u + a*t', 'v = u + at'], ['E - I*R', 'E - IR'], ['go to', 'go - to']],
+        ['a subtraction, spaced or not', ['(n - m)!', '(n-m)!'], ['a-h', 'a - h'], ['w - h', 'w-h'], ['x^(n - m)', 'x^(n-m)'], ['- b/2a', '-b/2a'], ['- y', '-y']],
+        ['a unit under a bar, or with a hyphen for its dot', ['J/kg/K', 'J/(kg·K)'], ['W/m/K', 'W/(m·K)'], ['J-s', 'J·s'], ['V-m', 'V·m'], ['Ω-m', 'Ω·m'], ['c / a', 'c/a']],
+        ['factors in another order', ['(x+2)(x-2)', '(x-2)(x+2)'], ['2(x+3)(x+1)', '2(x+1)(x+3)'], ['(x²+1)(x2+1)(x-2+1)', '(x2+1)(x-2+1)(x²+1)']],
+        ['spaces after the answer', ['-3' + ' '.repeat(499), '-3']],
+        ['a sign written another way', ['Na+-K+ pump', 'Na+/K+ pump'], ['Na⁺-K⁺ pump', 'Na+/K+ pump'], ["<a href='#'>", '<a href="#">'], ['√ 2', '√2'], ['6.162', '6:162'], ['pH', 'pH ↑']],
+        ['plus or minus, typed as two signs', ['+-x', '±x'], ['x = a +- b', 'x = a ± b'], ['+-√2', '±√2'], ['(-b +- sqrt(D))/2a', '(-b ± √D)/2a'], ['+/-(a+b)', '±(a+b)'], ['stam + t', 'stam +-t']],
+        ['a minus inside brackets', ['f(−2)', 'f(-2)'], ['sin -x', 'sin(-x)'], ['books', 'book(-s)'], ['2 - (-3)', '2-(-3)']],
+        ['an arrow to the left', ['A <- B', 'A ← B'], ['A B', 'A ← B'], ['A <-> B', 'A ↔ B']],
+        ['a sign of a full-width keyboard, or of a program', ['x＝2', 'x = 2'], ['x＞2', 'x > 2'], ['1＋1', '1+1'], ['a&&b', 'a && b'], ['if(!x)', 'if (!x)'], ['QA', 'Q&A'], ['important', '!important'], ['Stop', 'Stop!'], ['||v||=5', '||v|| = 5']],
+        ['the dot under a letter of Hindi or Bengali', ['फिल्म', 'फ़िल्म'], ['लडका', 'लड़का'], ['বাডি', 'বাড়ি']],
+        ['a dash, a slash or a space of the keyboard', ['1914—1918', '1914-1918'], ['na', 'n/a'], ['IO', 'I/O'], ['B +', 'B+'], ['kmh', 'km/h']],
+    ].flatMap(([why, ...pairs]) => pairs.map(([typed, key]) => [typed, key, true, why])),
+    ...[
+        ['3', '-3'], ['+3', '-3'], ['x < 2', 'x > 2'], ['x > 2', 'x ≥ 2'], ['10^3', '10^-3'], ['103', '10^3'], ['x+2', 'x-2'], ['05', '0.5'], ['450', '4,50'],
+        ['12', '1/2'], ['Na', 'Na+'], ['Cl+', 'Cl-'], ['C', 'C#'], ['A ∩ B', 'A ∪ B'], ['कताब', 'किताब'], ['x', '-x'], ['+x', '-x'], ['-x', 'x'], ['π', '-π'],
+        ['√2', '-√2'], ['kx', '-kx'], ['a/b', '-a/b'], ['cos x', '−cos x'], ['e^x', '-e^x'], ['(∞, 0)', '(−∞, 0)'], ['x → ∞', 'x → −∞'], ['$3', '-$3'],
+        ['x<-y', 'xy'], ['x ± 3', 'x + -3'], ['x*2', 'x-2'], ['x^2', 'x-2'], ['x = 1', 'x -= 1'], ['x = 2', 'x *= 2'], ['a+b', 'a*b'],
+        ['m s^1', 'm s^-1'], ['s1', 's^-1'], ['x-2', 'x^2'], ['x^2', 'x-2'], ['10-3', '10^-3'], ['a-b', 'a·b'], ['W-m', 'W/m'], ['a-b', 'a/b'], ['32', '3/2'],
+        ['v = u - at', 'v = u + at'], ['ΔG = ΔH + TΔS', 'ΔG = ΔH - TΔS'], ['T = mg - ma', 'T = mg + ma'], ['U + TΔS', 'U - TΔS'], ['y = mx - c', 'y = mx + c'], ['y=mx-c', 'y = mx + c'], ['b/2a', '-b/2a'],
+        ['ca', 'c/a'], ['x ≥ 2', 'x → 2'], ['A ≥ B', 'A → B'], ['AB = CD', 'AB > CD'], ['Fe = Cu', 'Fe > Cu'], ['pH ↓', 'pH ↑'], ['(x-2)(x-2)', '(x-2)(x+2)'], ['3(x+3)(x+1)', '2(x+1)(x+3)'], ['f(2)(3)', 'f(3)(2)'], ['f(x+1)(y+2)', 'f(y+2)(x+1)'], ['(1 2)(1 3)', '(1 3)(1 2)'],
+        ['x > 2', 'x => 2'], ['x → 2', 'x < -2'], ['File < Save', 'File > Save'], ['4·5', '4.5'], ['25 H2O', '2.5 H2O'], ['x=y', 'x = -y'], ['y = kx', 'y = -kx'], ['3-2', '3--2'], ['2x3', '2x+3'], ['x 2', 'x - 2'],
+        ['+-x', '-x'], ['x', '±x'], ['-x', '±x'], ['sin(x)', 'sin(-x)'], ['f(2)', 'f(-2)'], ['f(-2)', 'f(2)'], ['sqrt(x)', 'sqrt(-x)'], ['2x', '2(-x)'],
+        ['A ← B', 'A → B'], ['A <- B', 'A → B'], ['A -> B', 'A ← B'], ['x＜2', 'x > 2'], ['a || b', 'a && b'], ['a && b', 'a || b'], ['if (x)', 'if (!x)'], ['if (!x)', 'if (x)'],
+    ].map(([typed, key]) => [typed, key, false, 'a sign that makes another answer, beside the ones that do not']),
 ];
 for (const [typed, key, expected, why] of TYPED) {
     const q = { type: 'fill_in', correct_answer: key };
@@ -490,8 +594,13 @@ const rawFill = {
 };
 const fill = normalizeQuestionFormat(rawFill);
 check('a sound gap normalises', fill?.correct_answer === 'om');
+// Patterns that backtrack would never end on these.
+check('a pasted page of dashes is marked', ['x-'.repeat(10_000), '-'.repeat(20_000), 'x- '.repeat(7_000), 'a'.repeat(20_000) + '-1', 'x-'.repeat(240), '-'.repeat(490), 'x*-'.repeat(160)]
+    .every(text => gradeLocally({ type: 'fill_in', correct_answer: `${text}z` }, `${text}y`) === false));
 check('a variant that grades the same as the key is dropped, not stored twice',
     JSON.stringify(fill?.accept) === JSON.stringify(['omstreeks']), JSON.stringify(fill?.accept));
+check('a variant that differs by a sign is kept: it is another answer',
+    JSON.stringify(normalizeQuestionFormat({ ...rawFill, correct_answer: '3', accept: ['-3', '+3'] })?.accept) === JSON.stringify(['-3']));
 check('a key with nothing gradeable in it is refused, never served',
     normalizeQuestionFormat({ ...rawFill, correct_answer: '...' }) === null);
 check('…and so is an empty one', normalizeQuestionFormat({ ...rawFill, correct_answer: '   ' }) === null);
@@ -1099,7 +1208,6 @@ section('A stored key the grader cannot read is never served');
 // The normalisers keep broken keys out of anything this app writes; a stored
 // row can still carry one (an import, a hand edit, an older rule). Both graders
 // mark such a key WRONG, so it must be skipped, never asked.
-const { hasUsableKey } = await import(B + 'answerFormats.js');
 const keyTable = [
     [{ type: 'multiple_choice', options: ['a', 'b', 'c'], correct_answer: 'b' }, true],
     [{ type: 'multiple_choice', options: ['a', 'b', 'c'], correct_answer: 'B ' }, true],
@@ -1594,14 +1702,19 @@ section('the test list after Check, and the output after Run, as rendered');
 {
     const panel = await import(pathToFileURL(await bundleClient('render-code-run-panel.ts', [
         "export { TestRows, RunOutput } from './src/components/answer/CodeRunPanel.tsx';",
+        "export { default as AnswerKey } from './src/components/answer/AnswerKey.tsx';",
         "export { createElement } from 'react';",
         "export { renderToStaticMarkup } from 'react-dom/server.browser';",
         // English, as the app's keys are: text reads as the learner sees it.
         "import i18n from 'i18next'; import { initReactI18next } from 'react-i18next';",
         // The app's own options (src/i18n/index.ts): a key is the whole English text.
         "i18n.use(initReactI18next).init({ lng: 'en', resources: {}, initAsync: false, initImmediate: false, keySeparator: false, nsSeparator: false, interpolation: { escapeValue: false } });",
-    ].join('\n'), { define: { 'process.env.NODE_ENV': '"production"' } })).href);
+    ].join('\n'), { define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty' } })).href);
     const html = (component, props) => panel.renderToStaticMarkup(panel.createElement(component, props));
+    const keyShown = (q) => html(panel.AnswerKey, { question: { question: 'x', ...n(...q) } });
+    check('the distance printed beside a number is the one it is marked with',
+        keyShown(['10/3', 0.5]).includes('anything within 0.05 counts') && keyShown(['9.81', 0.01]).includes('anything within 0.01 counts')
+        && !keyShown(['3/2', 0.5]).includes('within') && !keyShown(['9.81', undefined]).includes('within'), keyShown(['10/3', 0.5]));
     const rows = (tests) => html(panel.TestRows, { run: { status: 'done', tests }, language: 'python' });
     const count = (s, re) => (s.match(re) || []).length;
     const call = (input, expected, actual) => ({ kind: 'call', input, expected, actual, pass: expected === actual });
