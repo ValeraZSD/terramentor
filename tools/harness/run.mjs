@@ -1201,9 +1201,7 @@ check('...and it is further along at every later instant',
     walked[1] > walked[0] && walked[2] > walked[1] && walked[3] >= walked[2],
     walked.map(v => v.toFixed(1)).join(' → '));
 {
-    // The last leg is flown like the others: the step clock is already at the
-    // end while the arrow is still on its way, and what it is flying to is not
-    // finished until it lands.
+    // The step clock is already at the end while the arrow is still on its way.
     const end = trace.journey.length;
     renderWith({ trace, journeyStep: end - 1 });
     const before = flightFrame(FLOWN);
@@ -1217,16 +1215,17 @@ check('...and it is further along at every later instant',
         `full before, leaving, on the way, landed: ${full.join(', ')}; colours ${lands(leaving) === lands(before) ? 'kept' : 'changed'} on leaving`);
 }
 {
-    // Frame by frame through every stop, a jump back and the end: a name comes in once and goes out once, no two at a time.
+    // Frame by frame through every stop, a jump back and the end: a name comes in once and goes out once, and alone.
     renderWith({ trace, journeyStep: null });
     flightFrame(FLOWN);
-    const wrong = [];
-    let was = {}, way = '';
+    const titles = new Set([...trace.points.values()].map(p => p.topic.title));
+    let was = {}, way = '', wrong = [];
     for (const step of [...trace.journey.keys(), 1, null]) {
-        renderWith({ trace, journeyStep: step === null ? null : step + 1 });
+        renderWith({ trace, journeyStep: step === null ? null : step + 1, playing: true });
         for (let ms = 0; ms < FLOWN; ms += FRAME_MS) {
-            const [now = {}, second] = flightFrame(FRAME_MS).texts.filter(t => t.weight === 700 && t.size === 13);
-            if (second) wrong.push(`${now.t} beside ${second.t}`);
+            const names = flightFrame(0).texts, own = names.filter(t => t.weight === 700 && t.size === 13), now = own.length ? { t: own.map(t => t.t).join(' '), a: own[0].a } : {};
+            const beside = own.length && (titles.has(now.t) ? step !== null && names.find(t => !own.includes(t) && t.a > 0.25) : { t: 'another' });
+            if (beside) wrong.push(`${now.t} beside ${beside.t}`);
             for (const by of now.t && was.t && now.t !== was.t ? [-was.a, now.a] : [(now.a ?? 0) - (was.a ?? 0)]) {
                 if (Math.abs(by) > 0.25) wrong.push(`${now.t ?? was.t} by ${by.toFixed(2)} in a frame`);
                 if (by && !way.endsWith(by > 0 ? '+' : '-')) way += by > 0 ? '+' : '-';
@@ -1235,6 +1234,11 @@ check('...and it is further along at every later instant',
         }
         if (was.t !== trace.points.get(trace.journey[step ?? -1])?.topic.title || (was.t && was.a !== 1)) wrong.push(`at stop ${step}: ${was.t} ${was.a}`);
     }
+    // Motion turned off while the map is open: there at once.
+    document.documentElement.setAttribute('data-motion', 'reduce');
+    renderWith({ trace, journeyStep: 1, playing: true });
+    if (flightFrame(0).texts.find(t => t.weight === 700 && t.size === 13)?.a !== 1) wrong.push('still fades with motion off');
+    document.documentElement.removeAttribute('data-motion');
     check('each stop is named, by a name that comes in once and goes out once', !wrong.length && way === '+-'.repeat(trace.journey.length + 1), `${way}; ${wrong.slice(0, 4).join('; ')}`);
 }
 check('mid-flight the arrow is between the two topics, at neither',

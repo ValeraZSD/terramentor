@@ -685,11 +685,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     /** How far the map is from the app's colour (0) to the courses' (1). Null before the first frame. */
     const colourTurn = useRef<number | null>(null);
 
-    const reduceMotion = useMemo(
-        () => motionReduced(),
-        [],
-    );
-
     // ---- the sphere's own geometry ------------------------------------------
     // Every topic's direction, worked out once per atlas rather than per frame.
     // The offsets come straight out of the flat coordinates the payload already
@@ -1118,6 +1113,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // travelled through, and this loop stops between beats on purpose.
         const frameMs = rawMs > 0 && rawMs < IDLE_GAP_MS ? rawMs : 0;
         lastFrame.current = now;
+        const reduceMotion = motionReduced();
         const cam = camRef.current;
         // Where the camera was when this frame began, so that however it ends
         // up being moved — by the replay, by a flick, by the drift — the speed
@@ -2403,10 +2399,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         let fading = false;
         // A stop's name only ever fades: at the first step, at a jump along the
         // timeline and when the replay ends too. The next one waits until the
-        // last is gone: two at once fight for one place on a short hop.
+        // last is gone, and the first until every other name is.
         const stopNames = stopNamesRef.current;
         for (const id of nameGoals.keys()) if (!stopNames.has(id)) stopNames.set(id, 0);
-        const leaving = !reduceMotion && [...stopNames].some(([id, a]) => a > 0 && !nameGoals.get(id));
+        const leaving = !reduceMotion && ((hushed && (countriesStillNamed || [...nameAlphaRef.current.values()].some(a => a > NAME_GONE)))
+            || [...stopNames].some(([id, a]) => a > 0 && !nameGoals.get(id)));
         for (const [id, was] of stopNames) {
             const goal = nameGoals.get(id) ?? 0, most = reduceMotion ? 1 : frameMs / STOP_NAME_MS;
             const topic = tracing?.points.get(id)?.topic, at = traceAt?.get(id)?.u;
@@ -3720,10 +3717,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // Never past where the zoom ends, or a press the other way would first have to come back.
         const left = Math.log(clamp(k * Math.exp((going?.left ?? 0) + Math.log(f)), minK, maxK) / k);
         // Nothing left with one under way is a press that took it back; with none, the end of the range.
-        if (reduceMotion || (!going && Math.abs(left) < 1e-3)) zoomTo(k * f);
+        if (motionReduced() || (!going && Math.abs(left) < 1e-3)) zoomTo(k * f);
         else stepRef.current = { left, v: going?.v ?? 0 };
         requestDraw();
-    }, [requestDraw, takeCamera, zoomTo, reduceMotion]);
+    }, [requestDraw, takeCamera, zoomTo]);
 
     // ---- keyboard ------------------------------------------------------------
     const onKeyDown = (e: ReactKeyboardEvent) => {
