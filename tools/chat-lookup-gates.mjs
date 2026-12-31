@@ -108,6 +108,12 @@ setSetting.run('embedding_enabled', 'false');
 setSetting.run('ai_web_search', 'off');
 setSetting.run('ui_language', 'en');
 
+// The background pass over the queue is held for the whole run: section 4 needs
+// messages that are still queued, and a pass that starts beside it may have
+// indexed them all by then.
+const timer = globalThis.setTimeout;
+let held = 0;
+globalThis.setTimeout = Object.assign((fn, ...rest) => (fn?.name === 'drainIndex' ? (held++, timer(() => { }, 0)) : timer(fn, ...rest)), timer);
 const { createApp } = await import('../server/app.js');
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -304,6 +310,7 @@ for (const words of ['nullhaven', 'nullhaven nonexistentword']) {
 // must not read as "never said". More are queued than one search indexes.
 const backlogId = thread('Backlog', '2026-09-01T09:00:00.000Z', ['user', 'Start of an old import.']);
 db.transaction(() => { for (let i = 0; i < 2600; i++) msg.run(backlogId, 'user', `Old imported line ${i}.`, '2026-09-01T09:00:00.000Z'); })();
+ok('control: the background indexing is held', held === 1, String(held));
 modelAsks('zebrafinch');
 const queued = toolResult((await ask('Did we talk about zebrafinches?')).sent);
 const stillQueued = db.prepare('SELECT count(*) AS n FROM chat_search_stale').get().n;

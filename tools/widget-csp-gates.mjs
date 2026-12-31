@@ -719,6 +719,8 @@ console.log('\nthe renderer: a dropped connection, and a rebuild');
         onProgress() { }, origin: undefined, onResolved() { }, ...extra,
     });
     const tick = (ms = 30) => new Promise(r => setTimeout(r, ms));
+    /** Until it is so; a rebuild that never ends fails the checks after it. */
+    const until = async (so) => { for (const end = Date.now() + 10_000; !so() && Date.now() < end;) await tick(10); };
     const GOOD = '<body><div id="w">GOOD_BUILD</div></body>';
 
     // A connection that drops during the first build.
@@ -756,7 +758,8 @@ console.log('\nthe renderer: a dropped connection, and a rebuild');
     const rebuild = [...stage.querySelectorAll('button')].find(b => b.textContent === 'Improve');
     check('control: the cached widget is on screen with an Improve button', !!shown && !!rebuild);
     rebuild?.click();
-    await tick(60);
+    check('control: the button waits while the rebuild runs', rebuild?.disabled === true);
+    await until(() => !rebuild?.disabled);
     check('a rebuild that fails when it runs leaves the working widget on screen', stage.querySelector('iframe') === shown, 'the frame was replaced');
     check('…and says so next to the button, without the program\'s words', /couldn't be rebuilt, so the old one stays/.test(stage.textContent) && !/boom at runtime/.test(stage.textContent), stage.textContent.slice(0, 160));
     check('…and the button is usable again', rebuild && !rebuild.disabled);
@@ -768,7 +771,7 @@ console.log('\nthe renderer: a dropped connection, and a rebuild');
     // The control: a rebuild that runs replaces it, and reports nothing.
     globalThis.__widgetApi.onBuild = async (opts) => (opts.cacheOnly ? { html: GOOD } : { html: '<body><div id="w">NEW_BUILD</div></body>' });
     rebuild?.click();
-    await tick(60);
+    await until(() => stage.querySelector('iframe') !== shown || !rebuild?.disabled);
     check('control: a rebuild that runs replaces the frame', !!stage.querySelector('iframe') && stage.querySelector('iframe') !== shown);
     check('control: …and reports no failure', reports.length === 1, JSON.stringify(reports));
     cleanup?.();
