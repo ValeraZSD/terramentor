@@ -5353,6 +5353,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "Model AI, který je tady nastavený, nevidí obrázky, takže dostane jen název fotky. Model, který vidí, se vybírá v Nastavení → AI a modely.",
   "The AI model took too long to answer. Try again.": "Modelu AI trvala odpověď příliš dlouho. Zkuste to znovu.",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "Model AI se nenašel. Vyberte jiný v Nastavení → AI a modely.",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "Odpověď modelu AI narazila na limit délky a skončila dřív, než byla hotová. Zkuste to znovu, nebo vyberte jiný model v Nastavení → AI a modely.",
   "The AI picks the size from your name, goal and material.": "AI volí rozsah podle vašeho názvu, cíle a materiálu.",
   "The AI provider answered with an error ({{status}}).": "Poskytovatel AI odpověděl chybou ({{status}}).",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "Poskytovatel AI váš klíč nepřijal. Zkontrolujte ho v Nastavení → AI a modely.",

@@ -4345,6 +4345,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "โมเดล AI ที่ตั้งค่าไว้ที่นี่มองเห็นรูปภาพไม่ได้ จึงจะได้รับเพียงชื่อของรูปถ่าย โมเดลที่มองเห็นได้เลือกได้ใน การตั้งค่า → AI และโมเดล",
   "The AI model took too long to answer. Try again.": "โมเดล AI ใช้เวลาตอบนานเกินไป ลองอีกครั้ง",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "ไม่พบโมเดล AI เลือกโมเดลอื่นใน การตั้งค่า → AI และโมเดล",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "คำตอบของโมเดล AI ถูกตัดที่ขีดจำกัดความยาวก่อนที่จะเสร็จ ลองอีกครั้ง หรือเลือกโมเดลอื่นใน การตั้งค่า → AI และโมเดล",
   "The AI picks the size from your name, goal and material.": "AI จะเลือกขนาดจากชื่อ เป้าหมาย และสื่อการเรียนของคุณ",
   "The AI provider answered with an error ({{status}}).": "ผู้ให้บริการ AI ตอบกลับด้วยข้อผิดพลาด ({{status}})",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "ผู้ให้บริการ AI ไม่ยอมรับคีย์ของคุณ ตรวจสอบใน การตั้งค่า → AI และโมเดล",

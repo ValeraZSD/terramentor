@@ -5353,6 +5353,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "Вибрана тут модель ШІ не бачить зображень, тож отримає лише назву фото. Модель, яка бачить, вибирається в Налаштуваннях → ШІ та моделі.",
   "The AI model took too long to answer. Try again.": "Модель ШІ надто довго не відповідала. Спробуйте ще раз.",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "Модель ШІ не знайдено. Виберіть іншу в Налаштуваннях → ШІ та моделі.",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "Відповідь моделі ШІ обірвалася на її межі довжини, не дійшовши до кінця. Спробуйте ще раз або виберіть іншу модель у Налаштуваннях → ШІ та моделі.",
   "The AI picks the size from your name, goal and material.": "ШІ обере розмір за назвою, метою та матеріалами.",
   "The AI provider answered with an error ({{status}}).": "Постачальник ШІ відповів помилкою ({{status}}).",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "Провайдер ШІ не прийняв ваш ключ. Перевірте його в Налаштуваннях → ШІ та моделі.",

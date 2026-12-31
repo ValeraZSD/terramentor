@@ -4681,6 +4681,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "यहाँ सेट किया गया AI मॉडल तस्वीरें नहीं देख सकता, इसलिए उसे केवल फ़ोटो का नाम मिलेगा। देख सकने वाला मॉडल सेटिंग्स → AI और मॉडल में चुना जाता है।",
   "The AI model took too long to answer. Try again.": "AI मॉडल ने जवाब देने में बहुत देर लगाई। फिर कोशिश करें।",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "AI मॉडल नहीं मिला। सेटिंग्स → AI और मॉडल में कोई दूसरा चुनें।",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "AI मॉडल का जवाब पूरा होने से पहले ही उसकी लंबाई की सीमा पर कट गया। फिर कोशिश करें, या सेटिंग्स → AI और मॉडल में कोई दूसरा मॉडल चुनें।",
   "The AI picks the size from your name, goal and material.": "AI आपके नाम, लक्ष्य और सामग्री से आकार तय करता है।",
   "The AI provider answered with an error ({{status}}).": "AI प्रदाता ने त्रुटि के साथ जवाब दिया ({{status}})।",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "AI प्रदाता ने आपकी कुंजी स्वीकार नहीं की। इसे सेटिंग्स → AI और मॉडल में जाँचें।",

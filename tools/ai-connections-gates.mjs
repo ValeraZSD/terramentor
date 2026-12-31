@@ -347,6 +347,18 @@ for (const [how, ...after] of [['the connection closes'], ['an error follows', {
     anth.script = () => [...declined(textBlock(0, FRAGMENT)).slice(0, -1), ...after]; cut = await streamOf();
     check(`...also when ${how} right after the refusal`, cut.error?.finishReason === 'content_filter' && !cut.parts.some(p => p.type === 'done'), `${cut.error?.message} ${JSON.stringify(cut.parts)}`);
 }
+// Cut off at the limit, and broken off before it was over: neither is an answer.
+for (const reason of ['max_tokens', 'model_context_window_exceeded']) {
+    anth.script = () => [start(), ...textBlock(0, FRAGMENT), ...end(reason)];
+    said = await ai.generateResponse('x', 's', [], { operation: 'lesson' }).catch(e => e); cut = await streamOf();
+    check(`a reply that stopped at ${reason} is cut short, one-shot and streamed`, said?.cutShort === true && cut.error?.cutShort === true && cut.text === FRAGMENT, `${said?.message ?? said} / ${cut.error?.message}`);
+}
+anth.script = () => [start(), ...textBlock(0, FRAGMENT)]; anth.requests = [];
+said = await ai.generateResponse('x', 's', [], { operation: 'lesson' }).catch(e => e); cut = await streamOf();
+check('a reply whose connection closed with no end is asked for again, then a failure', said?.httpStatus === 502 && anth.requests.filter(q => q.method === 'POST').length === 4, `${said?.message ?? said} ${anth.requests.length}`);
+check('…and streamed it ends in one, never in "done"', cut.error?.httpStatus === 502 && cut.text === FRAGMENT && !cut.parts.some(p => p.type === 'done'), cut.error?.message);
+anth.script = () => [start(), ...textBlock(0, 'All of it.'), end('end_turn')[0]]; cut = await streamOf();
+check('one that said why it stopped is whole, even with its last event lost', !cut.error && cut.text === 'All of it.', cut.error?.message);
 anth.script = () => declined(textBlock(0, 'Let me look.'), toolBlock(1, 'toolu_declined', { query: 'x' }));
 cut = await streamOf({ tools: library });
 check('a complete tool call in a declined reply is never handed on to run', !!cut.error && !cut.parts.some(p => p.type === 'tool_calls'), JSON.stringify(cut.parts));

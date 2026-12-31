@@ -4681,6 +4681,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.",
   "The AI model took too long to answer. Try again.": "The AI model took too long to answer. Try again.",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "The AI model wasn't found. Pick another one in Settings → AI & Models.",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.",
   "The AI picks the size from your name, goal and material.": "The AI picks the size from your name, goal and material.",
   "The AI provider answered with an error ({{status}}).": "The AI provider answered with an error ({{status}}).",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "The AI provider didn't accept your key. Check it in Settings → AI & Models.",
