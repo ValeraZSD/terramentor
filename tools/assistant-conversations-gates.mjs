@@ -347,11 +347,12 @@ ok('...and never an archived one', !otherLine.includes('Shelved course'), otherL
 console.log('\n7. an answer cut off after a lookup it asked for');
 {
     const shown = (turn) => turn.frames.map(f => f.chunk ?? '').join('');
+    const keptOf = async (turn) => (await messagesOf(turn.conversationId)).find?.(m => m.role === 'assistant')?.content ?? null;
     const lookup = `project_state: ${project}`;
     // With native tool calls nothing is held back: a line that only looks like a lookup was read.
     replies = [[`Type this in the box:\n\n${lookup}`, 'length']];
     const plain = await ask('How do I ask for it?');
-    const stored = (await messagesOf(plain.conversationId)).find(m => m.role === 'assistant')?.content;
+    const stored = await keptOf(plain);
     ok('where a line was on the screen, a cut reply keeps it', stored === shown(plain) && stored.endsWith(lookup), JSON.stringify([stored, shown(plain)]));
     // Without native tool calls a reply asks for a lookup on its last line, and
     // the rest of the answer is a second reply. That one can be cut too.
@@ -359,8 +360,7 @@ console.log('\n7. an answer cut off after a lookup it asked for');
     const cutAfter = async (first) => {
         replies = [[first, 'stop'], ['The wave carries energy without', 'length']];
         const turn = await ask('What does a wave carry?');
-        const stored = await messagesOf(turn.conversationId);
-        return { turn, failed: turn.frames.some(f => f.error), answer: stored.find?.(m => m.role === 'assistant')?.content ?? null, asked: replies.length === 0 };
+        return { turn, failed: turn.frames.some(f => f.error), answer: await keptOf(turn), asked: replies.length === 0 };
     };
     const lone = await cutAfter(lookup);
     ok('what was shown of it is kept with its question, and the turn says it failed', lone.asked && lone.failed && lone.answer === 'The wave carries energy without',
@@ -369,7 +369,7 @@ console.log('\n7. an answer cut off after a lookup it asked for');
     ok('…after the words that came before the lookup, too', after.asked && after.failed && after.answer === 'Two things.\n\nThe wave carries energy without', JSON.stringify([after.failed, after.answer]));
     replies = [[`Two things.\n${lookup}`, 'length']];
     const first = await ask('And what else?');
-    const kept = (await messagesOf(first.conversationId)).find(m => m.role === 'assistant')?.content;
+    const kept = await keptOf(first);
     ok('a reply cut at its lookup line keeps its words and not the line', first.frames.some(f => f.error) && kept === 'Two things.', JSON.stringify(kept));
     // A last line that may still turn into a lookup waits; broken off there, it is part of the answer.
     replies = [['Two things.\n2. ', 'length']];

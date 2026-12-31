@@ -201,7 +201,6 @@ ok('the run completes', !!r.done && !r.error, JSON.stringify(r.error));
 ok('after three phase-plan answers', r.calls.categories === 3, JSON.stringify(r.calls));
 ok(`the same tree as the control (${r.titles.length} nodes)`, r.titles.length === fullTree.length);
 
-// ---- 2b. an answer the length limit cuts off ------------------------------------
 console.log('\n=== a phase plan cut off at the length limit ===');
 cutOff = (st) => st === 'categories';
 r = await create('Waves course cut', () => false);
