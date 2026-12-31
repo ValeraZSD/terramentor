@@ -580,6 +580,46 @@ section('a pace answer from before a plan change is not drawn after it');
 }
 
 // ---------------------------------------------------------------------------
+section('a write that went through is not reported as failed when the outline cannot be read after it');
+for (const [name, call, wire] of [
+    ['createNode', (g) => g.createNode({ title: 'New' }), (api) => { api.createNode = async () => node(12, 7); }],
+    ['updateNode', (g) => g.updateNode(11, { title: 'Renamed' }), (api) => { api.updateNode = async () => ({ success: true }); }],
+    ['skipNode', (g) => g.skipNode(11), (api) => { api.updateNode = async () => ({ success: true }); }],
+    ['deleteNode', (g) => g.deleteNode(11), (api) => { api.deleteNode = async () => ({ success: true, removed: null }); }],
+]) {
+    for (const written of [true, false]) {
+        const s = freshStore();
+        wire(s.api);
+        if (!written) s.api[name === 'skipNode' ? 'updateNode' : name] = async () => { throw new Error('Synthetic refusal'); };
+        s.api.getNodes = async () => { throw new Error('Synthetic read failure'); };
+        s.useStore.setState({
+            currentProjectId: 7, projects: [{ id: 7, name: 'c' }], nodes: [node(11, 7)],
+            loadPaceData: async () => { }, loadDashboard: async () => { }, loadDueFlashcardCount: async () => { },
+        });
+        const answer = await call(s.get()); await settle();
+        const errors = s.get().toasts.filter(t => t.type === 'error');
+        if (written) check(`${name}: written, so no error`, errors.length === 0 && answer !== false && answer !== null, `${JSON.stringify(answer)} ${JSON.stringify(errors)}`);
+        else check(`${name}: control, a refused write still says so`, errors.length === 1, JSON.stringify(errors));
+    }
+}
+for (const [gone, lost] of [[false, 1], [false, 2], [true, 1]]) {
+    const s = freshStore();
+    let there = !gone, reads = 0;
+    s.window.fetch = async () => { if (!there) throw new TypeError('Synthetic no answer'); return new Response('{}', { headers: { 'content-type': 'application/json' } }); };
+    s.window.AbortController = AbortController;
+    s.api.updateNode = async () => ({ success: true });
+    s.api.getNodes = async () => { if (reads++ < lost) throw new TypeError('Synthetic no answer'); return [{ ...node(11, 7), title: 'Renamed' }]; };
+    s.useStore.setState({ currentProjectId: 7, projects: [{ id: 7, name: 'c' }], nodes: [node(11, 7)], loadPaceData: async () => { }, loadDashboard: async () => { }, loadProjects: async () => { } });
+    await s.get().updateNode(11, { title: 'Renamed' }); await settle();
+    if (gone) {
+        check('no computer: the outline is not asked for while it is away', reads === 1, `${reads} read(s)`);
+        there = true;
+    }
+    if (gone || lost > 1) { await wait(2300); await settle(); }
+    check(`${gone ? '… and is read once it answers again' : `${lost} read(s) lost: the outline is asked for again`}`, reads === lost + 1 && s.get().nodes[0].title === 'Renamed', `${reads} read(s), ${s.get().nodes[0].title}`);
+}
+
+// ---------------------------------------------------------------------------
 // addToast(type, message, details?) — the two update setters had the first two
 // swapped, so the toast's TYPE was the failure text and its message "error".
 section('an update-check failure says what failed, as an error');
