@@ -979,7 +979,7 @@ const { PAGE_HEADERS } = await import('../server/pageHeaders.js');
     const require = createRequire(import.meta.url);
     const esbuild = require('esbuild');
     const { JSDOM } = require('jsdom');
-    const dom = new JSDOM('<!doctype html><body></body>');
+    const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:3001/' });
     for (const k of ['window', 'document', 'DOMParser', 'XMLSerializer', 'Node', 'NodeFilter', 'SVGElement', 'CSSStyleSheet']) globalThis[k] = k === 'window' ? dom.window : dom.window[k];
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sec-svg-'));
     const load = async (entry, name) => {
@@ -1244,7 +1244,10 @@ const { PAGE_HEADERS } = await import('../server/pageHeaders.js');
     const rendered = holder.innerHTML;
     ok('mermaid: the finished SVG keeps nothing that fetches',
         !/<img|<input|<image|\ssrc=|href="https?:\/\/evil|url\((?!#)/i.test(rendered) && /href="#m1"/.test(rendered) && /url\(#arrow\)/.test(rendered), rendered);
-    ok('mermaid: a link keeps its address (it loads only on a press)', /<a href="https:\/\/example\.org\/read">/.test(rendered));
+    const link = holder.querySelector('a');
+    ok('mermaid: a link opens in a window of its own and shows its address', link?.getAttribute('href') === 'https://example.org/read' && link.getAttribute('target') === '_blank' && link.getAttribute('rel') === 'noopener noreferrer' && link.querySelector('title')?.textContent === 'https://example.org/read', rendered);
+    const inward = inertMermaidSvg(`<svg><a href="${dom.window.location.origin}/api/feed">x</a></svg>`).querySelector('a');
+    ok('mermaid: a link to the app\'s own data is text', inward?.textContent === 'x' && !inward.hasAttribute('href'));
     const mathSrc = fs.readFileSync(path.join(root, 'src/components/MathText.tsx'), 'utf8');
     ok('question, option and card text: a picture loads only from the media store', /img: \(\{ src, alt \}\) => \(typeof src === 'string' && isInertOwnAddress\(src\)/.test(mathSrc));
     const mdSrc = fs.readFileSync(path.join(root, 'src/components/Markdown.tsx'), 'utf8');

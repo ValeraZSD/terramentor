@@ -16,6 +16,8 @@
  * `<br/>`, unreadable style lines and a sequence label's own quotes go.
  */
 
+import { planLink } from '../../utils/sameOrigin';
+
 // A label is "safe" unquoted only if it contains none of these. Parentheses,
 // math/Greek/superscript symbols, %, #, & etc. all force a quote.
 const SAFE_LABEL = /^[A-Za-z0-9 _\-.,/:'+]*$/;
@@ -144,7 +146,7 @@ const CSS_FETCH = /url\s*\(\s*(?!['"]?#)|image-set\s*\(|@import/gi;
  * is the second line, for anything the render put back: fetching elements go, an
  * address on anything but a link goes unless it is a fragment (Mermaid reuses its
  * own shapes by `#id`), a link keeps an http(s) address (it loads only on a
- * press), and stylesheet addresses are neutralised in `<style>` and `style=`.
+ * press) and opens as every link the app did not write does (`planLink`), and stylesheet addresses are neutralised in `<style>` and `style=`.
  */
 export function inertMermaidSvg(svg: string): DocumentFragment {
     const tpl = document.createElement('template');
@@ -165,6 +167,16 @@ export function inertMermaidSvg(svg: string): DocumentFragment {
             if (value.startsWith('#')) continue;
             if (n.localName === 'a' && (attr === 'href' || attr === 'xlink:href') && /^https?:\/\//i.test(value)) continue;
             n.removeAttribute(attr);
+        }
+        if (n.localName === 'a') {
+            const plan = planLink(n.getAttribute('href') ?? n.getAttribute('xlink:href') ?? undefined, n.textContent ?? '');
+            if (plan.kind === 'text') { n.removeAttribute('href'); n.removeAttribute('xlink:href'); }
+            if (plan.kind === 'away') {
+                n.setAttribute('target', '_blank');
+                n.setAttribute('rel', 'noopener noreferrer');
+                // An SVG shows its <title> on hover, never the attribute.
+                n.appendChild(document.createElementNS(n.namespaceURI, 'title')).textContent = plan.href;
+            }
         }
         const style = n.getAttribute('style');
         if (style && CSS_FETCH.test(style)) n.setAttribute('style', style.replace(CSS_FETCH, 'blocked('));

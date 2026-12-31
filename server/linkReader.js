@@ -374,8 +374,13 @@ const CLASS_FURNITURE = /(?:^|[\s_-])(?:cookie|consent|gdpr|banner|navbar|nav|me
 /** Class names a code highlighter puts on the wrapper of a code block. */
 const CODE_WRAPPER = /(?:^|[\s_-])(?:code|codeblock|highlight|highlighter|prism|hljs)[_-]toolbar(?=$|[\s_-])/gi;
 
+/** One pattern a name, made once: a page may have a million elements. */
+const ATTR = new Map();
 const attrOf = (attrs, name) => {
-    const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(attrs || '');
+    if (!attrs) return null;
+    let re = ATTR.get(name);
+    if (!re) ATTR.set(name, re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i'));
+    const m = re.exec(attrs);
     return m ? (m[1] ?? m[2] ?? m[3] ?? '') : null;
 };
 const hasClass = (el, name) => ` ${(attrOf(el.attrs, 'class') || '').toLowerCase()} `.replace(/\s+/g, ' ').includes(` ${name} `);
