@@ -121,7 +121,7 @@ const { useStore, mount, act, set } = w.__gate;
 useStore.setState({ authChecked: true, authEnabled: false, projects: [] });
 
 const settle = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise(r => setTimeout(r, 15)); }); };
-const at = () => w.location.pathname + w.location.hash;
+const at = () => w.location.pathname + w.location.hash, full = () => w.location.pathname + w.location.search + w.location.hash;
 const back = async () => { w.history.back(); await settle(); };
 const tab = async (view) => { await act(async () => { useStore.getState().setView(view); }); await settle(); };
 // The phone's Settings list opening a section: a push that carries state.
@@ -274,7 +274,7 @@ const meanwhile = async (what, lands, moves) => {
     await set({ a: false }); await settle();
     await moves();
     await letGo();
-    check(what, at() === lands && !dialogOpen(), at());
+    check(what, full() === lands && !dialogOpen(), full());
 };
 await meanwhile('a new page is where the learner ends', '/atlas', () => tab('atlas'));
 await back();
@@ -282,16 +282,16 @@ check('and Back is the page the dialog was on', at() === '/projects', at());
 await meanwhile('so is a page behind', '/', () => tab('today'));
 await meanwhile('an address the app rewrites by itself does not take its place', '/atlas', async () => { await tab('atlas'); await link('/projects?tab=all', { replace: true }); });
 await meanwhile('nor one it rewrites just as the step lands', '/atlas', async () => { await tab('atlas'); w.addEventListener('popstate', () => { useStore.getState()._navigate('/projects?tab=all', { replace: true }); }, { once: true }); });
-await meanwhile('one the learner chose does: it is newer', '/projects', async () => { await tab('atlas'); await link('/projects?show=archived', { replace: true, chosen: true }); });
+await meanwhile('one the learner chose does: it is newer', '/projects?show=archived', async () => { await tab('atlas'); await link('/projects?show=archived', { replace: true, chosen: true }); });
 await meanwhile('one asked for just as the step lands is the newer one', '/settings', async () => { await tab('atlas'); w.addEventListener('popstate', () => { useStore.getState().setView('settings'); }, { once: true }); });
 await meanwhile('and so is a button that goes one back', '/', async () => { await tab('atlas'); await link(-1); });
-for (const [what, lands, chosen] of [['an address rewritten on a page being left goes with it', '/projects', false], ['one the learner chose there opens that page', '/atlas', true]]) {
+for (const [what, lands, chosen] of [['an address rewritten on a page being left goes with it', '/projects', false], ['one the learner chose there opens that page', '/atlas?topic=1', true]]) {
     await tab('today'); await tab('projects'); await tab('atlas');
     held = [];
     await tab('projects');
     await link('/atlas?topic=1', { replace: true, chosen });
     await letGo();
-    check(what, at() === lands, at());
+    check(what, full() === lands, full());
 }
 await back();
 check('and the page stepped back to is still behind it', at() === '/projects', at());

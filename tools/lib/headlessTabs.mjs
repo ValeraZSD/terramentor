@@ -97,9 +97,9 @@ export async function startTabs(exe, profile, { more = [], timeZone = null, trie
             if (r.exceptionDetails) {
                 const said = r.exceptionDetails.exception?.description ?? r.exceptionDetails.text;
                 // A page whose script never came, or a tab that went back past the app, fails far from the cause: name it.
-                const at = await send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId).then((r) => r.result.value, () => '');
-                const away = !!at && !at.startsWith('http');
-                const missing = [away && unreached, ...(said.startsWith('ReferenceError') ? lost.slice(-3) : [])].filter(Boolean);
+                const at = await send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId).then((r) => r.result.value ?? '', () => '');
+                const away = at !== '' && !at.startsWith('http');
+                const missing = [at.startsWith('chrome-error') && unreached, ...(said.startsWith('ReferenceError') ? lost.slice(-3) : [])].filter(Boolean);
                 const why = [away && `the tab is at ${at}`, missing.length && `not loaded: ${missing.join('; ')}`].filter(Boolean);
                 throw new Error([said, ...why].join('\n    '));
             }
