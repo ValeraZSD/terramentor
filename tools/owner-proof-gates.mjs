@@ -617,10 +617,13 @@ console.log('\n--- 8. the MCP server a harness starts ---');
     };
     const squatter = await sentTo((req, res) => res.end('{"desktop":true,"app":"terramentor","proof":"00"}'));
     ok('a program that cannot show it holds the library is not sent the API key', squatter.keys.length === 0 && /the API key was not sent/.test(squatter.said), JSON.stringify(squatter));
+    const busy = await appClient({ origin: 'http://127.0.0.1:9', authorization: 'k', keyHint: '', ownersApp: async () => { throw new DOMException('late', 'TimeoutError'); } }).post('/api/agent/check/submit', {}).catch((e) => e);
+    ok('…nor is a request said to be still at work when the app was too busy to show it', /was not sent/.test(busy.message) && busy.constructor.name === 'AppError', String(busy));
     delete process.env.TERRAMENTOR_DESKTOP;
     const real = await sentTo(createApp());
     process.env.TERRAMENTOR_DESKTOP = '1';
     ok('…and the app is, started without the desktop launcher too', real.keys.join() === 'Bearer sk_gate' && real.said === 'answered', JSON.stringify(real));
+    ok('…with a key made at start by a server the launcher did not start', /if \(!isDesktop\(\) && !LISTEN_PATH\) loadInstanceKey\(dataPaths\(\)\.dataDir\);/.test(readFileSync(new URL('../server/index.js', import.meta.url), 'utf8')));
     ok('…asked at the default address only', /ownersApp: proveOwner && !process\.env\.TERRAMENTOR_URL \? ownersApp : null/.test(readFileSync(ENTRY, 'utf8')));
 
     // The HTTP listener answers any process on this computer: it must not vouch for them.

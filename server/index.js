@@ -33,6 +33,8 @@ import { settleStalePhotos } from './topicPhotos.js';
 import { sweepChatPhotos } from './chatPhotos.js';
 import { startEventLoopMonitor } from './slowLog.js';
 import { isDesktop } from './desktop.js';
+import { loadInstanceKey } from './instanceKey.js';
+import { dataPaths } from './paths.js';
 import { refreshDesktopIcon } from './desktopIcon.js';
 import { createApp, distDir, servingSPA } from './app.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
@@ -112,6 +114,11 @@ const HOST = process.env.HOST || '127.0.0.1';
         process.exit(1);
     }
 }
+
+// The library's key, made here when the desktop launcher has not: the MCP server
+// asks what answers at the app's address for it before it sends the API key
+// (mcp/owner.js). A socket has no such address.
+if (!isDesktop() && !LISTEN_PATH) loadInstanceKey(dataPaths().dataDir);
 
 // Refresh the shipped add-on manifests before serving. The user's
 // enabled/disabled choices survive.

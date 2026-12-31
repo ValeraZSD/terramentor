@@ -69,7 +69,8 @@ export function appClient({ origin, authorization = null, keyHint, clientName = 
 
         let res;
         try {
-            if (authorization && ownersApp && !await ownersApp(origin)) {
+            // An app too busy to answer this was not sent the request: false, not the timeout below.
+            if (authorization && ownersApp && !await ownersApp(origin).catch((e) => { if (e?.name === 'TimeoutError') return false; throw e; })) {
                 throw new AppError(`What answers at ${origin} did not show that it is the app with your library, so the API key was not sent to it. Start Terramentor and see which address it opens at, then set TERRAMENTOR_URL to that address. If the app keeps its library in a folder you picked yourself, set DATA_DIR to that folder too.`);
             }
             res = await fetch(url, {
