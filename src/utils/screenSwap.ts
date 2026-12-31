@@ -33,6 +33,8 @@ const CHECK_MS = 16;
 /** Reads in flight, by when each started (`performance.now()`). */
 const reads = new Map<number, number>();
 let readSeq = 0;
+/** Every read in flight, those no screen waits on (below) as well. */
+let openReads = 0;
 
 /**
  * Reads no screen waits on to look whole: anything that may go to a model
@@ -47,6 +49,9 @@ const BACKGROUND_READ = /^\/api\/(?:ai\/(?:status|generation-status|models|endpo
 /** Count a read while it is open. Only GETs: a screen waits on what it reads. */
 export function trackRead<T>(work: Promise<T>, method?: string, url?: string): Promise<T> {
     if (method && !/^get$/i.test(method)) return work;
+    openReads++;
+    const over = () => { openReads--; };
+    work.then(over, over);
     if (url && BACKGROUND_READ.test(url)) return work;
     const id = ++readSeq;
     reads.set(id, performance.now());
@@ -60,6 +65,33 @@ export function readsOpenSince(since: number): number {
     let n = 0;
     for (const at of reads.values()) if (at >= since) n++;
     return n;
+}
+
+/** Checks in a row with nothing open (about 200 ms) before the first screen
+ *  counts as answered: a card drawn by one answer asks for the next once it is
+ *  on the page. Counted, not timed: drawing it can keep a slow phone busy for
+ *  longer than that, and the first check after it would find nothing open. */
+const READS_OVER_CHECKS = 13;
+/** The longest `afterReads` waits: as long as Today's first card waits for the
+ *  model's status (StartHereCard). */
+export const AFTER_READS_CAP_MS = 6000;
+
+/** Run `then` once no read is open, the background ones included, or at the
+ *  cap. For the code of screens nobody has opened yet: a browser asks one
+ *  server only a few things at a time, and a hundred files asked for first
+ *  kept a card of the first screen waiting for seconds. Returns a way to call
+ *  it off. */
+export function afterReads(then: () => void): () => void {
+    const since = performance.now();
+    let quiet = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+        quiet = openReads > 0 ? 0 : quiet + 1;
+        if (quiet >= READS_OVER_CHECKS || performance.now() - since >= AFTER_READS_CAP_MS) return then();
+        timer = setTimeout(check, CHECK_MS);
+    };
+    check();
+    return () => clearTimeout(timer);
 }
 
 /** A route still downloading, or a part of the screen saying it is not ready.

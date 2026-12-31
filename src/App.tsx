@@ -23,6 +23,7 @@ import { k } from './i18n';
 import { isOpenRouterReturn } from './utils/openRouterConnect';
 import { isSyncConnectPage } from './utils/syncConnectPage';
 import { isSaveShortcut, saveFocusedField } from './utils/escapeKey';
+import { afterReads } from './utils/screenSwap';
 
 // Every route except the feed is loaded when it is first opened.
 //
@@ -130,7 +131,7 @@ export default function App() {
     // Once the first screen is up, the other screens' code is fetched in the
     // background, so opening one for the first time draws it at once rather
     // than a blank page while its module arrives (it took 300 ms on loopback).
-    // Not before: the first screen's own code goes first.
+    // Not before: the first screen's own code and its answers go first.
     const inApp = authChecked && (!authEnabled || authenticated)
         && (welcome === 'done' || (welcome === 'needed' && arrivedByCourseLink()));
     // The welcome ends on Courses, so that one is fetched while it is read.
@@ -148,12 +149,14 @@ export default function App() {
             // The plan dialog, opened from Today's checklist as well.
             void preloadScheduleModal();
         };
+        let callOff = () => { };
+        const start = () => { callOff = afterReads(preload); };
         if (typeof window.requestIdleCallback === 'function') {
-            const id = window.requestIdleCallback(preload, { timeout: 2000 });
-            return () => window.cancelIdleCallback(id);
+            const id = window.requestIdleCallback(start, { timeout: 2000 });
+            return () => { window.cancelIdleCallback(id); callOff(); };
         }
-        const id = window.setTimeout(preload, 1000);
-        return () => window.clearTimeout(id);
+        const id = window.setTimeout(start, 1000);
+        return () => { window.clearTimeout(id); callOff(); };
     }, [inApp, inWelcome]);
     // Someone who opened a course link came for that course: the welcome, which
     // is about making courses with a model, waits for their next visit.

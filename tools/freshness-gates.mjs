@@ -196,7 +196,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // worker's install is what brings them to a device that goes offline.
     {
         const src = (f) => readFileSync(join(repoRoot, 'src', 'components', f), 'utf8');
-        // The other screens, which the app fetches in its first idle moment.
+        // The other screens, which the app fetches after the first one's answers.
         const app = src('../App.tsx');
         const screens = [...app.match(/const preload = \(\) => \{[\s\S]*?\n        \};/)[0].matchAll(/preloadRouteChunk\(k\("[^"]+"\), (\w+)\)/g)]
             .map(m => app.match(new RegExp(`const ${m[1]} = \\(\\) => import\\('\\./components/([\\w/]+)'\\)`))[1]);
