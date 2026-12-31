@@ -3,7 +3,7 @@
  * Films the README hero: a library of courses, a new one typed in (its icon and colour arrive; a
  * callout in the form points at Course material, where your own files and links go), the course
  * written on the globe, Start Studying, the first lesson with its animation, then its question
- * answered and marked. One continuous take, no camera moves; the model's replies come from
+ * answered and checked. One continuous take, no camera moves; the model's replies come from
  * recordings (serve.mjs).
  *
  *   node tools/hero/film.mjs --recorder <demo.mjs> --cassettes <dir> [options]
@@ -410,7 +410,7 @@ try {
         const under = await d.evaluate(`(() => { const s = ${VIS_SVG}; if (!s) return null; const r = s.getBoundingClientRect(); return [Math.round(r.left + r.width * 0.62), Math.round(Math.min(r.bottom + 14, 760))]; })()`);
         if (under) await d.move({ x: under[0], y: under[1] }, { ms: 1000 });
         await d.dwell(HOLD);                                  // it moves, until its point is made
-        await d.caption('Then prove it: every answer is marked', 3400);
+        await d.caption('Answer questions as you learn', 3400);
         await d.dwell(1200);                                  // the caption, read before the page moves
         const STEM = '[data-question-stem]';
         if (!await d.evaluate(`!!document.querySelector('${STEM}')`)) {

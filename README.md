@@ -30,7 +30,7 @@ phone's Home Screen it keeps your courses ready to study while the computer is o
 
 <picture>
   <source type="image/avif" srcset="docs/screenshots/hero.avif">
-  <img src="docs/screenshots/hero.webp" alt="From a wish to a marked answer: &quot;How the Human Brain Works&quot; is typed in and gets a brain icon and a colour, 24 topics light up on a globe beside Physics and Biology, the first lesson opens, its animation of a neuron firing plays, and a question is answered and marked.">
+  <img src="docs/screenshots/hero.webp" alt="From a wish to a checked answer: &quot;How the Human Brain Works&quot; is typed in and gets a brain icon and a colour, 24 topics light up on a globe beside Physics and Biology, the first lesson opens, its animation of a neuron firing plays, and a question is answered and checked.">
 </picture>
 
 > "Terramentor is what I had hoped NotebookLM would be. It feels like the right way to learn

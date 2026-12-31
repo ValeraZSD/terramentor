@@ -3,7 +3,7 @@
 The README's hero is one continuous take of the app on a scratch library: a library of courses,
 the New course form, where the title brings its icon and colour, with a callout on Course material
 (your own files and links), the course written on the globe (as a captioned time-lapse), Start
-Studying, the first lesson with its animation, then its question answered and marked. These two
+Studying, the first lesson with its animation, then its question answered and checked. These two
 scripts film it again without spending anything on the model.
 
 | file | what it does |
@@ -55,7 +55,7 @@ node tools/hero/film.mjs --recorder <demo.mjs> --cassettes <dir> --from <library
   cursor move at their own pace.
 
 The clip in the README is an AVIF, a fifteenth of the size of the same clip as an animated WebP, with a still
-(`hero.webp`, the marked answer) for browsers without it. Film to an `.mp4`, then make both from the
+(`hero.webp`, the checked answer) for browsers without it. Film to an `.mp4`, then make both from the
 take's lossless `mid.mkv` (its path is in the result the script prints):
 
 ```sh
