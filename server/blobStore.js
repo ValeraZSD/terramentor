@@ -75,7 +75,9 @@ export class LocalDiskDriver {
         }
     }
 
-    // Idempotent: identical bytes are a no-op returning the same hash.
+    // Idempotent: identical bytes are a no-op returning the same hash. A file of
+    // another length under that name was cut short (a power cut, a bad disk)
+    // and is written again.
     // `rowLater`: the row that names the file is written after an await, so
     // until then a clean-up must not take the file for one nobody names
     // (syncFreed.js). In memory: a restart ends the work it waits for too.
@@ -83,7 +85,7 @@ export class LocalDiskDriver {
         const hash = sha256(buffer);
         if (rowLater) this._holdForRow(hash);
         const dest = this._pathFor(hash);
-        if (!fs.existsSync(dest)) {
+        if (sizeOf(dest) !== buffer.length) {
             makePrivateDir(path.dirname(dest));
             // Temp file then rename, so a crash cannot leave a half-written
             // blob under its final name.
@@ -149,7 +151,7 @@ export class LocalDiskDriver {
     adoptPart(hash) {
         const dest = this._pathFor(hash);
         makePrivateDir(path.dirname(dest));
-        if (fs.existsSync(dest)) this.dropPart(hash);
+        if (sizeOf(dest) === sizeOf(this._partFor(hash))) this.dropPart(hash);
         else fs.renameSync(this._partFor(hash), dest);
     }
 

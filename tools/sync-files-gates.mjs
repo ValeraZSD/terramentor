@@ -30,7 +30,7 @@
 //
 // No model calls, no network beyond the app on 127.0.0.1.
 
-import { mkdtempSync, readFileSync, rmSync, statSync, existsSync, openSync, readSync, closeSync, utimesSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, existsSync, openSync, readSync, closeSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
@@ -288,6 +288,15 @@ console.log('--- the round ---');
     check('...the other desktop fetches them, a part each', [r2.fetched, r2.requests, r2.waiting], [3, 3, 0]);
     check('...byte for byte', all.map(f => holds(d2, f)), [true, true, true]);
     check('...and nothing waits', (await F.fileState(d2.db, d2.stores)).waiting, 0);
+
+    // Cut short on the site's disk: another computer that has it whole sends it again.
+    writeFileSync(w.master.stores.vault.pathFor(files.original.hash), files.original.bytes.subarray(0, 40));
+    const ask = { files: [{ store: 'vault', hash: files.original.hash, size: files.original.bytes.length }] };
+    check('a file the site holds cut short is asked for again', w.net.files(req(d2, ask)).answers?.[0]?.lack, true);
+    w.net.put(req(d2, { store: 'vault', hash: files.original.hash, size: files.original.bytes.length, offset: 0 }), files.original.bytes);
+    check('...and is whole after it', holds(w.master, files.original), true);
+    ask.files[0].size = 40;
+    check('...while a computer whose own copy is the short one is told the site has it', w.net.files(req(d2, ask)).answers?.[0]?.have, true);
 
     // A file the site itself stored (an upload on the master) comes down too.
     const siteFile = jpeg();

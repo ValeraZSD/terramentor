@@ -663,7 +663,7 @@ const fakeGitHub = async (draftAssets, cmd) => {
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {
-        const run = cmd[0] === 'clean-drafts' ? cmd : ['publish', '--dir', dist, '--version', V, '--ref', DRAFT_COMMIT, '--release-id', '1', ...cmd];
+        const run = ['clean-drafts', 'unpublished'].includes(cmd[0]) ? cmd : ['publish', '--dir', dist, '--version', V, '--ref', DRAFT_COMMIT, '--release-id', '1', ...cmd];
         const child = spawn(process.execPath, [join(repoRoot, 'tools', 'release.mjs'), ...run], {
             env: { ...process.env, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_REPOSITORY: 'o/r', GITHUB_TOKEN: 'x', GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '' },
         });
@@ -1139,6 +1139,10 @@ ok('the release is created as a draft', /\n\s*draft: true\n/.test(draftStep));
 ok('…after the drafts a failed attempt left are cleared',
     releaseYml.indexOf('tools/release.mjs clean-drafts --tag "$TAG"') > 0
     && releaseYml.indexOf('tools/release.mjs clean-drafts') < releaseYml.indexOf('uses: softprops/action-gh-release'));
+const refusal = releaseYml.indexOf('tools/release.mjs unpublished --tag "$TAG"');
+ok('…a published tag is refused before the image is built too, whose version keeps meaning the image people have',
+    (await fakeGitHub(builtFiles, ['unpublished', '--tag', 'v1.0.0'])).status !== 0 && (await fakeGitHub(builtFiles, ['unpublished', '--tag', `v${V}`])).status === 0
+    && refusal > 0 && refusal < releaseYml.indexOf('\n  verify:'));
 ok('…and published by the step that checks its files, with Latest from the plan',
     /tools\/release\.mjs publish --dir release --version "\$VERSION" --ref "\$REF" --release-id "\$RELEASE_ID" --latest "\$LATEST"/.test(releaseYml)
     && /LATEST: \$\{\{ needs\.plan\.outputs\.latest \}\}/.test(releaseYml));
