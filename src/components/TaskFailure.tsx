@@ -5,7 +5,7 @@ import { DialogOnItsWay, overlay } from './overlay';
 type Dialog = typeof import('./TaskFailureModal')['default'];
 
 /** Why a job did not finish (`TaskFailureModal`): opened by a press, so its
- *  code is not in the first load. Fetched in the first idle moment with the
+ *  code is not in the first load. Fetched after the first screen with the
  *  frame's other panels (`overlays.tsx`). */
 export const taskFailure = onDemand<Dialog>(() => import('./TaskFailureModal').then(m => m.default));
 

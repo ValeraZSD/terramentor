@@ -17,7 +17,7 @@ import { cardCode } from './feed/feedCards';
  * preview of a course's update, the record of a task.
  *
  * None is on the first screen of a visit, and most draw course text, so they
- * bring Markdown and KaTeX. Their code is fetched in the first idle moment
+ * bring Markdown and KaTeX. Their code is fetched after the first screen
  * (`preloadOverlays`), and here each keeps its own name and props, so a place
  * that mounts one reads as it would with the component itself. The same reason
  * as `ScheduleModalHost`, for what the frame mounts directly.

@@ -62,7 +62,7 @@ globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) 
 
 await import(pathToFileURL(out).href);
 const { React, createRoot, act, MemoryRouter, Shell, storeSaw, RouteChunk, preloadRouteChunk, swap, screenOf, navigate } = globalThis.__harness;
-const { swapScreen, trackRead, revealFirstScreen, HOLD_CAP_MS, FIRST_SCREEN_CAP_MS, FIRST_SCREEN_READS_MS } = swap;
+const { swapScreen, trackRead, revealFirstScreen, HOLD_CAP_MS, FIRST_SCREEN_CAP_MS, FIRST_SCREEN_READS_MS, afterReads, AFTER_READS_CAP_MS } = swap;
 
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
@@ -590,6 +590,24 @@ console.log('\n--- before the app\'s code ---');
     check('...and never takes a click', pageWindow.getComputedStyle(start).pointerEvents === 'none');
 }
 
+console.log('\n--- the other screens\' code waits for the first screen\'s answers ---');
+{
+    // The browser asks one server few things at once: a hundred files asked for first keep Today's card waiting behind them.
+    let ran = 0;
+    const feed = deferred(), status = deferred(), hung = deferred();
+    trackRead(feed.promise, 'GET', '/api/feed');
+    afterReads(() => { ran++; });
+    await advance(500); check('not while the first screen reads', ran === 0);
+    feed.resolve(); await settle(); clock.now += 400; for (const t of clock.timers) t.at = Math.max(t.at, clock.now); await advance(100); trackRead(status.promise, 'GET', '/api/ai/status');
+    await advance(1000); check('...nor while the card its answer drew, however slowly, asks for the model\'s status', ran === 0);
+    status.resolve(); await advance(300); check('...then once', ran === 1, `${ran} times`);
+    trackRead(hung.promise, 'GET', '/api/build');
+    afterReads(() => { ran++; }); const stop = afterReads(() => { ran += 10; });
+    await advance(AFTER_READS_CAP_MS - 100); check('an answer that never comes holds it', ran === 1); stop();
+    await advance(200); check('...no longer than the cap, and one called off never starts', ran === 2, `${ran}`);
+    hung.resolve(); await settle();
+}
+
 // The harness above wires the pieces the way the app does; these pin that the
 // app still does. Each line is one the fix needs, and dropping it leaves the
 // pieces working and the bug back.
@@ -600,6 +618,7 @@ console.log('\n--- the app is wired to it ---');
     check('App draws its routes from the shown location', /<Routes location=\{shown\}>/.test(app) && /const shown = useShownLocation\(\)/.test(app));
     check('...and the store and the dialog history follow it too', /useRouterStoreSync\(shown\)/.test(app));
     check('...and fetches every screen\'s code in advance', (app.match(/preloadRouteChunk\(/g) || []).length >= 8, `${(app.match(/preloadRouteChunk\(/g) || []).length} calls`);
+    check('...after the first screen\'s answers', /afterReads\(preload\)/.test(app) && !/requestIdleCallback\(preload|setTimeout\(preload/.test(app));
     const api = src('src/api.ts');
     check('every request goes through the read counter, with its full address',
         /return trackRead\(sendRequest<T>\(url, options\), options\?\.method, `\$\{BASE\}\$\{url\}`\)/.test(api) && /const BASE = '\/api'/.test(api));

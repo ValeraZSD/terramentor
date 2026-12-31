@@ -43,7 +43,7 @@ const PUBLIC_SHELL = ['boot-guard.js', 'lang-boot.js', 'theme-boot.js', 'update-
  *  `App.tsx`), with the Markdown and KaTeX they bring, and the page side of the
  *  study engine (`offline/askEngine.ts`). Installed with the shell,
  *  so a lesson opens offline though none was opened online. The app fetches all
- *  of it in its first idle moment anyway. `tools/freshness-gates.mjs` holds this
+ *  of it after its first screen's answers anyway. `tools/freshness-gates.mjs` holds this
  *  list to the imports in those files. */
 export const ON_DEMAND = [
     'src/components/feed/cardCode.ts',
