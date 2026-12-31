@@ -374,6 +374,17 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     }, [phase, itemMode, pos, order, feedback]);
 
     const waitsForNext = !!feedback && !(feedback.correct && itemMode === 'choice');
+    // The box that was typed in is off by now, and focus is on the verdict:
+    // Enter goes on, as it checked. A held Enter does not run past the verdict.
+    useEffect(() => {
+        const box = verdict.ref.current;
+        if (!box || !waitsForNext) return;
+        const onEnter = (e: KeyboardEvent) => {
+            if (e.key === 'Enter' && !e.repeat && e.target === box) { e.preventDefault(); nextAfterFeedback(); }
+        };
+        box.addEventListener('keydown', onEnter);
+        return () => box.removeEventListener('keydown', onEnter);
+    });
 
     // ── Intro ────────────────────────────────────────────────────────────────
     if (phase === 'intro') {
@@ -740,11 +751,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                 )}
 
                 {feedback && !currentOut && (
-                    <div ref={verdict.ref} tabIndex={-1}
-                        // The box that was typed in is off by now, and focus is here: Enter goes on, as it
-                        // checked. A held Enter does not run past the verdict.
-                        onKeyDown={e => { if (e.key === 'Enter' && !e.repeat && e.target === e.currentTarget && waitsForNext) { e.preventDefault(); nextAfterFeedback(); } }}
-                        className={`mt-4 rounded-xl border p-3 outline-none ${feedback.correct
+                    <div ref={verdict.ref} tabIndex={-1} className={`mt-4 rounded-xl border p-3 outline-none ${feedback.correct
                         ? 'bg-emerald-50 dark:bg-emerald-900/15 border-emerald-200 dark:border-emerald-800/50'
                         : 'bg-red-50 dark:bg-red-900/15 border-red-200 dark:border-red-800/50'}`}
                     >
