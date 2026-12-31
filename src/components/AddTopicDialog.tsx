@@ -48,7 +48,6 @@ export default function AddTopicDialog({ isOpen, onClose, parentId }: { isOpen: 
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
                         placeholder={t("e.g., Fractions")}
-                        autoFocus
                         // Enter that ends an input method's composition confirms the text, it does not add the topic.
                         onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void add(); }}
                     />
