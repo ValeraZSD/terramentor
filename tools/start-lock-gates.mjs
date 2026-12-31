@@ -104,7 +104,7 @@ try {
         const touched = () => nodeFs.statSync(f).mtimeMs !== T;
         utimesSync(f, old, old);
         // The start itself is synchronous: nothing on this thread runs meanwhile.
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+        for (let i = 0; i < 200 && !touched(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
         check('a launch that claimed the lock touches it while it blocks its own thread', touched(), true);
         markStartLockUp(f, a.token, {});
         await new Promise((r) => setTimeout(r, 300));

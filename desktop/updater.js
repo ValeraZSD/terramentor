@@ -115,12 +115,12 @@ async function waitForExit(pids, limitMs) {
  *  the answer's proof must be made from. */
 function probe(port, nonce, ms = 1500) {
     const once = (mod) => new Promise((resolve) => {
-        const req = mod.get({ host: '127.0.0.1', port, path: `/api/desktop/status?nonce=${nonce}`, timeout: ms, rejectUnauthorized: false }, (res) => {
+        const req = mod.get({ host: '127.0.0.1', port, path: `/api/desktop/status?nonce=${nonce}`, signal: AbortSignal.timeout(ms), rejectUnauthorized: false }, (res) => {
             let body = '';
+            res.on('error', () => resolve(null));
             res.on('data', (d) => { body += d; });
             res.on('end', () => { try { resolve(JSON.parse(body)); } catch { resolve(null); } });
         });
-        req.on('timeout', () => req.destroy());
         req.on('error', () => resolve(null));
     });
     return once(http).then((s) => s || once(https));
@@ -166,7 +166,7 @@ async function waitHealthy({ version, run, restart = null }) {
         looked = Date.now();
         if (away < 10_000) return;
         until += away; last += away;
-        sayRunning();
+        try { sayRunning(); } catch { /* the record written at the start stands */ }
     };
     let handOffs = 0;
     let handedOffAt = null;
