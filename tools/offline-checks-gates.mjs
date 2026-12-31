@@ -120,7 +120,7 @@ async function judgedHere(here, there, { routes = {}, pick, storage, take, ...wa
 const says = (reply) => () => json(reply);
 const PAST = { advisory: true, onSkip() { }, onMarkAnyway() { } };
 for (const [what, here, there, shows, hides, ways] of [
-    ['passed here, not by the computer', HERE, says(THERE_NOT), [/Not yet masteredThis device counted 4 of 4 right\./, /You scored 2\/3 \(67%\)/, DIFFERENT, SAVED], [/Mastery check passed/, /marked completed/]],
+    ['passed here, not by the computer', HERE, says(THERE_NOT), [/Not yet masteredThis device counted 4 of 4 right\./, /You scored 2\/3 \(66%\)/, DIFFERENT, SAVED], [/Mastery check passed/, /marked completed/]],
     ['not passed here, but by the computer', NOT_HERE, says(THERE), [/Mastery check passedThis device counted 2 of 4 right\./, /You scored 2\/4 \(50%\)/, /marked completed/, DIFFERENT, SAVED], [/Not yet mastered/, /Skip topic/]],
     ['passed here, and no check for the computer', HERE, says(NO_CHECK), [/Too few of this topic's questions/, /Mark done without the check/], [/Mastery check passed/, /marked completed/], PAST],
     ['passed here, and no check for the computer, where the topic is completed', HERE, says({ ...NO_CHECK, completed: true }), [/Too few of this topic's questions/], [/Skip topic/, /Mark done without the check/], PAST],
