@@ -259,9 +259,9 @@ console.log('\n--- Connect OpenRouter, twice ---');
     okStatus('connecting again', await connect(KEYS.or2));
     expectRows('a second connect replaces the key: one key.replaced', [`ai key.replaced connection=${id} kind=openrouter`]);
 
-    // The model in use before belongs to another service: it must not follow.
+    // The model in use before belongs to another service: it must not follow, nor go.
     const modelOf = (all, cid) => all.connections.find(c => c.id === cid)?.model;
-    check('a first connect names no model: the one in use before was another service\'s', row?.model === '', JSON.stringify(row));
+    check('a first connect names no model: the one in use before was another service\'s', row?.model === '' && modelOf(list.json, before.activeId) === 'local-first', JSON.stringify(list.json?.connections));
     okStatus('a model for OpenRouter', await api(`/api/ai/connections/${id}`, 'PATCH', { model: 'vendor/chosen' }));
     const others = (await api('/api/ai/connections')).json;
     const elsewhere = others.connections.find(c => c.kind === 'custom');
