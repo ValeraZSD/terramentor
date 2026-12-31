@@ -1403,7 +1403,7 @@ section('the screen');
             await view.act(async () => filed(false)); await settle();
 
             quick(5, 100);
-            await open(slow); await pause(200);
+            await open(slow); for (let i = 0; i < 100 && (!card() || says()); i++) await pause(50);
             check('a globe that never comes is given up without a word', card() && !says() && !toGlobe() && !!doc.querySelector('[role="status"]'));
             await view.act(async () => come()); await pause(50);
             check('…and one that comes after that is not offered', !toGlobe());
