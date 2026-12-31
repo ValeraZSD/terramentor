@@ -103,12 +103,12 @@ const check = (label, cond, extra = '') => {
 };
 const section = (name) => console.log(`\n${name}`);
 
-async function run(steps, timeout) {
+async function run(steps, timeout, call = {}) {
     plan = [...steps];
     hits = [];
     const started = Date.now();
     try {
-        const content = await generateResponse('hi', '', [], { operation: 'chat', timeout });
+        const content = await generateResponse('hi', '', [], { operation: 'chat', timeout, ...call });
         return { content, requests: hits.length, ms: Date.now() - started, error: null };
     } catch (e) {
         return { content: null, requests: hits.length, ms: Date.now() - started, error: e };
@@ -245,12 +245,12 @@ section('a reply with no answer in it says why');
  * request with nothing streamed. Retrying is safe exactly while nothing has
  * been yielded — the rule the status retry already follows.
  */
-async function runStream(steps) {
+async function runStream(steps, call = {}) {
     plan = [...steps];
     hits = []; streamed = [];
     let content = '', thinking = '', error = null;
     try {
-        for await (const part of streamResponse('hi', '', [], {})) {
+        for await (const part of streamResponse('hi', '', [], call)) {
             if (part.type === 'content') content += part.content;
             if (part.type === 'thinking') thinking += part.content;
         }
@@ -328,6 +328,22 @@ section('a reply cut off at the length limit is a failure, not an answer');
     r = await run([{ empty: { content: '<svg viewBox="0 0 9 9"><path d="M0 0"/></svg>\n\nThis drawing', finishReason: 'length' } }]);
     check('…nor is a drawing that closed one cut short, unlike one that did not', r.content?.startsWith('<svg')
         && (await run([{ empty: { content: '<svg viewBox="0 0 9 9"><path d="M0', finishReason: 'length' } }])).error?.cutShort === true, r.error?.message);
+    // Drawings nest, and may open with an XML line.
+    for (const [reply, closed] of [
+        ['<svg><svg></svg><path d="M0', false], ['<svg><svg viewBox="0 0 1 1"/><g></g></svg>\n\nThis drawing', true],
+        ['<?xml version="1.0"?>\n<svg><g></g></svg>\n\nThis drawing', true], ['<?xml version="1.0"?>\n<svg><g>', false],
+    ]) {
+        r = await run([{ empty: { content: reply, finishReason: 'length' } }]);
+        check(`${JSON.stringify(reply.slice(0, 34))} is ${closed ? 'a whole drawing' : 'cut short'}`, closed ? !!r.content : r.error?.cutShort === true, r.error?.message ?? r.content);
+    }
+    // An answer written to be read is not over where its first block is.
+    for (const opening of ['```json\n{"name":"x"}\n```', '<svg viewBox="0 0 9 9"></svg>', '```html\n<!doctype html><html></html>\n```']) {
+        const text = `${opening}\n\nThe name field is what npm uses to`;
+        const said = await runStream([{ stream: [{ content: text }], finish: 'length' }], { job: 'conversation' });
+        const explained = await run([{ empty: { content: text, finishReason: 'length' } }], undefined, { operation: 'explain' });
+        check(`a conversation or an explanation that opens with ${JSON.stringify(opening.slice(0, 12))} and stops halfway is cut short`,
+            said.error?.cutShort === true && explained.error?.cutShort === true, `${said.error?.message ?? 'whole'} / ${explained.error?.message ?? 'whole'}`);
+    }
     // Prose may open with a bracket of its own that closes at once.
     for (const prose of ['[[photo:1]]\n\nThis photo shows the', '[ ] Read the chapter\n[ ] Work out the', '[1] says that the wave', '[[1]](https://example.org) says that']) {
         r = await run([{ empty: { content: prose, finishReason: 'length' } }]);

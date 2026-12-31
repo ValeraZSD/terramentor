@@ -722,27 +722,33 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         const guard = createTailGuard({ tools: ragTools, onChunk: t => emit({ chunk: t }) });
         // After what a refused attempt already showed, a new paragraph.
         let opening = true;
-        for await (const part of streamResponse(userPrompt, system, hist, { temperature: CHAT_TEMPERATURE, think, signal, images, job: 'conversation', callId: 'assistant.answer' })) {
-            let chunkText = '';
-            if (typeof part === 'string') {
-                chunkText = part;
-            } else if (part && typeof part === 'object') {
-                if (part.type === 'content' && part.content) {
-                    chunkText = part.content;
-                } else if (part.type === 'thinking' && part.content) {
-                    // Emit the running reasoning count and the raw delta, for the
-                    // live counter and the collapsible panel.
-                    const piece = said.reasoning && thinkingText === said.reasoning ? paragraphBreak(thinkingText, part.content) : part.content;
-                    thinkingChars += piece.length;
-                    thinkingText += piece;
-                    emit({ thinking: thinkingChars, thinkingChunk: piece });
+        try {
+            for await (const part of streamResponse(userPrompt, system, hist, { temperature: CHAT_TEMPERATURE, think, signal, images, job: 'conversation', callId: 'assistant.answer' })) {
+                let chunkText = '';
+                if (typeof part === 'string') {
+                    chunkText = part;
+                } else if (part && typeof part === 'object') {
+                    if (part.type === 'content' && part.content) {
+                        chunkText = part.content;
+                    } else if (part.type === 'thinking' && part.content) {
+                        // Emit the running reasoning count and the raw delta, for the
+                        // live counter and the collapsible panel.
+                        const piece = said.reasoning && thinkingText === said.reasoning ? paragraphBreak(thinkingText, part.content) : part.content;
+                        thinkingChars += piece.length;
+                        thinkingText += piece;
+                        emit({ thinking: thinkingChars, thinkingChunk: piece });
+                    }
+                }
+                if (chunkText && opening) { chunkText = paragraphBreak(said.content, chunkText); opening = false; }
+                if (chunkText) {
+                    fullResponse += chunkText;
+                    guard.feed(chunkText);
                 }
             }
-            if (chunkText && opening) { chunkText = paragraphBreak(said.content, chunkText); opening = false; }
-            if (chunkText) {
-                fullResponse += chunkText;
-                guard.feed(chunkText);
-            }
+        } catch (error) {
+            // Broken off: what is held and is no lookup is part of what is kept.
+            if (error?.finishReason !== 'content_filter') guard.end();
+            throw error;
         }
         const ended = guard.end();
         return { tailLength: ended.tailCalls.length ? ended.tailLength : 0 };
@@ -1070,7 +1076,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         // Same on an outright failure: whatever arrived before it broke is kept,
         // and a turn that arrived at nothing takes its question with it. A
         // lookup it asked for last never ran, and was never on the screen.
-        fullResponse = extractToolTail(fullResponse, ragTools).head;
+        // Native tools have no such guard: there every line was on the screen.
+        if (!tryNativeTools || nativeRefusedNow || !ragTools.length) fullResponse = extractToolTail(fullResponse, ragTools).head;
         await holdSettings();
         saveAssistant();
         throw error;

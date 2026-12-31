@@ -61,7 +61,7 @@ function stub(name) {
             }
             if (step.status === 200) {
                 res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ choices: [{ message: { content: step.content ?? `from ${name}` } }] }));
+                res.end(JSON.stringify({ choices: [{ message: { content: step.content ?? `from ${name}` }, finish_reason: step.finish }] }));
                 return;
             }
             // Retry-After: 0, so the three tries of a busy endpoint do not sleep.
@@ -470,6 +470,10 @@ jobs.setJobRoute('vision', [{ connectionId: idA, model: 'model-a', effort: '' }]
     const out = await transcribeImageToText(Buffer.from('png'), { timeout: 5000, answered: by }).catch(e => `error ${e.message}`);
     check('a model that reads nothing on a picture hands it to the next one', out === 'from B' && by.model === 'eyes' && A.hits.length === 1,
         `${out}, ${JSON.stringify(by)}`);
+    reset();
+    A.plan = [{ status: 200, content: 'half a pa', finish: 'error' }];
+    const broken = await transcribeImageToText(Buffer.from('png'), { timeout: 5000 }).catch(e => `error ${e.message}`);
+    check('...and so does one whose reading broke off halfway', broken === 'from B', broken);
     jobs.setJobRoute('vision', [{ connectionId: idA, model: 'model-a', effort: '' }]);
     reset();
     A.plan = [{ status: 200, content: '' }];
