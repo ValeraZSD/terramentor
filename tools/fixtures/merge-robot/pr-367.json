@@ -951,24 +951,6 @@
     "after": "dd2a0f1535dbaea9b7cef54093f1a76b26da653a",
     "timestamp": "2026-11-17T17:39:46Z",
     "activity_type": "pr_merge"
-   },
-   {
-    "before": "2cfd050c7bec74ed5cd0bf715cbf18ec896cd523",
-    "after": "01c6eb95a6e1a704c38c89a8fe052885c90a695f",
-    "timestamp": "2026-11-17T17:39:14Z",
-    "activity_type": "pr_merge"
-   },
-   {
-    "before": "7c7da9093effb9d14c8db36ec5cfc30c9f8662e0",
-    "after": "2cfd050c7bec74ed5cd0bf715cbf18ec896cd523",
-    "timestamp": "2026-11-17T17:38:39Z",
-    "activity_type": "pr_merge"
-   },
-   {
-    "before": "4c36848914ff0eff3515a4add3ca707e73a715ac",
-    "after": "7c7da9093effb9d14c8db36ec5cfc30c9f8662e0",
-    "timestamp": "2026-11-17T17:38:07Z",
-    "activity_type": "pr_merge"
    }
   ],
   "/repos/ValeraZSD/terramentor/compare/624513a68c81bf31833cfb5ebe5c208437426305...main": {
