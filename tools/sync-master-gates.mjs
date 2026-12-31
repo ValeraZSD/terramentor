@@ -61,7 +61,7 @@ const { masterHello, masterPull, masterPush, TAKES } = await import(B + 'syncMas
 const { replaceRound, syncRound, queueWholeLibrary, roundState } = await import(B + 'syncDevice.js');
 const { emptyLibrary } = await import(B + 'syncLibrary.js');
 const { loadExtension } = await import(B + 'extension.js');
-const { enableSync, disableSync } = await import(B + 'syncChanges.js');
+const { enableSync, disableSync, liftChangeTriggers, restoreChangeTriggers } = await import(B + 'syncChanges.js');
 const { DECLARATION_DIGESTS, WIRE_PROTOCOL, cachedCount, wireContext, writeRow } = await import(B + 'syncWire.js');
 const { MAX_PUSH_BYTES } = await import(B + 'syncProtocol.js');
 
@@ -147,6 +147,26 @@ const titleOn = (c, uuid) => c.one('SELECT title FROM nodes WHERE uuid = ?', uui
 
 // ============================================================================
 console.log('--- the round ---');
+{
+    // Written while the change triggers were off (an older program, a start that broke off): the next start marks
+    // each table, and the marks bring those edits up without undoing what another computer recorded.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, C } = course(d1);
+    await w.settle(); w.later();
+    liftChangeTriggers(d1.db);
+    rename(d1, X, 'Unrecorded'); d1.run('UPDATE flashcards SET review_count = 2 WHERE uuid = ?', C);
+    const alone = course(d1, 'Unrecorded course').X;
+    w.later(); d2.stamp(() => d2.run("UPDATE flashcards SET front = 'From the other one' WHERE uuid = ?", C)); await w.sync(d2);
+    liftChangeTriggers(d1.db); restoreChangeTriggers(d1.db);
+    const before = logCount(w);
+    check('edits no line was written for go up all the same', [await w.settle(), titleOn(d2, X), titleOn(d2, alone), d2.one('SELECT review_count FROM flashcards WHERE uuid = ?', C).review_count],
+        [true, 'Unrecorded', 'Topic X', 2]);
+    check('...an edit the other computer recorded stands, and what was here is kept', [d1.one('SELECT front FROM flashcards WHERE uuid = ?', C).front, w.same(), kept(d1).map(k => k.data.front), kept(d2)], ['From the other one', [0, 0], ['Front'], []]);
+    // The topic, the card, and the five rows of the course.
+    check('...only the rows that differ get a new number, and the marks are gone', [logCount(w) - before, d1.one("SELECT COUNT(*) AS n FROM sync_meta WHERE name LIKE 'compare:%'").n], [7, 0]);
+    w.close();
+}
 {
     const w = world();
     const [d1, d2] = w.ds;
