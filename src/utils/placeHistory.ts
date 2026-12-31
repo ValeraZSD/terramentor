@@ -145,13 +145,39 @@ function behind(href: string): number {
     return -1;
 }
 
+/** The router's `navigate`. `chosen` marks a `replace` the learner asked for
+ *  (a section of Settings, a filter); without it a `replace` is an address the
+ *  app rewrites by itself. */
+export interface AppNavigate {
+    (to: To, options?: NavigateOptions & { chosen?: boolean }): void | Promise<void>;
+    (delta: number): void | Promise<void>;
+}
+
 /** `navigate` with the rule above. */
-export function placeNavigate(navigate: NavigateFunction): NavigateFunction {
-    const go = ((to: To | number, options?: NavigateOptions) => {
-        if (typeof to === 'number') return navigate(to);
+export function placeNavigate(navigate: NavigateFunction): AppNavigate {
+    const go = ((to: To | number, asked?: NavigateOptions & { chosen?: boolean }) => {
+        const { pathname: from, hash: part } = window.location;
+        const onPart = () => window.location.pathname === from && window.location.hash === part;
+        if (typeof to === 'number') {
+            // Counted from the page it was asked for on; with that page left, it is over.
+            if (!afterHistoryStep(() => { if (onPart()) go(to); }, false)) return navigate(to);
+            return;
+        }
+        const { chosen, ...rest } = asked ?? {};
+        const options: NavigateOptions | undefined = asked && rest;
         // A step back is landing, to a page behind or over the entry of a
         // dialog or menu that closed: once it has.
-        if (afterHistoryStep(() => { go(to, options); }, !!options?.replace)) return;
+        const rewrites = !!options?.replace && !chosen;
+        const landed = () => {
+            // The page it was to rewrite has been left: what the learner chose
+            // there is a page to open, what the app rewrote is over (a section
+            // of Settings is a page of its own there).
+            const left = options?.replace && resolvePath(to, from).pathname === from
+                && !(chosen ? window.location.pathname === from : onPart());
+            if (!left) go(to, asked);
+            else if (chosen) go(to, { ...options, replace: false });
+        };
+        if (afterHistoryStep(landed, rewrites)) return;
         // A move that carries state means something beyond its address
         // (open the New course window, came from the list): passed on as asked.
         if (!installed || (options && 'state' in options)) return navigate(to, options);
@@ -169,7 +195,7 @@ export function placeNavigate(navigate: NavigateFunction): NavigateFunction {
             return navigate(to, { ...options, replace: true });
         }
         return navigate(to, options);
-    }) as NavigateFunction;
+    }) as AppNavigate;
     return go;
 }
 

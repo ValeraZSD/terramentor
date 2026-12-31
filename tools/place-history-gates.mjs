@@ -107,8 +107,8 @@ w.HTMLElement.prototype.scrollIntoView = function () { };
 // slow one does, is what lets a dialog's own clean-up run while the step is
 // still under way (6b; on jsdom's timing that case passed without its fix).
 const realGo = w.history.go.bind(w.history);
-let goDelay = 30;
-w.history.go = (delta) => { setTimeout(() => realGo(delta), goDelay); };
+let goDelay = 30, held = null;
+w.history.go = (delta) => { if (held) held.push(delta); else setTimeout(() => realGo(delta), goDelay); };
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 w.fetch = (url) => {
     const u = String(url);
@@ -262,15 +262,18 @@ check('New course from a link: one new entry on Projects', w.history.length === 
 check('the new entry carries the state the link asked for', w.history.state?.usr?.create === true, w.history.state);
 
 section('7b. moves while the step back over a closed dialog is on its way');
+// Let go by hand, one at a time: a move that waited may step back itself.
+const letGo = async () => {
+    while (held.length) { const delta = held.shift(); await act(async () => { realGo(delta); }); await settle(); }
+    held = null;
+};
 const meanwhile = async (what, lands, moves) => {
-    await tab('projects');
+    await tab('today'); await tab('projects');
     await set({ a: true }); await settle();
-    goDelay = 1300;
+    held = [];
     await set({ a: false }); await settle();
     await moves();
-    await act(async () => { await new Promise(r => setTimeout(r, 3200)); });
-    await settle();
-    goDelay = 30;
+    await letGo();
     check(what, at() === lands && !dialogOpen(), at());
 };
 await meanwhile('a new page is where the learner ends', '/atlas', () => tab('atlas'));
@@ -278,7 +281,26 @@ await back();
 check('and Back is the page the dialog was on', at() === '/projects', at());
 await meanwhile('so is a page behind', '/', () => tab('today'));
 await meanwhile('an address the app rewrites by itself does not take its place', '/atlas', async () => { await tab('atlas'); await link('/projects?tab=all', { replace: true }); });
+await meanwhile('nor one it rewrites just as the step lands', '/atlas', async () => { await tab('atlas'); w.addEventListener('popstate', () => { useStore.getState()._navigate('/projects?tab=all', { replace: true }); }, { once: true }); });
+await meanwhile('one the learner chose does: it is newer', '/projects', async () => { await tab('atlas'); await link('/projects?show=archived', { replace: true, chosen: true }); });
 await meanwhile('one asked for just as the step lands is the newer one', '/settings', async () => { await tab('atlas'); w.addEventListener('popstate', () => { useStore.getState().setView('settings'); }, { once: true }); });
+await meanwhile('and so is a button that goes one back', '/', async () => { await tab('atlas'); await link(-1); });
+for (const [what, lands, chosen] of [['an address rewritten on a page being left goes with it', '/projects', false], ['one the learner chose there opens that page', '/atlas', true]]) {
+    await tab('today'); await tab('projects'); await tab('atlas');
+    held = [];
+    await tab('projects');
+    await link('/atlas?topic=1', { replace: true, chosen });
+    await letGo();
+    check(what, at() === lands, at());
+}
+await back();
+check('and the page stepped back to is still behind it', at() === '/projects', at());
+await tab('today'); await link('/settings'); await link('/settings#ai');
+held = [];
+await link('/settings');
+await link('/settings#ai', { replace: true });
+await letGo();
+check('nor does the section left bring itself back over the list', at() === '/settings', at());
 
 section('8. no screen navigates around the rule');
 const offenders = [];

@@ -221,8 +221,9 @@ export function dialogHistoryTraversing(dropped: () => void) {
  *  that only `rewrites` the page's own address never takes a page's place. */
 export function afterHistoryStep(run: () => void, rewrites: boolean): boolean {
     if (!traversing) {
-        // The step has landed, and what waited for it has yet to run: this is newer.
-        nextMove = null;
+        // The step has landed, and what waited for it has yet to run: this is
+        // newer, but a rewritten address still leaves the page asked for.
+        if (!rewrites || nextMove?.rewrites) nextMove = null;
         return false;
     }
     if (!rewrites || nextMove?.rewrites !== false) nextMove = { run, rewrites };
