@@ -14,7 +14,7 @@ import { localEndpointFetch } from '../netSafety.js';
 import { readCappedJson } from '../httpBody.js';
 import { hasPlanSignIn } from '../chatgptAuth.js';
 import { holdOpen, releaseHold } from '../signInHold.js';
-import { aiConnected, reconcile, saveKeyFor } from '../aiConnections.js';
+import { aiConnected, reconcile, savedModelOf, saveKeyFor } from '../aiConnections.js';
 import { firstChoice, heldBack, jobOpen, jobReady } from '../aiJobs.js';
 import { modelFixed } from '../extension.js';
 import { modelRefusal } from '../modelPermission.js';
@@ -218,11 +218,15 @@ app.post('/api/ai/openrouter/finish', wrap(async (req, res) => {
 
     // The key is bound to OpenRouter's origin like any key saved by hand, and
     // the provider and base URL move with it, so the next model call uses it.
+    // The model goes with it: the saved OpenRouter connection's own, or none
+    // yet, never the name another provider's model has.
+    const model = savedModelOf('openrouter');
     saveActiveKey(key, apiKeyOriginOf(OPENROUTER_BASE_URL));
     const put = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
     db.transaction(() => {
         put.run('ai_provider', 'openai');
         put.run('ai_openai_base_url', OPENROUTER_BASE_URL);
+        put.run('ai_openai_model', model);
         put.run('ai_enabled', 'true');
         db.prepare("DELETE FROM settings WHERE key = 'ai_api_format'").run();
     })();

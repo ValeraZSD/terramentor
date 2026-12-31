@@ -541,6 +541,15 @@ export function savedKeyOf(kind, origin) {
     return '';
 }
 
+/** The model a saved connection of `kind` last had (the one in use first, else
+ *  the last used), for a sign-in that puts that connection in use. */
+export function savedModelOf(kind) {
+    const activeId = reconcile();
+    const rows = allRows().filter(r => r.kind === kind);
+    rows.sort((a, b) => Number(b.id === activeId) - Number(a.id === activeId) || String(b.used_at ?? '').localeCompare(String(a.used_at ?? '')));
+    return rows[0]?.model || '';
+}
+
 /** The keyring as the client may see it: no key, no token, ever. */
 export function listConnections() {
     const activeId = reconcile();
