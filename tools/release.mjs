@@ -12,6 +12,7 @@
  *   node tools/release.mjs assets --dir release --channel C --version V --commit SHA
  *   node tools/release.mjs sign --dir release --channel C [--throwaway]   manifest.json → manifest.json.sig (key in RELEASE_SIGNING_KEY)
  *   node tools/release.mjs notes --channel C --version V --sha SHA [--since TAG] [--out FILE]
+ *   node tools/release.mjs unpublished --tag vV                refuse a tag that is already published
  *   node tools/release.mjs clean-drafts --tag vV               delete drafts a failed attempt left
  *   node tools/release.mjs publish --dir release --version V --ref SHA --release-id ID --latest true|false
  *
@@ -316,6 +317,15 @@ async function releaseFiles(dir, version) {
     return files;
 }
 
+/** Every release of this repo, or a refusal when `--tag` is one of the published. */
+async function unpublished() {
+    const all = await releases();
+    if (all.some((r) => !r.draft && r.tag_name === args.tag)) {
+        throw new Error(`${args.tag} is already published. A published release is not rebuilt in place; delete it on GitHub first if it must be.`);
+    }
+    return all;
+}
+
 /**
  * Before the draft is made: refuse a tag that is already published, and
  * delete the drafts an earlier attempt left.
@@ -333,10 +343,7 @@ async function releaseFiles(dir, version) {
  * between its draft and its publish step right now.
  */
 async function cleanDrafts() {
-    const all = await releases();
-    if (all.some((r) => !r.draft && r.tag_name === args.tag)) {
-        throw new Error(`${args.tag} is already published. A published release is not rebuilt in place; delete it on GitHub first if it must be.`);
-    }
+    const all = await unpublished();
     const nightlyRun = /-nightly\./.test(args.tag || '');
     for (const r of all) {
         if (r.draft && (r.tag_name === args.tag || (nightlyRun && /-nightly\./.test(r.tag_name || '')))) {
@@ -530,7 +537,7 @@ function notes() {
 // exitCode, never exit(): after a fetch, ending the process while its socket is
 // still closing trips a libuv assertion on Windows and turns a clean refusal
 // into a crash with the wrong exit code.
-const commands = { plan, promote, resolve, 'gates-passed': gatesPassedCmd, 'check-version': checkVersion, stamp, assets, sign: signManifest, notes, 'clean-drafts': cleanDrafts, publish };
+const commands = { plan, promote, resolve, 'gates-passed': gatesPassedCmd, 'check-version': checkVersion, stamp, assets, sign: signManifest, notes, 'clean-drafts': cleanDrafts, unpublished, publish };
 if (!commands[command]) {
     process.stderr.write(`usage: node tools/release.mjs ${Object.keys(commands).join('|')} …\n`);
     process.exitCode = 2;
