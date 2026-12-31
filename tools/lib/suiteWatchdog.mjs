@@ -20,8 +20,8 @@
 // process sends its next request over one that it kept. Where one step holds the
 // process up for longer than that, as on a slow runner, both come due at once:
 // the request goes out on a connection being closed, and the suite dies of
-// `read ECONNRESET`. A minute is longer than any such step. A server given a
-// time of its own keeps it.
+// `read ECONNRESET`. A minute is longer than any such step. A server given
+// another time than those 5 seconds keeps it.
 
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';

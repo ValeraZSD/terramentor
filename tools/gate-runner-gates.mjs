@@ -372,11 +372,11 @@ console.log('\n6. a suite held up between two requests to its own server');
         const ask = async () => (await fetch('http://127.0.0.1:' + server.address().port)).text();
         await ask();
         await new Promise((ok) => setTimeout(ok, 50));
-        for (const end = Date.now() + 6_000; Date.now() < end;);
+        for (const end = Date.now() + 8_000; Date.now() < end;);
         console.log(await ask().catch((err) => String(err.cause ?? err)));
         server.close();`;
     const r = spawnSync(process.execPath, [`--import=${new URL('./lib/suiteWatchdog.mjs', import.meta.url)}`, '--input-type=module', '-e', suite], { encoding: 'utf8', timeout: 60_000 });
-    check('six seconds later its next request is answered, and the suite ends', r.status === 0 && r.stdout.trim() === 'here', `${r.status} ${r.stdout}${r.stderr}`);
+    check('eight seconds later its next request is answered, and the suite ends', r.status === 0 && r.stdout.trim() === 'here', `${r.status} ${r.stdout}${r.stderr}`);
 }
 
 // Whatever a failed check left behind goes too.
