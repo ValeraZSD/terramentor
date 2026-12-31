@@ -3913,14 +3913,17 @@ scenario('signed out, the courses do not come by themselves', async (c) => {
     const twice = () => until(() => p.asked(two) === 2);
     c.check('signed in again: it is asked for again', await twice() || (await p.later(11), await twice()), p.asked(two));
     const other = await p.window();
-    await other.go('/settings');
-    await other.tab.run(`((source) => { (0, eval)(source); void t.forgetCourses(); })`, `${keeper};globalThis.t = t;`);
+    await other.go('/settings#downloads');
+    // It has heard that it is signed in: told so after the sign-out, a page asks once more, and is refused.
+    if (!await until(() => other.page())) throw new Error('the second window never opened its settings');
+    // The computer signs it out before this device lets go of anything.
     inside = false;
+    const asked = p.asked();
+    await other.tab.run(`((source) => { (0, eval)(source); void t.forgetCourses(); })`, `${keeper};globalThis.t = t;`);
     const left = async () => [await p.held(), await p.tab.run(inPage.caches), (await p.tab.run(inPage.onDisk, 'copies')).length];
     const none = async () => { const [held, files, copies] = await left(); return !held.length && !files['terramentor-offline'] && copies === 0; };
     c.check('signed out in another window: nothing is left of any', await until(none, 10_000), await left());
     rest.open();
-    const asked = p.asked();
     // It would ask for each of them again now.
     await p.later(11);
     await sleep(IN_VAIN_MS);
