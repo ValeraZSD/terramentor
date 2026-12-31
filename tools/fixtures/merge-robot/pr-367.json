@@ -969,48 +969,6 @@
     "after": "7c7da9093effb9d14c8db36ec5cfc30c9f8662e0",
     "timestamp": "2026-11-17T17:38:07Z",
     "activity_type": "pr_merge"
-   },
-   {
-    "before": "bd3f6b9b147cf81606c86e72bd16ecc15f6f3dd6",
-    "after": "4c36848914ff0eff3515a4add3ca707e73a715ac",
-    "timestamp": "2026-11-17T17:37:35Z",
-    "activity_type": "pr_merge"
-   },
-   {
-    "before": "76f578b9e0319539ec23b8c14640629371a8aa40",
-    "after": "bd3f6b9b147cf81606c86e72bd16ecc15f6f3dd6",
-    "timestamp": "2026-11-17T17:37:01Z",
-    "activity_type": "pr_merge"
-   },
-   {
-    "before": "43516cf7eae67d9a5bc36e6e2a150b0fb8da9d32",
-    "after": "76f578b9e0319539ec23b8c14640629371a8aa40",
-    "timestamp": "2026-11-17T17:36:28Z",
-    "activity_type": "pr_merge"
-   },
-   {
-    "before": "e98c0faddf46a8f5b07831607d6fc5277f19ff4f",
-    "after": "43516cf7eae67d9a5bc36e6e2a150b0fb8da9d32",
-    "timestamp": "2026-11-17T17:35:31Z",
-    "activity_type": "pr_merge"
-   },
-   {
-    "before": "f3560c3e82ca264da05391282416f680fdb4d6b2",
-    "after": "e98c0faddf46a8f5b07831607d6fc5277f19ff4f",
-    "timestamp": "2026-11-17T17:34:05Z",
-    "activity_type": "pr_merge"
-   },
-   {
-    "before": "f429eb3f8d87cbe3ceb584fa22e7a4f796c90ee8",
-    "after": "f3560c3e82ca264da05391282416f680fdb4d6b2",
-    "timestamp": "2026-11-17T17:18:02Z",
-    "activity_type": "pr_merge"
-   },
-   {
-    "before": "58b768b5672f40b2d8348f82dd59df00f6e0ed5a",
-    "after": "f429eb3f8d87cbe3ceb584fa22e7a4f796c90ee8",
-    "timestamp": "2026-11-17T16:07:18Z",
-    "activity_type": "pr_merge"
    }
   ],
   "/repos/ValeraZSD/terramentor/compare/624513a68c81bf31833cfb5ebe5c208437426305...main": {
