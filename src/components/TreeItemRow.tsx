@@ -6,7 +6,7 @@ import { useStore } from '../store';
 import { isLeafNode, leafStatus, nextLeafStatus } from '../utils/tree';
 import { useCanHover } from '../utils/platform';
 import DropdownMenu from './DropdownMenu';
-import Modal from './Modal';
+import AddTopicDialog from './AddTopicDialog';
 import { ownPress, type FlatItem } from '../utils/treeDnd';
 import { useDropFlash } from '../hooks/useDropFlash';
 import { useSiblingMove } from '../hooks/useDragA11y';
@@ -17,8 +17,7 @@ import {
 } from 'lucide-react';
 import HeadStartMark from './HeadStartMark';
 import { useTranslation } from 'react-i18next';
-import { Button, IconButton } from './ui/Button';
-import { Field, TextInput } from './ui/Field';
+import { IconButton } from './ui/Button';
 import { MenuItem } from './ui/Popover';
 
 interface Props {
@@ -39,16 +38,13 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
     const selectNode = useStore((s) => s.selectNode);
     const selectedNodeId = useStore((s) => s.selectedNodeId);
     const updateNode = useStore((s) => s.updateNode);
-    const createNode = useStore((s) => s.createNode);
     const expanded = useStore((s) => s.expanded);
     const toggleExpanded = useStore((s) => s.toggleExpanded);
-    const openForNow = useStore((s) => s.openForNow);
     const skipNode = useStore((s) => s.skipNode);
     const askWrap = useStore((s) => s.askWrap);
     const deleteRow = useDeleteRow();
 
     const [showAddModal, setShowAddModal] = useState(false);
-    const [newTitle, setNewTitle] = useState('');
     const [isHovered, setIsHovered] = useState(false);
     // `onMouseEnter` never fires on a touchscreen, so gating the drag handle and
     // the ⋮ menu on `isHovered` alone hid them permanently there — Skip topic,
@@ -98,15 +94,6 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
             return;
         }
         await updateNode(node.id, { status: nextLeafStatus(node) });
-    };
-
-    const handleAddChild = async () => {
-        if (!newTitle.trim()) return;
-        const created = await createNode({ title: newTitle, parent_id: node.id });
-        // Shows where the new row went, for this visit: no choice to keep.
-        openForNow(node.id, created?.id ?? null);
-        setShowAddModal(false);
-        setNewTitle('');
     };
 
     const getStatusIcon = () => {
@@ -290,23 +277,7 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
                 </div>
             </div>
 
-            <Modal isOpen={showAddModal} onClose={() => setShowAddModal(false)} title={t("Add topic")} footer={<>
-                <Button variant="quiet" onClick={() => setShowAddModal(false)}>{t("Cancel")}</Button>
-                <Button variant="primary" onClick={handleAddChild} disabled={!newTitle.trim()}>{t("Add")}</Button>
-            </>}>
-                <Field label={t("Topic name")}>
-                    {(id) => (
-                        <TextInput
-                            id={id}
-                            value={newTitle}
-                            onChange={(e) => setNewTitle(e.target.value)}
-                            placeholder={t("e.g., Fractions")}
-                            autoFocus
-                            onKeyDown={(e) => e.key === 'Enter' && handleAddChild()}
-                        />
-                    )}
-                </Field>
-            </Modal>
+            <AddTopicDialog isOpen={showAddModal} onClose={() => setShowAddModal(false)} parentId={node.id} />
         </>
     );
 }
