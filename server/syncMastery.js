@@ -30,7 +30,7 @@ import {
 import { readableTime, timeMs } from './syncWire.js';
 
 /** The head-start columns, by kind (mastery.js SEED_COLUMNS). */
-const SEEDS = {
+export const SEEDS = {
     transfer: { prior: 'transferred_prior', sources: 'transfer_sources', at: 'transfer_at' },
     placement: { prior: 'placement_prior', sources: 'placement_sources', at: 'placement_at' },
 };

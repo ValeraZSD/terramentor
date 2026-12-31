@@ -61,7 +61,7 @@ const { masterHello, masterPull, masterPush, TAKES } = await import(B + 'syncMas
 const { replaceRound, syncRound, queueWholeLibrary, roundState } = await import(B + 'syncDevice.js');
 const { emptyLibrary } = await import(B + 'syncLibrary.js');
 const { loadExtension } = await import(B + 'extension.js');
-const { enableSync, disableSync } = await import(B + 'syncChanges.js');
+const { enableSync, disableSync, liftChangeTriggers, restoreChangeTriggers } = await import(B + 'syncChanges.js');
 const { DECLARATION_DIGESTS, WIRE_PROTOCOL, cachedCount, wireContext, writeRow } = await import(B + 'syncWire.js');
 const { MAX_PUSH_BYTES } = await import(B + 'syncProtocol.js');
 
@@ -144,9 +144,35 @@ function course(c, name = 'Course') {
 const rename = (c, uuid, title) => c.stamp(() => c.run('UPDATE nodes SET title = ?, updated_at = ? WHERE uuid = ?', title, c.iso(), uuid));
 const move = (c, uuid, under) => c.stamp(() => c.run('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE uuid = ?', under ? idOf(c, 'nodes', under) : null, c.iso(), uuid));
 const titleOn = (c, uuid) => c.one('SELECT title FROM nodes WHERE uuid = ?', uuid)?.title;
+/** `edit` made on `c` while its change triggers were off; the start after it marks every table for a compare. */
+const unrecorded = (c, edit = () => {}) => { liftChangeTriggers(c.db); edit(); liftChangeTriggers(c.db); restoreChangeTriggers(c.db); };
 
 // ============================================================================
 console.log('--- the round ---');
+{
+    // Written while the change triggers were off (an older program, a start that broke off): the next start marks
+    // each table, and the marks bring those edits up without undoing what another computer recorded.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, C } = course(d1);
+    await w.settle(); w.later();
+    liftChangeTriggers(d1.db);
+    rename(d1, X, 'Unrecorded'); d1.run('UPDATE flashcards SET review_count = 2 WHERE uuid = ?', C);
+    const alone = course(d1, 'Unrecorded course').X;
+    w.later(); d2.stamp(() => d2.run("UPDATE flashcards SET front = 'From the other one' WHERE uuid = ?", C)); await w.sync(d2);
+    liftChangeTriggers(d1.db); restoreChangeTriggers(d1.db);
+    const before = logCount(w);
+    check('edits no line was written for go up all the same', [await w.settle(), titleOn(d2, X), titleOn(d2, alone), d2.one('SELECT review_count FROM flashcards WHERE uuid = ?', C).review_count],
+        [true, 'Unrecorded', 'Topic X', 2]);
+    check('...an edit the other computer recorded stands, and what was here is kept', [d1.one('SELECT front FROM flashcards WHERE uuid = ?', C).front, w.same(), kept(d1).map(k => k.data.front), kept(d2)], ['From the other one', [0, 0], ['Front'], []]);
+    // The topic, the card, and the five rows of the course.
+    check('...only the rows that differ get a new number, and the marks are gone', [logCount(w) - before, d1.one("SELECT COUNT(*) AS n FROM sync_meta WHERE name LIKE 'compare:%'").n], [7, 0]);
+    // The same edit once more, after the other computer took it back.
+    w.later(); d2.stamp(() => d2.run('UPDATE flashcards SET review_count = 0 WHERE uuid = ?', C)); await w.settle();
+    unrecorded(d1, () => d1.run('UPDATE flashcards SET review_count = 2 WHERE uuid = ?', C));
+    check('...and a second compare is no resend of the first', [await w.settle(), d2.one('SELECT review_count FROM flashcards WHERE uuid = ?', C).review_count, w.same()], [true, 2, [0, 0]]);
+    w.close();
+}
 {
     const w = world();
     const [d1, d2] = w.ds;
@@ -1044,6 +1070,10 @@ const reviewsOn = (c, C) => c.all('SELECT r.uuid FROM review_log r JOIN flashcar
     const m = cardOn(w.master, C);
     check('an undo nobody raced: the schedule and count go back on every copy', [m.stability, m.last_reviewed, m.review_count, reviewsOn(d2, C), w.same()],
         [was.stability, was.last_reviewed, 0, [], [0, 0]]);
+    // A copy that compares its library before it has the undo sends the schedule from before it: no rating.
+    w.later(); const R2 = rateOn(d1, C, { stability: 4 }); await w.settle();
+    w.later(); undoOn(d1, R2, was); await w.sync(d1); unrecorded(d2); await w.settle();
+    check('...and a compare on another copy does not bring the undone schedule back', [cardOn(w.master, C), w.same()], [was, [0, 0]]);
     w.close();
 }
 {
@@ -1553,6 +1583,11 @@ for (const fractions of [['.1236Z'], ['.1236Z', '.1244Z'], ['.1244Z', '.1236Z']]
     w.later(); d2.stamp(() => S.seedHere(d2, idOf(d2, 'nodes', X), 0));
     await w.settle();
     check('...withdrawn after it: withdrawn everywhere', [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.5)); await w.settle();
+    w.later(); d2.stamp(() => unrecorded(d2, () => S.seedHere(d2, idOf(d2, 'nodes', X), 0))); await w.settle();
+    check('...withdrawn while no line was written: withdrawn everywhere', [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
+    const numbered = logCount(w); w.later(); unrecorded(d2); await w.settle();
+    check('...and a compare with nothing to say about it numbers nothing', logCount(w) - numbered, 0);
     // Within one second: withdrawn at .100 on one copy, placed again at .200 on
     // the other, the withdrawal arriving first. The later head start stands.
     w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
@@ -1818,7 +1853,9 @@ console.log('--- settings the deployment keeps for itself ---');
     put(d2, 'feed_practice', '0');
     d2.run('DELETE FROM sync_rows');
     d2.run("UPDATE sync_meta SET value = '0' WHERE name = 'pulled'");
+    d2.run("INSERT INTO sync_meta (name, value) VALUES ('compare:nodes', '1')");
     const swap = await replaceRound(d2.db, w.net, { now: d2.time(), pageRows: 5 });
+    check('...and a mark to compare the library it replaced goes with that library', d2.one("SELECT COUNT(*) AS n FROM sync_meta WHERE name LIKE 'compare:%'").n, 0);
     check('taking the account\'s library in place of this one keeps the computer\'s own value of such a setting, and no other',
         [swap.swapped, get(d2, EFFORT), get(d2, 'feed_practice'), get(d2, 'decay_days')], [true, 'high', null, '50']);
 
