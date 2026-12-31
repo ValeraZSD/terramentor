@@ -149,6 +149,16 @@ jobs:
           DRY_PREVIOUS: ${{ steps.dry.outputs.previous }}
         run: node tools/release.mjs resolve
 
+      # Before anything is built: the image takes its version's name long before
+      # the release job refuses a published tag, and that name must keep
+      # meaning the image people already have.
+      - name: Refuse a published tag
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: node tools/release.mjs unpublished --tag "$TAG"
+
   # Nothing is published until the guard suites pass. A release is a promise
   # that this build is worth running, and the whole suite takes minutes.
   # The suites run on the commit as it is, before a nightly's version is stamped
