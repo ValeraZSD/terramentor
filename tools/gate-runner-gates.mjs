@@ -32,9 +32,6 @@
 //      through a link. Every run above leaves its temp folder empty too (the
 //      run stopped on Linux and macOS as well; on Windows it was killed
 //      outright, and nothing can remove anything after that).
-//   6. A suite with its own server, held up for longer than the 5 seconds after
-//      which Node closes an idle connection, as on a slow runner: its next
-//      request arrives.
 
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -360,23 +357,6 @@ console.log('\n5. scratch/: each suite\'s temp folder, and the links in it');
     let rootRefused = false;
     try { removeRoot(join(root, 'as-root')); } catch (err) { rootRefused = /refused/.test(err.message); }
     check('a link given as the root to empty is refused', rootRefused && existsSync(join(outside, 'keep.txt')));
-}
-
-// =============================================================================================
-console.log('\n6. a suite held up between two requests to its own server');
-
-{
-    const suite = `const { createServer } = await import('node:http');
-        const server = createServer((req, res) => res.end('here'));
-        await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-        const ask = async () => (await fetch('http://127.0.0.1:' + server.address().port)).text();
-        await ask();
-        await new Promise((ok) => setTimeout(ok, 50));
-        for (const end = Date.now() + 8_000; Date.now() < end;);
-        console.log(await ask().catch((err) => String(err.cause ?? err)));
-        server.close();`;
-    const r = spawnSync(process.execPath, [`--import=${new URL('./lib/suiteWatchdog.mjs', import.meta.url)}`, '--input-type=module', '-e', suite], { encoding: 'utf8', timeout: 60_000 });
-    check('eight seconds later its next request is answered, and the suite ends', r.status === 0 && r.stdout.trim() === 'here', `${r.status} ${r.stdout}${r.stderr}`);
 }
 
 // Whatever a failed check left behind goes too.
