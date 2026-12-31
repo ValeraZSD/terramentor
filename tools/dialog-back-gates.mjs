@@ -20,6 +20,8 @@
 //   1. Back closes an open dialog and the page stays where it is; the next Back
 //      then leaves the page as usual (no entry left behind);
 //   2. a dialog closed by its ✕ leaves no entry: one Back leaves the page;
+//   2b. the same where the step back over its entry takes over a second to land:
+//      the page stays, and dialogs opened meanwhile stay open;
 //   3. over a dialog, a ConfirmDialog is closed first (answering no), then the
 //      dialog, each by one Back, the page never moving;
 //   4. a dialog of steps goes one step back per Back, then closes;
@@ -225,6 +227,38 @@ check('✕ closes it, on the same page', !titled('Dialog A') && path() === '/pro
 await back();
 check('one Back then leaves the page', path() === '/', path());
 await goTo('/projects');
+
+section('2b. closed on a busy device: the step back over its entry lands late');
+// Held here and let go by hand: until then no second step may be asked for (the two would add up and leave the page), and the late one is not a Back.
+const realGo = w.history.go.bind(w.history), held = [];
+const letGo = async () => { await act(async () => { for (const delta of held.splice(0)) realGo(delta); }); await settle(); };
+const closeAndWait = async () => {
+    await set({ a: true }); await settle();
+    await press('Close dialog', titled('Dialog A'));
+    await act(async () => { await new Promise(r => setTimeout(r, 1_300)); });
+};
+w.history.go = (delta) => { held.push(delta); };
+await closeAndWait();
+check('one step is asked for, and no other while it has not landed', held.join() === '-1', held.join());
+await letGo();
+check('the page stays', path() === '/projects' && logged() === 'close', path());
+if (path() !== '/projects') await goTo('/projects');
+await closeAndWait();
+await set({ a: true }); await ask();
+logged();
+const waiting = held.length === 1;
+await letGo();
+check('two dialogs opened before it lands stay open: it is not a Back', waiting && !!titled('Dialog A') && !!titled('Remove it?') && logged() === '' && path() === '/projects', path());
+w.history.go = realGo;
+await back();
+check('…Back closes the upper one', !titled('Remove it?') && !!titled('Dialog A') && path() === '/projects', path());
+await back();
+check('…and then the other, on the same page', !titled('Dialog A') && path() === '/projects', path());
+await set({ a: false }); await settle();
+await back();
+check('one Back then leaves the page', path() === '/', path());
+if (path() !== '/projects') await goTo('/projects');
+log.splice(0);
 
 section('3. a ConfirmDialog over a dialog');
 await set({ a: true }); await settle();

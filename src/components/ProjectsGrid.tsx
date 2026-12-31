@@ -379,7 +379,7 @@ export default function ProjectsGrid() {
     const namedAs = (status: ProjectStatusValue) => named.filter(n => (n.status ?? 'active') === status);
     const hasRecords = [...projects, ...named].some(p => p.status === 'completed' || p.status === 'archived');
     const show: Show = hasRecords ? showFrom(location.search) : 'active';
-    const setShow = (next: Show) => navigate(next === 'active' ? '/projects' : `/projects?show=${next}`, { replace: true });
+    const setShow = (next: Show) => navigate(next === 'active' ? '/projects' : `/projects?show=${next}`, { replace: true, chosen: true });
     // ...and the address follows, so a record made later (another course
     // archived) does not bring back the view that emptied and jump the page.
     // A library still loading has no projects yet: its address is left alone.

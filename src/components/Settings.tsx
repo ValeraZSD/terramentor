@@ -80,12 +80,12 @@ export default function Settings() {
     // takes this entry's place.
     const up = () => {
         if (fromUp) navigate(-1);
-        else navigate(sub ? `/settings#${chosen}` : '/settings', { replace: true });
+        else navigate(sub ? `/settings#${chosen}` : '/settings', { replace: true, chosen: true });
     };
     const open = (s: SettingsSection) => {
         if (s === chosen) { if (sub) up(); return; }
         if (narrow) navigate(`/settings#${s}`, { state: { fromUp: true } });
-        else navigate(`/settings#${s}`, { replace: true });
+        else navigate(`/settings#${s}`, { replace: true, chosen: true });
     };
     // Where the section was scrolled to when an inner page was opened from it.
     const leftAt = useRef(0);

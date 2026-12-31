@@ -39,9 +39,17 @@ const KEY = 'tmDialog';
 const open: Open[] = [];
 /** The depth of the entry the browser was on when we last looked. */
 let known = 0;
-/** A `history.go` of ours is under way: its popstate is not a Back. */
+/** A `history.go` of ours is under way: its popstate is not a Back, and until
+ *  it lands nothing else moves the history. It cannot be called back, and it
+ *  counts from wherever the browser is when it runs: a second step would add
+ *  up with it and leave the page, a new entry would be stepped back from. */
 let traversing = false;
+/** A busy device takes seconds to land one. One that never reports (out of
+ *  range) must not stop the rule for good. */
+const STEP_DROPPED_MS = 10_000;
 let traverseTimer: ReturnType<typeof setTimeout> | null = null;
+/** The last move asked for meanwhile; it runs once the step has landed. */
+let nextMove: { run: () => void; rewrites: boolean } | null = null;
 let scheduled = false;
 let listening = false;
 
@@ -62,8 +70,29 @@ function withoutMark(state: unknown): Record<string, unknown> {
     return rest;
 }
 
+function endTraversal() {
+    traversing = false;
+    if (traverseTimer) clearTimeout(traverseTimer);
+    traverseTimer = null;
+}
+
+function startTraversal(dropped?: () => void) {
+    endTraversal();
+    traversing = true;
+    traverseTimer = setTimeout(() => { endTraversal(); dropped?.(); schedule(); }, STEP_DROPPED_MS);
+}
+
 function reconcile() {
     if (traversing || typeof window === 'undefined') return;
+    matchMarks();
+    // That may have asked for a step of its own: then the move waits for it too.
+    if (traversing) return;
+    const move = nextMove;
+    nextMove = null;
+    move?.run();
+}
+
+function matchMarks() {
     const cur = depthOf(window.history.state);
     const want = open.length;
     if (cur < want) {
@@ -79,16 +108,11 @@ function reconcile() {
         }
         known = depthOf(window.history.state);
     } else if (cur > want) {
-        traversing = true;
-        // A traversal that never reports (out of range) must not stop the
-        // rule for good.
-        traverseTimer = setTimeout(() => { traversing = false; traverseTimer = null; schedule(); }, 1000);
+        startTraversal();
         try {
             window.history.go(want - cur);
         } catch {
-            traversing = false;
-            if (traverseTimer) clearTimeout(traverseTimer);
-            traverseTimer = null;
+            endTraversal();
             known = cur;
         }
     } else {
@@ -107,9 +131,7 @@ function schedule() {
 function onPop(e: PopStateEvent) {
     const now = depthOf(e.state);
     if (traversing) {
-        traversing = false;
-        if (traverseTimer) clearTimeout(traverseTimer);
-        traverseTimer = null;
+        endTraversal();
         known = now;
         schedule();
         return;
@@ -187,10 +209,23 @@ export function dialogHistoryRouteChanged() {
  * until it lands the entry the browser reports is the one being left. A
  * dialog closed in the same tick (its button went to that page) must not
  * step back over its mark as well: the two traversals would add up and land
- * one entry short. The rule runs again once the move lands.
+ * one entry short. The rule runs again once the move lands; `dropped` is
+ * called when it never does.
  */
-export function dialogHistoryTraversing() {
-    traversing = true;
-    if (traverseTimer) clearTimeout(traverseTimer);
-    traverseTimer = setTimeout(() => { traversing = false; traverseTimer = null; schedule(); }, 1000);
+export function dialogHistoryTraversing(dropped: () => void) {
+    startTraversal(dropped);
+}
+
+/** While a step back is under way, keeps `run` until it has landed and returns
+ *  true; false when nothing is under way. The last move asked for wins, but one
+ *  that only `rewrites` the page's own address never takes a page's place. */
+export function afterHistoryStep(run: () => void, rewrites: boolean): boolean {
+    if (!traversing) {
+        // The step has landed, and what waited for it has yet to run: this is
+        // newer, but a rewritten address still leaves the page asked for.
+        if (!rewrites || nextMove?.rewrites) nextMove = null;
+        return false;
+    }
+    if (!rewrites || nextMove?.rewrites !== false) nextMove = { run, rewrites };
+    return true;
 }
