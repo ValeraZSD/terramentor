@@ -4681,6 +4681,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "مدل هوش مصنوعی تنظیم‌شده در اینجا نمی‌تواند تصویر ببیند، بنابراین فقط نام عکس را دریافت می‌کند. مدلی که می‌تواند ببیند در تنظیمات ← هوش مصنوعی و مدل‌ها انتخاب می‌شود.",
   "The AI model took too long to answer. Try again.": "پاسخ مدل هوش مصنوعی بیش از حد طول کشید. دوباره امتحان کنید.",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "مدل هوش مصنوعی پیدا نشد. مدل دیگری را در تنظیمات ← هوش مصنوعی و مدل‌ها انتخاب کنید.",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "پاسخ مدل هوش مصنوعی پیش از کامل شدن، در سقف طول خود قطع شد. دوباره تلاش کنید یا در تنظیمات ← هوش مصنوعی و مدل‌ها مدل دیگری انتخاب کنید.",
   "The AI picks the size from your name, goal and material.": "هوش مصنوعی اندازه را از روی نام، هدف و محتوای درسی شما انتخاب می‌کند.",
   "The AI provider answered with an error ({{status}}).": "ارائه‌دهندهٔ هوش مصنوعی با خطا پاسخ داد ({{status}}).",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "ارائه‌دهندهٔ هوش مصنوعی کلید شما را نپذیرفت. آن را در تنظیمات ← هوش مصنوعی و مدل‌ها بررسی کنید.",

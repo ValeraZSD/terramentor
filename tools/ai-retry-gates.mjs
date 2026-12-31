@@ -48,7 +48,7 @@ const server = createServer((req, res) => {
             // ("temporarily rate-limited upstream").
             const tail = step.streamError
                 ? `data: ${JSON.stringify({ error: step.streamError, choices: [{ index: 0, delta: { content: '' }, finish_reason: 'error' }] })}\n\n`
-                : 'data: [DONE]\n\n';
+                : `${step.finish ? `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: step.finish }] })}\n\n` : ''}${step.hangUp ? '' : 'data: [DONE]\n\n'}`;
             let i = 0;
             let sent = 0;
             const tick = () => {
@@ -294,16 +294,67 @@ section('an error inside a 200 stream');
     check('…nor after reasoning was shown', r.error !== null && r.requests === 1, `${r.requests} requests`);
 }
 
-section('Retry-After is honoured, and capped');
+{
+    const r = await runStream([{ stream: [], streamError: rateLimited }, { status: 429, retryAfter: 0 }, { status: 429, retryAfter: 0 }, { stream: [{ content: 'never asked' }] }]);
+    check('refusals in the stream and by status share one budget of 3 requests', r.error?.httpStatus === 429 && r.requests === 3, `${r.requests} requests, "${r.content}"`);
+}
+
+/* ── a reply cut off at the length limit ────────────────────────────────────
+ *
+ * `finish_reason: "length"` with text in it was taken for a finished answer:
+ * a lesson stopped mid-sentence and was saved as the lesson. */
+section('a reply cut off at the length limit is a failure, not an answer');
+{
+    const half = 'A wave carries energy without';
+    let r = await run([{ empty: { content: half, finishReason: 'length' } }]);
+    check('a one-shot reply that hit the limit is not returned', r.content === null && r.error?.cutShort === true, JSON.stringify(r.content));
+    check('…says so in a sentence the screen can translate', /cut off at its length limit/.test(r.error?.messageKey || ''), r.error?.message);
+    check('…keeps the text and the reason for the failure record', r.error?.rawResponse === half && r.error?.finishReason === 'length', JSON.stringify(r.error?.rawResponse));
+    check('…and is not paid for a second time', r.requests === 1, `${r.requests} requests`);
+    const parts = [];
+    plan = [{ stream: [{ content: half }], finish: 'length' }]; hits = [];
+    let err = null;
+    try { for await (const part of streamResponse('hi', '', [], {})) parts.push(part); } catch (e) { err = e; }
+    check('a streamed one shows its text, then ends in that failure and not in "done"', err?.cutShort === true && parts.map(p => p.content ?? p.type).join() === half, `${err?.message} ${JSON.stringify(parts)}`);
+    r = await runStream([{ stream: [{ content: 'whole.' }], finish: 'stop' }]);
+    check('a stream that says it finished still ends whole', !r.error && r.content === 'whole.', r.error?.message);
+    // A small model that rambles on after the JSON has answered all the same.
+    const whole = '{"items":[{"t":"a } b"}]}';
+    r = await run([{ empty: { content: `${whole}\n\nNote that the above`, finishReason: 'length' } }]);
+    check('JSON that closed before the limit is an answer', r.content?.startsWith(whole), r.error?.message);
+    r = await run([{ empty: { content: '```json\n{"items":[{"t":"a"},{"t":"b', finishReason: 'length' } }]);
+    check('…and JSON that did not is not', r.error?.cutShort === true, JSON.stringify(r.content));
+    r = await runStream([{ stream: [{ tool_calls: [{ index: 0, id: 'c1', function: { name: 'x', arguments: '{"q":' } }] }], finish: 'length' }]);
+    check('a round of tool calls is still its reader\'s to judge', !r.error, r.error?.message);
+}
+{
+    // The app asked for the short reply itself: the account is the reason it was cut.
+    const poor = { status: 402, message: 'This request requires more credits. You requested up to 131072 tokens, but can only afford 5000.' };
+    let r = await run([poor, { empty: { content: 'half', finishReason: 'length' } }]);
+    check('a reply cut at the cap the account can pay for is reported as the refusal it follows', r.error?.httpStatus === 402 && !r.error?.cutShort && /can only afford/.test(r.error?.responseBody || ''), `${r.error?.httpStatus} ${r.error?.message}`);
+    r = await runStream([poor, { stream: [{ content: 'half' }], finish: 'length' }]);
+    check('…streamed too', r.error?.httpStatus === 402 && r.content === 'half', `${r.error?.httpStatus} ${r.error?.message}`);
+}
+{
+    // Endpoints of the learner's own may never say a stream ended; the known services always do.
+    let r = await runStream([{ stream: [{ content: 'no finish, no DONE' }], hangUp: true }]);
+    check('a local server that never says it finished is still believed', !r.error && r.content === 'no finish, no DONE', r.error?.message);
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run('ai_api_format', 'deepseek');
+    r = await runStream([{ stream: [{ content: 'half an ans' }], hangUp: true }, { stream: [{ content: 'other' }] }]);
+    check('a known service that hangs up halfway ends in a failure, and is not asked again', r.error?.httpStatus === 502 && r.requests === 1 && r.content === 'half an ans', `${r.requests} requests, ${r.error?.message}`);
+    db.prepare("DELETE FROM settings WHERE key = 'ai_api_format'").run();
+}
+
+section('Retry-After is honoured, up to a minute');
 {
     const r = await run([{ status: 429, retryAfter: 1 }, { status: 200 }]);
     check('a 1-second Retry-After is waited out', r.content === 'ok' && r.ms >= 950, `${r.ms}ms`);
 }
 {
     // A free tier answering "3600" is telling us to give up, not to hold the
-    // request open for an hour. The cap is what keeps this from becoming a hang.
+    // request open for an hour, nor to ask again inside a window it has closed.
     const r = await run([{ status: 429, retryAfter: 3600 }, { status: 200 }]);
-    check('an hour-long Retry-After is capped, not obeyed', r.content === 'ok' && r.ms < 20000, `${r.ms}ms`);
+    check('an hour-long Retry-After ends the call at once, asked only once', r.error?.httpStatus === 429 && r.requests === 1 && r.ms < 1000, `${r.requests} requests, ${r.ms}ms`);
 }
 
 section('a model looping in its reasoning is stopped, not waited for');

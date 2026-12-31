@@ -155,6 +155,9 @@ export function plainCause(f: FailureFacts): { messageKey: string; params?: Reco
         }
         return { messageKey: k('The model sent back an empty reply. Try again; if it keeps happening, pick another model in Settings → AI & Models.') };
     }
+    if (f.finishReason === 'length') {
+        return { messageKey: k("The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.") };
+    }
     if (f.httpStatus === 401 || f.httpStatus === 403) {
         // Its 403 is not about the key (a wrong one is a 401) but about the
         // request or the model: a moderated text, a provider's terms.

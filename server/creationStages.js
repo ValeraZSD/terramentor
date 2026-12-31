@@ -260,19 +260,32 @@ const STRUCTURE_ATTEMPTS = 3;
 async function generateStructure(promptPair, validate, { signal, minItems = 1, label, answered, callId } = {}) {
     let best = [];
     let lastAnswer = '';
+    // A reply cut off at the length limit is asked for once more, not twice: it
+    // is the longest reply there is to pay for.
+    let cut = null;
     for (let attempt = 0; attempt < STRUCTURE_ATTEMPTS; attempt++) {
         if (signal?.aborted) throw new Error('Cancelled');
-        const resp = await structureCall(promptPair, {
-            signal, temperature: 0.2 + attempt * 0.15, label, answered, callId,
-        });
+        let resp;
+        try {
+            resp = await structureCall(promptPair, {
+                signal, temperature: 0.2 + attempt * 0.15, label, answered, callId,
+            });
+        } catch (err) {
+            if (!err?.cutShort) throw err;
+            lastAnswer = err.rawResponse;
+            if (cut) break;
+            cut = err;
+            continue;
+        }
         lastAnswer = resp;
+        cut = null;
         const data = validate(parseCreationJson(resp));
         if (data.length > best.length) best = data;
         if (data.length >= minItems) return data;
     }
     // No answer held a single item. What the model last said rides along, so
     // the failure record can show it (outlineError).
-    if (best.length === 0) best.lastAnswer = typeof lastAnswer === 'string' ? lastAnswer : '';
+    if (best.length === 0) Object.assign(best, { lastAnswer: typeof lastAnswer === 'string' ? lastAnswer : '', cut });
     return best;
 }
 
@@ -292,6 +305,8 @@ function outlineError(message, lastAnswer) {
  * `complete`.
  */
 export function outlineGapsError(gaps) {
+    // Every one of them for the same reason: that is the one to say.
+    if (gaps.every(g => g.cut)) return gaps[gaps.length - 1].cut;
     const named = gaps.slice(0, 4).map(g => g.what).join('; ');
     const more = gaps.length > 4 ? `; and ${gaps.length - 4} more` : '';
     return outlineError(
@@ -444,6 +459,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
         validateCategories,
         { signal: ctx.signal, minItems: 1, label: 'Phases', answered, callId: 'create.phases' }
     );
+    if (categories.cut) throw categories.cut;
     if (categories.length === 0) {
         throw outlineError(
             `None of the model's ${STRUCTURE_ATTEMPTS} answers to the phase plan could be parsed into phases, so the course has no outline. A model that ignores the requested format does this; another model in Settings → AI & Models usually avoids it.`,
@@ -525,7 +541,7 @@ export async function writeSections(ctx, catIdx, category) {
         { signal: ctx.signal, minItems: 1, label: 'Sections', answered, callId: 'create.sections' }
     );
     ctx.endCall('sections');
-    if (answer.length === 0) ctx.gaps.push({ what: `sections for "${category.title}"`, lastAnswer: answer.lastAnswer });
+    if (answer.length === 0) ctx.gaps.push({ what: `sections for "${category.title}"`, lastAnswer: answer.lastAnswer, cut: answer.cut });
     // A section another phase already has is dropped, and the phase keeps at
     // most its range's top; the rest of the run sees what was kept.
     cleanSourceRefs(answer, src);
@@ -653,7 +669,7 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
             { signal: ctx.signal, minItems: 1, label: 'Sub-elements', answered, callId: 'create.topics_one' }
         );
         ctx.endCall('topics');
-        if (subElements.length === 0) ctx.gaps.push({ what: `topics for "${element.title}"`, lastAnswer: subElements.lastAnswer });
+        if (subElements.length === 0) ctx.gaps.push({ what: `topics for "${element.title}"`, lastAnswer: subElements.lastAnswer, cut: subElements.cut });
     }
     // A topic the course already has is dropped, and a section keeps at most
     // its range's top: a count in a prompt is only a request, this holds the

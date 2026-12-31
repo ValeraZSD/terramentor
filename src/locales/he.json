@@ -5017,6 +5017,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "מודל ה-AI שמוגדר כאן לא יכול לראות תמונות, ולכן יקבל רק את שם התמונה. מודל שרואה תמונות אפשר לבחור בהגדרות ← AI ומודלים.",
   "The AI model took too long to answer. Try again.": "התשובה של מודל ה-AI התעכבה יותר מדי. אפשר לנסות שוב.",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "מודל ה-AI לא נמצא. אפשר לבחור מודל אחר בהגדרות ← AI ומודלים.",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "התשובה של מודל ה-AI נקטעה במגבלת האורך שלו לפני שהסתיימה. אפשר לנסות שוב, או לבחור מודל אחר בהגדרות ← AI ומודלים.",
   "The AI picks the size from your name, goal and material.": "ה-AI בוחר את ההיקף לפי השם, המטרה והחומר שלך.",
   "The AI provider answered with an error ({{status}}).": "ספק ה-AI החזיר שגיאה ({{status}}).",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "ספק ה-AI לא קיבל את המפתח שלך. יש לבדוק אותו בהגדרות ← AI ומודלים.",

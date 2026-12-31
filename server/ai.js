@@ -6,7 +6,7 @@ import { Ollama } from './ollamaClient.js';
 import { ollamaContextFor } from './ollamaContext.js';
 import db from './database.js';
 import { safeFetch, localEndpointFetch } from './netSafety.js';
-import { readCappedJson, readCappedText, withoutKeyLinks, withoutSecret } from './httpBody.js';
+import { BROKE_OFF, readCappedJson, readCappedText, withoutKeyLinks, withoutSecret } from './httpBody.js';
 import { textTag } from './logText.js';
 // The keyed hosted engines. searchBackends takes nothing from here — its
 // parsers are pure and the merge below does the URL vetting — so this is a
@@ -711,14 +711,17 @@ export function openAIBody(fields, routing = {}) {
  *     tokens: those are on the learner's screen and in the accumulated
  *     response, so a second attempt would splice two different answers together.
  *
- * `Retry-After` is honoured when the endpoint sends one — it knows when its
- * window resets and we do not — capped, because a free tier answering "3600"
- * is telling us to give up, not to hold the request open for an hour.
+ * `Retry-After` is waited out in full when the endpoint sends one: it knows
+ * when its window resets, and asking sooner is refused again. One that names
+ * more than a minute (a free tier answering "3600") is telling us to give up:
+ * the refusal is the answer at once, and the next model in the list is asked.
  */
 const AI_RETRY_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
 const AI_RETRY_ATTEMPTS = 3;
 const AI_RETRY_BASE_MS = 1200;
 const AI_RETRY_MAX_WAIT_MS = 15000;
+// All the waiting one call does on an endpoint's own word: a per-minute limit.
+const AI_RETRY_NAMED_WAIT_MS = 60000;
 
 /** Sleep that a cancel (or the operation timeout) cuts short by throwing. */
 function abortableSleep(ms, signal) {
@@ -763,8 +766,10 @@ function backoffMs(attempt) {
  * record "failed after 3 attempts", which is the difference between an endpoint
  * that is busy and one that is gone.
  */
-async function aiFetchWithRetry(url, init, { signal, label = 'request', fetchImpl = fetch } = {}) {
-    const last = AI_RETRY_ATTEMPTS - 1;
+async function aiFetchWithRetry(url, init, { signal, label = 'request', fetchImpl = fetch, spent = 0, waitMs = AI_RETRY_NAMED_WAIT_MS } = {}) {
+    // `spent`: requests this call already made (a stream's), out of the same budget.
+    const last = Math.max(0, AI_RETRY_ATTEMPTS - 1 - spent);
+    let namedLeft = waitMs;
     for (let attempt = 0; ; attempt++) {
         let res;
         try {
@@ -780,11 +785,13 @@ async function aiFetchWithRetry(url, init, { signal, label = 'request', fetchImp
             await abortableSleep(backoffMs(attempt), signal);
             continue;
         }
-        if (res.ok || attempt >= last || !AI_RETRY_STATUSES.has(res.status) || (res.status === 429 && await saysNoBalance(res))) {
+        const named = retryAfterMs(res);
+        if (res.ok || attempt >= last || !AI_RETRY_STATUSES.has(res.status) || named > namedLeft || (res.status === 429 && await saysNoBalance(res))) {
             res.attemptsUsed = attempt + 1;
             return res;
         }
-        const wait = Math.min(retryAfterMs(res) ?? backoffMs(attempt), AI_RETRY_MAX_WAIT_MS);
+        const wait = named ?? backoffMs(attempt);
+        namedLeft -= named ?? 0;
         // Drain so the socket is released; a retried attempt's body is never reported.
         await res.text().catch(() => { });
         console.log(`[AI] ${label} got ${res.status}; retrying in ${Math.round(wait)}ms (${attempt + 2}/${AI_RETRY_ATTEMPTS})`);
@@ -900,11 +907,63 @@ function declinedReplyError(settings, shape, extra = {}) {
     );
 }
 
+/* ── a reply cut off at the model's length limit ────────────────────────────
+ *
+ * `finish_reason: "length"` with text in it: the model ran out of room halfway.
+ * That is no answer. A lesson that stops mid-sentence would be saved as the
+ * lesson, and a broken-off JSON answer reads as a model that cannot write JSON
+ * and is paid for again. So it is a failure of its own (`cutShort`), with the
+ * text on `rawResponse`: a one-shot call asks the next model, and a
+ * conversation keeps what it already showed.
+ *
+ * Two replies end this way and are whole: JSON whose outer value closed before
+ * the limit (a small model rambles on after it), and a round of tool calls
+ * (its reader handles arguments that do not parse).
+ */
+const CUT = 'length';
+/** OpenRouter's word for a provider that failed halfway. */
+const FAILED_HALFWAY = 'error';
+
+/** Whether a reply that is JSON from its first character closed its outer value. */
+export function closedJson(text) {
+    const t = String(text ?? '').trimStart().replace(/^```\w*\s*/, '');
+    if (!/^[{[]\s*["{[\]}]/.test(t)) return false;
+    let depth = 0, inString = false;
+    for (let i = 0; i < t.length; i++) {
+        const c = t[i];
+        if (inString) {
+            if (c === '\\') i++;
+            else if (c === '"') inString = false;
+        } else if (c === '"') inString = true;
+        else if (c === '{' || c === '[') depth++;
+        else if ((c === '}' || c === ']') && --depth === 0) return true;
+    }
+    return false;
+}
+
+function cutShortReplyError(settings, shape, text, extra = {}) {
+    return tagAIError(
+        Object.assign(learnerError(k("The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.")), { rawResponse: text }),
+        { ...shape, finishReason: CUT, provider: settings.provider, model: settings.model, cutShort: true, ...extra },
+    );
+}
+
+/** A reply that ended without being finished: the endpoint's fault, not an answer. */
+const brokenOffError = (settings, extra) => tagAIError(new Error(BROKE_OFF),
+    { provider: 'openai', model: settings.model, httpStatus: 502, ...extra });
+
+/** A request the endpoint answered with an error status. */
+const refusedError = (settings, base, { status, body, attempts }) => tagAIError(
+    new Error(`Chat request to ${bareAddress(base)} failed (${status})${body ? `: ${body.slice(0, 300)}` : ''}`),
+    { provider: 'openai', model: settings.model, endpoint: base, httpStatus: status, responseBody: body, attempts });
+
 /** The model that took a reply over, named by the app's own Anthropic wire
  *  (anthropicWire.js). The same field from any other endpoint says nothing. */
 const answeredBy = (settings, json) => (wireOf(settings) === 'anthropic' && json?.answered_model) || '';
 
-async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, onModel, maxTokens } = {}) {
+// `unpaid` is the 402 an `affordableMaxTokens` request follows: a reply that
+// does not fit under that cap is the account's end, not the model's limit.
+async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, onModel, maxTokens, unpaid } = {}) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     await routingReady(settings);
@@ -915,25 +974,29 @@ async function openAIChat(settings, messages, { temperature, top_p, signal, oper
         headers: openAIHeaders(settings),
         body: openAIBody({ model: settings.model, messages, stream: false, temperature, top_p, ...cap }, aiRouting(settings, { operation })),
         signal,
-    }, { signal, label: `chat ${settings.model}`, fetchImpl: wireFetch(settings) });
+    }, { signal, label: `chat ${settings.model}`, fetchImpl: wireFetch(settings),
+        // Never so long that the call runs out of time waiting: a timeout is
+        // not handed to the next model, a refusal is.
+        waitMs: Math.min(AI_RETRY_NAMED_WAIT_MS, operationTimeoutMs(operation) / 2) });
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
         if (affordable) {
             console.log(`[AI] chat ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
-            return openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, onModel, maxTokens: affordable });
+            return openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, onModel, maxTokens: affordable, unpaid: { status: res.status, body, attempts: res.attemptsUsed } });
         }
-        throw tagAIError(
-            new Error(`Chat request to ${bareAddress(base)} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
-            { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
-              attempts: res.attemptsUsed });
+        throw refusedError(settings, base, { status: res.status, body, attempts: res.attemptsUsed });
     }
     const json = await res.json();
     onUsage?.(json?.usage);
     const shape = readReplyShape(json);
     if (shape.finishReason === DECLINED) throw declinedReplyError(settings, shape, { endpoint: base });
+    if (shape.finishReason === FAILED_HALFWAY) throw brokenOffError(settings, { endpoint: base, attempts: res.attemptsUsed });
     const content = json?.choices?.[0]?.message?.content?.trim() || '';
+    const cut = shape.finishReason === CUT && !closedJson(content);
+    if (cut && unpaid) throw refusedError(settings, base, unpaid);
     if (!content) throw emptyReplyError(settings, shape, { endpoint: base });
+    if (cut) throw cutShortReplyError(settings, shape, content, { endpoint: base });
     const tookOver = answeredBy(settings, json);
     if (tookOver) onModel?.(tookOver);
     return content;
@@ -976,7 +1039,7 @@ export const USAGE_WAIT = { ms: 1000 };
  *  loopback wire; nothing else writes it. */
 export const USAGE_AFTER_FINISH = new Set(['openrouter']);
 
-async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, onModel, countsTokens = false, usageRefused = false, maxTokens } = {}, priorAttempts = 0) {
+async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, onModel, countsTokens = false, usageRefused = false, maxTokens, unpaid } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     // `fields` are spread LAST by openAIBody, so passing the tool schemas
@@ -1001,13 +1064,13 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         headers: openAIHeaders(settings),
         body: openAIBody({ model: settings.model, messages, stream: true, temperature, top_p, ...toolFields }, aiRouting(settings, { operation })),
         signal,
-    }, { signal, label: `chat stream ${settings.model}`, fetchImpl: wireFetch(settings) });
+    }, { signal, label: `chat stream ${settings.model}`, fetchImpl: wireFetch(settings), spent: priorAttempts });
     const attempts = priorAttempts + (res.attemptsUsed || 1);
     // Reasoning sent back that this endpoint will not take (a signature or an
     // encrypted block another host made): the turn goes on without it.
     const withoutIt = (used) => {
         console.log(`[AI] chat stream ${settings.model} got 400 over the reasoning sent back; asking once more without it`);
-        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens }, used);
+        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens, unpaid }, used);
     };
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
@@ -1015,7 +1078,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // call: asked once more without it, still reading on after the
         // finish (for the usage wait) for whatever it sends anyway.
         if (countsTokens && !usageRefused && res.status === 400 && /stream_options/.test(body)) {
-            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused: true, maxTokens }, attempts);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused: true, maxTokens, unpaid }, attempts);
             return;
         }
         if (refusesReasoning(wireOf(settings), messages, res.status, body)) {
@@ -1025,13 +1088,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
         if (affordable) {
             console.log(`[AI] chat stream ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
-            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens: affordable }, attempts);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens: affordable, unpaid: { status: res.status, body, attempts } }, attempts);
             return;
         }
-        throw tagAIError(
-            new Error(`Chat request to ${bareAddress(base)} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
-            { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
-              attempts });
+        throw refusedError(settings, base, { status: res.status, body, attempts });
     }
     if (!res.body) throw tagAIError(new Error('The API returned no response body'),
         { provider: 'openai', model: settings.model, endpoint: base });
@@ -1043,9 +1103,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // same failure the non-streaming path reports, arriving one chunk at a time
     // instead of in a usage block. Without this the turn simply ends: a blank
     // assistant message, no error, nothing to retry.
-    let produced = 0;
+    let answer = '';
     let thinkingChars = 0;
     let finishReason = '';
+    let saidDone = false;
     // Tool-call fragments accumulate across chunks: `id` and `function.name`
     // arrive once on the FIRST fragment and are empty strings on every later
     // one; `function.arguments` is a string SPLIT across fragments and must be
@@ -1056,14 +1117,20 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // Reasoning in OpenRouter's own blocks (some signed or encrypted), handed
     // on with the calls: the next round sends it back (aiWire.js).
     const reasoningDetails = [];
+    const nothingYet = () => !answer && !thinkingChars && !callFragments.size;
     const finalizeToolCalls = () => [...callFragments.entries()]
         .sort((a, b) => a[0] - b[0])
         .map(([, call]) => ({ id: call.id, name: call.name, arguments: call.arguments }));
     const endOfStream = () => {
         // A round that produced tool calls and no prose is not an empty reply —
         // it is the normal shape of an agentic round.
-        if (produced || callFragments.size) return { type: 'done' };
-        throw emptyReplyError(settings, { finishReason, reasoningTokens: 0, thinkingChars }, { endpoint: base, streamed: true });
+        if (callFragments.size) return { type: 'done' };
+        const shape = { finishReason, reasoningTokens: 0, thinkingChars };
+        const cut = finishReason === CUT && !closedJson(answer);
+        if (cut && unpaid) throw refusedError(settings, base, unpaid);
+        if (!answer) throw emptyReplyError(settings, shape, { endpoint: base, streamed: true });
+        if (cut) throw cutShortReplyError(settings, shape, answer, { endpoint: base, streamed: true });
+        return { type: 'done' };
     };
     const flushToolCalls = function* () {
         if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls(), model: settings.model, reasoningDetails };
@@ -1120,7 +1187,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 if (!line.startsWith('data:')) continue;
                 const data = line.slice(5).trim();
                 if (!data) continue;
-                if (data === '[DONE]') break reading;
+                if (data === '[DONE]') { saidDone = true; break reading; }
                 let json;
                 try { json = JSON.parse(data); } catch { continue; }
                 if (finishedAt) {
@@ -1135,15 +1202,14 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 if (json.error) {
                     const code = Number(json.error?.code);
                     const httpStatus = Number.isInteger(code) && code >= 100 && code <= 599 ? code : undefined;
-                    if (!produced && !thinkingChars && !callFragments.size && refusesReasoning(wireOf(settings), messages, httpStatus, JSON.stringify(json.error))) {
+                    if (nothingYet() && refusesReasoning(wireOf(settings), messages, httpStatus, JSON.stringify(json.error))) {
                         yield* withoutIt(attempts);
                         return;
                     }
                     throw tagAIError(
                         new Error(withoutKey(typeof json.error === 'string' ? json.error : json.error?.message || 'API error mid-stream', settings)),
                         { provider: 'openai', model: settings.model, endpoint: base, httpStatus, attempts, streamed: true,
-                          retryBeforeOutput: !produced && !thinkingChars && !callFragments.size
-                              && AI_RETRY_STATUSES.has(httpStatus) && attempts < AI_RETRY_ATTEMPTS });
+                          retryBeforeOutput: nothingYet() && AI_RETRY_STATUSES.has(httpStatus) && attempts < AI_RETRY_ATTEMPTS });
                 }
                 noteUsage(json);
                 const tookOver = answeredBy(settings, json);
@@ -1153,7 +1219,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 const reasoning = delta.reasoning_content ?? delta.reasoning;
                 addReasoningDetails(reasoningDetails, delta.reasoning_details);
                 if (reasoning) { thinkingChars += reasoning.length; yield { type: 'thinking', content: reasoning }; }
-                if (delta.content) { produced += delta.content.length; yield { type: 'content', content: delta.content }; }
+                if (delta.content) { answer += delta.content; yield { type: 'content', content: delta.content }; }
                 if (Array.isArray(delta.tool_calls)) {
                     for (const tc of delta.tool_calls) {
                         const index = Number.isInteger(tc.index) ? tc.index : callFragments.size;
@@ -1175,6 +1241,12 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         tellUsageOnce();
         if (finishReason === DECLINED) throw declinedReplyError(settings, { finishReason, reasoningTokens: 0, thinkingChars }, { endpoint: base, streamed: true });
         signal?.throwIfAborted();
+        // The body closed before the reply was over. A server of the learner's
+        // own may never say it ended; the known services always do. One that
+        // sent nothing at all is the empty reply below.
+        if (finishReason === FAILED_HALFWAY || (!finishReason && !saidDone && !nothingYet() && wireOf(settings) !== 'generic')) {
+            throw brokenOffError(settings, { endpoint: base, attempts, streamed: true, retryBeforeOutput: nothingYet() && attempts < AI_RETRY_ATTEMPTS });
+        }
         yield* flushToolCalls();
         yield endOfStream();
     } finally {
@@ -2189,6 +2261,7 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
         // The OpenAI path throws its own (it can read the usage block); this is
         // the local one, which knows only what Ollama returned.
         if (!content) throw emptyReplyError(settings, localShape || {});
+        if (localShape?.finishReason === CUT && !closedJson(content)) throw cutShortReplyError(settings, localShape, content, { endpoint: settings.ollamaUrl });
         console.log(`[AI:${settings.provider}] Success, content length: ${content.length}`);
         const used = usageFacts(usage, wireOf(settings));
         logActivity({
@@ -2553,15 +2626,16 @@ async function* streamResponseRaw(
         // A stream that ends with neither answer nor thinking is the empty reply
         // the OpenAI-compatible stream throws for: it says why, and the next
         // model in the job's list is asked (one that showed thinking has yielded,
-        // so it ends as it did).
-        let said = false;
+        // so it ends as it did, unless the limit cut it there).
+        let answer = '';
+        let thinkingChars = 0;
         for await (const part of stream) {
             if (part.message?.thinking) {
-                said = true;
+                thinkingChars += part.message.thinking.length;
                 yield { type: 'thinking', content: part.message.thinking };
             }
             if (part.message?.content) {
-                said = true;
+                answer += part.message.content;
                 yield { type: 'content', content: part.message.content };
             }
             if (part.done) {
@@ -2570,10 +2644,10 @@ async function* streamResponseRaw(
                     // A count left out stays out (tellUsage): never a zero.
                     options.onUsage?.({ prompt_tokens: part.prompt_eval_count, completion_tokens: part.eval_count });
                 }
-                if (!said) {
-                    throw emptyReplyError(settings, { finishReason: part.done_reason === 'length' ? 'length' : '' },
-                        { endpoint: settings.ollamaUrl, streamed: true });
-                }
+                const shape = { finishReason: part.done_reason === CUT ? CUT : '', thinkingChars };
+                const where = { endpoint: settings.ollamaUrl, streamed: true };
+                if (!answer && (shape.finishReason || !thinkingChars)) throw emptyReplyError(settings, shape, where);
+                if (shape.finishReason && !closedJson(answer)) throw cutShortReplyError(settings, shape, answer, where);
                 yield { type: 'done' };
             }
         }

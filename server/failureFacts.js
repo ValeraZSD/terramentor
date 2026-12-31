@@ -51,6 +51,8 @@ export function failureFacts(err) {
     const net = [e.code, e.cause?.code].find(c => typeof c === 'string' && NETWORK_CODE.test(c)) || null;
     let kind = 'error';
     if (e.emptyReply === true) kind = 'emptyReply';
+    // A reply cut off at the length limit (ai.js); the record carries the reason, not the flag.
+    else if (e.cutShort === true || e.finishReason === 'length') kind = 'cutShort';
     else if (e.looped === true) kind = 'looped';
     // A stream that went quiet (ai.js STREAM_IDLE) is a timeout of its own
     // kind; a task the app stopped under (tasks.js) failed at nothing.

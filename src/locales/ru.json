@@ -5353,6 +5353,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "Выбранная здесь модель ИИ не видит изображений, поэтому получит только название фото. Модель, которая видит, выбирается в Настройки → ИИ и модели.",
   "The AI model took too long to answer. Try again.": "Модель ИИ слишком долго не отвечала. Попробуйте ещё раз.",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "Модель ИИ не найдена. Выберите другую в Настройки → ИИ и модели.",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "Ответ модели ИИ оборвался на её пределе длины, не дойдя до конца. Попробуйте ещё раз или выберите другую модель в Настройки → ИИ и модели.",
   "The AI picks the size from your name, goal and material.": "ИИ выберет размер по названию, цели и материалам.",
   "The AI provider answered with an error ({{status}}).": "Провайдер ИИ ответил ошибкой ({{status}}).",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "Провайдер ИИ не принял ваш ключ. Проверьте его в Настройки → ИИ и модели.",

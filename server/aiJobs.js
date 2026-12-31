@@ -348,7 +348,7 @@ const TRANSPORT = /^(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|
 /**
  * Whether the next model in the list may take this call over. Yes for what
  * another model could fix: an HTTP error status, an unreachable endpoint, a
- * non-streamed empty reply. Never for a cancel or timeout (the caller's own
+ * reply that is empty or was cut off at the length limit. Never for a cancel or timeout (the caller's own
  * spent deadline), a reasoning loop, or an unrecognised error: sending those
  * elsewhere spends twice for the same result.
  */
@@ -359,7 +359,7 @@ export function fallsOver(err, signal) {
     // A refusal that says it is final (an extension's, server/extension.js):
     // no other model changes it.
     if (err.final === true) return false;
-    if (err.emptyReply) return true;
+    if (err.emptyReply || err.cutShort) return true;
     const status = Number(err.httpStatus ?? err.status_code);
     if (Number.isInteger(status) && status >= 400 && status <= 599) return true;
     const code = [err.code, err.cause?.code].find(c => typeof c === 'string');

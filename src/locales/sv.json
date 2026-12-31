@@ -4681,6 +4681,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "AI-modellen som är konfigurerad här kan inte se bilder, så den får bara fotots namn. En modell som kan se väljs i Inställningar → AI och modeller.",
   "The AI model took too long to answer. Try again.": "AI-modellen tog för lång tid på sig att svara. Försök igen.",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "AI-modellen hittades inte. Välj en annan i Inställningar → AI och modeller.",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "AI-modellens svar klipptes av vid längdgränsen innan det var klart. Försök igen eller välj en annan modell i Inställningar → AI och modeller.",
   "The AI picks the size from your name, goal and material.": "AI:n väljer omfånget utifrån namnet, målet och materialet du anger.",
   "The AI provider answered with an error ({{status}}).": "AI-leverantören svarade med ett fel ({{status}}).",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "AI-leverantören godtog inte din nyckel. Kontrollera den i Inställningar → AI och modeller.",

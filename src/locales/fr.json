@@ -5017,6 +5017,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "Le modèle d'IA configuré ici ne voit pas les images : il ne recevra que le nom de la photo. Un modèle qui voit se choisit dans Paramètres → IA & Modèles.",
   "The AI model took too long to answer. Try again.": "Le modèle d'IA a mis trop de temps à répondre. Réessayez.",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "Le modèle d'IA est introuvable. Choisissez-en un autre dans Paramètres → IA & Modèles.",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "La réponse du modèle d’IA a été coupée à sa limite de longueur avant d’être terminée. Réessayez ou choisissez un autre modèle dans Paramètres → IA & Modèles.",
   "The AI picks the size from your name, goal and material.": "L'IA choisit la taille d'après le nom, l'objectif et les supports.",
   "The AI provider answered with an error ({{status}}).": "Le fournisseur d'IA a répondu par une erreur ({{status}}).",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "Le fournisseur d'IA n'a pas accepté votre clé. Vérifiez-la dans Paramètres → IA & Modèles.",

@@ -4345,6 +4345,7 @@
   "The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.": "這裡設定的 AI 模型無法看圖，因此只會收到照片的名稱。可到「設定 → AI 與模型」選擇能看圖的模型。",
   "The AI model took too long to answer. Try again.": "AI 模型回應時間過長。請重試。",
   "The AI model wasn't found. Pick another one in Settings → AI & Models.": "找不到 AI 模型。請到「設定 → AI 與模型」選擇其他模型。",
+  "The AI model's reply was cut off at its length limit before it was finished. Try again, or pick another model in Settings → AI & Models.": "AI 模型的回覆在寫完之前就因達到長度上限而中斷。請重試，或到「設定 → AI 與模型」選擇其他模型。",
   "The AI picks the size from your name, goal and material.": "AI 會依名稱、目標和教材決定規模。",
   "The AI provider answered with an error ({{status}}).": "AI 供應商回傳錯誤（{{status}}）。",
   "The AI provider didn't accept your key. Check it in Settings → AI & Models.": "AI 供應商不接受你的金鑰。請到「設定 → AI 與模型」檢查。",

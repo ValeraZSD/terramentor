@@ -97,6 +97,8 @@ function answer(st, user) {
 // Which calls get the unreadable answer: `(stage, user, nth) => boolean`,
 // where `nth` counts that stage's calls from 1.
 let unreadable = () => false;
+// Which calls the length limit cuts off halfway.
+let cutOff = () => false;
 let calls = {};
 
 const stub = createServer((req, res) => {
@@ -126,7 +128,8 @@ const stub = createServer((req, res) => {
             return res.end();
         }
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 20 } }));
+        const cut = cutOff(st, user);
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: cut ? content.slice(0, -20) : content }, finish_reason: cut ? 'length' : 'stop' }], usage: { completion_tokens: 20 } }));
     });
 });
 await new Promise(r => stub.listen(0, '127.0.0.1', r));
@@ -197,6 +200,17 @@ r = await create('Waves course 2', (st, _u, nth) => st === 'categories' && nth <
 ok('the run completes', !!r.done && !r.error, JSON.stringify(r.error));
 ok('after three phase-plan answers', r.calls.categories === 3, JSON.stringify(r.calls));
 ok(`the same tree as the control (${r.titles.length} nodes)`, r.titles.length === fullTree.length);
+
+// ---- 2b. an answer the length limit cuts off ------------------------------------
+console.log('\n=== a phase plan cut off at the length limit ===');
+cutOff = (st) => st === 'categories';
+r = await create('Waves course cut', () => false);
+ok('the run ends in an error that names the limit', !r.done && /length limit/.test(r.error?.error || ''), r.error?.error);
+ok('…after two answers: a third would be paid for in full again', r.calls.categories === 2, JSON.stringify(r.calls));
+cutOff = (st, user) => st === 'elements' && user.includes('Learning Phase: Optics');
+r = await create('Waves course cut 2', () => false);
+ok('one phase\'s cut answer leaves the others written, and is the reason given', r.titles.length === 8 && /length limit/.test(r.error?.error || ''), `${r.titles.length} ${r.error?.error}`);
+cutOff = () => false;
 
 // ---- 3. a phase without sections, a section without topics ----------------------
 console.log('\n=== a phase whose sections cannot be parsed ===');
