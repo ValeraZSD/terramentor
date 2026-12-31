@@ -334,6 +334,13 @@ section('a reply cut off at the length limit is a failure, not an answer');
         check(`a conversation or an explanation that opens with ${JSON.stringify(opening.slice(0, 12))} and stops halfway is cut short`,
             said.error?.cutShort === true && explained.error?.cutShort === true, `${said.error?.message ?? 'whole'} / ${explained.error?.message ?? 'whole'}`);
     }
+    const block = '```json\n{"items":[]}\n```\n\nThe list is';
+    for (const [call, prose] of [[{ operation: 'authoring', callId: 'feed.lesson' }, true], [{ operation: 'summary', job: 'courses', callId: 'create.summary' }, true],
+        [{ operation: 'summary', callId: 'atlas.region_name' }, false], [{ operation: 'summary', job: 'conversation', callId: 'assistant.lookup_decision' }, false],
+        [{ operation: 'assistant_check', job: 'conversation', callId: 'settings.asked' }, false]]) {
+        r = await run([{ empty: { content: block, finishReason: 'length' } }], undefined, call);
+        check(`${call.callId}: its closed block is ${prose ? 'the start of what is read' : 'the whole answer, whatever follows'}`, prose ? r.error?.cutShort === true : r.content?.startsWith('```json'), r.error?.message ?? r.content);
+    }
     r = await run([{ empty: { content: 'It says that', finishReason: 'length' } }]);
     check('a failure printed to the log does not print the reply', !inspect(r.error).includes('says that') && r.error?.rawResponse.includes('says that'));
     // The same two endings in other services' words.
@@ -350,6 +357,9 @@ section('a reply cut off at the length limit is a failure, not an answer');
     check('a reply cut at the cap the account can pay for is reported as the refusal it follows', r.error?.httpStatus === 402 && !r.error?.cutShort && /can only afford/.test(r.error?.responseBody || ''), `${r.error?.httpStatus} ${r.error?.message}`);
     r = await runStream([poor, { stream: [{ content: 'half' }], finish: 'length' }]);
     check('…streamed too', r.error?.httpStatus === 402 && r.content === 'half', `${r.error?.httpStatus} ${r.error?.message}`);
+    const opened = '```json\n{"name":"x"}\n```\n\nThe name';
+    r = await runStream([poor, { stream: [{ content: opened }], finish: 'length' }], { job: 'conversation' });
+    check('…and where the answer opens with a code block', r.error?.httpStatus === 402 && r.content === opened, r.error?.message ?? 'whole');
     // Endpoints of the learner's own may never say a stream ended; the known services always do.
     r = await runStream([{ stream: [{ content: 'no finish, no DONE' }], hangUp: true }]);
     check('a local server that never says it finished is still believed', !r.error && r.content === 'no finish, no DONE', r.error?.message);

@@ -930,7 +930,8 @@ const finishOf = (said) => (typeof said === 'string' ? FINISH_WORDS.get(said) ??
 
 /** The calls that write to be read: there a code block or a drawing at the top
  *  is the start of the answer, and its end is not the end of it. */
-const writesProse = ({ job, operation } = {}) => job === 'conversation' || operation === 'explain' || operation === 'summary' || operation === 'planning_notes';
+const writesProse = ({ job, operation, callId } = {}) => operation === 'explain' || operation === 'planning_notes'
+    || callId === 'feed.lesson' || callId === 'create.summary' || (job === 'conversation' && (!operation || operation === 'chat'));
 
 /** Whether a drawing's outermost tag was closed: drawings nest. */
 function closedDrawing(t) {
@@ -1094,7 +1095,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // encrypted block another host made): the turn goes on without it.
     const withoutIt = (used) => {
         console.log(`[AI] chat stream ${settings.model} got 400 over the reasoning sent back; asking once more without it`);
-        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens, unpaid }, used);
+        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, prose, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens, unpaid }, used);
     };
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
@@ -1102,7 +1103,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // call: asked once more without it, still reading on after the
         // finish (for the usage wait) for whatever it sends anyway.
         if (countsTokens && !usageRefused && res.status === 400 && /stream_options/.test(body)) {
-            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused: true, maxTokens, unpaid }, attempts);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, prose, tools, onUsage, onModel, countsTokens, usageRefused: true, maxTokens, unpaid }, attempts);
             return;
         }
         if (refusesReasoning(wireOf(settings), messages, res.status, body)) {
@@ -1112,7 +1113,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
         if (affordable) {
             console.log(`[AI] chat stream ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
-            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens: affordable, unpaid: { status: res.status, body, attempts } }, attempts);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, prose, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens: affordable, unpaid: { status: res.status, body, attempts } }, attempts);
             return;
         }
         throw refusedError(settings, base, { status: res.status, body, attempts });

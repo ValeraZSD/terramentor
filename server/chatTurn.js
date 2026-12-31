@@ -1066,6 +1066,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             thinkingText = '';
             for (const c of toolCalls) if (c.at) c.at = { ...c.at, reasoning: 0, content: 0 };
         }
+        // What a lookup brought before the reply broke off is cited in the part that is kept.
+        ragSources = formatSourceContext(ragItems).sources;
         if (signal.aborted) {
             // Explicit Stop/cancel: keep the partial answer + reasoning in the
             // conversation so it can be continued (server-side context intact).

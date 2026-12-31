@@ -371,6 +371,10 @@ console.log('\n7. an answer cut off after a lookup it asked for');
     const first = await ask('And what else?');
     const kept = await keptOf(first);
     ok('a reply cut at its lookup line keeps its words and not the line', first.frames.some(f => f.error) && kept === 'Two things.', JSON.stringify(kept));
+    const doc = Number(db.prepare("INSERT INTO documents (project_id, title, content, status) VALUES (?, 'Tide tables', ?, 'ready')").run(project, 'High water comes twice a day. '.repeat(20)).lastInsertRowid);
+    replies = [[`One thing.\nread_document: ${doc}`, 'stop'], ['High water comes twice a day [[src:1]]. And without', 'length']];
+    const cited = await keptOf(await ask('When is high water?'));
+    ok('…and what a lookup brought stays named under the part that is kept', /Tide tables/.test(cited) && !/src:1/.test(cited), JSON.stringify(cited));
     // A last line that may still turn into a lookup waits; broken off there, it is part of the answer.
     replies = [['Two things.\n2. ', 'length']];
     const held = await ask('And then?');
