@@ -72,3 +72,4 @@ demos/
 # Docs, kept out of the build context (the image does not serve them).
 *.md
 !README.md
+!THIRD_PARTY_NOTICES.md
