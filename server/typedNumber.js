@@ -31,6 +31,9 @@ export const inPlainSigns = (raw) => String(raw ?? '')
     .replace(/\\(?:times|cdot)(?![a-z])/gi, '×').replace(/\^ ?\{([^{}]*)\}/g, '^$1').replace(/\^ ?(?:\\circ(?![a-z])|∘)/gi, '°')
     .replace(/[٠-٩۰-۹०-९๐-๙０-９]/g, plainDigit)
     .replace(/[−‒–﹣－]/g, '-').replace(/٫|．/g, '.').replace(/，/g, ',').replace(/٬/g, "'").replace(/⁄/g, '/').replace(/[٪％]/g, '%')
+    // A raised zero is typed for a degree sign: "25⁰C", "90^0". Not after a ten: 10⁰ is 1.
+    .replace(/(\d ?)(?:⁰|\^ ?0)(?= ?[CF](?![\p{L}\p{N}]))/gu, '$1°')
+    .replace(/(^|[^\d.,^])(?!10+(?!\d))(\d{2,}(?:[.,]\d+)?) ?(?:⁰|\^ ?0)(?=\s*$)/g, '$1$2°')
     .replace(/[⁺⁻]?[⁰¹²³⁴-⁹]+/g, power => `^${[...power].map(c => (c === '⁻' ? '-' : c === '⁺' ? '' : RAISED.indexOf(c))).join('')}`).replace(/⁻/g, '^-')
     .replace(/[¼-¾⅐-⅞]/g, part => ` ${part.normalize('NFKC').replace('⁄', '/')} `)
     .replace(/\s+/g, ' ').trim();
@@ -330,10 +333,11 @@ export function toleranceOf(written, stated) {
  * tolerance plus a hair of slack for binary floating point (0.1 + 0.2 is not
  * 0.3, and a difference of exactly the tolerance must still pass). Exported
  * so the instrument checks score blind guesses by the same window.
- * @param {number} tolerance
+ * That slack is a share of a tiny key, or 0 would be right for 1.6×10⁻¹⁹.
+ * @param {number} tolerance @param {number} [key]
  */
-export function numericWindow(tolerance) {
-    return tolerance * (1 + 1e-9) + 1e-12;
+export function numericWindow(tolerance, key = 1) {
+    return tolerance * (1 + 1e-9) + Math.min(1e-12, Math.abs(key) * 1e-9);
 }
 
 /**
@@ -343,5 +347,5 @@ export function numericWindow(tolerance) {
 export function numberIsRight(answer, written, stated) {
     const key = parseNumber(written);
     const given = markedNumber(answer, written, key);
-    return key !== null && given !== null && Math.abs(given - key) <= numericWindow(toleranceOf(written, stated));
+    return key !== null && given !== null && Math.abs(given - key) <= numericWindow(toleranceOf(written, stated), key || 1);
 }

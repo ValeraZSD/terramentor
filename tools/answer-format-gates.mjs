@@ -159,6 +159,10 @@ const NOTATIONS = [
     ['45^o', 45, '…as a letter'],
     ['100^∘C', 100, '…with its scale'],
     ['4.5 \\times 10^{3}', 4500, 'a power of ten as LaTeX writes it'],
+    ['90⁰', 90, 'a raised zero typed for a degree sign'],
+    ['37 ⁰C', 37, '…with its scale'],
+    ['90^0', 90, '…typed on one line'],
+    ['10⁰', 1, '…but after a ten it is the power'],
     ['1,250', 1.25, 'a key with two readings keeps the one it was always marked by'],
 ];
 for (const [written, expected, why] of NOTATIONS) {
@@ -349,6 +353,7 @@ const power = { type: 'multiple_choice', options: ['5 mW', '5 MW', '5 kW'], corr
 const STORED = [
     [n('3×10⁸', 0.5), '3e8', true], [n('3×10⁸', 0.5), '300000000', true], [n('3×10⁸', 0.5), '3', false], [n('3×10⁸', 0.5), '3×10⁸', true],
     [n('3.0 × 10^−8', 0.05), '3e-8', true], [n('3.0 × 10^−8', 0.05), '0', false], [n('3.0 × 10^−8', 0.05), '3', false],
+    [n('1.6×10⁻¹⁹', undefined), '0', false], [n('1.6×10⁻¹⁹', undefined), '1.6e-13', false], [n('1.6×10⁻¹⁹', undefined), '1.602e-19', true], [n('10⁻¹⁹', undefined), '0', false],
     [n('10^-3', 0.5), '0.001', true], [n('10^-3', 0.5), '10', false],
     [n('3/2', 0.5), '1.5', true], [n('3/2', 0.5), '3/2', true], [n('3/2', 0.5), '1', false], [n('3/2', 0.5), '2', false],
     [n('2/3', 0.5), '0.67', true], [n('2/3', 0.5), '0.6', false], [n('1/4', undefined), '0', false],
@@ -586,6 +591,19 @@ const TYPED = [
     ['strong', '<strong>', true, 'the brackets around a tag'],
     ['31/12/2026', '31-12-2026', true, 'a date, whatever parts it'],
     ['its', "it's", true, 'an apostrophe'],
+    ...[
+        ['the minus of a unit typed without its caret', ['m s-1', 'm s^-1'], ['mol dm-3', 'mol dm⁻³'], ['s-1', 's^-1']],
+        ['the dot between two units', ['Nm/s', 'N·m/s'], ['N·m/s', 'Nm/s'], ['W/mK', 'W/(m·K)'], ['N-m', 'N·m'], ['kW-h', 'kW·h']],
+        ['a reaction arrow or an implication', ['2H2 + O2 => 2H2O', '2H2 + O2 → 2H2O'], ['2H2 + O2 = 2H2O', '2H2 + O2 → 2H2O'], ['N2 + 3H2 <=> 2NH3', 'N2 + 3H2 ⇌ 2NH3'], ['x => 0', 'x → 0'], ['x => 0', 'x ≥ 0']],
+        ['the dot of a hydrate', ['CuSO4.5H2O', 'CuSO4·5H2O'], ['CuSO4·5H2O', 'CuSO4.5H2O'], ['CuSO4 5H2O', 'CuSO₄·5H₂O'], ['CaSO4.0.5H2O', 'CaSO4·0.5H2O']],
+        ['the dash of a word ending', ['y', '-y'], ['ch', '-ch'], ['ω', '-ω'], ['the suffix y', 'the suffix -y'], ['stem + ed', 'stem + -ed'], ['V + ing', 'V + -ing'], ['ge + stam + t', 'ge- + stam + -t'], ['t d', '-t / -d'], ['t / d', '-t / -d']],
+        ['the arrow of a menu path', ['File → Save', 'File > Save'], ['File -> Save', 'File > Save'], ['File Save', 'File > Save']],
+        ['a dash, a slash or a space of the keyboard', ['1914—1918', '1914-1918'], ['na', 'n/a'], ['IO', 'I/O'], ['B +', 'B+'], ['kmh', 'km/h']],
+    ].flatMap(([why, ...pairs]) => pairs.map(([typed, key]) => [typed, key, true, why])),
+    ...[
+        ['m s^1', 'm s^-1'], ['s1', 's^-1'], ['x-2', 'x^2'], ['x^2', 'x-2'], ['10-3', '10^-3'], ['a-b', 'a·b'], ['W-m', 'W/m'], ['a-b', 'a/b'], ['32', '3/2'],
+        ['x > 2', 'x => 2'], ['x → 2', 'x < -2'], ['File < Save', 'File > Save'], ['4·5', '4.5'], ['25 H2O', '2.5 H2O'], ['x=y', 'x = -y'], ['y = kx', 'y = -kx'], ['3-2', '3--2'], ['2x3', '2x+3'], ['x 2', 'x - 2'],
+    ].map(([typed, key]) => [typed, key, false, 'a sign that makes another answer, beside the ones that do not']),
 ];
 for (const [typed, key, expected, why] of TYPED) {
     const q = { type: 'fill_in', correct_answer: key };
