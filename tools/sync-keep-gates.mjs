@@ -535,7 +535,7 @@ console.log('--- the backups before a library is replaced ---');
     m.hook = null;
     clock += 60_000;
     await c.choose('computer');
-    check('…and once it goes through, its backup is there with the newest two of them', [c.backups().length, c.backups().slice(0, 2), names(m.db)], [3, older.slice(1), ['Mine']]);
+    check('…and once it goes through, the older backups are still there: this library lost nothing', [c.backups(), names(m.db), names(c.db)], [older, ['Mine'], ['Mine']]);
 }
 {
     // The library here cannot be swapped (a full disk, say): the round fails and is tried again.
