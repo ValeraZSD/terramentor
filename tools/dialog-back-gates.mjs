@@ -20,6 +20,8 @@
 //   1. Back closes an open dialog and the page stays where it is; the next Back
 //      then leaves the page as usual (no entry left behind);
 //   2. a dialog closed by its ✕ leaves no entry: one Back leaves the page;
+//   2b. the same where the step back over its entry takes over a second to land:
+//      the page stays, and a dialog opened meanwhile stays open;
 //   3. over a dialog, a ConfirmDialog is closed first (answering no), then the
 //      dialog, each by one Back, the page never moving;
 //   4. a dialog of steps goes one step back per Back, then closes;
@@ -225,6 +227,33 @@ check('✕ closes it, on the same page', !titled('Dialog A') && path() === '/pro
 await back();
 check('one Back then leaves the page', path() === '/', path());
 await goTo('/projects');
+
+section('2b. closed on a busy device: the step back over its entry lands late');
+// A busy phone or computer can take over a second to land one. The rule must not ask for a second step from the same entry: the two would add up and leave the page.
+const realGo = w.history.go.bind(w.history);
+const LATE_MS = 1_300;
+const landed = async () => { await act(async () => { await new Promise(r => setTimeout(r, LATE_MS * 2)); }); await settle(); };
+w.history.go = (delta) => { setTimeout(() => realGo(delta), LATE_MS); };
+await set({ a: true }); await settle();
+await press('Close dialog', titled('Dialog A'));
+await landed();
+check('the page stays', path() === '/projects' && logged() === 'close', path());
+if (path() !== '/projects') await goTo('/projects');
+await set({ a: true }); await settle();
+await press('Close dialog', titled('Dialog A'));
+await act(async () => { await new Promise(r => setTimeout(r, 1_100)); });
+await set({ a: true });
+logged();
+await landed();
+check('a dialog opened before it lands stays open: it is not a Back', !!titled('Dialog A') && logged() === '' && path() === '/projects', path());
+w.history.go = realGo;
+await back();
+check('…and Back closes that one, on the same page', !titled('Dialog A') && logged() === 'close' && path() === '/projects', path());
+await set({ a: false }); await settle();
+await back();
+check('one Back then leaves the page', path() === '/', path());
+if (path() !== '/projects') await goTo('/projects');
+log.splice(0);
 
 section('3. a ConfirmDialog over a dialog');
 await set({ a: true }); await settle();

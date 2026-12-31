@@ -41,6 +41,12 @@ const open: Open[] = [];
 let known = 0;
 /** A `history.go` of ours is under way: its popstate is not a Back. */
 let traversing = false;
+/** One of ours has not landed after a second. It still can: a busy device takes
+ *  longer than that, and a `history.go` cannot be called back. Until it does,
+ *  no other is asked for, since the two would add up and leave the page, and
+ *  its popstate is still not a Back. An entry a dialog needs is still pushed.
+ *  After ten more seconds it is given up: the browser dropped it. */
+let late = false;
 let traverseTimer: ReturnType<typeof setTimeout> | null = null;
 let scheduled = false;
 let listening = false;
@@ -62,6 +68,25 @@ function withoutMark(state: unknown): Record<string, unknown> {
     return rest;
 }
 
+function endTraversal() {
+    traversing = false;
+    late = false;
+    if (traverseTimer) clearTimeout(traverseTimer);
+    traverseTimer = null;
+}
+
+/** A traversal that never reports (out of range) must not stop the rule for good. */
+function startTraversal() {
+    endTraversal();
+    traversing = true;
+    traverseTimer = setTimeout(() => {
+        traversing = false;
+        late = true;
+        traverseTimer = setTimeout(() => { endTraversal(); schedule(); }, 10_000);
+        schedule();
+    }, 1000);
+}
+
 function reconcile() {
     if (traversing || typeof window === 'undefined') return;
     const cur = depthOf(window.history.state);
@@ -79,16 +104,12 @@ function reconcile() {
         }
         known = depthOf(window.history.state);
     } else if (cur > want) {
-        traversing = true;
-        // A traversal that never reports (out of range) must not stop the
-        // rule for good.
-        traverseTimer = setTimeout(() => { traversing = false; traverseTimer = null; schedule(); }, 1000);
+        if (late) { known = cur; return; }
+        startTraversal();
         try {
             window.history.go(want - cur);
         } catch {
-            traversing = false;
-            if (traverseTimer) clearTimeout(traverseTimer);
-            traverseTimer = null;
+            endTraversal();
             known = cur;
         }
     } else {
@@ -106,10 +127,8 @@ function schedule() {
 
 function onPop(e: PopStateEvent) {
     const now = depthOf(e.state);
-    if (traversing) {
-        traversing = false;
-        if (traverseTimer) clearTimeout(traverseTimer);
-        traverseTimer = null;
+    if (traversing || late) {
+        endTraversal();
         known = now;
         schedule();
         return;
@@ -190,7 +209,5 @@ export function dialogHistoryRouteChanged() {
  * one entry short. The rule runs again once the move lands.
  */
 export function dialogHistoryTraversing() {
-    traversing = true;
-    if (traverseTimer) clearTimeout(traverseTimer);
-    traverseTimer = setTimeout(() => { traversing = false; traverseTimer = null; schedule(); }, 1000);
+    startTraversal();
 }
