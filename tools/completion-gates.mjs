@@ -1345,8 +1345,9 @@ section('the screen');
             await open({ data: async () => { throw new Error('no such chunk'); } });
             check('a globe that cannot be had: the summary, at once', card());
 
-            g.setTimeout = (f, ms, ...a) => later(f, ms > 1000 ? 5 : ms, ...a);
-            await open({ data: () => new Promise(() => { }) });
+            // The globe's own two waits, no other: a step back in the history has a limit too, and one that lands after it reads as a press of Back.
+            const quick = (card, late) => { g.setTimeout = (f, ms, ...a) => later(f, ms === 30_000 ? late ?? ms : ms === 5000 ? card : ms, ...a); };
+            quick(5, 5); await open({ data: () => new Promise(() => { }) });
             await view.act(async () => { await new Promise(r => later(r, 30)); });
             check('a globe that never comes is not waited for', card());
             // The map can take the server seconds: the words and the buttons do not wait for it.
@@ -1355,7 +1356,6 @@ section('the screen');
             const says = () => /Drawing your atlas/.test(doc.querySelector('[role="status"]')?.textContent ?? '');
             let come;
             const slow = { data: () => new Promise(r => { come = () => r({}); }) };
-            const quick = (card, late) => { g.setTimeout = (f, ms, ...a) => later(f, ms > 11_000 ? late ?? ms : ms > 1000 ? card : ms, ...a); };
             const toGlobe = () => buttonNamed('See it on your atlas');
             quick(1000);
             await open(slow);
