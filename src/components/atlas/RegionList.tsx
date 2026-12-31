@@ -3,6 +3,7 @@ import { AtlasColorMode, AtlasRegion } from '../../types';
 import { useStore } from '../../store';
 import type { CourseHue } from './atlasColors';
 import { countryColor } from './cityLook';
+import { topicsOf } from './topicStatus';
 import TopicRow from './TopicRow';
 import { ChevronDown, Check, Pencil, RotateCcw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -191,7 +192,7 @@ export default function RegionList({ regions, matches, selectedId, onSelect, dar
     }
 
     const known = regions.filter(explored).sort((a, b) =>
-        b.mastery.proven - a.mastery.proven || b.mastery.learning - a.mastery.learning || b.size - a.size);
+        b.mastery.proven - a.mastery.proven || b.mastery.learning - a.mastery.learning || topicsOf(b) - topicsOf(a));
     const unknown = regions.filter(r => !explored(r));
 
     const row = (region: AtlasRegion, inKnown: boolean) => {
@@ -208,19 +209,19 @@ export default function RegionList({ regions, matches, selectedId, onSelect, dar
                 >
                     <span
                         aria-hidden="true"
-                        className="w-3 h-3 rounded shrink-0 ring-1 ring-black/10 dark:ring-white/15"
-                        style={{ background: countryColor(region, colorMode, hues, accent, dark) }}
+                        className="w-3 h-3 rounded shrink-0 ring-1 ring-black/10 dark:ring-white/15 transition-[background-color] duration-[400ms]"
+                        style={{ backgroundColor: countryColor(region, colorMode, hues, accent, dark) }}
                     />
                     <span className={`min-w-0 flex-1 truncate text-sm text-slate-800 dark:text-slate-100 ${open ? 'font-medium' : ''}`}>
                         <OwnLine>{region.label}</OwnLine>
                     </span>
                     <span aria-hidden="true" className="shrink-0 text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                        {inKnown ? `${num(region.mastery.proven)}/${num(region.size)}` : num(region.size)}
+                        {inKnown ? `${num(region.mastery.proven)}/${num(topicsOf(region))}` : num(topicsOf(region))}
                     </span>
                     <span className="sr-only">
                         {inKnown
-                            ? tr("{{proven}} of {{count}} topics proven", { proven: num(region.mastery.proven), count: region.size })
-                            : tr("{{count}} topics", { count: region.size })}
+                            ? tr("{{proven}} of {{count}} topics proven", { proven: num(region.mastery.proven), count: topicsOf(region) })
+                            : tr("{{count}} topics", { count: topicsOf(region) })}
                     </span>
                     <ChevronDown
                         className={`w-4 h-4 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`}
@@ -242,7 +243,7 @@ export default function RegionList({ regions, matches, selectedId, onSelect, dar
                                         style={{ background: p.color || '#94a3b8' }}
                                     />
                                     <span className="truncate"><OwnLine>{p.name}</OwnLine></span>
-                                    <span className="shrink-0 tabular-nums">{num(p.count)}</span>
+                                    <span className="shrink-0 tabular-nums">{num(p.topics)}</span>
                                 </span>
                             ))}
                         </RegionName>

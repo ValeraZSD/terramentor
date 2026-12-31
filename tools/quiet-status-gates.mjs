@@ -581,7 +581,7 @@ section('a job started from Settings is watched there, so no notice says it star
         const start = files();
         await flush(2100);
         const middle = files();
-        const connected = /connected/.test(el.textContent);
+        const connected = /Connected/.test(el.textContent);
         await flush(2100);
         check('the count starts over with the press and moves by itself until every file is in', start === '0' && middle === '4' && files() === '8', `${start} → ${middle} → ${files()}`);
         check('the model stays "connected" while the count is read', connected);
@@ -743,7 +743,7 @@ section('a pasted reply answers on its own page');
     world({ api: { authoringPhases: async () => ({ phases: [{ id: 1, title: 'Sky', leaves: 2, withMaterial: 0 }] }), materialBrief: async () => ({ prompt: 'Write', leaves: 2 }), mergeMaterial: async () => reply } });
     await mounted('MaterialPassPanel', h(bundled.MaterialPassPanel, { projectId: 1 }), async (el) => {
         await type([...el.querySelectorAll('textarea')].at(-1), '{"leaves":[]}');
-        await press(buttons(el).find((b) => /to add it/.test(b.textContent)));
+        await press(buttons(el).find((b) => /Add this reply/.test(b.textContent)));
         check('what was added, and what was not, stands in the box below, and both are heard', toasts.length === 0 && /Added 6 readings/.test(el.textContent) && /no such topic/.test(el.textContent) && /Added 6 readings.*Not added \(1\): Orbits/.test(await heard()), `${said()} / ${await heard()}`);
     });
 }
@@ -796,10 +796,12 @@ const REASONS = {
     'components/feed/AboutYouCard.tsx': [1, 'the card leaves with the press; says from when the answer is used'],
     'components/covers/CoverEditor.tsx': [1, 'cards were added and the next picture is up, so the page that lists them is out of sight'],
     // The end of a wait the reader may have left.
+    'components/creation/CourseParts.tsx': [2, 'the dialog closes and the outline it changed is behind it; the first carries Undo'],
     'components/creation/creationRuns.ts': [1, 'a course is ready, said only when its run is not on the screen'],
     'components/dashboard/FindPhotosTool.tsx': [1, 'a search of minutes is over; its row leaves with it'],
     'components/settings/AISettings.tsx': [1, 'a model download of minutes is over'],
     'components/VaultPanel.tsx': [3, 'a recovery of minutes is over: how many pages were read again; an upload ended after its page was left; new rows the page cannot show together'],
+    'utils/vaultFiles.ts': [1, 'files shared with the phone app went into a course, which may not be the page that is open; the notice opens it'],
     'hooks/useCourseFileImport.ts': [1, 'a whole library came in and one of its courses is open: how many there are'],
     // The answer to a press that asks a question.
     'components/settings/WebAnswersSection.tsx': [1, 'Test: the search server answers'],
@@ -813,7 +815,7 @@ const REASONS = {
     'components/feed/CheckpointCard.tsx': [1, 'to go through'],
     'components/projects/download.tsx': [2, 'a download that took minutes has ended, with what it lacks; one was removed from a menu that has closed'],
     'components/settings/LibrarySettings.tsx': [3, 'to go through'],
-    'store.ts': [18, 'to go through; a deletion with Undo is among them and stays, and so does a check the computer passes that this device had not, sent long after its dialog closed, and the answers that had waited for the computer, sent wherever the learner is'],
+    'store.ts': [18, 'to go through; a course moved to another view, with Undo, stays; a deletion with Undo is among them and stays, and so does a check the computer passes that this device had not, sent long after its dialog closed, and the answers that had waited for the computer, sent wherever the learner is'],
 };
 const found = {};
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []);

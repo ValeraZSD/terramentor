@@ -3,20 +3,24 @@ import { useStore } from '../store';
 import { announce } from '../utils/a11y';
 import HelpMark from './ui/HelpMark';
 import { api } from '../api';
-import { Document, UploadedDocument } from '../types';
+import { Document } from '../types';
 import {
     Download, FileText, FileSpreadsheet, FileCode, Presentation, File as FileIcon,
     Trash2, ExternalLink, Loader2, AlertCircle, X, Eye, Sigma,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { IconButton, IconLink } from './ui/Button';
+import ScanReader, { scanOpen } from './ScanReader';
 import DocumentTextDialog, { TextDocument } from './DocumentTextDialog';
 import i18n, { k } from '../i18n';
 import { num } from '../utils/numberFormat';
-import { noRoomNotice, serverText } from '../utils/serverText';
+import { serverText } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import OwnLine from './ui/OwnLine';
-import { KEEP_ORIGINAL_BYTES, MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
+import { cx } from './ui/vocabulary';
+import { humanSize } from '../utils/fileSize';
+import { MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
+import { reportProblems, VAULT_CHANGED } from '../utils/vaultFiles';
 import { scrollerFor, scrollIntoViewWithin, scrollPageTo } from '../utils/scrollWithin';
 
 // Anything binary that the server can't read as text is rejected on upload and
@@ -25,21 +29,17 @@ import { scrollerFor, scrollIntoViewWithin, scrollPageTo } from '../utils/scroll
 // PDF/DOCX/XLSX/PPTX get a dedicated parser; everything else is accepted iff it
 // decodes as text.
 
+/** A file's row in a list narrower than 30rem: name and facts over the whole width, the buttons under them. */
+const NARROW = {
+    row: '[@container(max-width:30rem)]:flex-wrap',
+    title: '[@container(max-width:30rem)]:whitespace-normal [@container(max-width:30rem)]:[overflow-wrap:anywhere]',
+    facts: '[@container(max-width:30rem)]:whitespace-normal',
+    actions: '[@container(max-width:30rem)]:basis-full [@container(max-width:30rem)]:justify-end [@container(max-width:30rem)]:gap-1 [@container(max-width:30rem)]:-mb-2 [@container(max-width:30rem)]:-me-2',
+};
+
 function extOf(name: string): string {
     const m = /\.([a-z0-9]+)$/i.exec(name);
     return m ? m[1].toLowerCase() : '';
-}
-
-function humanSize(bytes?: number | null): string {
-    if (bytes === undefined || bytes === null) return '';
-    if (bytes < 1024) return `${bytes} B`;
-    // Through num(), like humanChars below: toFixed() always writes a point,
-    // whatever separator the reader chose.
-    // Whole kilobytes up to 999: a size that rounds to 1,000 KB or more reads as
-    // megabytes, so a grouping separator never appears in a kilobyte figure.
-    const kb = Math.round(bytes / 1024);
-    if (kb < 1000) return `${num(kb, { decimals: 0 })} KB`;
-    return `${num(bytes / 1024 / 1024, { decimals: 1 })} MB`;
 }
 
 // Compact "12,340 chars" for the amount of text extracted from a file.
@@ -244,6 +244,14 @@ export default function VaultPanel({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [projectId, nodeId]);
 
+    // Files added from outside this panel (one shared with the phone app).
+    useEffect(() => {
+        const changed = () => void refresh(true);
+        window.addEventListener(VAULT_CHANGED, changed);
+        return () => window.removeEventListener(VAULT_CHANGED, changed);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [projectId, nodeId]);
+
     const reread = useRef(() => { });
     reread.current = () => { void refresh(true); };
     const onScreen = useRef(false);
@@ -324,7 +332,7 @@ export default function VaultPanel({
                 const { documents } = await api.uploadDocumentFiles(batch, { projectId, nodeId });
                 added.push(...documents.filter(d => d.ok).map(d => d.id));
                 rows.push(...documents.filter(d => d.id).map(d => d.id));
-                reportBatch(documents);
+                reportProblems(documents);
             }
         } catch (e: any) {
             // The batches before the failed one were added.
@@ -360,22 +368,6 @@ export default function VaultPanel({
         // Whichever vault is open now, this one or the one opened since.
         openVaults.forEach(again => again(gone));
         if (refused) addToast('error', tr("Couldn't undo that"), refused);
-    };
-
-    const reportBatch = (documents: UploadedDocument[]) => {
-        const failed = documents.filter(d => !d.ok);
-        documents.filter(d => d.ok && d.text_only).forEach(d => addToast('info', tr("Only the text of \"{{title}}\" is kept", { title: d.title }),
-            tr("The file is over {{mb}} MB, so the file itself is not stored.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) })));
-        documents.filter(d => d.ok && d.truncated).forEach(d => addToast('info', tr("Only part of \"{{title}}\" is used", { title: d.title }),
-            tr("Only the first part of its text is used: it is longer than one file may be.")));
-        // Nothing is wrong with these files, and one sentence holds for them all. It stands on
-        // the notice itself: which files, how full the library is and how to make room, not behind a press.
-        const noRoom = failed.filter(f => f.reason === 'no_room');
-        if (noRoom.length) {
-            const [message, names] = noRoomNotice(noRoom) ?? [tr("The upload didn't finish")];
-            addToast('error', message, names && `${tr("{{count}} files were not added", { count: noRoom.length })}\n${names}`);
-        }
-        failed.filter(f => f.reason !== 'no_room').forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
     };
 
     const handleDeleteDoc = async (doc: Document) => {
@@ -420,7 +412,7 @@ export default function VaultPanel({
                     ? <Loader2 className="w-5 h-5 text-accent-fg animate-spin" />
                     : <Download className="w-5 h-5 text-slate-400" />}
                 <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                    {uploading ? tr("Processing…") : tr("Drop files or click to upload")}
+                    {uploading ? tr("Processing…") : tr("Choose files, or drop them here")}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
                     {tr("PDF, Office & any text-based file (code, configs…) · used as AI context · up to {{mb}} MB each", { mb: Math.round(MAX_FILE_BYTES / 1024 / 1024) })}
@@ -442,7 +434,7 @@ export default function VaultPanel({
                             <FileKindIcon type={displayKind(undefined, f.name)} />
                             <div className="min-w-0 flex-1">
                                 <div className="truncate text-sm text-slate-700 dark:text-slate-200"><OwnLine>{f.name}</OwnLine></div>
-                                <div className="text-xs text-slate-500 dark:text-slate-400">{tr("{{humanSize}} · will be processed on create", { humanSize: humanSize(f.size) })}</div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400">{tr("{{humanSize}} · will be processed on create", { humanSize: humanSize(f.size, num) })}</div>
                             </div>
                             <IconButton size="sm" onClick={() => onStagedFilesChange!(staged.filter((_, idx) => idx !== i))} label={tr("Remove")} icon={<X className="w-4 h-4" />} />
                         </li>
@@ -460,34 +452,37 @@ export default function VaultPanel({
                     ) : docs.length === 0 ? (
                         <p className="text-sm text-slate-500 dark:text-slate-400 py-2">{tr("No files yet.")}</p>
                     ) : (
-                        <ul ref={listRef} className="space-y-1.5">
+                        <ul ref={listRef} className="space-y-1.5 [container-type:inline-size]">
                             {docs.map(doc => (
+                                // In a narrow list the buttons go under the name: four of them
+                                // beside it left "Biology …". A failed file has one, and keeps it.
                                 <li
                                     key={doc.id}
                                     data-just-added={justAdded.includes(doc.id) || undefined}
-                                    className={`flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 ${doc.embedding_status === 'error' && doc.status !== 'failed' ? 'flex-wrap' : ''} ${marked && justAdded.includes(doc.id) ? 'ring-2 ring-accent/70' : ''}`}
+                                    className={cx('flex items-center gap-x-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40',
+                                        doc.status !== 'failed' && (doc.embedding_status === 'error' || scanOpen(doc.scan) ? 'flex-wrap' : NARROW.row),
+                                        marked && justAdded.includes(doc.id) && 'ring-2 ring-accent/70')}
                                 >
                                     {doc.status === 'failed'
                                         ? <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
                                         : <FileKindIcon type={displayKind(doc.file_type, doc.original_filename)} />}
-                                    {/* On a phone the buttons of a refused file go under its
-                                        name, so what is wrong with it is read whole. */}
-                                    <div className={`min-w-0 flex-1 ${doc.embedding_status === 'error' ? 'basis-40' : ''}`}>
-                                        <div className="truncate text-sm text-slate-700 dark:text-slate-200"><OwnLine>{doc.title}</OwnLine></div>
+                                    {/* On a phone the buttons of a file with something to
+                                        settle go under its name, so both are read whole. */}
+                                    <div className={cx('min-w-0 flex-1', (doc.embedding_status === 'error' || scanOpen(doc.scan)) && 'basis-40')}>
+                                        <div className={cx('truncate text-sm text-slate-700 dark:text-slate-200', NARROW.title)}><OwnLine className={NARROW.title}>{doc.title}</OwnLine></div>
                                         {/* What is wrong with a file wraps: it is the one line the reader
                                             must read whole, and a translated one runs longer. */}
-                                        <div className={`text-xs text-slate-500 dark:text-slate-400 ${doc.status === 'failed' || doc.embedding_status === 'error' ? 'break-words' : 'truncate'}`}>
+                                        <div className={cx('text-xs text-slate-500 dark:text-slate-400', doc.status === 'failed' || doc.embedding_status === 'error' ? 'break-words' : `truncate ${NARROW.facts}`)}>
                                             {doc.status === 'failed'
                                                 ? <span className="text-red-500">{tr("Failed: {{error}}", { error: serverText(doc) })}</span>
                                                 : <>
-                                                    {(doc.file_type === 'text'
+                                                    {/* Each fact on its own, or a right-to-left line moves "38" away from its "pages". */}
+                                                    <bdi>{(doc.file_type === 'text'
                                                         ? (extOf(doc.original_filename || '') || 'text')
-                                                        : (doc.file_type || 'file')).toUpperCase()}
-                                                    {doc.file_size ? ` · ${humanSize(doc.file_size)}` : ''}
-                                                    {doc.page_count
-                                                        ? ` · ${doc.file_type === 'pptx' ? tr("{{count}} slides", { count: doc.page_count }) : tr("{{count}} pages", { count: doc.page_count })}`
-                                                        : ''}
-                                                    {doc.char_count != null ? ` · ${humanChars(doc.char_count)}` : ''}
+                                                        : (doc.file_type || 'file')).toUpperCase()}</bdi>
+                                                    {!!doc.file_size && <> · <bdi>{humanSize(doc.file_size, num)}</bdi></>}
+                                                    {!!doc.page_count && <> · <bdi>{doc.file_type === 'pptx' ? tr("{{count}} slides", { count: doc.page_count }) : tr("{{count}} pages", { count: doc.page_count })}</bdi></>}
+                                                    {doc.char_count != null && <> · <bdi>{humanChars(doc.char_count)}</bdi></>}
                                                     {/* Only the file the index refused: one it has is
                                                         like every other, and one that waits for a model
                                                         is indexed by itself when the model is back. */}
@@ -514,7 +509,7 @@ export default function VaultPanel({
                                                 </>}
                                         </div>
                                     </div>
-                                    <div className="flex items-center gap-3 shrink-0 ms-auto">
+                                    <div className={cx('ms-auto flex shrink-0 items-center gap-3', doc.status !== 'failed' && NARROW.actions)}>
                                         {/* Once, on the first: a (?) on every row is one to skip. */}
                                         {doc.id === firstRefused && <HelpMark topic={doc.title}>{refusedHelp}</HelpMark>}
                                         {doc.status !== 'failed' && (
@@ -547,6 +542,11 @@ export default function VaultPanel({
                                         )}
                                         <IconButton size="sm" onClick={() => handleDeleteDoc(doc)} label={tr("Remove")} icon={<Trash2 className="w-4 h-4" />} />
                                     </div>
+                                    {doc.scan && scanOpen(doc.scan) && (
+                                        <div className="basis-full [@container(max-width:30rem)]:pt-2">
+                                            <ScanReader scan={doc.scan} onDone={() => { void refresh(true); }} />
+                                        </div>
+                                    )}
                                 </li>
                             ))}
                         </ul>

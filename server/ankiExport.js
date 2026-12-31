@@ -24,8 +24,10 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { aiWrittenTag } from './ankiAiTag.js';
 import { parseStamp } from './stamp.js';
-import { COVER_MODEL_ID, coverModel, coverNotes, coveredCard } from './ankiCoverExport.js';
+import { COVER_MODEL_ID, coverModel, coverNotes, coveredCard, creditWords } from './ankiCoverExport.js';
+import { CREDIT_CLASS } from './ankiCoverNotes.js';
 import { parseCovers } from './pictureCovers.js';
+import { lineKey } from './speechMarks.js';
 
 /** Schema version written into `col.ver`. See the header for why 11. */
 export const SCHEMA_VERSION = 11;
@@ -240,10 +242,23 @@ export const FIELD_NAMES = ['Front', 'Back', 'Notes'];
 
 export function noteFieldsForCard(card, { mediaName = ankiMediaName } = {}) {
     const media = parseCardMedia(card?.media);
+    // A sound of a supporting line goes on that line: an import reads where it
+    // stood, so in Back it would come home beside the answer.
+    const lines = String(card?.extra ?? '').split(/\r\n|\r|\n/);
+    const inNotes = new Set();
+    const onLine = lines.map((line) => media.back.filter((m) => {
+        const at = m?.kind === 'audio' && !inNotes.has(m) ? lineKey(m.at) : '';
+        if (!at || at !== lineKey(line) || at === lineKey(card?.back)) return false;
+        inNotes.add(m);
+        return true;
+    }));
+    // Beside the answer: on the question an author's name could give it away.
+    const credits = [...new Set([...media.front, ...media.back].map((m) => creditWords(m, textToAnkiHtml)).filter(Boolean))];
     return {
         Front: textToAnkiHtml(card?.front) + mediaTags(media.front, mediaName),
-        Back: textToAnkiHtml(card?.back) + mediaTags(media.back, mediaName, media.front),
-        Notes: textToAnkiHtml(card?.extra),
+        Back: textToAnkiHtml(card?.back) + mediaTags(media.back.filter((m) => !inNotes.has(m)), mediaName, media.front)
+            + credits.map((c) => `<div class="${CREDIT_CLASS}">${c}</div>`).join(''),
+        Notes: lines.map((line, i) => textToAnkiHtml(line) + mediaTags(onLine[i], mediaName)).join('<br>'),
     };
 }
 
@@ -330,6 +345,7 @@ const CARD_CSS = `.card {
 }
 /* The question stands above the answer, with this picture in it. Kept for an import, which reads each side. */
 img.again { display: none; }
+.${CREDIT_CLASS} { font-size: 12px; opacity: .7; }
 .extra { font-size: 16px; color: #475569; margin-top: 0.75em; }
 .nightMode .card { color: #e2e8f0; background-color: #0f172a; }
 .nightMode .extra { color: #94a3b8; }`;

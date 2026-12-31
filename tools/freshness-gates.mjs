@@ -206,6 +206,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             ...[...src('ScheduleModalHost.tsx').matchAll(/=> import\('\.\/([\w/]+)'\)/g)].map(m => m[1]),
             ...[...src('feed/feedCards.tsx').matchAll(/await import\('\.\/([\w/]+)'\)/g)].map(m => `feed/${m[1]}`),
             ...[...src('overlays.tsx').matchAll(/=> withFonts\(import\('\.\/([\w/]+)'\)\)/g)].map(m => m[1]),
+            ...[...src('../offline/askEngine.ts').matchAll(/\?\?= import\('\.\/(\w+)'\)/g)].map(m => `src/offline/${m[1]}`),
         ].sort();
         check('every on-demand import is on the worker\'s list, and nothing else',
             ON_DEMAND.map(f => f.replace(/^src\/components\/|\.tsx?$/g, '')).sort(), imported);
@@ -260,7 +261,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     const { runInNewContext } = await import('node:vm');
     /** The document of a build whose entry script is this one. */
     const pageOf = (entry) => `<!DOCTYPE html>\n<html lang="en">\n\n<head>\n<script src="/boot-guard.js"></script><script type="module" crossorigin src="/assets/${entry}"></script><link rel="stylesheet" crossorigin href="/assets/index-1.css"></head><body></body></html>`;
-    const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' }, html = pageOf('index-1.js') } = {}) => {
+    const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' }, path = '/projects', html = pageOf('index-1.js') } = {}) => {
         const puts = [];
         const listeners = {};
         const cache = { put: async (key) => { puts.push(key); }, match: async () => undefined, add: async () => { } };
@@ -272,7 +273,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             AbortController, URL, setTimeout, clearTimeout, Response: { error: () => ({ type: 'error' }) },
         });
         let answered;
-        listeners.fetch({ request: { method: 'GET', mode: 'navigate', url: 'http://app.test/projects' }, respondWith: (p) => { answered = p; } });
+        listeners.fetch({ request: { method: 'GET', mode: 'navigate', url: `http://app.test${path}` }, respondWith: (p) => { answered = p; } });
         const got = await answered;
         await new Promise((r) => setTimeout(r, 5));
         return { puts, got, res };
@@ -293,6 +294,14 @@ console.log('\n--- the service worker is a build artefact ----------------------
         // what an offline launch shows instead of the app.
         check('nor a file that is not a page', (await navigate({ headers: { 'content-type': 'image/svg+xml' } })).puts, []);
         check('nor an answer that does not say what it is', (await navigate({ headers: {} })).puts, []);
+        // A hosted site has pages of its own at the app's address. Fetched by the worker they are no page load to
+        // the server any more, and one kept as the shell would open in place of the app.
+        for (const path of ['/connect', '/connect?challenge=x', '/site/sign-in', '/site/account']) {
+            const own = await navigate({ path });
+            check(`${path} is left to the browser and not kept`, [own.puts, own.got === undefined], [[], true]);
+        }
+        const callback = await navigate({ path: '/connect/openrouter?code=x' });
+        check('/connect/openrouter is a page of the app', [callback.puts, callback.got === callback.res], [['/'], true]);
     }
 
     // Install precaches the shell too: '/' redirected to a maintenance page
@@ -343,13 +352,13 @@ console.log('\n--- the service worker is a build artefact ----------------------
     {
         const [code, wasm] = ['/assets/study-engine-1a.js', '/assets/study-sqlite-1a.wasm'];
         const locale = (name) => ({ type: 'chunk', isEntry: false, imports: [], facadeModuleId: `Z:/app/src/locales/${name}.json`, viteMetadata: { importedCss: new Set() } });
-        const { source } = emit({ ...bundleOf('assets/index-1.js'), [code.slice(1)]: { type: 'asset' }, [wasm.slice(1)]: { type: 'asset' }, 'assets/nl-1a.js': locale('nl'), 'assets/ja-1a.js': locale('ja') });
+        const { source } = emit({ ...bundleOf('assets/index-1.js'), [code.slice(1)]: { type: 'asset' }, [wasm.slice(1)]: { type: 'asset' }, 'assets/nl-1a.js': locale('nl'), 'assets/ja-1a.js': locale('ja'), 'assets/zh-1a.js': locale('zh'), 'assets/zh-Hant-1a.js': locale('zh-Hant') });
         const CACHE = `terramentor-${source.match(/const BUILD = '(\w+)'/)[1]}`;
         check('the worker knows the engine\'s two files', JSON.parse(source.match(/const ENGINE = (\[.*?\]);/)[1]), [code, wasm]);
         ok('...and does not precache them', !/study-/.test(source.match(/const PRECACHE = (\[.*?\]);/s)[1]));
 
         const pathOf = (key) => new URL(typeof key === 'string' ? key : key.url, 'http://app.test').pathname;
-        const answer = (body, { status = 200, type = 'text/javascript' } = {}) => ({ ok: status < 400, status, redirected: false, type: 'basic', headers: new Headers({ 'content-type': type }), body, clone() { return this; }, text: async () => body });
+        const answer = (body, { status = 200, type = 'text/javascript' } = {}) => ({ ok: status < 400, status, redirected: false, type: 'basic', headers: new Headers({ 'content-type': type }), body, clone() { return this; }, text: async () => body, blob: async () => new Blob([body]) });
         /** A device with these caches (`{ name: [paths] }`), and `network(path)` behind it; `windows` it has open, and the `others` of its workers. */
         const device = (names, network, { windows = 1, others = {} } = {}) => {
             const held = new Map(Object.entries(names).map(([name, paths]) => [name, new Map(paths.map((p) => [p, answer(`kept ${p}`)]))]));
@@ -366,7 +375,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
                     match: async (key, { cacheName }) => held.get(cacheName)?.get(pathOf(key)),
                 },
                 fetch: async (key) => { asked.push(pathOf(key)); return network(pathOf(key)); },
-                AbortController, URL, setTimeout, clearTimeout, Response: { error: () => ({ type: 'error' }) },
+                AbortController, URL, setTimeout, clearTimeout, Response,
             });
             return {
                 asked, has: (name) => held.has(name), files: (name) => [...(held.get(name)?.keys() ?? [])].sort(),
@@ -378,8 +387,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
                     await work; return said;
                 },
                 async keep(...of) { return (await this.words(...of)).at(-1)[0]; },
-                get: async (path) => {
-                    let got; listeners.fetch({ request: { method: 'GET', mode: 'no-cors', url: `http://app.test${path}` }, respondWith: (p) => { got = p; } });
+                get: async (path, range) => {
+                    let got; listeners.fetch({ request: { method: 'GET', mode: 'no-cors', url: `http://app.test${path}`, headers: new Headers(range ? { range } : {}) }, respondWith: (p) => { got = p; } });
                     const res = await got; await new Promise((r) => setTimeout(r, 0)); return res;
                 },
             };
@@ -395,6 +404,15 @@ console.log('\n--- the service worker is a build artefact ----------------------
         check('...and one asked for goes to the network', (await without.get(code)).body, `sent ${code}`);
         ok('...without that making the cache that says "a course is kept here"', !without.has(OFFLINE));
         check('...or filling the build\'s own', without.files(CACHE).filter((p) => p.includes('study-')), []);
+
+        // A course's pictures and sounds come from the phone, a sound in the pieces a player asks for.
+        const media = `/api/media/${'a'.repeat(64)}`, heard = device({ 'terramentor-media': [media] }, gone);
+        const part = async (range) => { const r = await heard.get(media, range); return [r.status, r.headers.get('content-range'), await r.text()]; };
+        check('a picture or sound that is here is answered without the computer', [(await heard.get(media)).body, heard.asked], [`kept ${media}`, []]);
+        check('...the piece that is asked for, from the start, from the end, or none past it',
+            [await part('bytes=0-3'), await part('bytes=-4'), await part('bytes=999-')], [[206, 'bytes 0-3/80', 'kept'], [206, 'bytes 76-79/80', 'aaaa'], [416, 'bytes */80', '']]);
+        await heard.run('activate');
+        ok('...and an update keeps them', heard.has('terramentor-media'));
 
         const old = ['/assets/study-engine-0z.js', '/assets/study-sqlite-1a.wasm'];
         const keeps = device({ 'terramentor-old': ['/'], [OFFLINE]: old }, fine);
@@ -418,6 +436,12 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const dutch = device({ 'terramentor-old': ['/', '/assets/nl-0z.js'] }, fine);
         await dutch.run('install');
         check('an update brings the language this device uses, and no other', dutch.files(CACHE).filter((p) => /\/(nl|ja)-/.test(p)), ['/assets/nl-1a.js']);
+
+        for (const [had, brings] of [['zh-Hant-0z', 'zh-Hant-1a'], ['zh-0z', 'zh-1a'], ['zh-Abcd-efg', 'zh-1a']]) {
+            const chinese = device({ 'terramentor-old': ['/', `/assets/${had}.js`] }, fine);
+            await chinese.run('install');
+            check(`...of the two Chinese files, the one it uses (${brings})`, chinese.files(CACHE).filter((p) => /\/(nl|ja|zh)-/.test(p)), [`/assets/${brings}.js`]);
+        }
 
         // What a first visit loaded before there was a worker, and what an install left out.
         const first = '/assets/index-1.js';
@@ -503,11 +527,11 @@ console.log('\n--- the service worker is a build artefact ----------------------
     {
         /** What a worker makes itself: the kept page, and "no answer". */
         const Answered = class { constructor(body, { headers }) { this.body = body; this.headers = headers; } static error() { return { type: 'error' }; } };
-        const runWorker = ({ open, fetchImpl }) => {
+        const runWorker = ({ open, match, fetchImpl }) => {
             const listeners = {};
             runInNewContext(first.source, {
                 self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
-                caches: { open, keys: async () => [], delete: async () => true },
+                caches: { open, match, keys: async () => [], delete: async () => true },
                 fetch: fetchImpl,
                 AbortController, URL,
                 // A clock ten times fast: a bounded wait of seconds is a few hundred ms here.
@@ -516,7 +540,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             });
             return (path, mode = 'no-cors') => {
                 let answered = Promise.resolve('NOT HANDLED');
-                listeners.fetch({ request: { method: 'GET', mode, url: `http://app.test${path}` }, respondWith: (p) => { answered = p; } });
+                listeners.fetch({ request: { method: 'GET', mode, url: `http://app.test${path}`, headers: new Headers() }, respondWith: (p) => { answered = p; } });
                 return answered;
             };
         };
@@ -605,6 +629,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             check('a computer that is silent: the page comes from the copy', (await within(silent('/', 'navigate'), 1500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
             check('...and so do its boot scripts, without asking for each',
                 [(await within(silent('/boot-guard.js'), 1500))?.body, (await within(silent('/theme-boot.js'), 1500))?.body, asked], ['kept', 'kept', ['/']]);
+            check('...and a picture, from a cache that is slow to open', (await within(runWorker({ match: () => new Promise((r) => setTimeout(r, 300, answer('kept'))), fetchImpl: never })(`/api/media/${'a'.repeat(64)}`), 1500))?.body ?? 'no answer', 'kept');
             let there = false;
             const woken = [];
             const back = runWorker({ open: async () => kept, fetchImpl: async (req) => { woken.push(new URL(req.url).pathname); if (!there) throw new TypeError('Failed to fetch'); return network('fresh')(req); } });
@@ -1502,7 +1527,7 @@ console.log('\n--- installing an update ends in one load of the new version ---'
         globalThis.__pinged = () => { seen.pings++; };
         let loaded = () => { };
         const load = new Promise((r) => { loaded = r; });
-        globalThis.window = { terramentorMoment: noFilm ? undefined : film, location: { reload: () => {
+        globalThis.window = { addEventListener() { }, terramentorMoment: noFilm ? undefined : film, location: { reload: () => {
             seen.reloadedOn.push(seen.last);
             if (seen.reloadedOn.length <= lost) { if (seen.reloadedOn.length === 1) worker.dispatchEvent(new Event('controllerchange')); }
             else loaded('loaded');
@@ -1616,7 +1641,7 @@ console.log('\n--- installing an update ends in one load of the new version ---'
         const { loadUpdateMoment, putUpdateMomentAway } = await import(`${pathToFileURL(join(scratch, 'moment-bundle.mjs')).href}?late=${again}`);
         const built = [];
         let script;
-        globalThis.window = {};
+        globalThis.window = { addEventListener() { } };
         globalThis.document = { createElement: () => (script = {}), head: { appendChild() { } } };
         const arrived = loadUpdateMoment(false);
         putUpdateMomentAway();

@@ -5,7 +5,7 @@
 //
 // Why this exists: a ```animation brief with no cached drawing threw a plain
 // Error out of resolveVisualSpec, and VisualBlock drew it as the amber
-// "Couldn't render this animation: … Use Fix with AI" card — over the NORMAL
+// "Couldn't draw this: … Use Fix with AI" card — over the NORMAL
 // state of every brief while its reply is still streaming, and of every brief
 // re-read from history. The learner read it as a failure, because it was
 // styled as one. The state is `undrawn` now, with its own calm card, and this
@@ -78,12 +78,14 @@ globalThis.__author = { calls: [], answer: null };
 globalThis.__widget = { calls: [], lookup: { html: '', cached: false }, build: 'pending' };
 // The repair/rebuild endpoint: what it was asked, and its next answers.
 globalThis.__repair = { calls: [], answers: [] };
+globalThis.__refs = [];
 
 const stubs = {
     store: `export const useStore = (sel) => sel({ theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490' });
             export const isDarkTheme = () => false;
             export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
-    api: `export const api = {
+    api: `export const newAttemptId = () => 'attempt-1';
+            export const api = {
             authorVisual: async (kind, brief, opts = {}) => {
                 globalThis.__author.calls.push({ kind, brief, opts: { ...opts } });
                 const a = globalThis.__author.answer;
@@ -112,6 +114,8 @@ const stubs = {
             },
             reportRepairUnusable: async () => ({}),
             reportVisual: async () => ({ id: null }),
+            // Which drawings the block asks about: a report is filed under this ref.
+            listItemReports: async ({ refs }) => { globalThis.__refs.push(...refs); return { reports: globalThis.__reported ? refs.map((ref) => ({ id: 1, ref, undoneAt: null })) : [], written: {} }; },
             cancelTask: async () => ({}),
           };`,
     i18n: `const t = (k, o = {}) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? ''));
@@ -228,7 +232,7 @@ console.log('\n--- a brief from history: an offer, not an error ---');
     const draw = button(/Draw it/);
     check('offers Draw it', !!draw);
     // "Code", not "Source": the answer's own Sources line sits under the block.
-    check('the toolbar still offers Fix this, and More', !!button(/Fix this/) && !!more());
+    check('the toolbar still offers Fix, and More', !!button(/^Fix$/) && !!more());
     globalThis.__author.answer = '<svg viewBox="0 0 10 10"><circle r="1"/></svg>';
     await click(draw);
     await settle(600);
@@ -283,7 +287,7 @@ console.log('\n--- a widget while the reply is still streaming ---');
     check('…recorded against where it is read (the assistant, this message)',
         JSON.stringify(calls[1]?.opts.origin) === JSON.stringify({ surface: 'assistant', messageId: 7 }), JSON.stringify(calls[1]?.opts.origin));
     check('while it builds, the progress is shown', /Designing the widget/.test(text()), text());
-    check('…and no Build button sits above its own progress', !button(/Build widget/));
+    check('…and no Build button sits above its own progress, nor a Save', !button(/Build widget/) && !button(/^Save$/));
     m.unmount();
 }
 
@@ -324,20 +328,20 @@ console.log('\n--- an unasked build the server declines ---');
     globalThis.__widget.build = 'pending';
 }
 
-console.log('\n--- the toolbar: Fix this in the row, Save, Code and Copy under "More" ---');
+console.log('\n--- the toolbar: Fix and Save in the row, Code and Copy under "More" ---');
 {
     const SPEC = '{"data":[{"fn":"x^2"}]}';
     const names = () => items().map(b => b.textContent.trim());
     const press = async (el) => { if (el) await click(el); };
 
     const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: SPEC, live: false, surface: 'assistant' });
+    check('Save is in place but off while the graph is being drawn', !host.querySelector('svg[data-drawn]') && button(/^Save$/)?.disabled === true, text());
     await settle(600);
     check('the graph is drawn (Save is offered only once something rendered)', !!host.querySelector('svg[data-drawn]'), text());
-    check('Fix this is in the row, beside a "More" button', !!button(/^Fix this$/) && !!more(), text());
-    check('…and Save, Code and Copy are not', !button(/^Save/) && !button(/code$/i) && !button(/^Copy/), text());
+    check('only Fix, Save and "More" stand in the row, in that order, and Save is on', button(/^Save$/)?.disabled === false && JSON.stringify([...button(/^Fix$/).parentElement.children].map(b => b.textContent.trim() || b.getAttribute('aria-label'))) === '["Fix","Save","More"]', text());
     check('the menu is shut until "More" is pressed', items().length === 0, JSON.stringify(names()));
     await press(more());
-    check('"More" lists Save, Code and Copy', JSON.stringify(names()) === '["Save as image","Code","Copy code"]', JSON.stringify(names()));
+    check('"More" lists Code and Copy', JSON.stringify(names()) === '["Code","Copy code","Report this drawing"]', JSON.stringify(names()));
     check('the code is not on screen yet', !host.textContent.includes(SPEC), text());
     const code = items().find(b => b.textContent.trim() === 'Code');
     await press(code);
@@ -345,7 +349,7 @@ console.log('\n--- the toolbar: Fix this in the row, Save, Code and Copy under "
     const focused = () => window.document.activeElement?.getAttribute('aria-label') || window.document.activeElement?.tagName;
     check('…and focus goes back to "More", not to the page', !!more() && window.document.activeElement === more(), focused());
     await press(more());
-    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Save as image","Hide code","Copy code"]', JSON.stringify(names()));
+    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Hide code","Copy code","Report this drawing"]', JSON.stringify(names()));
     globalThis.__copied = [];
     Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { globalThis.__copied.push(t); } } });
     await press(items().find(b => b.textContent.trim() === 'Copy code'));
@@ -353,7 +357,7 @@ console.log('\n--- the toolbar: Fix this in the row, Save, Code and Copy under "
     check('Copy from the menu copies the code and says so to a screen reader',
         globalThis.__copied[0] === SPEC && window.document.querySelector('[data-announcer]')?.textContent === 'Copied!',
         `${JSON.stringify(globalThis.__copied)} | ${window.document.querySelector('[data-announcer]')?.textContent}`);
-    check('…and on the card, in words', /Copied!/.test(text()) && !!more(), text());
+    check('…and on the card, in words', button(/^Fix$/).parentElement.previousElementSibling.textContent === 'Copied!' && !!more(), text());
     m.unmount();
 }
 
@@ -381,10 +385,10 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     m.unmount();
 }
 
-// ---- "Fix this": a rebuild from the learner's note ------------------------------
+// ---- "Fix": a rebuild from the learner's note ------------------------------
 //
 // A rebuild that is cancelled, or brings back the same drawing, leaves the block
-// as it was: a good drawing stays on screen, not behind "Couldn't render:
+// as it was: a good drawing stays on screen, not behind "Couldn't draw this:
 // render failed", and a block that never drew keeps its error card and its Fix
 // with AI instead of being marked drawn with nothing drawn. The footer
 // names the job running NOW, and the panel hands focus back to its button.
@@ -394,7 +398,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     const stage = () => host.querySelector('.visual-block-stage');
     const stageShown = () => !!stage() && !stage().classList.contains('hidden') && !!stage().querySelector('svg[data-drawn]');
     const errorCard = () => /couldn't be drawn/.test(text());
-    const footer = () => text().match(/(Rebuilding|Repairing) graph/)?.[1] ?? null;
+    const footer = () => text().match(/(Rebuilding|Repairing)…/)?.[1] ?? null;
     const typeNote = async (value) => {
         const area = host.querySelector('textarea');
         if (!area) return;
@@ -404,7 +408,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
         });
     };
     const sendNote = async (note) => {
-        await click(button(/^Fix this$/));
+        await click(button(/^Fix$/));
         await typeNote(note);
         await click(button(/^Save and rebuild$/));
         await settle(200);
@@ -490,11 +494,11 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     check('cancelling a repair ends on the error card with the render\'s message', errorCard() && /unknown function BROKEN/.test(text()) && !footer(), text());
     m.unmount();
 
-    console.log('\n--- the Fix this panel gives focus back when it closes ---');
+    console.log('\n--- the Fix panel gives focus back when it closes ---');
     globalThis.__repair = { calls: [], answers: [] };
     m = globalThis.__mount(host, { ...plotBase, code: GOOD, autoRepair: false });
     await settle(400);
-    const fix = button(/^Fix this$/);
+    const fix = button(/^Fix$/);
     await click(fix);
     const area = host.querySelector('textarea');
     if (area) area.focus();
@@ -502,11 +506,11 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     const name = () => window.document.activeElement?.textContent?.trim() || window.document.activeElement?.tagName;
     check('Escape closes the panel', !host.querySelector('textarea'));
     const active = window.document.activeElement;
-    check('…and focus is on Fix this (the one in the row), not the page',
-        active === button(/^Fix this$/), name());
-    await click(button(/^Fix this$/));
+    check('…and focus is on Fix, not the page',
+        active === button(/^Fix$/), name());
+    await click(button(/^Fix$/));
     await click(button(/^Cancel$/));
-    check('Cancel does the same', !host.querySelector('textarea') && window.document.activeElement === button(/^Fix this$/), name());
+    check('Cancel does the same', !host.querySelector('textarea') && window.document.activeElement === button(/^Fix$/), name());
     m.unmount();
 }
 
@@ -537,6 +541,51 @@ console.log('\n--- a resize redraws a graph, never a widget ---');
     await resize(560);
     check('a widget is not rendered again when its width changes', globalThis.__widget.calls.length === lookups, `${lookups} -> ${globalThis.__widget.calls.length} calls`);
     m.unmount();
+}
+
+console.log('\n--- a report is filed under the drawing\'s source ---');
+{
+    // The same id the client and the server make of a drawing (utils/itemReports.ts visualRef).
+    const refOf = (kind, code) => {
+        let h = 0x811c9dc5;
+        for (const c of `${kind}\u0000${code}`) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+        return `vis:${h.toString(16).padStart(8, '0')}-${code.length.toString(36)}`;
+    };
+    const flagged = async () => /Report this drawing/.test(await inMore());
+    globalThis.__widths = { block: 900, row: 420 };
+    const code = '{"data":[{"fn":"BROKEN(x)"}]}';
+    globalThis.__refs = [];
+    globalThis.__repair.answers = [{ code: '{"data":[{"fn":"x"}]}' }];
+    const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code, live: false, surface: 'assistant', autoRepair: true });
+    await settle(900);
+    check('a repaired drawing has its flag', !!host.querySelector('[data-drawn]') && await flagged(), text());
+    check('...under the source it repairs, which the next visit finds again', globalThis.__refs.length > 0 && globalThis.__refs.every((r) => r === refOf('plot', code)), JSON.stringify([globalThis.__refs, refOf('plot', code)]));
+    globalThis.__repair.answers = ['pending'];
+    await click(button(/^Fix$/));
+    const note = host.querySelector('textarea, input[type="text"]');
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(note), 'value').set.call(note, 'the line is too steep');
+        note.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await click(button(/^Save and rebuild$/));
+    await settle(300);
+    check('...and keeps it while the drawing is made again', globalThis.__repair.calls.length > 0 && globalThis.__repair.answers.length === 0 && await flagged(), text());
+    m.unmount();
+
+    // A question about a drawing cannot be answered without it, and it still counts.
+    globalThis.__reported = true;
+    const reported = async (surface, fn) => {
+        const block = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: `{"data":[{"fn":"${fn}"}]}`, live: false, surface, autoRepair: true });
+        await settle(900);
+        const seen = { shown: !!host.querySelector('[data-drawn]') && !host.querySelector('[data-drawn]').closest('.hidden'), undo: [...host.querySelectorAll('button[aria-label="Undo report"]')].filter((b) => !b.closest('.hidden')).length, flag: surface === 'mastery_check' && await flagged() };
+        block.unmount();
+        return seen;
+    };
+    const inAnswer = await reported('assistant', 'x+1');
+    check('a reported drawing is put away', !inAnswer.shown && inAnswer.undo === 1, JSON.stringify(inAnswer));
+    const inQuestion = await reported('mastery_check', 'x+2');
+    check('...but stays in a question that asks about it, with its Undo and no second flag', inQuestion.shown && inQuestion.undo === 1 && !inQuestion.flag, JSON.stringify(inQuestion));
+    globalThis.__reported = false;
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the OS will */ }

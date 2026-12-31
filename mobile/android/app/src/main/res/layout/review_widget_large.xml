@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Made taller and wider. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    style="@style/WidgetBox"
+    android:paddingVertical="8dp">
+
+    <LinearLayout
+        android:id="@+id/widget_counts"
+        style="@style/WidgetBeside"
+        android:paddingBottom="8dp">
+
+        <LinearLayout
+            android:id="@+id/widget_topics"
+            style="@style/WidgetColumn">
+
+            <TextView
+                android:id="@+id/widget_topics_number"
+                style="@style/WidgetText.Number"
+                android:layout_height="61sp"
+                android:autoSizeMaxTextSize="52sp" />
+
+            <TextView
+                android:id="@+id/widget_topics_unit"
+                style="@style/WidgetText.Unit"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_cards"
+            style="@style/WidgetColumn">
+
+            <TextView
+                android:id="@+id/widget_cards_number"
+                style="@style/WidgetText.Number"
+                android:layout_height="61sp"
+                android:autoSizeMaxTextSize="52sp" />
+
+            <TextView
+                android:id="@+id/widget_cards_unit"
+                style="@style/WidgetText.Unit"
+                android:textSize="15sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_said"
+        style="@style/WidgetSaid"
+        android:paddingHorizontal="8dp">
+
+        <ImageView
+            style="@style/WidgetMark"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@null" />
+
+        <TextView
+            android:id="@+id/widget_words"
+            style="@style/WidgetText.Words"
+            android:textSize="20sp" />
+    </LinearLayout>
+</FrameLayout>

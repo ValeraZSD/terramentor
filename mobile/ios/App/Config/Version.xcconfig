@@ -1,0 +1,3 @@
+// Written by mobile/tools/ios-resources.mjs from mobile/package.json.
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 100

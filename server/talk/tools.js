@@ -1,7 +1,7 @@
 // The tools the tutor may call while it talks about one topic. Engine-neutral,
 // like server/live/tools.js: each call comes back through `readTalkCall`, the
-// one place the model's arguments are checked. Both only read or point; the
-// app's own look-ups and the changes it may prepare are in reach.js and
+// one place the model's arguments are checked. They only read, point or end
+// the talk; the app's own look-ups and the changes it may prepare are in reach.js and
 // changes.js. There is no tool that marks an answer, records progress or
 // finishes a topic, so nothing said in a talk can count as proof.
 
@@ -18,6 +18,11 @@ export const TALK_TOOLS = Object.freeze([
         name: 'show_source',
         description: 'Show the learner, beside your words, which numbered passages what you are saying comes from. Call it every time you use a passage. Never read a passage\'s number aloud.',
         parameters: { type: 'object', properties: { sources: { type: 'array', items: { type: 'integer' }, description: 'The numbers of the passages you are using.' } }, required: ['sources'] },
+    },
+    {
+        name: 'end_talk',
+        description: 'End this talk and hang up. Call it when the learner says goodbye, says they are done, or asks you to stop, end or hang up: say a short goodbye and call it in the same turn. The talk closes once your goodbye has been heard. Not for "wait", "be quiet" or "thanks" alone; if you are not sure, ask.',
+        parameters: { type: 'object', properties: {} },
     },
 ]);
 
@@ -45,9 +50,10 @@ const refused = (why) => ({ error: why });
 /**
  * One call as the session acts on it, or `{ error }` in words the model can act on.
  * @param {string} name @param {any} args
- * @returns {{ kind: 'find', query: string } | { kind: 'cite', sources: number[] } | { error: string }}
+ * @returns {{ kind: 'find', query: string } | { kind: 'cite', sources: number[] } | { kind: 'end' } | { error: string }}
  */
 export function readTalkCall(name, args) {
+    if (name === 'end_talk') return { kind: 'end' };
     if (name === 'find_in_files') {
         const query = typeof args?.query === 'string' ? args.query.replace(/\s+/g, ' ').trim() : '';
         if (!query) return refused('query is missing: say what to look for');

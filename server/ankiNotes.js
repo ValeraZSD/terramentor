@@ -13,7 +13,7 @@ import { mapNoteFields } from './ankiFields.js';
 import { templateSides } from './ankiTemplates.js';
 import { sanitizeUrl } from './urlSafety.js';
 import { splitAiWrittenTag } from './ankiAiTag.js';
-import { readCoverNote } from './ankiCoverNotes.js';
+import { readCoverNote, takeCredit } from './ankiCoverNotes.js';
 
 /** Anki's field separator; schema 18 also joins deck levels with it. */
 export const FIELD_SEP = '\x1f';
@@ -327,8 +327,14 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
         const typeName = model?.name ?? 'Note';
         typeCounts.set(typeName, (typeCounts.get(typeName) ?? 0) + 1);
 
-        const rawValues = String(note.flds ?? '').split(FIELD_SEP);
+        const credited = String(note.flds ?? '').split(FIELD_SEP).map(v => takeCredit(v, stripAnkiHtml));
+        const rawValues = credited.map(c => c.raw);
         const values = rawValues.map(stripAnkiHtml);
+        credited.forEach(({ credit }, i) => { if (credit && values[i].images.length === 1) values[i].images[0].credit = credit; });
+        // Our export writes a recording's credit beside the answer, whichever side its sound is on.
+        const sounds = values.flatMap(v => v.sounds);
+        const spoken = credited.find(c => c.credit);
+        if (spoken && sounds.length === 1 && !values.some(v => v.images.length)) sounds[0].credit = spoken.credit;
         const notecards = cardsByNote.get(note.id) ?? [];
         // Our own export's `ai-written::<model>` is the card's claim, not a tag
         // to file the deck by (ankiAiTag.js).

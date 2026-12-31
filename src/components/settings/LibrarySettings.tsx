@@ -14,8 +14,10 @@ import { IMPORT_ACCEPT, importNoRoom, importProjectFile, installedEditionOf } fr
 import ExportProjectModal from '../ExportProjectModal';
 import ActivityLogPanel from './ActivityLogPanel';
 import ThisComputerSection from './ThisComputerSection';
+import ThisPhoneSection from './ThisPhoneSection';
 import RecentlyDeletedSection from './RecentlyDeletedSection';
 import DownloadsSection from './DownloadsSection';
+import { phoneApp } from '../../phoneApp';
 import AboutSection from './AboutSection';
 import { useReloadOnReturn } from '../LoadFailed';
 import { useServerDown } from '../../hooks/useServerDown';
@@ -154,15 +156,18 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                 </SettingGroup>
                 {showExport && <ExportProjectModal isOpen onClose={() => setShowExport(false)} />}
 
-                <ListSection>
+                {/* The phone app keeps no course: its web view has no service worker to open one with. */}
+                {!phoneApp() && <ListSection>
                     <SubPageRow
                         to="downloads"
                         hint={tr("Courses that open without a connection")}
                         value={held.length ? tr("{{count}} courses, {{size}}", { count: held.length, size: sizeOf(held) }) : undefined}
                     />
-                </ListSection>
+                </ListSection>}
 
                 <ThisComputerSection active onQuit={() => setQuitting(true)} />
+
+                <ThisPhoneSection active />
 
                 <AboutSection />
 
@@ -194,7 +199,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                             failure this app cannot detect: nothing throws, every
                             gate has already passed it, and the only detector is
                             a person who knows what they were meant to be looking
-                            at. The "Fix this" button on every visual writes what
+                            at. The "Fix" button on every visual writes what
                             they said, the drawing they said it about, and what
                             the model produced afterwards, into one local file.
 
@@ -210,11 +215,11 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                             </h3>
                             {/* ONE key, the button's name a placeholder:
                                 a sentence built from three keys around a
-                                bold "Fix this" gets its fragments
+                                bold "Fix" gets its fragments
                                 translated in English order in every
                                 language. */}
                             <SettingNote className="mt-1">
-                                {tr("Each time you press “{{fix}}” on a diagram, chart, animation or widget, your note and what the AI drew next are added to this file. Share it to get a bad drawing fixed for everyone.", { fix: tr("Fix this") })}
+                                {tr("Each time you press “{{fix}}” on a diagram, chart, animation or widget, your note and what the AI drew next are added to this file. Share it to get a bad drawing fixed for everyone.", { fix: tr("Fix") })}
                             </SettingNote>
                             {/* The same foot as the log's: what is in the
                                 file on the left, what you can do with it

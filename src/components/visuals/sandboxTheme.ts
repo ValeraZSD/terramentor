@@ -149,8 +149,12 @@ function __vtAdaptSolid(raw,palette,role,assumedBg){
  * A p5.Color object or any argument shape this does not understand is passed
  * through untouched: this may make a sketch visible, never change what it draws.
  */
-export function p5ThemePrelude(p: VisualPalette): string {
+export function p5ThemePrelude(p: VisualPalette, own = false): string {
+    const page = `window.theme = ${JSON.stringify({ bg: p.bg, fg: p.fg, muted: p.muted, border: p.border, accent: p.accent, dark: p.dark })};`;
+    // A sketch that reads the page's colours chooses the rest itself.
+    if (own) return page;
     return `${SANDBOX_THEME_JS}
+${page}
 var __vtPalette = ${JSON.stringify({ bg: p.bg, fg: p.fg, muted: p.muted, border: p.border })};
 // Paper until the sketch says otherwise; draw()'s first line must be a
 // background() call (renderP5 refuses a sketch without one), so by the time

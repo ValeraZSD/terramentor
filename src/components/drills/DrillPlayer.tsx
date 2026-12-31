@@ -298,6 +298,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             if ((err as { timedOut?: unknown } | null)?.timedOut === true) { setUnmarked(null); setUnreached('slow'); return; }
             // The server answered with an error: no verdict, nothing marked.
             setUnreached(false);
+            // Only the learner's yes to the model is missing: its own sentence.
+            if ((err as { data?: { modelPermission?: boolean } } | null)?.data?.modelPermission) { setUnmarked((err as Error).message); return; }
             setUnmarked(t("The AI model could not be reached, so this answer was not marked. Try again."));
         } finally {
             if (checkSeq.current === mine) setChecking(false);
@@ -517,7 +519,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                     <span className="text-slate-500 dark:text-slate-400"> → </span>
                                     <MathText content={item.answer} />
                                     {!a.correct && a.given && (
-                                        <span className="text-red-500 dark:text-red-400"> {t("(you:")}{' '}{a.given || '—'})</span>
+                                        <span className="text-red-500 dark:text-red-400"> {t("(your answer: {{answer}})", { answer: a.given })}</span>
                                     )}
                                 </span>
                             </li>
@@ -538,7 +540,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                 <div className="mt-5 flex flex-wrap justify-center gap-2">
                     {missed.length > 0 && (
                         <Button variant="primary" onClick={() => startRound(shuffle(missed.map(a => a.itemIndex)), false)}>
-                            {t("Only the {{length}} I missed", { length: missed.length })}
+                            {t("Only the {{length}} I missed", { count: missed.length, length: missed.length })}
                         </Button>
                     )}
                     {onDone && (

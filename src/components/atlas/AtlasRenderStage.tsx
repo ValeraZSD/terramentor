@@ -10,6 +10,7 @@ import { CanvasRecorder, Recording, VideoFormat, recordCanvas, recordCanvasGif }
 import { Button } from '../ui/Button';
 import ProgressBar from '../ui/ProgressBar';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { percent } from '../../utils/percent';
 
 /**
  * How long the opening shot is held before the walk starts.
@@ -262,6 +263,7 @@ export default function AtlasRenderStage({
         dark, themeTint, accent, colorMode, hues,
         trace,
         journeyStep: step,
+        playing: replay.playing,
         pace,
         regionNames: settings.regionNames,
         capture,
@@ -286,7 +288,7 @@ export default function AtlasRenderStage({
                 <div className="flex items-baseline justify-between gap-3 text-sm">
                     <span className="text-slate-700 dark:text-slate-200">{caption}</span>
                     <span className="tabular-nums text-slate-500 dark:text-slate-400">
-                        {num(Math.round(done * 100))}%
+                        {percent(done * 100)}
                     </span>
                 </div>
                 <ProgressBar value={Math.round(done * 100)} motion="linear" label={tr("Rendering {{course}}", { course: courseName })} className="mt-1.5" />

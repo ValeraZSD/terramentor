@@ -1,9 +1,10 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useStore } from '../../store';
 import { FeedHeaderData } from '../../types';
 import { parseDate } from '../../utils/tree';
 import { TodayActivityModal } from '../overlays';
-import { CalendarDays, CheckCircle2, ChevronRight, Clock } from 'lucide-react';
+import TodayTopicsModal from './TodayTopicsModal';
+import { BookOpen, CalendarDays, CheckCircle2, ChevronRight, Clock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { uiLocale } from '../../utils/locale';
 import { useStudyTimeToday } from '../../hooks/useStudyClock';
@@ -37,7 +38,10 @@ function shortProjectName(name: string): string {
  *
  * **Every chip is a control**, because each one is a counter over records the
  * app still holds and a number you cannot open is a number you cannot check.
- * The day's chip opens today's ledger (every card, question, lesson and
+ * The topics chip says what a phone's reminder and widget say, and opens those
+ * topics and the cards to review; a tap on the reminder or the widget lands here with them open
+ * (`showTodayTopics`). It wears the accent: it is what to do today, the other
+ * is what was done. The day's chip opens today's ledger (every card, question, lesson and
  * closed topic, with its timestamp), which also rebuilds the feed; the deadline
  * chip opens the plan that holds the date it names. The course itself opens from
  * its heading below (`CourseBlock`).
@@ -46,6 +50,9 @@ export default function FeedHeader({ header, resting = false }: Props) {
     const { t } = useTranslation();
     const openPlan = useStore(s => s.setShowScheduleModal);
     const [showActivity, setShowActivity] = useState(false);
+    const showTopics = useStore(s => s.todayTopicsOpen);
+    const setShowTopics = useStore(s => s.setTodayTopicsOpen);
+    const openTopics = useStore(s => s.showTodayTopics);
     const studiedToday = useStudyTimeToday();
     const duration = useDuration();
 
@@ -55,10 +62,12 @@ export default function FeedHeader({ header, resting = false }: Props) {
     const dateLabel = parseDate(header.date).toLocaleDateString(uiLocale(), {
         weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC',
     });
-    const { stats, deadline } = header;
+    const { stats, topics = [], deadline } = header;
+    const listsNothing = showTopics && topics.length === 0;
+    useEffect(() => { if (listsNothing) setShowTopics(false); }, [listsNothing, setShowTopics]);
     const done = stats?.itemsDoneToday ?? 0;
     const time = studiedToday ? duration(studiedToday) : null;
-    const doneText = t("{{itemsDoneToday}} done", { itemsDoneToday: done });
+    const doneText = t("{{itemsDoneToday}} done", { count: done, itemsDoneToday: done });
     // Time alone says what it is: "2 min" by itself was read as the last item's length.
     const day = done > 0
         ? (time ? `${doneText} · ${time}` : doneText)
@@ -84,6 +93,16 @@ export default function FeedHeader({ header, resting = false }: Props) {
                     <h2 className="text-sm sm:text-lg font-bold text-strong truncate max-w-full">{dateLabel}</h2>
 
                     {!resting && <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+                        {topics.length > 0 && (
+                            <Chip
+                                tone="accent"
+                                onClick={() => void openTopics()}
+                                aria-haspopup="dialog"
+                                icon={<BookOpen className="w-3 h-3" aria-hidden="true" />}
+                            >
+                                {t("{{count}} topics for today", { count: topics.length })}
+                            </Chip>
+                        )}
                         {/* One chip for the day: what was done and how long it took,
                             live as the study clock counts. How many were right and
                             how many cards are in the panel it opens. Nothing done yet
@@ -136,6 +155,9 @@ export default function FeedHeader({ header, resting = false }: Props) {
 
         {showActivity && (
             <TodayActivityModal date={header.date} onClose={() => setShowActivity(false)} />
+        )}
+        {showTopics && topics.length > 0 && (
+            <TodayTopicsModal topics={topics} reviews={header.reviews ?? 0} onClose={() => setShowTopics(false)} />
         )}
         </>
     );

@@ -37,7 +37,7 @@ import { readCollectionIsolated } from './ankiCollection.js';
 import { ankiDates, MAX_DAYS } from './ankiDates.js';
 import { extractMedia, mediaReader, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
 import { finishCovers } from './ankiCoverImport.js';
-import { coverMedia, coversColumn } from './pictureCovers.js';
+import { coverMedia, coversColumn, pictureCredit } from './pictureCovers.js';
 import { importsInTurn, keepWhole } from './storageRoom.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
 import {
@@ -199,7 +199,7 @@ export async function parseApkg(buffer, { importMedia = true, coverSizes = false
                     const found = mediaFiles.get(ref.file);
                     if (!found) { unresolved++; continue; }
                     kept.push({ hash: found.hash, kind: found.kind, name: found.filename, alt: ref.alt || '',
-                        ...(ref.at ? { at: ref.at } : {}) });
+                        ...(ref.at ? { at: ref.at } : {}), ...(ref.credit && pictureCredit(ref.credit) ? { credit: pictureCredit(ref.credit) } : {}) });
                     attached++;
                     if (!seenHashes.has(found.hash)) seenHashes.set(found.hash, { ...found, alt: ref.alt || '' });
                     else if (ref.alt && !seenHashes.get(found.hash).alt) seenHashes.get(found.hash).alt = ref.alt;
@@ -515,7 +515,7 @@ export function dropStaged(id) {
  * node and card the import created, so undo is one delete.
  */
 export function commitImport(staged, {
-    projectName, swapFrontBack = false, keepSchedule = true, color = '#3B82F6',
+    projectName, swapFrontBack = false, keepSchedule = true, color = '#3B82F6', icon = 'book',
     includeMedia = true,
 } = {}) {
     const parsed = includeMedia ? staged : withoutPictures(staged);
@@ -543,7 +543,7 @@ export function commitImport(staged, {
     const run = db.transaction(() => {
         const pos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM live_projects projects').get().p;
         const projectId = insertProject.run(
-            name, describeDeck(parsed), color, 'book', pos, 'deck',
+            name, describeDeck(parsed), color, icon, pos, 'deck',
         ).lastInsertRowid;
 
         // Deck path -> node id, each level created once: `A::B::C` is three nested

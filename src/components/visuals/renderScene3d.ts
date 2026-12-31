@@ -4,6 +4,7 @@ import { resolveVisualSpec } from './resolveBrief';
 import { showInSandbox } from './sandboxFrame';
 import { listenWhileShown } from './frameListen';
 import { SCENE3D_KIT_JS } from './scene3dKit';
+import { NO_WEBGL, webgl2Missing } from './webgl';
 import { mixColors, parseColor, type VisualPalette } from './palette';
 import i18n from '../../i18n';
 import { reportFrameActivity } from '../../utils/frameActivity';
@@ -111,7 +112,7 @@ function sceneCss(p: VisualPalette, rootPx: number): string {
         + `.s3-left span{padding:.125rem 1.0625rem .125rem .4375rem}`
         + `.s3-label i{position:absolute;left:5px;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;box-shadow:0 0 0 2px ${p.bg}}`
         + `.s3-left i{left:auto;right:5px;margin:-4px -4px 0 0}`
-        + `.s3-label b{display:none;position:absolute;left:0;top:0;height:1px;margin-top:-.5px;transform-origin:0 50%;background:${p.fg};opacity:.55}`
+        + `.s3-label b{display:none;position:absolute;left:0;top:0;height:1px;margin-top:-.5px;transform-origin:0 50%;background:${p.fg};box-shadow:0 0 0 1px ${p.bg};opacity:.8}`
         + `#s3-turn{position:absolute;left:.5rem;bottom:.5rem;pointer-events:none;font-size:max(12px,.75rem);line-height:1.3;`
         + `padding:.125rem .5rem;border-radius:999px;background:${pillBg};color:${p.muted}}`
         + `#s3-playmotion{position:absolute;right:.5rem;bottom:.5rem;font:inherit;font-size:max(12px,.8125rem);font-weight:500;`
@@ -124,7 +125,7 @@ function sceneCss(p: VisualPalette, rootPx: number): string {
         + `#s3-views{display:flex;gap:2px;padding:.25rem;border-radius:.5rem;background:${track}}`
         // Each button starts from its own name's width: equal thirds cut
         // "Three-quarter" short on a phone while "Side" had room to spare.
-        + `#s3-views button{flex:1 1 auto;min-width:0;min-height:2.5rem;padding:0 .375rem;border:0;border-radius:.375rem;background:transparent;`
+        + `#s3-views button{flex:1 1 auto;min-width:3.25rem;min-height:2.5rem;padding:0 .375rem;border:0;border-radius:.375rem;background:transparent;`
         + `font:inherit;font-size:max(12px,.875rem);font-weight:500;line-height:1.2;color:${p.muted};cursor:pointer;touch-action:manipulation;`
         + `overflow-wrap:break-word}`
         + `@media (hover:hover){#s3-views button:hover{color:${p.fg}}}`
@@ -261,9 +262,9 @@ ${sceneCsp()}
 <div id="s3-views" role="group" hidden></div>
 </div>
 <script>${SCENE3D_KIT_JS}<\/script>
-<script>
+<script>(function () {
 ${safe(code)}
-<\/script>
+})();<\/script>
 <script>if (window.__s3start) window.__s3start();<\/script>
 </body></html>`;
 }
@@ -298,30 +299,9 @@ function probeScene(doc: string, token: string, width: number): Promise<{ h: num
     });
 }
 
-/**
- * Whether this browser can draw a scene at all: no WebGL 2, no scene, and
- * nothing to repair. A yes is kept for the page load, a no asked again (a
- * context lost for a moment is not a browser without WebGL 2), and the
- * context opened to ask is given back at once: a browser keeps only so many,
- * and drops the oldest.
- */
-let webgl2: boolean | null = null;
-function webgl2Missing(): boolean {
-    if (webgl2 !== true) {
-        try {
-            const gl = document.createElement('canvas').getContext('webgl2');
-            webgl2 = !!gl;
-            gl?.getExtension('WEBGL_lose_context')?.loseContext();
-        } catch {
-            webgl2 = false;
-        }
-    }
-    return !webgl2;
-}
-
 const renderScene3d: VisualRenderer = async (el: HTMLElement, code: string, ctx: VisualContext) => {
     // Asked first: a brief is not sent to the model for a scene this browser cannot draw.
-    if (webgl2Missing()) throw new Error('NOWEBGL: this device or browser cannot draw 3D here (WebGL 2 is unavailable).');
+    if (webgl2Missing()) throw new Error(NO_WEBGL);
     const scene = (await resolveVisualSpec('scene3d', code, ctx)).trim();
     if (!scene) throw new Error('empty scene.');
     if (scene !== code.trim()) ctx.onResolved?.(scene);

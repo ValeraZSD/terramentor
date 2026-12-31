@@ -13,7 +13,7 @@ import type { DrawnQuestion } from '../types';
 import type { AnswerTiming } from '../utils/answerClock';
 import { dayLabel } from '../utils/locale';
 import { allAnswers, answersKnown, hasFirstCopy, isStored } from './answerStore';
-import { diskOf } from './disk';
+import { diskOf, withRoom } from './disk';
 import { topicName } from './topicNames';
 
 export interface BegunCheck {
@@ -47,7 +47,7 @@ let writing: Promise<boolean> | null = null;
 
 async function put(check: BegunCheck): Promise<boolean> {
     const again = known.has(check.id);
-    const row = await disk!('readwrite', [STORE], (s) => {
+    const row = await withRoom(() => disk!('readwrite', [STORE], (s) => {
         const asked = s(STORE).get(check.id) as IDBRequest<BegunCheck | undefined>;
         asked.onsuccess = () => {
             const there = asked.result;
@@ -56,7 +56,7 @@ async function put(check: BegunCheck): Promise<boolean> {
             else if (!again) s(STORE).put(check);
         };
         return asked;
-    });
+    }));
     known.add(check.id);
     return !!row || !again;
 }

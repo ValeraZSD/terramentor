@@ -9,7 +9,7 @@ import { importedQuestion, portableQuestion } from './questionTrust.js';
 import { claimUuid } from './courseFiles.js';
 import { BY_APP, revive, softDelete } from './softDelete.js';
 import { k } from './clientError.js';
-import { marksStillTrue, parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
+import { dropStaleVoice, marksStillTrue, parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
 import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
 import { statementCache } from './statements.js';
 import { parseJsonOrNull } from './jsonRepair.js';
@@ -65,11 +65,12 @@ function mediaNames(media) {
 const STATE_TABLES = ['mastery_evidence', 'node_mastery', 'study_time', 'chat_conversations', 'chat_messages', 'paper_attempts',
     'mastery_claims', 'question_log', 'documents', 'node_sources', 'item_reports', 'answer_log'];
 let stateQueries = null;
-export const topicsWithState = (projectId) => {
+/** `except`: tables left out. A page record (`node_sources`) the app wrote is nothing of the learner's in a course they made. */
+export const topicsWithState = (projectId, except = []) => {
     stateQueries ??= STATE_TABLES.filter(t => db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'node_id'`).get())
-        .map(t => db.prepare(`SELECT DISTINCT node_id AS id FROM ${t} WHERE node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)`));
+        .map(t => [t, db.prepare(`SELECT DISTINCT node_id AS id FROM ${t} WHERE node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)`)]);
     const ids = new Set();
-    for (const s of stateQueries) for (const r of s.all(projectId)) ids.add(r.id);
+    for (const [t, s] of stateQueries) if (!except.includes(t)) for (const r of s.all(projectId)) ids.add(r.id);
     // A practice set this library's model wrote is the learner's too.
     for (const r of prep('SELECT DISTINCT node_id AS id FROM live_quizzes quizzes WHERE generated_by IS NOT NULL AND node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)').all(projectId)) ids.add(r.id);
     // A rating taken back leaves its row (server/lessonRatings.js) and is no longer anything of theirs.
@@ -420,7 +421,8 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
         const writeBase = (kind, uuid, fields) => {
             for (const [f, v] of Object.entries(fields)) put.run(projectId, kind, uuid, f, v.hash, v.edited ? 1 : 0);
         };
-        const resolveMedia = (media, front) => {
+        // `from`: the file's own media, for the credit: the planner compares pictures without it.
+        const resolveMedia = (media, front, from = media) => {
             if (!media) return null;
             const out = {};
             for (const side of ['front', 'back']) {
@@ -428,11 +430,12 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
                 for (const m of media[side] || []) {
                     const found = mediaByName?.get(m.name);
                     if (!found) continue;
+                    const credit = from?.[side]?.find(x => x?.name === m.name)?.credit;
                     // The row is what makes a stored blob referenced: without it the picture
                     // does not load and the media sweep deletes the bytes.
                     prep(`INSERT OR IGNORE INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by)
                         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`).run(projectId, found.hash, found.filename ?? m.name, found.mime, found.kind, found.size);
-                    kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(side === 'front' && found.kind === 'image' && !front ? { prompt: true } : {}), ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
+                    kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(side === 'front' && found.kind === 'image' && !front ? { prompt: true } : {}), ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}), ...(credit ? { credit } : {}) });
                 }
                 if (kept.length) out[side] = kept;
             }
@@ -569,7 +572,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
                     if (picture) continue;
                     // Names the file's bytes did not bring cannot be stored; the card keeps what it has.
                     if (!mediaByName) continue;
-                    const stored = resolveMedia(v, o.source?.front);
+                    const stored = resolveMedia(v, o.source?.front, o.source?.media);
                     if (stored == null && namesMedia(v)) continue;
                     sets.push('media = ?'); vals.push(stored); continue;
                 }
@@ -584,8 +587,11 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             // (the learner kept their own wording, took the file's marks): keep
             // only the marks true of the card as it now reads.
             if (['front', 'back', 'extra', 'extra_front', 'say'].some(f => f in o.fields)) {
-                const row = prep(`SELECT f.front, f.back, f.extra, f.extra_front, f.say, p.learning_language FROM live_flashcards f
+                const row = prep(`SELECT f.front, f.back, f.extra, f.extra_front, f.say, f.media, p.learning_language FROM live_flashcards f
                     JOIN live_nodes n ON n.id = f.node_id JOIN live_projects p ON p.id = n.project_id WHERE f.id = ?`).get(o.id);
+                // A server voice's sound of a line the card no longer has goes.
+                const media = row && dropStaleVoice(row.media, row);
+                if (row && media !== row.media) prep('UPDATE flashcards SET media = ? WHERE id = ?').run(media, o.id);
                 if (row?.say != null) {
                     const kept = marksStillTrue(row.say, row, row.learning_language);
                     if (kept !== row.say) prep('UPDATE flashcards SET say = ? WHERE id = ?').run(kept, o.id);

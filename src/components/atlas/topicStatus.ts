@@ -1,5 +1,8 @@
-import type { AtlasTopic } from '../../types';
+import type { AtlasRegion, AtlasTopic } from '../../types';
 import { k } from '../../i18n';
+
+/** How many topics a region has. A heading has a place on the map and is no topic. */
+export const topicsOf = ({ mastery: m }: Pick<AtlasRegion, 'mastery'>): number => m.proven + m.learning + m.untouched;
 
 /**
  * What the atlas's topic card says about how far along a topic is, as a list
@@ -52,9 +55,7 @@ export function topicStatusLines(topic: AtlasTopic, num: (n: number) => string):
     } else {
         const total = topic.topics ?? 0;
         if (total > 0) {
-            lines.push(total === 1
-                ? { key: k("{{done}} / {{total}} topic done"), values: { done: num(topic.closed ?? 0), total: num(1) } }
-                : { key: k("{{done}} / {{total}} topics done"), values: { done: num(topic.closed ?? 0), total: num(total) } });
+            lines.push({ key: k("{{done}} / {{total}} topics"), values: { count: total, done: num(topic.closed ?? 0), total: num(total) } });
         }
         if (cards > 0) lines.push(cardsMet);
     }

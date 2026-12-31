@@ -250,8 +250,9 @@ const bodies = [];
 let shortAnswer = 'four';
 // A promise the stub waits on before answering a short-course call: the gate
 // acts on the course while its one call is out.
-let hold = null;
+let hold = null, asked = 0;
 const stub = createServer((req, res) => {
+    if (req.url === '/page') asked++;
     let raw = '';
     req.on('data', c => { raw += c; });
     req.on('end', async () => {
@@ -411,7 +412,26 @@ r = await read('https://money.example/app');
 ok('a page that builds itself in the browser is "scripted", save it as a file', r.ok === false && r.reason === 'scripted' && r.fix === 'file' && r.title === 'Dashboard', r);
 r = await read('https://money.example/index-funds');
 ok('a real page is read: kind page, its host, its title, its text', r.ok === true && r.kind === 'page' && r.host === 'money.example' && r.title === 'Index funds, explained & compared' && r.text.includes(SENTENCES[1]), r.reason);
+// A pasted link is named by its page (POST /api/resources/:id/title): the title, or '' and it keeps its site's name.
+const titleOf = (u) => reader.readLinkTitle(u);
+ok('a link\'s name is its page\'s title, and a file\'s its file name', await titleOf('https://money.example/index-funds') === 'Index funds, explained & compared' && /^guide$/i.test(await titleOf('https://files.example/guide.pdf')), await titleOf('https://files.example/guide.pdf'));
+const unnamed = [];
+for (const p of ['members', 'gone', 'broken', 'slow', 'down']) unnamed.push(await titleOf(`https://money.example/${p}`));
+ok('…a page that fails names nothing', unnamed.every(t => t === ''), unnamed);
+const REAL = ['CAPTCHA explained', 'Error correction code', 'Error-correcting codes', '401(k) basics', '500 Spanish verbs', '500-year floods', 'Loading data with pandas', 'Login shells explained', 'One moment in history', 'Sign inequalities', 'Untitled Goose Game'];
+const ERRORS = ['Just a moment...', 'Sign in to continue', 'CAPTCHA required', 'Captcha', '404 Not Found', 'Error 404', '404', '404 | Optics', '500 Internal Server Error', '502 Proxy Error', '410 Gone', 'Error: page missing', 'Loading...', 'Log in to continue', 'Login | Optics', 'One moment, please...', 'Not Found - Optics', 'Untitled document'];
+const kept = [];
+for (const title of [...REAL, ...ERRORS]) {
+    reader.setReaderFetchForTest(async () => new Response(`<title>${title}</title>`, { headers: { 'content-type': 'text/html' } }));
+    if (await titleOf('https://money.example/x')) kept.push(title);
+}
+ok('…nor does an error page, a sign-in or a check for robots, while a real title that begins with such a word is kept', kept.join() === REAL.join(), kept);
+const sentTo = (url) => (reader.setReaderFetchForTest(async () => Object.defineProperty(new Response('<title>Drive: inloggen</title>', { headers: { 'content-type': 'text/html' } }), 'url', { value: url })), titleOf('https://money.example/x'));
+ok('…nor does a sign-in it was sent on to, in any language', await sentTo('https://accounts.google.com/v3/x') + await sentTo('https://money.example/login?to=x') === '' && await sentTo('https://money.example/login-shells') !== '');
+reader.setReaderFetchForTest(async () => Response.json({ title: 'How  lenses bend light' }));
+ok('…and a video is named by its own title', await titleOf('https://youtu.be/dQw4w9WgXcQ') === 'How lenses bend light');
 reader.setReaderFetchForTest(null);
+ok('…nor is an address on this machine asked for its title', await titleOf(`http://127.0.0.1:${stub.address().port}/page`) === '' && asked === 0, asked);
 r = await read('http://127.0.0.1:9/notes');
 const r2 = await read('http://localhost/admin');
 ok('an address on this machine is refused by netSafety, never fetched', r.ok === false && r.reason === 'refused' && r2.ok === false && r2.reason === 'refused', [r, r2]);
@@ -1199,26 +1219,8 @@ const shown = aiSource.match(/A SHORT COURSE FROM ONE SOURCE[^\n]*\n(\\`\\`\\`sh
 const shownBlock = shown ? splitWriteBlocks(shown) : null;
 ok('the assistant is told how to prepare one, and the client reads its example', shownBlock?.shorts.length === 1 && shownBlock.shorts[0].topics.length >= 3 && /file ATTACHMENT_ID|link/.test(shownBlock.shorts[0].from), shown);
 
-// ---- 11. the material list -----------------------------------------------------------------
-// Links are added in the New course window's material list now
-// (creation/SourceFiles.tsx). The list and the window are driven for real in
-// tools/new-course-gates.mjs.
-section('11. the material list: the link field, and a read whose row went');
-const listSource = readFileSync(join(ROOT, 'src/components/creation/SourceFiles.tsx'), 'utf8').replace(/\r\n/g, '\n');
-const windowSource = readFileSync(join(ROOT, 'src/components/NewProjectModal.tsx'), 'utf8').replace(/\r\n/g, '\n');
-// The empty box was once a bare input drawn as a heading inside a card:
-// strangers read it as a title, and a caret was all that showed focus.
-ok('the link field is the app\'s TextInput, its hint tied to it',
-    /<TextInput\b[\s\S]*?id="course-material-link"[\s\S]*?aria-describedby="course-material-hint"/.test(listSource)
-    && /<p id="course-material-hint"/.test(listSource) && !/<input\b[^>]*type="text"/.test(listSource));
-ok('Enter that confirms an input method\'s word does not read the half-typed link', /e\.key === 'Enter' && !e\.nativeEvent\.isComposing && e\.keyCode !== 229/.test(listSource));
-// A transcript read once had no controller: Cancel emptied the box, then the
-// late result appeared anyway. Every read in the window owns one per row.
-const readIntoBody = (windowSource.match(/const readInto = useCallback\([\s\S]*?\n {4}\}, \[t\]\);/) || [''])[0];
-ok('a read, a link\'s or a transcript\'s, is dropped once its row is removed or read again, and its source let go',
-    /readers\.current\.get\(key\)\?\.abort\(\)/.test(readIntoBody)
-    && /api\.readShortSource\(body, ac\.signal\)/.test(readIntoBody)
-    && /if \(ac\.signal\.aborted \|\| !mounted\.current\) \{\s*if \(r\.ok\) void api\.discardShortSource\(r\.stagedId\)/.test(readIntoBody));
+// ---- 11. the traffic check ----------------------------------------------------------------
+section('11. the traffic check names what a link reaches');
 // A page is fetched with no redirect allowlist, so a link that redirects
 // reaches the host it names, and each hop is a request: the steps for
 // checking the traffic must say so, or allowed traffic reads as a bug.

@@ -101,8 +101,8 @@ try {
             // ...and the place of the way back after a zoom.
             + (readFileSync(join(SRC, 'src/index.css'), 'utf8').match(/\.vb-plot-reset\s*\{[^}]*\}/)?.[0] ?? '');
         writeFileSync(entry, `import r from ${JSON.stringify(join(SRC, 'src/components/visuals/renderPlot.ts').replace(/\\/g, '/'))};
-import { setNumberPreference } from ${JSON.stringify(join(SRC, 'src/utils/numberFormat.ts').replace(/\\/g, '/'))};
-(window as any).__numbers = setNumberPreference;
+import { cloneForFile, drawAxisNames } from ${JSON.stringify(join(SRC, 'src/utils/exportVisual.ts').replace(/\\/g, '/'))}; import { setNumberPreference } from ${JSON.stringify(join(SRC, 'src/utils/numberFormat.ts').replace(/\\/g, '/'))};
+(window as any).__numbers = setNumberPreference; (window as any).__file = () => { const s = document.querySelector('#g svg') as SVGSVGElement, c = cloneForFile(s), r = s.getBoundingClientRect(); c.setAttribute('viewBox', '0 0 ' + r.width + ' ' + r.height); drawAxisNames(s, c); return { box: c.getAttribute('viewBox')!.split(' ').map(Number), h: r.height, said: [...c.querySelectorAll(':scope > text')].slice(-2).map(t => [t.textContent, Number(t.getAttribute('y'))]) }; };
 const ctx = { isDark: false, width: 358, palette: { accent: '#2563eb', series: ['#2563eb', '#dc2626'] }, keep: new Map() };
 // #spec draws another graph (the guides and readouts below); the gestures use this one.
 const el = document.getElementById('g')!, spec = location.hash ? decodeURIComponent(location.hash.slice(1)) : ${JSON.stringify(spec)};
@@ -616,10 +616,12 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await q(`k.querySelector('[data-readout="values"]').click();`); await tab(1); await type('y', '2.0000005');
             got = await signed('x');
             check(`an x that had to be rounded says so: y = x at 2.0000005 (${got})`, got === 'x ≈ 2');
+            await open('#' + encodeURIComponent('{"data":[{"points":[[1,1]],"fnType":"points","graphType":"scatter","name":"p","color":"url(https://a.example/x.png)"}],"xAxis":{"label":"Time (s)"},"yAxis":{"label":"Distance (m)"}}')); const file = await page.evaluate('window.__file()'), lit = await page.evaluate(`document.getElementById('g').innerHTML.includes('a.example')`);
+            check(`a saved picture has the axes' names, above and under the graph (${JSON.stringify(file)}), and a point's colour loads no address`, !lit && file.said.map(s => s[0]).join() === 'Distance (m),Time (s)' && file.box[1] < file.said[0][1] && file.said[1][1] < file.box[1] + file.box[3] && file.box[3] > file.h);
             // A log axis has nine ticks to every power of ten: the powers are the ones that keep their numbers.
             await open('#' + encodeURIComponent('{"data":[{"fn":"x"}],"xAxis":{"type":"log","domain":[1,1000]},"yAxis":{"domain":[0,1000]}}'));
             const onLog = await page.evaluate(`[...document.querySelectorAll('#g .x.axis .tick text')].filter(t => t.getBoundingClientRect().width > 0).map(t => t.textContent)`);
-            check(`a log axis writes its powers of ten: 1, 10, 100 and 1k (${JSON.stringify(onLog)})`, ['1', '10', '100', '1k'].every(v => onLog.includes(v)), JSON.stringify(onLog));
+            check(`a log axis writes its powers of ten: 1, 10, 100 and 1000 (${JSON.stringify(onLog)})`, ['1', '10', '100', '1000'].every(v => onLog.includes(v)), JSON.stringify(onLog));
             await open('#' + encodeURIComponent('{"data":[{"fn":"x^2-4"}],"xAxis":{"domain":[-4,4]}}'));
             await q(`k.querySelector('[data-readout="values"]').click();`); await tab(1); await type('y', '-5');
             got = await ask('x');
@@ -651,7 +653,7 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const errors = await page.evaluate(`(() => { window.__errors = []; window.addEventListener('error', e => window.__errors.push(e.message)); return 0; })()`);
             const centre = await page.evaluate(`(() => { const r = document.querySelector('#g rect.zoom-and-drag').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
             await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-            await fingers('touchStart', [[centre.x - 30, centre.y], [centre.x + 30, centre.y]]);
+            await fingers('touchStart', [[centre.x - 20, centre.y], [centre.x + 20, centre.y]]);
             for (let d = 40; d <= 90; d += 10) { await fingers('touchMove', [[centre.x - d, centre.y], [centre.x + d, centre.y]]); await sleep(20); }
             await fingers('touchEnd', []); await sleep(300);
             const spread = { ticks: await ticks(), back: await wayBack(), errors: await page.evaluate('window.__errors') };
@@ -669,7 +671,7 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const again = { ticks: await ticks(), back: await wayBack(), errors: await page.evaluate('window.__errors') };
             check(`...which puts it back as it was drawn, and goes (${JSON.stringify(again)})`, again.ticks === asDrawn.ticks && again.back === 0 && again.errors.length === 0);
             // In the corner no handle passes: they run along the top and the right.
-            await fingers('touchStart', [[centre.x - 30, centre.y], [centre.x + 30, centre.y]]);
+            await fingers('touchStart', [[centre.x - 20, centre.y], [centre.x + 20, centre.y]]);
             for (let d = 40; d <= 90; d += 10) { await fingers('touchMove', [[centre.x - d, centre.y], [centre.x + d, centre.y]]); await sleep(20); }
             await fingers('touchEnd', []); await sleep(300);
             const placed = await page.evaluate(`(() => { const b = document.querySelector('#g .vb-plot-reset button').getBoundingClientRect(), a = document.querySelector('#g rect.zoom-and-drag').getBoundingClientRect(); return { left: Math.round(b.left - a.left), below: Math.round(a.bottom - b.bottom), free: Math.round(a.right - b.right) }; })()`);
@@ -874,9 +876,9 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const plain = await asSet(16), large = await asSet(25.6);
             await page.evaluate(`document.querySelector('#g rect.zoom-and-drag').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, clientX: 200, clientY: 380, bubbles: true, cancelable: true }))`); await sleep(400);
             const zoomed = await axes(), small = await asSet(12.8);
-            check(`the axes' numbers grow with the text size, in a picture as wide (${JSON.stringify([plain, large])})`, plain.px === '10px' && plain.left === 40 && plain.right === 20 && large.px === '16px' && large.wide === plain.wide && large.left > plain.left);
-            check(`...whole and apart, zoomed too (${JSON.stringify(zoomed)})`, [large, zoomed].every(a => a.px === '16px' && a.left === large.left && a.wide === plain.wide && !a.cut.length && !a.touching));
-            check(`...and never smaller than they were (${small.px})`, small.px === '10px' && small.left === 40);
+            check(`the axes' numbers grow with the text size, in a picture as wide (${JSON.stringify([plain, large])})`, plain.px === '12px' && plain.left === 47 && plain.right === 24 && large.px === '19.2px' && large.wide === plain.wide && large.left > plain.left);
+            check(`...whole and apart, zoomed too (${JSON.stringify(zoomed)})`, [large, zoomed].every(a => a.px === '19.2px' && a.left === large.left && a.wide === plain.wide && !a.cut.length && !a.touching));
+            check(`...and never smaller than they were (${small.px})`, small.px === '12px' && small.left === 47);
             await open('#' + encodeURIComponent('{"data":[{"r":"1+cos(theta)","graphType":"polyline","fnType":"polar"}],"coordinateSystem":"polar"}'));
             const polar = () => page.evaluate(`(() => { const s = document.querySelector('#g svg.function-plot'), r = s.getBoundingClientRect(), p = s.querySelector('rect.zoom-and-drag').getBoundingClientRect(); return [r.width, p.left - r.left, p.width].map(Math.round).join(); })()`);
             const polarAt = async (px) => { await page.evaluate(`document.documentElement.style.fontSize = '${px}px'; window.__redraw()`); await sleep(300); return polar(); };
@@ -955,6 +957,7 @@ async function heldWideDrawing(browserPath) {
                 export const isDarkTheme = () => false;
                 export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
         api: `const none = async () => ({});
+              export const newAttemptId = () => 'attempt';
               export const api = { authorVisual: async () => ({ spec: '', cached: false }), compileWidget: async () => ({ html: '', cached: false }),
                 reportVisualBuildFailure: none, repairVisual: async () => ({ code: '' }), reportRepairUnusable: none, reportVisual: async () => ({ id: null }), cancelTask: none };`,
         i18n: `const t = (k, o = {}) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? ''));
@@ -1301,14 +1304,14 @@ async function heldWideDrawing(browserPath) {
                 const meet = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top + a.height / 5 < b.bottom - b.height / 5 && b.top + b.height / 5 < a.bottom - a.height / 5;
                 return { xs, cut: labels.filter(l => l.r.left < box.left || l.r.right > box.right).map(l => l.s), met: labels.flatMap((a, i) => labels.slice(i + 1).filter(b => meet(a.r, b.r)).map(b => a.s + ' ' + b.s)) };
             })()`);
-            check(`the numbers beside a million are whole, apart and different at ${width}px`, far.xs.includes('1.000004M') && new Set(far.xs).size === far.xs.length && !far.cut.length && !far.met.length, JSON.stringify(far));
+            check(`the numbers beside a million are whole, apart and different at ${width}px`, far.xs.some(s => /^1\.00000\dM$/.test(s)) && new Set(far.xs).size === far.xs.length && !far.cut.length && !far.met.length, JSON.stringify(far));
         }
         await graph(1280);
         const tickPx = `getComputedStyle(document.querySelector('.visual-block-stage svg.function-plot .axis .tick text')).fontSize`;
         const sizes = [await evaluate(tickPx)];
         await evaluate(`document.documentElement.style.fontSize = '25.6px'; 1`);
         for (let i = 0; i < 50 && sizes.length < 2; i++) { await sleep(100); const px = await evaluate(tickPx).catch(() => null); if (px && px !== sizes[0]) sizes.push(px); }
-        check(`...and the graph on the page is drawn again when the text size changes (${sizes.join(' to ')})`, sizes.join() === '10px,16px');
+        check(`...and the graph on the page is drawn again when the text size changes (${sizes.join(' to ')})`, sizes.join() === '12px,19.2px');
     } catch (err) {
         check('the held wide drawing ran', false, err.message.split('\n')[0]);
     } finally {

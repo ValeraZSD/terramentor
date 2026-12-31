@@ -8,10 +8,12 @@ import ActionLine from '../../ui/ActionLine';
 import { Field, PasswordInput, Select, TextInput } from '../../ui/Field';
 import ModelPicker from '../../ModelPicker';
 import { api, type ConnectionKind, type ConnectionKindRules, type ConnectionTest, type ConnectionsResponse, type OllamaModel, type SavedConnection } from '../../../api';
+import { phoneApp } from '../../../phoneApp';
 import { connectOpenRouter } from '../../../utils/openRouterConnect';
-import { FAILURE_TEXT, REGION_KEY_HINT, limitLinkOf, providerOf } from './providers';
+import { failureText as connectionFailure, REGION_KEY_HINT, blurbOf, limitLinkOf, providerOf } from './providers';
 import ProviderPicker from './ProviderPicker';
 import { failureText } from '../../../utils/failureText';
+import { interfaceCodeOf } from '../../../../server/interfaceCode.js';
 
 type Step = 'pick' | 'form' | 'model';
 
@@ -20,12 +22,12 @@ type Step = 'pick' | 'form' | 'model';
  *  phone on one line. */
 const siteOf = (url: string) => { try { return new URL(url).hostname.split('.').slice(-2).join('.'); } catch { return ''; } };
 
-/** The region a new connection starts on: the mainland one for a Chinese
- *  interface (an account there is the likelier one), else the first listed. */
+/** The region a new connection starts on: the mainland one for an interface in
+ *  Simplified Chinese (an account there is the likelier one), else the first listed. */
 const MAINLAND = ['china', 'beijing'];
 function startRegion(rules: ConnectionKindRules | undefined, language: string): string {
     const regions = rules?.regions ?? [];
-    if (language.startsWith('zh')) {
+    if (interfaceCodeOf(language) === 'zh') {
         const mainland = regions.find(r => MAINLAND.includes(r.id));
         if (mainland) return mainland.id;
     }
@@ -101,6 +103,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
     }, [open, initialKind, editing?.id, choosingFor?.id]);
 
     const info = providerOf(kind);
+    const blurb = blurbOf(info);
     const rules = kinds?.[kind];
     const regions = rules?.regions ?? [];
     // Asked up front where the lab documents no model list; anywhere else only
@@ -289,7 +292,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
 
             {step === 'form' && (
                 <form id={formId} className="space-y-4" onSubmit={e => { e.preventDefault(); if (kind !== 'chatgpt') void submit(); }}>
-                    <p className="text-sm text-secondary">{t(info.blurb)}</p>
+                    {blurb && <p className="text-sm text-secondary">{t(blurb)}</p>}
 
                     {/* The one step a form cannot do for you: Ollama has to be on
                         the computer first, so the link sits where Ollama is
@@ -314,20 +317,21 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                         <div className="space-y-2">
                             {/* What it costs, said before the press, as the
                                 ChatGPT row does: "what would it cost me" was
-                                the first question an outside reader asked. */}
-                            <p className="text-sm text-secondary">
+                                the first question an outside reader asked.
+                                Not in the phone app (providers.ts blurbOf). */}
+                            {!phoneApp() && <p className="text-sm text-secondary">
                                 {t("OpenRouter has no subscription: you add credit on openrouter.ai, and each model charges its own price for the text it reads and writes (a few are free, with a daily limit).")}
-                            </p>
+                            </p>}
                             <ActionLine>
                                 <Button
                                     variant="primary"
                                     onClick={() => { connectOpenRouter('/settings#ai').catch((e: any) => setError(failureText(e, t("Could not connect OpenRouter")))); }}
                                     icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
                                 >
-                                    {t("Sign in with OpenRouter")}
+                                    {phoneApp() ? t("Open the website") : t("Sign in with OpenRouter")}
                                 </Button>
                             </ActionLine>
-                            <p className="text-sm text-muted">{t("Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:")}</p>
+                            <p className="text-sm text-muted">{phoneApp() ? t("OpenRouter is connected on the website, not in the app. Or paste a key you already have:") : t("Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:")}</p>
                         </div>
                     )}
 
@@ -410,7 +414,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                             <AlertTriangle className="mt-0.5 w-4 h-4 shrink-0" aria-hidden="true" />
                             <div className="min-w-0 space-y-1">
                                 <p>
-                                    {failure ? t(FAILURE_TEXT[failure.reason ?? 'other']) : error}
+                                    {failure ? t(connectionFailure(failure.reason ?? 'other')) : error}
                                     {failure?.reason === 'key' && regions.length > 0 && <> {t(REGION_KEY_HINT)}</>}
                                 </p>
                                 {failure?.reason === 'other' && failure.detail && (

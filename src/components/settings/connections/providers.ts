@@ -1,5 +1,7 @@
 import { k } from '../../../i18n';
 import type { ConnectionFailure, ConnectionKind } from '../../../api';
+import { phoneApp } from '../../../phoneApp';
+import { NO_CREDIT_LEFT } from '../../../utils/failureCause';
 
 /**
  * Every way to connect a model, as the learner meets it: a name, one line on
@@ -81,15 +83,33 @@ export type ProviderGroup = { id: ProviderInfo['group']; title: string; hint?: s
 export const PROVIDER_GROUPS: ProviderGroup[] = [
     { id: 'signin', title: k("Sign in with an account"), hint: k("Log in on their own page; no key to copy.") },
     { id: 'key', title: k("Paste an API key"), hint: k("Each needs a key made on that company's website.") },
-    { id: 'local', title: k("Run it yourself") },
+    { id: 'local', title: k("Run a model yourself") },
 ];
+
+/**
+ * What this page can connect. ChatGPT's sign-in comes back to a browser on the
+ * computer itself, so a phone's app never gets one; it takes a key for the
+ * rest, OpenRouter too, whose own sign-in is on the website.
+ */
+export function providersHere(): { groups: ProviderGroup[]; providers: ProviderInfo[] } {
+    if (!phoneApp()) return { groups: PROVIDER_GROUPS, providers: PROVIDERS };
+    return {
+        groups: PROVIDER_GROUPS.filter(g => g.id !== 'signin'),
+        providers: PROVIDERS.filter(p => p.kind !== 'chatgpt').map(p => (p.group === 'signin' ? { ...p, group: 'key' } : p)),
+    };
+}
+
+/** The line under a provider's name. In the phone app OpenRouter has none: it
+ *  is connected on the website, and the app sends nobody to pay elsewhere. */
+export const blurbOf = (p: ProviderInfo): string | null => (p.kind === 'openrouter' && phoneApp() ? null : p.blurb);
 
 export const providerOf = (kind: ConnectionKind) => PROVIDERS.find(p => p.kind === kind) ?? PROVIDERS[PROVIDERS.length - 1];
 
 /** Where a spending limit for this kind of key is set, or null where the
- *  provider has none to point at (a model on this computer, a plan). */
+ *  provider has none to point at (a model on this computer, a plan). The phone
+ *  app names no such page: it is about money. */
 export function limitLinkOf(kind: ConnectionKind): { url: string; site: string } | null {
-    const url = PROVIDERS.find(p => p.kind === kind)?.limitUrl;
+    const url = phoneApp() ? null : PROVIDERS.find(p => p.kind === kind)?.limitUrl;
     return url ? { url, site: new URL(url).hostname } : null;
 }
 
@@ -112,6 +132,7 @@ export const FAILURE_TEXT: Record<ConnectionFailure, string> = {
     spend_limit: k("The key works, but a spending limit set at the provider is used up. Raise the limit on the provider's site, then test again."),
     other: k("The provider answered with an error. Check the address and the key, or try again in a minute."),
 };
+export const failureText = (reason: ConnectionFailure): string => (reason === 'credit' && phoneApp() ? NO_CREDIT_LEFT : FAILURE_TEXT[reason]);
 
 /**
  * Why "Continue with ChatGPT" did not complete, by the reason the callback

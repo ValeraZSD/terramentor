@@ -15,7 +15,7 @@ import { newOnTheMap } from './atlas/homeView';
 import { AtlasStage, useJourneyReplay } from './atlas/useJourneyReplay';
 import { paceOf } from './atlas/atlasSettings';
 import AtlasSettingsModal from './atlas/AtlasSettingsModal';
-import { accentHue, courseFill, courseHues } from './atlas/atlasColors';
+import { accentHue, courseHues, fillAtLuminance } from './atlas/atlasColors';
 import { courseSwatches, keySteps } from './atlas/cityLook';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { Button } from './ui/Button';
@@ -838,8 +838,10 @@ export default function AtlasView() {
 
     if (!data) return null;
     const { stats } = data;
-    // The bar is drawn in the app's colour, not started to proven.
-    const bar = (rung: number) => courseFill(accentHue(accentColor), rung, dark);
+    // The bar is drawn in the app's colour, not started to proven, from a paler start than
+    // the land's: it has no points of light on it, and stands on the page.
+    const hue = accentHue(accentColor);
+    const [untouched, learning, proven] = (dark ? [0.075, 0.19, 0.62] : [0.63, 0.38, 0.12]).map((lum, i) => fillAtLuminance(hue.h, hue.s * [0.55, 0.75, 1][i], lum));
     const total = stats.proven + stats.learning + stats.untouched;
     const share = (n: number) => (total > 0 ? `${(n / total) * 100}%` : '0%');
 
@@ -934,19 +936,19 @@ export default function AtlasView() {
     const progress = (
         <div className="space-y-1.5">
             <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300 tabular-nums">
-                {([['completed', tr("{{proven}} proven", { proven: num(stats.proven) })],
+                {([['completed', tr("{{proven}} proven", { count: stats.proven, proven: num(stats.proven) })],
                     ['in_progress', tr("{{learning}} in progress", { learning: num(stats.learning) })],
-                    ['not_started', tr("{{untouched}} not started", { untouched: num(stats.untouched) })]] as const).map(([status, words]) => (
+                    ['not_started', tr("{{untouched}} not started", { count: stats.untouched, untouched: num(stats.untouched) })]] as const).map(([status, words]) => (
                     <span key={status} className="inline-flex items-center gap-1.5 whitespace-nowrap"><TopicMark status={status} />{words}</span>
                 ))}
             </p>
             <div
                 aria-hidden="true"
                 className="flex h-2 rounded-full overflow-hidden ring-1 ring-black/5 dark:ring-white/10"
-                style={{ background: bar(0) }}
+                style={{ background: untouched }}
             >
-                <span style={{ width: share(stats.proven), background: bar(4) }} />
-                <span style={{ width: share(stats.learning), background: bar(2) }} />
+                <span style={{ width: share(stats.proven), background: proven }} />
+                <span style={{ width: share(stats.learning), background: learning }} />
             </div>
         </div>
     );
@@ -955,12 +957,12 @@ export default function AtlasView() {
     // changes them. In the app's colour that is a country's own five colours,
     // from none of it proven to all of it. In course colour the hue is the course and
     // the strength of it is still how much is proven ("stronger", not "deeper":
-    // on a dark page a proven region is the BRIGHTER one); which course is which is the
+    // a proven region is the BRIGHTER one); which course is which is the
     // Courses tab directly under this line, each course beside its own ladder,
     // so the line names no course itself. (A "Show the courses" link here was
     // tried: it sat on top of the tab it opened and pushed the key to two lines.)
     const colourKey = (
-        <div className="flex items-center gap-2 min-h-5 text-xs text-slate-500 dark:text-slate-400">
+        <div key={colorMode} className="flex items-center gap-2 min-h-5 text-xs text-slate-500 dark:text-slate-400 animate-fade-in">
             {colorMode === 'mastery' ? (<>
                 <span className="shrink-0">{tr("None proven")}</span>
                 <span aria-hidden="true" className="flex flex-1 max-w-[9rem] h-2 rounded-full overflow-hidden ring-1 ring-black/5 dark:ring-white/10">
@@ -1063,9 +1065,9 @@ export default function AtlasView() {
     // Two snap points, folded and open, and the handle between them is both a
     // button and a grip: a tap (or Enter) toggles it, a drag moves the sheet
     // with the finger, and letting go settles on the snap point the finger was
-    // flung towards, or on the nearer one after a slow drag (`sheetGesture.ts`,
-    // pinned by `atlas-sheet-gates.mjs`). Pointer capture, so a finger that
-    // leaves the strip mid-drag still drives it; one finger only.
+    // flung towards, or on the nearer one after a slow drag (`sheetGesture.ts`).
+    // Pointer capture, so a finger that leaves the strip mid-drag still drives
+    // it; one finger only.
     const sheetPx = (px: number | null, animate = false) => {
         const el = sheetRef.current;
         if (!el) return;
@@ -1244,6 +1246,7 @@ export default function AtlasView() {
                 hues={hues}
                 trace={trace}
                 journeyStep={journeyStep}
+                playing={playing}
                 pace={pace}
                 regionNames={viewer.regionNames}
                 fullscreen={fullscreen}

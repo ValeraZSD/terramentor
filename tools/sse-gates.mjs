@@ -61,6 +61,7 @@ const settle = () => new Promise(r => setTimeout(r, 15));
 const realSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, ms === 50_000 ? 40 : ms, ...rest);
 globalThis.window = globalThis;
+globalThis.addEventListener ??= () => {}; // src/modelPermission.ts listens for a press
 
 const enc = new TextEncoder();
 
@@ -523,8 +524,8 @@ if (api) {
 
     const widget = (note) => api.compileWidget('spec', {}, (e) => note('event', e));
     await pinned('widget: a whole run', widget,
-        frames({ status: 'queued', queuePosition: 2 }, { thinking: 4 }, { progress: 8 }, { done: true, html: '<p>ок</p>', cached: false }),
-        [['event', { status: 'queued', queuePosition: 2 }], ['event', { thinking: 4 }], ['event', { progress: 8 }], ['end', { html: '<p>ок</p>', cached: false }]]);
+        frames({ status: 'queued', queuePosition: 2 }, { thinking: 4 }, { progress: 8 }, { done: true, html: '<p>ок</p>', cached: false, before: '<p>а</p>' }),
+        [['event', { status: 'queued', queuePosition: 2 }], ['event', { thinking: 4 }], ['event', { progress: 8 }], ['end', { html: '<p>ок</p>', cached: false, before: '<p>а</p>' }]]);
     await pinned('widget: a cache miss', widget, frames({ miss: true, declined: 'off' }), [['end', { html: '', cached: false, declined: 'off' }]]);
     await pinned('widget: an error frame', widget, frames({ error: 'Build failed' }), [['threw', { message: 'Build failed' }]]);
 

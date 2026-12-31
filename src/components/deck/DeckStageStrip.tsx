@@ -56,7 +56,7 @@ export default function DeckStageStrip({ stages, currentStageId, onSelect }: {
                     // Built from the keys the stage list below already translates,
                     // so the tooltip and the screen-reader name follow the language.
                     const label = t("{{title}}: {{fmt}} of {{fmt2}} cards met", { count: stage.cards, title: stage.title, fmt: fmt(stage.seen), fmt2: fmt(stage.cards) })
-                        + (stage.due > 0 ? ' ' + t("· {{fmt}} due", { fmt: fmt(stage.due) }) : '');
+                        + (stage.due > 0 ? ' ' + t("· {{fmt}} due", { count: stage.due, fmt: fmt(stage.due) }) : '');
                     return (
                         <button data-row="stage-segment"
                             key={stage.nodeId}

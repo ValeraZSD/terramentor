@@ -1,0 +1,10 @@
+#include "App.xcconfig"
+
+TM_NAME = Terramentor dev
+TM_BUNDLE_ID = com.terramentor.app.dev
+TM_HOST = tm-phone.test
+// A phone in developer mode asks the site itself, not Apple, which app it knows.
+TM_DOMAIN_MODE = ?mode=developer
+
+// Your team and your site, in a file git leaves out (README.md).
+#include? "Local.xcconfig"

@@ -8,6 +8,7 @@ import { SegmentedControl } from '../ui/SegmentedControl';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { phoneApp } from '../../phoneApp';
 import { hasPageBehind } from '../../utils/appBack';
 import MarksLayer from './MarksLayer';
 import { useUsd } from './PastSessions';
@@ -133,6 +134,7 @@ function StartPanel({ live }: { live: Live }) {
         body = (
             <>
                 {s.error && <p className="font-medium text-red-700 dark:text-red-300">{endedError(s.error, t)}</p>}
+                {s.why === 'teacher' && <p>{t("You said goodbye, and the teacher ended the session.")}</p>}
                 {s.why === 'page-gone' && <p>{t("It ended because this page lost its connection to Terramentor.")}</p>}
                 {s.why === 'labs-off' && <p>{t("It ended because the screen teacher was turned off in Settings.")}</p>}
                 {s.why === 'helper-gone' && <p>{t("It ended because the part of Terramentor that watches the window stopped.")}</p>}
@@ -150,13 +152,15 @@ function StartPanel({ live }: { live: Live }) {
         );
         // Two ways on, at most: Done leaves for where the learner came from (Today when this tab
         // opened here), as the header's arrow does. A refused key puts the way to Settings in its
-        // place, which leaves the page too.
+        // place, which leaves the page too. After a goodbye, Done is the way on.
+        const saidBye = s.why === 'teacher' && !s.error;
         actions = (
             <>
                 {s.error === 'key'
                     ? <Button variant="neutral" onClick={() => navigate('/settings#ai')}>{t("Check the key in Settings")}</Button>
-                    : <Button variant="quiet" onClick={leave}>{t("Done")}</Button>}
-                <Button variant="primary" onClick={live.again}>{t("Start another")}</Button>
+                    : !saidBye && <Button variant="quiet" onClick={leave}>{t("Done")}</Button>}
+                <Button variant={saidBye ? 'quiet' : 'primary'} onClick={live.again}>{t("Start another")}</Button>
+                {saidBye && <Button variant="primary" onClick={leave}>{t("Done")}</Button>}
             </>
         );
     } else if (desktop) {
@@ -298,7 +302,10 @@ function withWord(text: string): string {
 function endedError(kind: string, t: (k: string) => string): string {
     if (kind === 'key') return t("Gemini refused the key. Check it in Settings, under AI & Models.");
     // RESOURCE_EXHAUSTED is a per-minute rate limit as often as spent credit, so both ways out are named.
-    if (kind === 'quota') return t("The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.");
+    // The phone app sends nobody to pay elsewhere.
+    if (kind === 'quota') return phoneApp() ? t("The Gemini key has run out of quota or credit. Wait a minute and try again.")
+        : t("The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.");
+    if (kind === 'permission') return t("AI is not allowed to use what you say and show, so the lesson ended.");
     return t("The connection to Gemini was lost.");
 }
 
@@ -413,9 +420,13 @@ function SteadyLabel({ shown, other }: { shown: string; other: string }) {
     );
 }
 
-/** Pause, or Resume while paused, in one width. */
+/** Pause, or Resume while paused, in one width; at the spending limit, what going on allows. */
 function PauseButton({ live }: { live: Live }) {
     const { t } = useTranslation();
+    const usd = useUsd();
+    const s = live.session;
+    // More money is never the button that looks like the way on.
+    if (live.phase === 'paused' && s?.why === 'limit' && s.moreUsd) return <Button size="sm" variant="neutral" onClick={() => void live.resume()}>{t("Go on for {{amount}} more", { amount: usd(s.moreUsd) })}</Button>;
     return live.phase === 'paused'
         ? <Button size="sm" variant="primary" icon={<Play className="w-4 h-4 fill-current" aria-hidden="true" />} onClick={() => void live.resume()}><SteadyLabel shown={t("Resume")} other={t("Pause")} /></Button>
         : <Button size="sm" variant="neutral" icon={<Pause className="w-4 h-4 fill-current" aria-hidden="true" />} disabled={live.phase === 'starting'} onClick={() => void live.pause()}><SteadyLabel shown={t("Pause")} other={t("Resume")} /></Button>;
@@ -514,7 +525,7 @@ function StatusLine({ live }: { live: Live }) {
     const running = live.phase === 'live' && live.linkUp;
     let label: React.ReactNode;
     if (live.phase === 'starting') label = <><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Connecting")}</>;
-    else if (live.phase === 'paused') label = <>{live.session?.why === 'idle' ? withWord(t("Paused: nothing seen or heard for 10 minutes")) : live.session?.why === 'unheard' ? withWord(t("Paused: nothing heard for 30 minutes")) : t("Paused: nothing is sent")}</>;
+    else if (live.phase === 'paused') label = <>{live.session?.why === 'limit' && live.session.limitUsd ? t("Paused at your {{limit}} limit", { limit: usd(live.session.limitUsd) }) : live.session?.why === 'idle' ? withWord(t("Paused: nothing seen or heard for 10 minutes")) : live.session?.why === 'unheard' ? withWord(t("Paused: nothing heard for 30 minutes")) : t("Paused: nothing is sent")}</>;
     else if (!live.linkUp) label = <><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Reconnecting")}</>;
     // A window session says what the strip beside the window says: no pictures while a password is typed, the microphone off.
     else if (live.onWindow && live.session?.held) label = <><LockKeyhole className="h-4 w-4" aria-hidden="true" />{t("Hidden while you type a password")}</>;

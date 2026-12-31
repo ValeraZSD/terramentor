@@ -1848,6 +1848,9 @@ addColumnIfMissing('chat_messages', 'citations', 'TEXT DEFAULT NULL');
 // On a question: the model it was sent to, in the stamp's own shape. Its own
 // column, since `generated_by` on a person's words means a model wrote them.
 addColumnIfMissing('chat_messages', 'asked_with', 'TEXT DEFAULT NULL');
+// On a question: 1 when the model declined it. It stays in the log, to be asked
+// again, and no later request carries it (server/chatTurn.js).
+addColumnIfMissing('chat_messages', 'declined', 'INTEGER DEFAULT NULL');
 
 export { NOW_ISO, NOT_REPORTED };
 
@@ -2099,6 +2102,23 @@ db.exec(`
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_staged_documents_created ON staged_documents(created_at);
+`);
+
+// The scanned pages of a stored PDF and what each was read as
+// (server/pageReadings.js), by the file's hash: a page is paid for once however
+// many courses hold the file. Goes with the file (server/vaultBlobs.js).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS page_readings (
+    id INTEGER PRIMARY KEY,
+    file_hash TEXT NOT NULL,
+    page INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    text TEXT,
+    method TEXT,
+    model TEXT,
+    read_at TEXT,
+    UNIQUE (file_hash, page)
+  );
 `);
 
 // Where a topic built from the learner's files came from: the document and the
@@ -2374,6 +2394,13 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_item_reports_key ON item_reports(item_key);
   CREATE INDEX IF NOT EXISTS idx_item_reports_node ON item_reports(node_id);
+  -- A report on an assistant's answer, or on a drawing in one, holds a copy of
+  -- it: it goes with the message, however that goes (its conversation deleted,
+  -- a cascade, the orphan sweep).
+  CREATE TRIGGER IF NOT EXISTS item_reports_message_ad AFTER DELETE ON chat_messages BEGIN
+    DELETE FROM item_reports WHERE item_key = 'msg:' || old.id;
+    DELETE FROM item_reports WHERE kind = 'visual' AND CASE WHEN json_valid(undo) THEN json_extract(undo, '$.messageId') END = old.id;
+  END;
 `);
 // A file the assistant saved carries the description the model wrote, so the
 // document names its model (NULL: no model wrote any of it).

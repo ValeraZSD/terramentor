@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { AudioLines } from 'lucide-react';
 import { IconButton } from '../ui/Button';
 import type { ControlSize } from '../ui/vocabulary';
+import { phoneApp } from '../../phoneApp';
 import { useStore } from '../../store';
 import { askTalkOnce, startTalk, useTalk, type TalkAbout } from './talk';
 
@@ -10,7 +11,8 @@ import { askTalkOnce, startTalk, useTalk, type TalkAbout } from './talk';
 export function useTalkOffered(): boolean {
     const on = useTalk(s => s.status?.on === true && !s.status.refused);
     useEffect(askTalkOnce, []);
-    return on;
+    // The phone app asks for no microphone.
+    return on && !phoneApp();
 }
 
 /**

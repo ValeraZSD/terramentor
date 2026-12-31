@@ -11,11 +11,22 @@
 // A file, not an inline <script>, for the reason theme-boot.js gives: the
 // script-src policy runs only scripts the app serves. The list below must name
 // the same codes as LANGUAGES in src/i18n/index.ts (tools/i18n-gates.mjs).
-// It sets `dir` too: the splash and the first frame of an Arabic or Persian interface are
-// laid out right to left from the start, not flipped once React mounts.
+// It sets `dir` too: the splash and the first frame of an Arabic, Persian or Hebrew interface
+// are laid out right to left from the start, not flipped once React mounts.
+// A browser tag maps to a file as `interfaceCodeOf` does: Chinese by script, else region.
 (function () {
-    var SUPPORTED = ['en', 'ar', 'de', 'es', 'fa', 'fr', 'hi', 'id', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'ru', 'th', 'tr', 'uk', 'vi', 'zh'];
-    var RTL = ['ar', 'fa'];
+    var SUPPORTED = ['en', 'ar', 'cs', 'de', 'es', 'fa', 'fr', 'he', 'hi', 'id', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'ro', 'ru', 'sv', 'th', 'tr', 'uk', 'vi', 'zh', 'zh-Hant'];
+    var RTL = ['ar', 'fa', 'he'];
+    function codeOf(tag) {
+        var parts = String(tag || '').trim().toLowerCase().split(/[-_]/);
+        if (parts[0] === 'iw') return 'he';
+        if (parts[0] !== 'zh') return parts[0];
+        // An extension or private part (zh-Hans-x-hant) names no script and no region.
+        for (var i = 1; i < parts.length; i++) if (parts[i].length === 1) parts.length = i;
+        if (parts.indexOf('hant') >= 0) return 'zh-Hant';
+        if (parts.indexOf('hans') >= 0) return 'zh';
+        return parts.indexOf('tw') >= 0 || parts.indexOf('hk') >= 0 || parts.indexOf('mo') >= 0 ? 'zh-Hant' : 'zh';
+    }
     try {
         var pick = null;
         var cached = null;
@@ -24,8 +35,8 @@
         if (!pick) {
             var tags = navigator.languages || [navigator.language];
             for (var i = 0; i < tags.length && !pick; i++) {
-                var base = String(tags[i] || '').toLowerCase().split(/[-_]/)[0];
-                if (SUPPORTED.indexOf(base) >= 0) pick = base;
+                var code = codeOf(tags[i]);
+                if (SUPPORTED.indexOf(code) >= 0) pick = code;
             }
         }
         document.documentElement.lang = pick || 'en';

@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useId } from 'react';
-import { api } from '../api';
+import { api, withModel } from '../api';
 import { useStore } from '../store';
 import { AITaskSummary } from '../types';
 import { X, Check, AlertTriangle, BookOpen, ChevronUp, CirclePause, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
@@ -18,6 +18,7 @@ import { useCourseReady } from '../hooks/useCourseReady';
 import { isBeingWritten, type CourseReady } from '../utils/courseReady';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
+import { percent } from '../utils/percent';
 import { progressLine, progressWord, storedError } from '../utils/serverText';
 import { failureIsCalm, failureReason, isPause, notDoneKey } from '../utils/failureCause';
 import { retryForTask } from './creation/creationRuns';
@@ -100,7 +101,7 @@ function progressText(task: AITaskSummary): string {
     if (task.status !== 'running') return i18n.t(taskStateKey(task));
     // running
     const p = task.progress;
-    if (p.percent != null) return `${p.percent}%`;
+    if (p.percent != null) return percent(p.percent);
     return progressWord(p);
 }
 
@@ -434,7 +435,7 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onStudy = null, on
                 // Its two lines are its name while they say what the learner waits for.
                 aria-label={ready && !split ? undefined : diagnosed
                     ? tr("Why “{{label}}” was not finished", { label: title })
-                    : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: interrupted ? state : progressText(task) })}
+                    : tr("Open task: {{label}} ({{kindLabel}}, {{detail}})", { label: title, kindLabel, detail: interrupted ? state : progressText(task) })}
             >
                 {split ? <span className={cx('mx-2 flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
                     <ChevronUp className="h-5 w-5 text-secondary" aria-hidden="true" />
@@ -521,7 +522,7 @@ function SummaryRow({ lead, running, ready, here, count, phone, expanded, onTogg
                     <span className={cx('flex shrink-0 items-center gap-1.5 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')} data-task-also="">
                         <Loader2 className="h-4 w-4 animate-spin text-accent-fg" aria-hidden="true" />
                         <span className="sr-only">{tr("Running")}</span>
-                        {running.progress.percent != null && <span>{running.progress.percent}%</span>}
+                        {running.progress.percent != null && <span>{percent(running.progress.percent)}</span>}
                     </span>
                 )}
                 </>}
@@ -844,7 +845,7 @@ export default function TaskDock() {
     };
     const retryOf = (task: AITaskSummary) => {
         const again = retryForTask(task);
-        return again && (() => { setReading(null); setExpanded(false); again(); });
+        return again && (() => { setReading(null); setExpanded(false); withModel(again); });
     };
     // Portalled to the body by their own files, so the card's transform (which
     // would be the containing block of anything `fixed` inside it) never

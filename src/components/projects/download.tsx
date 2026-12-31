@@ -6,7 +6,7 @@ import { CircleAlert, CircleMinus, Download, Loader2, RotateCcw, Square } from '
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { useStore } from '../../store';
-import { heldCourses, removeCourse, type HeldCourse } from '../../offline/courses';
+import { heldCourses, lacksFiles, removeCourse, type HeldCourse } from '../../offline/courses';
 import { canDownload, downloadOf, isWatched, startDownload, stopDownload, useDownload, useHeld, type Download as Going } from '../../offline/downloads';
 import { automatic, leaveOut, letIn } from '../../offline/keepAll';
 import { countAnswers, waitingAnswers } from '../../offline/answerStore';
@@ -21,7 +21,7 @@ import { serverDown } from '../../utils/serverReach';
 import { Button } from '../ui/Button';
 import { MenuItem } from '../ui/Popover';
 
-type Course = { id: number; name: string };
+type Course = { id: number; name: string; files_bytes?: number };
 type Why = Extract<Going, { is: 'failed' }>['why'];
 
 export const WHY: Record<Why, () => string> = {
@@ -38,18 +38,26 @@ export const wayOut = (why: Why, again: () => void) => (why === 'unsupported' ? 
         : { label: i18n.t("Try again"), run: again });
 
 /** What these courses take up here. */
-export const sizeOf = (courses: readonly HeldCourse[]): string => sizeLabel(courses.reduce((all, c) => all + c.size, 0), n => num(n));
+export const sizeOf = (courses: readonly HeldCourse[]): string => sizeLabel(courses.reduce((all, c) => all + c.size + (c.files?.bytes ?? 0), 0), n => num(n));
+/** `words`, and the size of a download where pictures and sounds make one worth knowing beforehand. */
+export const withSize = (words: string, bytes = 0): string => (bytes >= 1024 * 1024 ? `${words} · ${isolate(sizeLabel(bytes, n => num(n)))}` : words);
+
+/** Why pictures or sounds are still to come, a sentence each. */
+export const filesLimits = (courses: readonly HeldCourse[]): string[] => [
+    courses.some(lacksFiles) && i18n.t("Some pictures and sounds are not on this device yet."),
+    courses.some(c => c.files?.full) && WHY.room(),
+].filter(s => s !== false);
 
 /** Are there lessons in it that are still to be written? */
 export const isUnwritten = ({ holds }: HeldCourse): boolean => !!holds && holds.lessons < holds.topics;
 
 /** What of a course that is here still needs the computer, a sentence each. */
 function limitsOf(course: HeldCourse): string[] {
-    const { topics = 0, lessons = 0, files = false } = course.holds ?? {};
+    const { topics = 0, lessons = 0 } = course.holds ?? {};
     return [
-        isUnwritten(course) && i18n.t("Lessons written so far: {{lessons}} of {{total}}. Writing the rest needs your computer.", { lessons: num(lessons), total: num(topics) }),
-        files && i18n.t("Pictures and sounds need a connection."),
-    ].filter(s => s !== false);
+        ...(isUnwritten(course) ? [i18n.t("Lessons written so far: {{lessons}} of {{total}}. Writing the rest needs your computer.", { lessons: num(lessons), total: num(topics) })] : []),
+        ...filesLimits([course]),
+    ];
 }
 
 export async function download(course: Course): Promise<void> {
@@ -191,7 +199,7 @@ export function useCourseDownload(course: Course, { menuRef, close }: { menuRef:
     const item = held ? (
         <MenuItem icon={<CircleMinus className="w-4 h-4" />} onSelect={e => { e.stopPropagation(); close(); void removeDownload(held); }}>{t("Remove download")}</MenuItem>
     ) : canDownload() ? (
-        <MenuItem disabled={down} icon={<Download className="w-4 h-4" />} onSelect={e => { e.stopPropagation(); close(); void ask(course); }}>{t("Download")}</MenuItem>
+        <MenuItem disabled={down} icon={<Download className="w-4 h-4" />} onSelect={e => { e.stopPropagation(); close(); void ask(course); }}>{withSize(t("Download"), course.files_bytes)}</MenuItem>
     ) : null;
     if (going?.is !== 'failed') return { item, row: null };
 

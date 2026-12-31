@@ -65,6 +65,11 @@ app.get('/api/feed', (req, res) => {
         const rounds = parseInt(req.query.rounds, 10);
         const practice = scopedNode && Number.isInteger(practiceNode) && practiceNode > 0 && Number.isInteger(rounds) && rounds > 0
             ? { nodeId: practiceNode, rounds: Math.min(rounds, 1000) } : null;
+        // ?projectId=<course>&weakest=<section, 0: the whole course>&rounds=<n>:
+        // practice from the course's weakest topics.
+        const section = parseInt(req.query.weakest, 10);
+        const weakest = scopedProject && Number.isInteger(section) && section >= 0
+            ? { section: section || null, rounds: Math.min(Math.max(rounds || 1, 1), 1000) } : null;
         // ?courses= is the course blocks the client holds, in order: the LAST is
         // the current one, so the cap keeps the list's end.
         const courses = String(req.query.courses || '').split(',').filter(s => /^\d{1,9}$/.test(s))
@@ -73,7 +78,7 @@ app.get('/api/feed', (req, res) => {
         // `lessonWrites`; the next part of a course whose lessons ran out as
         // `courseNext`. ?updates=1 asks for new teaching only (composeFeed's
         // `updates`).
-        const { items, exhausted, topics, transfers, placements, lessonWrite, lessonWrites, courseNext, capacity, topicCards } = composeFeed({
+        const { items, exhausted, topics, transfers, placements, lessonWrite, lessonWrites, courseNext, capacity, topicCards, weakest: practised } = composeFeed({
             limit, excludeKeys, gate, nodeId: scopedNode, projectId: scopedProject,
             lessonWrite: scopedNode ? feedGen.lessonWriteState(scopedNode) : null,
             lessonWriteOf: scopedNode ? null : feedGen.streamLessonWriter(),
@@ -81,6 +86,7 @@ app.get('/api/feed', (req, res) => {
             updates: req.query.updates === '1',
             courses,
             practice,
+            weakest,
             newVersionOf: feedGen.newVersionState,
         });
         const header = buildFeedHeader({ capacity });
@@ -88,15 +94,16 @@ app.get('/api/feed', (req, res) => {
         for (const item of items) if (item.kind === 'revisit' && item.failed) item.write = feedGen.failedWrite(item.nodeId);
         res.json({
             date: header.date, header, items, exhausted, topics, transfers, placements, lessonWrite, lessonWrites, courseNext, topicCards,
+            ...(practised ? { weakest: practised } : {}),
             nodeId: scopedNode, projectId: scopedProject,
         });
         // Tops up the teaching buffer without blocking the response; a course
         // asks for what its stream teaches next.
-        if (scopedProject) {
+        if (scopedProject && !weakest) {
             for (const id of items.map(i => i.nodeId).filter(Boolean).slice(0, 3)) feedGen.requestNode(id);
             feedGen.ensureBuffer();
         }
-        else if (!scopedNode) feedGen.ensureBuffer();
+        else if (!scopedNode && !weakest) feedGen.ensureBuffer();
         // Refresh head starts here: the feed displays them. Debounced and
         // model-free, so cheap on rapid scroll.
         scheduleTransferSweep({ threshold: gate.threshold, decayDays: gate.decayDays });

@@ -27,6 +27,7 @@
 import { readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import vm from 'node:vm';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
@@ -854,6 +855,30 @@ ok('the accent variables are derived in one module',
     /export function accentVars/.test(ACCENT_VARS_SRC)
     && /accentTextSurface\(mode, tint\)/.test(ACCENT_VARS_SRC),
     'accentVars.ts must resolve the surface from the theme, not take it on trust');
+// A theme that follows the system can start in the mode it was not left in. The
+// boot script swaps the surfaces then, and accent text has to swap with them.
+{
+    const accent = '#0369a1', tint = '#ffffff';
+    const [light, dark] = ['light', 'dark'].map((mode) => accentVars(accent, mode, tint)['--accent-fg-rgb']);
+    const startIn = (systemDark, themeChoice = 'system') => {
+        const props = new Map();
+        const root = { style: { setProperty: (k, v) => props.set(k, v) }, classList: { toggle() { } }, setAttribute() { }, removeAttribute() { } };
+        const cache = JSON.stringify({ theme: 'light', themeChoice, themeVars: {}, otherVars: {}, accentRgb: '3 105 161', accentFgRgb: light, otherAccentFgRgb: dark });
+        vm.runInNewContext(BOOT, {
+            document: { documentElement: root, querySelector: () => null },
+            localStorage: { getItem: (k) => (k === 'terramentor-theme' ? cache : null) },
+            window: { matchMedia: (q) => ({ matches: systemDark && q === '(prefers-color-scheme: dark)' }) },
+            JSON,
+        });
+        return props.get('--accent-fg-rgb');
+    };
+    ok('a start in the other mode paints accent text in that mode\'s tone', light !== dark && startIn(true) === dark,
+        `left in light (${light}), started in dark: ${startIn(true)}, which should be ${dark}`);
+    ok('a start in the same mode, or with a fixed theme, keeps its tone', startIn(false) === light && startIn(true, 'light') === light,
+        `same mode ${startIn(false)}, fixed light on a dark system ${startIn(true, 'light')}`);
+    ok('the store caches the other mode\'s accent text for it', /patchThemeCache\(\{[^}]*otherAccentFgRgb/.test(STORE_SRC),
+        'nothing writes `otherAccentFgRgb` into the theme cache');
+}
 for (const rel of [
     'src/components/Layout.tsx', 'src/components/ProjectCard.tsx', 'src/components/TaskDock.tsx',
     'src/components/feed/FeedCardShell.tsx', 'src/components/feed/ChapterGroup.tsx',
@@ -884,6 +909,31 @@ ok('the text-colour scan catches the pre-fix `.prose a` rule',
     && solidTextRules('.prose a {\n  @apply text-accent-fg hover:underline;\n}').length === 0
     && solidTextRules('.x { scrollbar-color: rgb(var(--accent-rgb) / 0.2) transparent; }').length === 0,
     'solidTextRules() no longer tells text-accent from text-accent-fg');
+
+// An unticked radio or tickbox is only its edge: 3:1 (WCAG 1.4.11) on every
+// surface it is drawn on, under every tint. slate-300 on white was 1.48:1.
+const { BORDER_TOKENS } = await import('../src/utils/designTokens.ts');
+const TOGGLE_SURFACES = {
+    light: [['white'], ['100'], ['white', '50']],
+    dark: [['800'], ['900'], ['800', '900/40'], ['800', '700/50']],
+};
+const layered = (ramp, layers) => layers.reduce((base, layer) => {
+    const [rung, alpha = 100] = layer.replace(/^@/, '').split('/');
+    return hexToRgb(ramp[rung]).map((c, i) => c * alpha / 100 + (base?.[i] ?? 0) * (1 - alpha / 100));
+}, null);
+const worstEdge = (mode, edge) => Math.min(...['#ffffff', ...TINTS].flatMap((tint) => TOGGLE_SURFACES[mode].map((layers) => {
+    const ramp = themeRamp(mode, tint);
+    const [a, b] = [lum(layered(ramp, [...layers, edge])), lum(layered(ramp, layers))];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+})));
+ok('control: the old slate-300 toggle edge measures under 3:1', worstEdge('light', '300') < 3, worstEdge('light', '300').toFixed(2));
+for (const rel of ['src/components/ui/Radio.tsx', 'src/components/Checkbox.tsx']) {
+    const token = /\?\s*'border-accent[^']*'\s*:\s*'border-([a-z-]+) /.exec(read(rel))?.[1];
+    ['light', 'dark'].forEach((mode, i) => {
+        const r = BORDER_TOKENS[token] ? worstEdge(mode, BORDER_TOKENS[token][i]) : 0;
+        ok(`${rel}: the unticked edge is 3:1 or more on every ${mode} surface`, r >= 3, `border-${token}: ${r.toFixed(2)}:1`);
+    });
+}
 
 // ---------------------------------------------------------------------------
 const json = process.argv.includes('--json');

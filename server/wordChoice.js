@@ -44,7 +44,7 @@ const ELIDED = { fr: /^[ld]['’]\s*/u, it: /^(?:l|un)['’]\s*/u };
 // Arabic and Hebrew signs over and under the letters, written or not at will;
 // the Hebrew hyphen (U+05BE) between them is not one.
 const VOWEL_MARKS = /[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g;
-const BRACKETS = /\s*[([（【][^)\]）】]*[)\]）】]/g;
+export const BRACKETS = /\s*[([（【][^)\]）】]*[)\]）】]/g;
 
 /**
  * One entry as it is compared: '' when nothing of it is a word.
@@ -59,6 +59,45 @@ export function wordKey(text, language) {
     if (ARTICLES[language]) bare = bare.replace(new RegExp(`^(?:${ARTICLES[language]}) (?=\\S)`, 'u'), '');
     if (bare) s = bare;
     return s;
+}
+
+/**
+ * The one word a card's front asks about, as it is written: without its article
+ * or a note in brackets. Null for more than one word.
+ * @param {unknown} text
+ * @param {string} language
+ */
+export function bareWord(text, language) {
+    let s = String(text ?? '').normalize('NFC').replace(BRACKETS, ' ').replace(/\s+/g, ' ')
+        .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}\p{M}]+$/gu, '');
+    if (ELIDED[language]) s = s.replace(new RegExp(ELIDED[language].source, 'iu'), '');
+    if (ARTICLES[language]) s = s.replace(new RegExp(`^(?:${ARTICLES[language]}) (?=\\S)`, 'iu'), '');
+    return s && !/[\s,;/]/.test(s) ? s : null;
+}
+
+/**
+ * A card's stored media after its front was edited. A recording the archive gave
+ * for the old word goes, and stays where the word is still the same ("huis"
+ * for "het huis") or the front was emptied, which makes the sound the question.
+ * A deck's own clips carry no credit and are left alone.
+ * @param {string} raw the `media` column @param {unknown} was @param {unknown} now @param {string} language
+ * @returns {string | null}
+ */
+export function mediaAfterEdit(raw, was, now, language) {
+    let media;
+    try { media = JSON.parse(raw); } catch { return raw; }
+    if (!Array.isArray(media?.front)) return raw;
+    const blank = !String(now ?? '').trim();
+    const word = bareWord(now, language);
+    const front = media.front.flatMap((/** @type {any} */ m) => {
+        if (m?.kind !== 'audio' || !m.credit || m.at !== was) return [m];
+        // Anki brings a recording back without its word: the old front has it.
+        const said = m.say ?? bareWord(was, language);
+        if (!said) return [m];
+        if (blank) return [{ ...m, at: '', say: said }];
+        return word?.toLocaleLowerCase() === said.toLocaleLowerCase() ? [{ ...m, at: now }] : [];
+    });
+    return front.length || media.back?.length ? JSON.stringify({ ...media, front }) : null;
 }
 
 /**
@@ -92,6 +131,7 @@ export function ownedWords(language, { except = null } = {}) {
     for (const raw of /** @type {Iterable<string>} */ (waiting.iterate(except))) {
         try {
             const list = JSON.parse(raw);
+            if (list.subject) continue;
             if (list.wordLanguage && list.wordLanguage !== language) continue;
             for (const it of list.items ?? []) for (const key of keysOf(it.word, language)) owned.add(key);
         } catch { /* a row nobody can read holds no word */ }
@@ -138,56 +178,76 @@ Give ${count} words.${avoid.length ? `\nLeave these out, the learner has them: $
 }
 
 /**
- * Up to `count` words for the list, none the learner has. `known` counts the
- * entries left out for that reason, `replies` the answers that could be read.
- * @param {AskedList & { count: number }} list
- * `wanted` says, before each call, whether anybody still waits for the words.
- * @param {{ owned: Set<string>, signal?: AbortSignal, wanted?: () => boolean }} how
+ * Up to `count` entries a model chooses, asked for in rounds until there are
+ * enough: none twice, and none of `owned`. What is left out is named in the
+ * next round. `ask` makes one call; `field` is the list in its answer, and
+ * `read` makes one entry of an item, with the `key` it is compared by and the
+ * `label` it is named by, or null. `known` counts the entries left out as
+ * owned, `replies` the answers that could be read; `wanted` says, before each
+ * call, whether anybody still waits. `avoid` is named from the first call on.
+ * @template {{ key: string, label: string }} E
+ * @param {{ count: number, field: string, owned: Set<string>, avoid?: string[], read: (raw: unknown) => E | null,
+ *   ask: (round: { count: number, avoid: string[] }) => Promise<string>, signal?: AbortSignal, wanted?: () => boolean }} how
  */
-export async function chooseWords({ name, about, count, language }, { owned, signal, wanted = () => true }) {
-    /** @type {string[]} */
-    const words = [];
+export async function chooseEntries({ count, field, owned, avoid = [], read, ask, signal, wanted = () => true }) {
+    /** @type {E[]} */
+    const chosen = [];
     /** @type {Set<string>} */
     const taken = new Set();
     /** @type {Map<string, string>} */
     const leftOut = new Map();
     let replies = 0;
-    for (let round = 0; round < CHOICE_ROUNDS && words.length < count && wanted(); round++) {
-        const need = count - words.length;
-        const { system, user } = wordChoicePrompt({ name, about, language }, {
-            // A few more than needed: some are ones the learner has.
-            count: need + Math.ceil(need / 4),
-            avoid: [...words, ...leftOut.values()].slice(-AVOID_MAX),
-        });
+    for (let round = 0; round < CHOICE_ROUNDS && chosen.length < count && wanted(); round++) {
+        const need = count - chosen.length;
         let resp;
         try {
-            resp = await generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', job: 'questions', callId: 'wordlist.choose' });
+            // A few more than needed: some are ones the learner has.
+            resp = await ask({ count: need + Math.ceil(need / 4), avoid: [...avoid, ...chosen.map(e => e.label), ...leftOut.values()].slice(-AVOID_MAX) });
         } catch (err) {
-            // The words of an earlier round are kept: a shorter list, not none.
-            if (signal?.aborted || !words.length) throw err;
+            // What an earlier round gave is kept: a shorter list, not none.
+            if (signal?.aborted || !chosen.length) throw err;
             break;
         }
         signal?.throwIfAborted();
         let reply = null;
-        try { reply = parseObjectResponse(resp, { key: 'words' })?.words; } catch { /* asked again */ }
+        try { reply = parseObjectResponse(resp, { key: field })?.[field]; } catch { /* asked again */ }
         if (!Array.isArray(reply)) continue;
         replies++;
         let fresh = 0;
         for (const raw of reply) {
-            const word = usableWord(raw, language);
-            const key = word && wordKey(word, language);
-            if (!key || taken.has(key)) continue;
-            if (owned.has(key)) {
-                if (!leftOut.has(key)) { leftOut.set(key, word); fresh++; }
+            const entry = read(raw);
+            if (!entry?.key || taken.has(entry.key)) continue;
+            if (owned.has(entry.key)) {
+                if (!leftOut.has(entry.key)) { leftOut.set(entry.key, entry.label); fresh++; }
                 continue;
             }
-            if (words.length >= count) continue;
-            taken.add(key);
-            words.push(word);
+            if (chosen.length >= count) continue;
+            taken.add(entry.key);
+            chosen.push(entry);
             fresh++;
         }
         // Nothing it had not said before: another round would say it again.
         if (!fresh) break;
     }
-    return { words, known: leftOut.size, replies };
+    return { chosen, known: leftOut.size, replies };
+}
+
+/**
+ * Up to `count` words for the list, none the learner has (`chooseEntries`).
+ * @param {AskedList & { count: number }} list
+ * @param {{ owned: Set<string>, signal?: AbortSignal, wanted?: () => boolean }} how
+ */
+export async function chooseWords({ name, about, count, language }, { owned, signal, wanted }) {
+    const { chosen, known, replies } = await chooseEntries({
+        count, field: 'words', owned, signal, wanted,
+        read: (raw) => {
+            const word = usableWord(raw, language);
+            return word ? { key: wordKey(word, language), label: word } : null;
+        },
+        ask: (round) => {
+            const { system, user } = wordChoicePrompt({ name, about, language }, round);
+            return generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', job: 'questions', callId: 'wordlist.choose' });
+        },
+    });
+    return { words: chosen.map(e => e.label), known, replies };
 }

@@ -16,8 +16,11 @@ import { reloadWaterPlugin } from './tools/vite-plugin-reload-water.mjs';
 import { startScreenPlugin } from './tools/vite-plugin-start-screen.mjs';
 // @ts-expect-error — plain-JS build plugins, deliberately not typed
 import { threeClassicPlugin } from './tools/vite-plugin-three.mjs';
+import { stageLibrariesPlugin } from './tools/vite-plugin-stage.mjs';
 // @ts-expect-error — plain-JS build plugins, deliberately not typed
 import { buildIdPlugin } from './tools/vite-plugin-build-id.mjs';
+// @ts-expect-error — plain-JS build plugins, deliberately not typed
+import { licensesPlugin } from './tools/vite-plugin-licenses.mjs';
 // @ts-expect-error — plain-JS, shared with tools/worktree-setup.mjs
 import { devPorts } from './tools/dev-ports.mjs';
 
@@ -39,8 +42,13 @@ const https = fs.existsSync(keyPath) && fs.existsSync(certPath)
     ? { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) }
     : undefined;
 
+const runnerWorker = runnerWorkerPlugin();
+const threeClassic = threeClassicPlugin();
+const stageLibraries = stageLibrariesPlugin();
+const studyEngine = studyEnginePlugin();
+
 export default defineConfig({
-    plugins: [react(), runnerWorkerPlugin(), threeClassicPlugin(), studyEnginePlugin(), startScreenPlugin(), buildIdPlugin(), reloadWaterPlugin(), serviceWorkerPlugin(), compressPlugin()],
+    plugins: [react(), runnerWorker, threeClassic, stageLibraries, studyEngine, startScreenPlugin(), buildIdPlugin(), reloadWaterPlugin(), serviceWorkerPlugin(), licensesPlugin([runnerWorker, threeClassic, stageLibraries, studyEngine]), compressPlugin()],
     resolve: {
         alias: [
             // function-plot's two formula samplers compile each formula into
@@ -52,6 +60,8 @@ export default defineConfig({
         ],
     },
     build: {
+        // Settings, About shows it; tools/vite-plugin-licenses.mjs completes it.
+        license: { fileName: 'licenses.json' },
         // The gzip pass over every emitted chunk was pure build time spent on a
         // number nobody reads — `tools/precompress.mjs` writes the real
         // compressed files a moment later and reports the real sizes.
@@ -85,6 +95,12 @@ export default defineConfig({
                             if (/[\/]node_modules[\/]@dnd-kit[\/]/.test(id)) return 'vendor-dnd';
                             return null;
                         },
+                    }, {
+                        // The store and all it imports are in every first load.
+                        // Whole, whatever a later file shares with it: cut in
+                        // pieces it packs worse than that file saves.
+                        name: 'store',
+                        test: /[\\/]src[\\/]store\.ts$/,
                     }],
                 },
             },

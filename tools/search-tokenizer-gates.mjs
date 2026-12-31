@@ -90,12 +90,48 @@ check('a misspelt word finds the short title (trigram)', titles(searchAll('enrgy
 check('a title match ranks above a match in a topic\'s text', titles(searchAll('energy')), ['Energy and work', 'Momentum']);
 const kinetic = searchAll('kinetic').nodes;
 check('a word only in the long text is found there', kinetic.map(r => [r.title, r.matchField]), [['Energy and work', 'description']]);
-check('… its snippet is the text\'s start', kinetic[0]?.snippet, filler('Mechanics').slice(0, 120));
+check('… its snippet shows the word it was found by', /kinetic/i.test(kinetic[0]?.snippet ?? ''), true);
+{
+    // The word at the line's end is longer than the usual step back from it.
+    const waves = node(biology, 'Brain waves', `${'context '.repeat(20)}alphawave ${'sample '.repeat(8)}electroencephalographically recorded signals.`);
+    const line = searchAll('alphawave').nodes.find(r => r.nodeId === Number(waves))?.snippet ?? '';
+    check('… and ends at a whole word, a long one too', [/alphawave/.test(line), /sample…$/.test(line)], [true, true]);
+    node(biology, 'Painters', `We start here. ${'context '.repeat(30)}Then the art history of Rome.`);
+    check('… and shows the words together, not a piece of another word', /art history of Rome/.test(searchAll('art history').nodes[0]?.snippet), true);
+}
 check('a word only in the notes is found by the app', titles(searchAll('zebrafinch')), ['Photosynthesis']);
 check('… and not by a reader without the notes', titles(searchAll('zebrafinch', { notes: false })), []);
 check('a word in Cyrillic finds its topic', titles(searchAll('язык')), ['Нидерландский язык']);
 check('a note is never a result', titles(searchAll('note')), []);
 check('a search in one course stays in it', titles(searchAll('energy', { projectId: biology })), []);
+{
+    const course = name => Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run(name).lastInsertRowid);
+    const topic = (p, title) => Number(db.prepare('INSERT INTO nodes (project_id, title) VALUES (?, ?)').run(p, title).lastInsertRowid);
+    const file = (p, node, title, content, status) => {
+        const id = Number(db.prepare('INSERT INTO documents (project_id, node_id, title, content, file_type, status) VALUES (?, ?, ?, ?, ?, ?)').run(p, node, title, content, 'txt', status).lastInsertRowid);
+        for (let i = 0; i < (status === 'ready' ? 12 : 0); i++) db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, ?, ?)').run(id, i, content);
+        return id;
+    };
+    const small = course('Small'), big = course('Big');
+    for (const t of ['diet', 'habitat', 'smile', 'young']) topic(small, `Quokka ${t}`);
+    for (let i = 0; i < 9; i++) topic(big, `Quokka ${i}`);
+    const places = near => searchAll('quokka', { near, limit: 6 }).nodes.map(r => (r.projectId === near ? 'here' : 'other')).join(' ');
+    check('the open course comes first, the rest fills what it leaves', places(small), 'here here here here other other other');
+    check('… and a big open course keeps its full list without pushing the others out', places(big), 'here here here here here here other other other');
+    const near = searchAll('quoka', { near: small }).nodes[0];
+    check('a misspelt word\'s result says it is a near-miss', [near?.title, near?.fuzzy], ['Quokka diet', true]);
+    db.prepare('UPDATE nodes SET notes = ? WHERE id = ?').run('seen: quoll', topic(small, 'Quol'));
+    check('… and one whose notes hold the word as typed does not', searchAll('quoll', { near: small }).nodes.map(r => [r.title, !!r.fuzzy])[0], ['Quol', false]);
+    db.prepare('UPDATE nodes SET notes = ? WHERE id = ?').run('a quoll at dusk', topic(small, 'Night walk'));
+    for (let i = 0; i < 12; i++) topic(big, `Quol ${i}`);
+    check('… nor is it left out for a longer list of near-misses', titles(searchAll('quoll', { limit: 10 })).includes('Night walk'), true);
+    // One long file has a piece for every place; the short one is still found.
+    const long = file(big, null, 'Reader', 'wombat habits', 'ready'), short = file(null, topic(small, 'Burrows'), 'Wombat sheet', 'nothing else', 'ready');
+    file(big, null, 'Wombat scan', '', 'failed');
+    const found = searchAll('wombat', { limit: 3 }).documents;
+    check('a file is found by its name and by its text, once, and never one that failed', found.map(d => d.documentId), [short, long]);
+    check('… in its topic\'s course when it hangs on a topic', found[0]?.projectId, small);
+}
 check('a link is found by its title', titles(searchAll('power'), 'resources'), ['Work and power explained']);
 check('… and by its address', titles(searchAll('joule'), 'resources'), ['Work and power explained']);
 

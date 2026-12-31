@@ -9,8 +9,10 @@
  * writes it over itself; the document keeps the shell's policy and adds its own
  * `<meta>` policy (renderP5.ts, renderWidget.ts).
  *
- * The policy is the widest the two renderers ask for: inline script and style,
- * pictures and sound from `data:`/`blob:` only, no address of any kind, no
+ * The policy is the widest the renderers ask for: inline script and style,
+ * modules and workers the document makes itself (`blob:`, which is no address
+ * and lets nothing in that inline script does not already have), pictures and
+ * sound from `data:`/`blob:` only, no address of any kind, no
  * `<base>`, no form, framed only by this app, and a sandbox of its own.
  *
  * No imports: the client reads the path from this file too.
@@ -20,7 +22,8 @@ export const SANDBOX_FRAME_PATH = '/sandbox.html';
 
 export const SANDBOX_FRAME_CSP = [
     "default-src 'none'",
-    "script-src 'unsafe-inline'",
+    "script-src 'unsafe-inline' blob:",
+    'worker-src blob:',
     "style-src 'unsafe-inline'",
     'img-src data: blob:',
     'media-src data: blob:',

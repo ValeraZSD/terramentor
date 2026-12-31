@@ -14,7 +14,7 @@
  *    1  every table and every setting goes along, or stays for a stated reason
  *    2  a download holds its own course and nothing of another, and changes nothing
  *    3  the engine's file: what is in it and what is not, and its database against the server's
- *    4  every read the phone answers is the server's reply
+ *    4  every read the phone answers is the server's reply, from a database it had filled before
  *    5  the same answers on both sides, then every read again
  *    6  courses downloaded at different times: each answer counts once
  *    7  what only the computer can do is said, never answered wrongly
@@ -64,6 +64,7 @@ setSetting('ai_enabled', 'false');
 db.pragma('synchronous = OFF'); // a scratch library, thrown away
 
 const server = createServer(createApp());
+server.keepAliveTimeout = 10 * 60_000; // an idle connection is still good after a long step
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
@@ -206,8 +207,11 @@ console.log(`        ${Math.round(performance.now() / 1000)} s with the engine b
 
 /** What an engine said went wrong. */
 const complaints = [];
-/** The built file as text in a worker that looks like a browser's: what Node has and a browser has not is not reachable by name. */
-async function phoneWith(copies) {
+/**
+ * The built file as text in a worker that looks like a browser's: what Node has and a browser has not is not reachable
+ * by name. `filled`: what an earlier one said it had made of these copies, and starts with in their place; `files`: the pictures and sounds it has.
+ */
+async function phoneWith(copies, filled, files) {
     const shim = `
 const { parentPort } = require('node:worker_threads');
 globalThis.self = globalThis; globalThis.WorkerGlobalScope = function () {}; globalThis.location = new URL('http://phone/engine.js');
@@ -219,17 +223,17 @@ parentPort.on('message', (data) => { drawn = 7; self.onmessage({ data }); });
     const worker = new Worker(`${shim}\n(0, eval)(${JSON.stringify(built.code)});`, { eval: true });
     const waits = new Map();
     let n = 0;
-    await new Promise((up, failed) => {
+    const made = await new Promise((up, failed) => {
         worker.on('error', failed);
         worker.on('message', (m) => {
             if (m.said) return complaints.push(m.said);
-            if (m.ready) return up();
+            if (m.ready) return up(m.filled);
             if (m.failed) return failed(new Error(m.failed));
             const [done, no] = waits.get(m.id);
             waits.delete(m.id);
             if (m.error) no(new Error(m.error)); else done(m.reply && readReply(m.reply));
         });
-        worker.postMessage({ wasm: built.wasm, copies });
+        worker.postMessage({ wasm: built.wasm, files, ...(filled ? { filled } : { copies }) });
     });
     const ask = (method, url, body, headers = {}, more = {}) => new Promise((done, no) => {
         const id = ++n;
@@ -238,7 +242,7 @@ parentPort.on('message', (data) => { drawn = 7; self.onmessage({ data }); });
     });
     downloaded = copies.join();
     numbers = new Map();
-    return { ask, close: () => worker.terminate() };
+    return { ask, filled: made, close: () => worker.terminate() };
 }
 
 const TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?Z?$/;
@@ -307,8 +311,8 @@ const copies = new Map();
 {
     const there = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all());
     const tablesThere = Object.keys(SYNC_TABLES).filter(t => there.has(t) && SYNC_TABLES[t].class !== 'index');
-    const everything = () => JSON.stringify(tablesThere.map(t => db.prepare(`SELECT * FROM "${t}"`).all()));
-    const before = everything();
+    // But the line that the indexing of topics writes when it ends: the imports above asked for it, and it may end at any moment.
+    const everything = () => JSON.stringify(tablesThere.map(t => db.prepare(`SELECT * FROM "${t}"${t === 'activity_log' ? " WHERE detail IS NOT 'embed · from index_topics'" : ''}`).all())), before = everything();
     for (const id of [sampleId, studied.id, other.id, shelved.id]) copies.set(id, await download(id));
     check('each course downloads', [...copies.values()].every(c => c.status === 200), [...copies.values()].map(c => `${c.status} ${c.text.slice(0, 120)}`).join(' | '));
     check('a download changes no row', everything() === before);
@@ -438,6 +442,15 @@ section('3. the file');
         'true': d => d.prepare('SELECT ? AS a').get(true),
         'a date': d => d.prepare('SELECT ? AS a').get(new Date(0)),
         'bytes': d => d.prepare('SELECT typeof(?) AS type').get(new Uint8Array([1])),
+        'a database as one file, opened again and written to': d => {
+            put(d, 'x', 1);
+            const again = new d.constructor(d.serialize());
+            again.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) INSERT INTO t (a, b) SELECT 'row ' || i, hex(zeroblob(50)) FROM n`);
+            try { again.transaction(() => { again.exec('DELETE FROM t'); throw new Error('taken back'); })(); } catch { /* as it was */ }
+            const said = [again.prepare('SELECT COUNT(*) AS n, MAX(a) AS a FROM t').get(), again.pragma('foreign_keys', { simple: true }), words(() => again.prepare('INSERT INTO t (a) VALUES (?)').run('x')), d.prepare('SELECT COUNT(*) AS n FROM t').get()];
+            again.close();
+            return said;
+        },
         'the same text twice': d => { put(d, 'x', 1); return d.prepare('INSERT INTO t (a) VALUES (?)').run('x'); },
         'what a write says': d => put(d, 'x', 1),
         'a whole number too long to be exact': d => d.prepare('SELECT 9007199254740993 AS n, -9007199254740993 AS m').get(),
@@ -509,7 +522,10 @@ const settingsOf = (all, courses) => Object.fromEntries(Object.entries(all).filt
 async function compare(phone, what, { courses = everywhere, least = 300, expected = hereOnly } = {}) {
     const bad = new Map();
     let same = 0, notHere = 0;
-    for (const url of reads(courses)) {
+    const again = new Set();
+    const all = reads(courses);
+    for (const url of all) {
+        const from = isoAgo(0);
         const [a, b] = await Promise.all([onServer('GET', url), phone.ask('GET', url).catch(err => ({ status: 0, body: err.message }))]);
         // Of the courses there are, those that are here.
         if (url === '/api/projects') a.body = a.body.filter(p => courses.includes(p.id));
@@ -522,12 +538,27 @@ async function compare(phone, what, { courses = everywhere, least = 300, expecte
             continue;
         }
         const d = differences({ status: a.status, body: a.body }, { status: b.status, body: b.body });
+        // Only where a card came due between the two replies are both asked once more.
+        if (d.length && !again.has(url) && db.prepare('SELECT 1 FROM flashcards WHERE next_review BETWEEN ? AND ?').get(from, isoAgo(0))) { again.add(url); all.push(url); continue; }
         if (d.length) bad.set(url, d); else same++;
     }
     const lines = [...bad].map(([url, d]) => `${url}\n            ${d.slice(0, process.env.ALL ? 40 : 6).join('\n            ')}`);
     check(`${what}: ${same + bad.size} replies, each the server's`, bad.size === 0 && same >= least, `${same} the same, ${notHere} not found on either; ${bad.size} not:\n        ${lines.slice(0, process.env.ALL ? 999 : 15).join('\n        ')}`);
 }
-const phone = await phoneWith([...copies.values()].map(c => c.text));
+const texts = [...copies.values()].map(c => c.text);
+const filler = await phoneWith(texts);
+const phone = await phoneWith(texts, filler.filled);
+{
+    // Without its rows a copy tells the engine little; without the texts nothing else would.
+    const kept = new db.constructor(Buffer.from(filler.filled.bytes));
+    const rows = (d, table) => d.prepare(`SELECT COUNT(*) FROM "${table}"`).pluck().get();
+    const sent = Object.fromEntries(Object.keys(COPIED).filter(t => t !== 'topic_comparisons').map(t => [t, [...copies.values()].reduce((n, c) => n + (c.body.tables[t]?.rows.length ?? 0), 0)]));
+    const off = Object.entries(sent).filter(([t, n]) => rows(kept, t) !== n);
+    check('an engine hands over what it has filled its database with: the rows of these courses, and it needs no copy to start again', off.length === 0 && phone.filled === undefined && filler.filled.bytes.length > 100_000,
+        `${off.map(([t, n]) => `${t}: ${n} sent, ${rows(kept, t)} there`).join(', ')}; ${filler.filled.bytes.length} bytes`);
+    kept.close();
+}
+await filler.close();
 const opened = (await phone.ask('GET', `/api/today/sittings/${sittingsOf(studied.id)[0]}`))?.body;
 check('a check of the day opens with its questions and what was answered', opened?.items?.length === 8 && opened.items.some(i => i.correct && i.answer) && opened.items.some(i => !i.correct && i.answer), JSON.stringify(opened)?.slice(0, 300));
 await compare(phone, 'after the download');
@@ -649,7 +680,11 @@ section('6. courses downloaded at different times');
     const newer = new Map();
     for (const id of everywhere) newer.set(id, (await download(id)).text);
     for (const [what, fresh] of [['neither course has them', []], ['only the first has them', [studied.id]], ['only the second has them', [other.id]], ['both have them', [studied.id, other.id]]]) {
-        const two = await phoneWith(everywhere.map(id => (fresh.includes(id) ? newer : older).get(id)));
+        const held = everywhere.map(id => (fresh.includes(id) ? newer : older).get(id));
+        const first = await phoneWith(held);
+        // From what that one has filled, which has to say too which answers are in it.
+        const two = await phoneWith(held, first.filled);
+        await first.close();
         const replies = [];
         for (const request of given) replies.push(await two.ask(...asGiven(request)));
         await compare(two, `${what}, and all are given to the phone`);
@@ -847,6 +882,65 @@ section('8. some of the courses');
         const inStream = (await p.ask('GET', '/api/feed?limit=50')).body.header;
         check('topics of a course the computer holds back are not called late', there.catchUp.active === false && [here, inStream].every(h => h.catchUp.active === false && h.catchUp.overdueLeaves === 0), JSON.stringify([there.catchUp, here.catchUp, inStream.catchUp]));
         await p.close();
+    }
+
+    // A card that asks with a picture or a sound: that is a file, and files are not in a download.
+    {
+        const shown = begun('Shown', { done: 1, open: 1 }), [node_id] = shown.topics;
+        const on = (kind, more = {}) => JSON.stringify({ front: [{ hash: 'c'.repeat(64), kind, ...more }], back: [] });
+        const ofKind = {
+            words: { front: 'In words' }, illustrated: { front: 'With a picture beside it', media: on('image') },
+            photo: { front: '', media: on('image', { prompt: true }), photo_uuid: randomUUID() }, covered: { front: 'The bicycle', media: on('image'), covers: JSON.stringify({ v: 1, ask: 1, hide: 'all', shapes: [] }), cover_set: 's' }, sound: { front: '', media: on('sound') },
+        };
+        const met = { state: 2, stability: 3, difficulty: 5, review_count: 2, last_reviewed: isoAgo(4 * DAY), next_review: isoAgo(DAY) };
+        const due = Object.values(ofKind).map(c => insert('flashcards', { node_id, back: 'back', ...c, ...met })), unseen = Object.values(ofKind).map(c => insert('flashcards', { node_id, back: 'back', ...c, ...(c.photo_uuid && { photo_uuid: randomUUID() }) }));
+        const p = await holding(shown);
+        /** The cards each place asks, and the number each place says. */
+        const asks = async (ask) => {
+            const get = async (path) => (await ask('GET', path)).body;
+            const [all, own, queue, deck, dashboard, courses, stream] = await Promise.all(['/api/flashcards/due', `/api/projects/${shown.id}/flashcards/due`, `/api/projects/${shown.id}/deck/queue`, `/api/projects/${shown.id}/deck`, `/api/projects/${shown.id}/study-dashboard`, '/api/projects', `/api/feed?projectId=${shown.id}&limit=50`].map(get));
+            const ids = (cards) => cards.map(c => c.id).sort((a, b) => a - b).join();
+            return {
+                sessions: [all, own, queue.cards].map(ids), stream: ids(stream.items.filter(i => i.card).map(i => i.card)),
+                due: [deck.dueReviews, dashboard.flashcardSummary?.dueCount, courses.find(c => c.id === shown.id).due_flashcard_count], fresh: deck.newAvailable, cards: [deck.totals.cards, deck.askable], behind: deck.behind,
+            };
+        };
+        const [there, here] = [await asks(onServer), await asks(p.ask)], inWords = [...due.slice(0, 2), ...unseen.slice(0, 2)].join();
+        check('the computer asks every card, with its picture or sound', there.sessions.every(s => s === [...due, ...unseen].join()) && there.due.every(n => n === 5) && there.fresh === 5, JSON.stringify(there));
+        check('a phone asks those with words on their front, in a session and in the stream', here.sessions.every(s => s === inWords) && here.stream === inWords, JSON.stringify([here, inWords]));
+        check('...and says that many are due, and that many new', here.due.every(n => n === 2) && here.fresh === 2 && here.behind === 6 && there.behind === 0, JSON.stringify(here));
+        check('...of a course with as many cards as ever, and how many of them it can ask', here.cards.join() === '10,4' && there.cards.join() === '10,10', JSON.stringify([here.cards, there.cards]));
+        await p.close();
+        const withFiles = await phoneWith([(await download(shown.id)).text], undefined, ['c'.repeat(64)]), has = await asks(withFiles.ask);
+        check('a phone that has their files asks every card, as the computer does', JSON.stringify(has) === JSON.stringify(there), JSON.stringify(has));
+        await withFiles.close();
+        // What waits is shared out over days: the picture cards, owed the longest, take no part of a day's share there.
+        db.prepare('DELETE FROM flashcards').run();
+        const owes = (front, days) => insert('flashcards', { node_id, front, back: 'back', media: front ? null : on('sound'), ...met, next_review: isoAgo(days * DAY) });
+        for (let i = 0; i < 3; i++) owes('', 20 + i);
+        const inTurn = [owes('First', 9), owes('Second', 8), owes('Third', 7)];
+        setSetting('catch_up', JSON.stringify({ gap: day(-9), from: day(0), perDay: 2 }));
+        const plan = await holding(shown), share = await asks(plan.ask);
+        const ahead = (await plan.ask('GET', `/api/projects/${shown.id}/deck`)).body.forecast.days;
+        check('while catching up, a phone gives a day its share of the cards it can ask', share.sessions.every(s => s === inTurn.slice(0, 2).join()) && share.stream === inTurn.slice(0, 2).join() && share.due.every(n => n === 2), JSON.stringify(share));
+        check('...and foresees no others', ahead[0] === 2 && ahead.reduce((a, b) => a + b, 0) === 3, JSON.stringify(ahead));
+        await plan.close();
+        setSetting('catch_up', '');
+        db.prepare("DELETE FROM flashcards WHERE front <> ''").run();
+        // A line before its words is still words.
+        const worded = ['\n', '\u00a0'].map(blank => insert('flashcards', { node_id, front: `${blank}Word`, back: 'back', ...met }));
+        const odd = await holding(shown), both = await asks(odd.ask);
+        check('a front that begins with an empty line or a wide space is asked and counted', both.sessions.every(s => s === worded.join()) && both.due.every(n => n === 2), JSON.stringify(both));
+        await odd.close(); db.prepare('UPDATE flashcards SET next_review = ?').run(isoAgo(-7 * DAY));
+        const later = await holding(shown), topicSays = (await later.ask('GET', `/api/feed?nodeId=${node_id}&limit=50`)).body.topicCards;
+        check('a card with a picture or a sound that is due another day does not wait for the computer', (await asks(later.ask)).behind === 0 && topicSays?.total === 2 && !topicSays.behind, JSON.stringify(topicSays));
+        await later.close(); db.prepare('UPDATE flashcards SET next_review = ?').run(isoAgo(DAY));
+        db.prepare('DELETE FROM flashcards WHERE id IN (?, ?)').run(...worded);
+        db.prepare("UPDATE nodes SET status = 'completed' WHERE id = ?").run(node_id);
+        const bare = await holding(shown), said = await noticesOf(bare.ask, `&projectId=${shown.id}`);
+        check('with only sounds left to ask, a phone says what they wait for', said.length === 1 && said[0] === 'Cards that ask with a picture or a sound wait for your computer.', JSON.stringify(said));
+        await bare.close();
+        db.prepare('DELETE FROM projects WHERE id = ?').run(shown.id);
     }
 
     // ========================================================================

@@ -32,7 +32,7 @@
 // photo's id; no address a model wrote is ever fetched or shown.
 
 import db from './database.js';
-import { AI_PROMPTS, aiProvenance, getAISettings, transcribeImageToText, visionAvailability } from './ai.js';
+import { AI_PROMPTS, aiMayWork, aiProvenance, getAISettings, transcribeImageToText, visionAvailability } from './ai.js';
 import { firstChoice } from './aiJobs.js';
 import { parseCreationJson } from './agentic.js';
 import { structureCall } from './creationCalls.js';
@@ -60,14 +60,14 @@ const stmt = statementCache();
 
 export const PHOTO_SETTING = 'creation_find_photos';
 export const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
-const API_HOST = 'commons.wikimedia.org';
+export const API_HOST = 'commons.wikimedia.org';
 /** The longest source address a course file may carry (curriculumSchema.js `httpsUrl`). */
-const SOURCE_MAX = 600;
+export const SOURCE_MAX = 600;
 /**
  * Where the archive serves a file: the upload host or the thumbnail host;
  * either may answer or redirect.
  */
-const FILE_HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
+export const FILE_HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
 /** One of the thumbnail widths Wikimedia keeps rendered; any other width is
  *  a new rendering on their servers and is answered 429. */
 export const PHOTO_WIDTH = 960;
@@ -177,7 +177,7 @@ export function authorOf(meta) {
     return /^(undefined|null|nan)?$/i.test(name) ? null : name;
 }
 
-const httpsOn = (raw, hosts) => {
+export const httpsOn = (raw, hosts) => {
     try {
         const u = new URL(String(raw).replace(/^\/\//, 'https://'));
         // `host`, not `hostname`: an address with a port of its own is not
@@ -277,8 +277,11 @@ export function setPhotoFetchForTest(fn, { gapMs = 0 } = {}) {
     waitFor = fn ? (() => Promise.resolve()) : waitFor;
 }
 
+/** The search's own "I am full", which it gives to one search and not to the next. */
+const SEARCH_FULL = 'cirrussearch-too-busy-error';
 class ArchiveBusy extends Error {
-    constructor(msg) { super(msg); this.name = 'ArchiveBusy'; }
+    /** @param {string} msg @param {boolean} [searchFull] only the search is full, not the archive */
+    constructor(msg, searchFull = false) { super(msg); this.name = 'ArchiveBusy'; this.searchFull = searchFull; }
 }
 class ArchiveOff extends Error {
     constructor() { super('web search was turned off'); this.name = 'ArchiveOff'; }
@@ -312,9 +315,12 @@ const onArchive = (next) => next.protocol === 'https:' && !next.username && !nex
  * the request's turn comes, not when it is queued, and again before each
  * connection (after the name lookup, and at a redirect): a permission taken back
  * by then sends nothing more (`ArchiveOff`). `patient: false` stops at the first
- * "slow down", for a caller with another way to ask.
+ * "slow down", for a caller with another way to ask; `patient: 'archive'` only
+ * where the search alone is full.
+ * @param {string} url
+ * @param {{ signal?: AbortSignal, read: string, stats: any, maxBytes?: number, mayAsk?: () => boolean, patient?: boolean | string, lane?: (task: () => Promise<any>) => Promise<any> }} how
  */
-async function archiveRequest(url, { signal, read, stats, mayAsk, patient = true, lane = queue }) {
+export async function archiveRequest(url, { signal, read, stats, maxBytes = PHOTO_BYTES, mayAsk, patient = true, lane = queue }) {
     const attempts = patient ? 2 : 1;
     for (let attempt = 0; attempt < attempts; attempt++) {
         // Stopped already: take no place in the queue, which would hold the next job up.
@@ -326,7 +332,7 @@ async function archiveRequest(url, { signal, read, stats, mayAsk, patient = true
             let connected = false;
             const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
             const res = await fetchImpl(url, {
-                headers: { 'User-Agent': commonsUserAgent(), 'Api-User-Agent': commonsUserAgent(), Accept: read === 'json' ? 'application/json' : 'image/*' },
+                headers: { 'User-Agent': commonsUserAgent(), 'Api-User-Agent': commonsUserAgent(), Accept: read === 'json' ? 'application/json' : read === 'audio' ? 'audio/*' : 'image/*' },
                 allowRedirect: onArchive,
                 beforeConnect: () => {
                     if (mayAsk && !mayAsk()) {
@@ -349,24 +355,25 @@ async function archiveRequest(url, { signal, read, stats, mayAsk, patient = true
             if (read === 'json') {
                 const json = await readCappedJson(res, API_BODY_BYTES);
                 // The search has a queue of its own and says so with a 200 when it is full.
-                if (json?.error?.code === 'maxlag' || json?.error?.code === 'cirrussearch-too-busy-error') return { busy: retryAfter, status: json.error.code };
-                if (json?.error) throw new Error(`the photo archive refused the search (${plainText(json.error.code, 40)})`);
+                if (json?.error?.code === 'maxlag' || json?.error?.code === SEARCH_FULL) return { busy: retryAfter, status: json.error.code };
+                if (json?.error) throw Object.assign(new Error(`the photo archive refused the search (${plainText(json.error.code, 40)})`), { refused: true });
                 return { json };
             }
             const len = Number(res.headers.get('content-length'));
-            if (len > PHOTO_BYTES) {
+            if (len > maxBytes) {
                 await res.body?.cancel?.().catch(() => { });
-                throw new Error('the photo is larger than the app keeps');
+                throw new Error('the file is larger than the app keeps');
             }
             // Bounded while it streams: a body with no length is cut off at
             // the cap instead of being read whole first.
-            const buf = Buffer.from(await boundedResponse(res, { bodyBytes: PHOTO_BYTES }).arrayBuffer());
-            if (buf.length > PHOTO_BYTES) throw new Error('the photo is larger than the app keeps');
+            const buf = Buffer.from(await boundedResponse(res, { bodyBytes: maxBytes }).arrayBuffer());
+            if (buf.length > maxBytes) throw new Error('the file is larger than the app keeps');
             return { buf };
         }));
         if (!out.busy) return out;
         stats.waited++;
-        if (attempt === attempts - 1) throw new ArchiveBusy(`the photo archive asked to slow down (${out.status})`);
+        const searchFull = out.status === SEARCH_FULL;
+        if (attempt === attempts - 1 || (searchFull && patient === 'archive')) throw new ArchiveBusy(`the photo archive asked to slow down (${out.status})`, searchFull);
         await waitFor(out.busy * 1000, signal);
     }
     throw new ArchiveBusy('the photo archive asked to slow down');
@@ -492,15 +499,16 @@ export async function planPhotos(project, topics, { signal, answered, known = []
     return out.map(t => ({ ...t, examples: t.examples.filter(e => e.answer) })).filter(t => t.examples.length);
 }
 
-/** For each example, the candidates the model picked, best first, by number. */
+/** For each example, the candidates the model picked, best first, by number; null when its answer cannot be read. */
 export async function choosePhotos(topicTitle, examples, { signal, answered } = {}) {
     const prompt = AI_PROMPTS.photo_choice(topicTitle, examples.map(e => ({
         subject: e.subject, shows: e.shows, candidates: e.candidates.map(c => ({ label: candidateLabel(c) })),
     })));
     const raw = await structureCall(prompt, { signal, label: 'photo choice', answered, callId: 'photos.choose' });
     const parsed = parseCreationJson(raw);
+    if (!Array.isArray(parsed?.picks)) return null;
     const picks = examples.map(() => []);
-    for (const p of Array.isArray(parsed?.picks) ? parsed.picks : []) {
+    for (const p of parsed.picks) {
         const e = Number(p?.example);
         if (!Number.isInteger(e) || e < 1 || e > examples.length) continue;
         for (const c of Array.isArray(p.candidates) ? p.candidates : []) {
@@ -530,19 +538,21 @@ const failuresOf = (r) => { const f = markFailures.get(r.id); return f?.hash ===
  *  catalogue entry alone ('listed') never sends this many photos to a billed
  *  model. The marks pass after the search takes 'listed' as well, on at most
  *  MAX_MARKED photos (server/photoMarks.js). A model that only might see would
- *  also invent what it was shown. `signal`: the run asking. */
-async function visionReady({ signal = null } = {}) {
+ *  also invent what it was shown. `listed`: for a run the learner started
+ *  themselves (a deck they asked for), which takes the catalogue's word.
+ *  `signal`: the run asking. */
+async function visionReady({ signal = null, listed = false } = {}) {
     try {
         const head = firstChoice('vision');
         if (!head?.enabled || !head.model) return false;
         const cap = await visionAvailability(head.model, head, { signal });
-        return cap === 'yes';
+        return cap === 'yes' || (listed && cap === 'listed');
     } catch { return false; }
 }
 
 /** Does the photo show the example? `{ ok, by }`; a failed look is `ok: null`
  *  (unchecked, kept as the archive and the picker chose it). */
-async function lookAtPhoto(buf, mime, row, { signal, drawing = false }) {
+async function lookAtPhoto(buf, mime, row, { signal, drawing = false, listed = false }) {
     const answered = {};
     try {
         const what = `${cleanLine(row.subject, 160)}${row.shows ? `, showing ${cleanLine(row.shows, 240)}` : ''}`;
@@ -558,7 +568,7 @@ async function lookAtPhoto(buf, mime, row, { signal, drawing = false }) {
                 + 'when the subject is itself a drawing, painting or other artwork, a clear picture of that work is a "yes"; '
                 + 'when it is a sign or symbol, a clear photo where it can be read is a "yes". '
                 + 'Output ONLY a JSON object: {"ok": true} or {"ok": false}.';
-        const text = await transcribeImageToText(buf, { prompt, mime, timeout: 60_000, signal, answered, seenOnly: true, callId: 'photos.look' });
+        const text = await transcribeImageToText(buf, { prompt, mime, timeout: 60_000, signal, answered, seenOnly: listed ? 'listed' : true, callId: 'photos.look' });
         const m = String(text || '').match(/"ok"\s*:\s*(true|false)/i);
         if (!m) return { ok: null, by: null };
         return { ok: m[1].toLowerCase() === 'true', by: aiProvenance({ job: 'vision', answered }) };
@@ -574,21 +584,33 @@ const fileNameFor = (candidate, ext) => {
     return `${base}.${ext}`;
 };
 
-function keepPhoto(projectId, row, candidate, buf, type, checkedBy) {
+/**
+ * Store a photo in the library under the words that say what it shows (`alt`),
+ * with the model that wrote them named. Returns its hash and file name.
+ * @param {number} projectId @param {{ candidate: any, buf: Buffer, type: { mime: string, ext: string } }} photo
+ * @param {{ alt: string, generatedBy?: string | null }} words
+ */
+export function storePhoto(projectId, { candidate, buf, type }, { alt, generatedBy = null }) {
     const { hash, size } = keepFile('media', buf);
+    const name = fileNameFor(candidate, type.ext);
     stmt(`INSERT OR IGNORE INTO media_files (project_id, hash, filename, mime, kind, size)
-        VALUES (?, ?, ?, ?, 'image', ?)`).run(projectId, hash, fileNameFor(candidate, type.ext), type.mime, size);
+        VALUES (?, ?, ?, ?, 'image', ?)`).run(projectId, hash, name, type.mime, size);
+    // The file carries the course's words for it (the same text the screen
+    // uses as its alt), so a screen reader has it and the describe-pictures
+    // sweep does not send the photo to a model as an undescribed card picture.
+    stmt(`UPDATE media_files SET description = ?, described_by = 'author', generated_by = ?
+        WHERE project_id = ? AND hash = ? AND (description IS NULL OR description = '')`).run(alt.slice(0, 1000), generatedBy, projectId, hash);
+    return { hash, name };
+}
+
+function keepPhoto(projectId, row, candidate, buf, type, checkedBy) {
+    const { hash } = storePhoto(projectId, { candidate, buf, type }, {
+        alt: row.shows ? `${row.subject}. ${row.shows}` : row.subject, generatedBy: row.generated_by ?? null,
+    });
     stmt(`UPDATE node_photos SET status = 'found', hash = ?, width = ?, height = ?, file_title = ?,
             author = ?, licence = ?, licence_url = ?, source_url = ?, checked_by = ?, marks = NULL, marked_by = NULL
         WHERE id = ?`).run(hash, candidate.width, candidate.height, candidate.title, candidate.author,
         candidate.licence.name, candidate.licence.url, candidate.source, checkedBy, row.id);
-    // The file carries the course's words for it (the same text the screen
-    // uses as its alt), so a screen reader has it and the describe-pictures
-    // sweep does not send the photo to a model as an undescribed card picture.
-    const alt = (row.shows ? `${row.subject}. ${row.shows}` : row.subject).slice(0, 1000);
-    // The model that wrote it is named, as on every AI-written row.
-    stmt(`UPDATE media_files SET description = ?, described_by = 'author', generated_by = ?
-        WHERE project_id = ? AND hash = ? AND (description IS NULL OR description = '')`).run(alt, row.generated_by ?? null, projectId, hash);
 }
 
 const rowsOf = (nodeId) => stmt('SELECT * FROM node_photos WHERE node_id = ? ORDER BY position, id').all(nodeId);
@@ -670,70 +692,171 @@ export function topicsInOrder(projectId) {
     `).all(projectId);
 }
 
+/**
+ * The first of an example's picked candidates that can be kept: not used yet,
+ * downloaded, and not refused by the look where a model sees images. Null when
+ * none is left. `used`: the file titles and hashes taken already.
+ */
+async function firstGoodPhoto({ about, candidates, picks }, run, used) {
+    for (const k of picks) {
+        const candidate = candidates[k];
+        if (used.files.has(candidate.title)) continue;
+        let photo;
+        try { photo = await downloadPhoto(candidate, run); }
+        catch (err) { if (err instanceof ArchiveBusy || err?.name === 'AbortError') throw err; run.stats.failed++; continue; }
+        const hash = sha256(photo.buf);
+        if (used.hashes.has(hash)) continue;
+        let checkedBy = null;
+        if (run.vision && run.stats.looked < (run.maxLooks ?? MAX_VISION_CHECKS)) {
+            run.stats.looked++;
+            const look = await inVisionTurn(run.signal, () => lookAtPhoto(photo.buf, photo.type.mime, about, { signal: run.signal, drawing: candidate.drawing, listed: run.listed }));
+            if (look.ok === false) { run.stats.refusedByLook++; continue; }
+            if (look.ok === true) checkedBy = look.by;
+        }
+        used.hashes.add(hash);
+        used.files.add(candidate.title);
+        return { candidate, ...photo, checkedBy };
+    }
+    return null;
+}
+
+/**
+ * One search, asked another way each time the archive says its search is full:
+ * by the words alone, then by the start of a file's name. `byTitle`: only that
+ * last way answered, so nothing found is no proof that there is nothing.
+ */
+async function searchAnyWay(search, run) {
+    for (const how of [{}, { byText: true }]) {
+        try { return { candidates: await searchCommons(search, { ...run, ...how, patient: 'archive' }), byTitle: false }; }
+        catch (err) { if (!(err instanceof ArchiveBusy && err.searchFull)) throw err; }
+    }
+    const candidates = await searchCommons(search, { ...run, titles: true, patient: 'archive' });
+    if (!candidates.length) throw new ArchiveBusy(`the photo archive asked to slow down (${SEARCH_FULL})`, true);
+    return { candidates, byTitle: true };
+}
+
+/**
+ * Search the archive for each example; `failed` counts searches with no answer.
+ * `run.eachAlone`: a search the archive was too full for costs that example only.
+ */
+async function searchEach(examples, run) {
+    let failed = 0;
+    let error = null;
+    for (const e of examples) {
+        e.candidates = [];
+        e.picks = [];
+        try { Object.assign(e, await searchAnyWay(e.search, run)); }
+        catch (err) {
+            if ((err instanceof ArchiveBusy && !(run.eachAlone && err.searchFull)) || err?.name === 'AbortError') throw err;
+            e.failed = true;
+            failed++;
+            error = err;
+        }
+    }
+    return { failed, error };
+}
+
+/** Have the model pick among what was found, into each example's `picks`. */
+async function pickFor(title, examples, run) {
+    const withCandidates = examples.filter(e => e.candidates.length);
+    if (!withCandidates.length) return;
+    const chosen = await choosePhotos(title, withCandidates, { signal: run.signal });
+    // An answer nobody can read picked nothing: a deck asks again, a course goes on without.
+    withCandidates.forEach((e, i) => { e.picks = chosen?.[i] ?? []; if (!chosen && run.eachAlone) e.failed = true; });
+}
+
 /** Search, pick, look and keep, for one topic's pending examples. */
 async function findForTopic(projectId, node, run) {
     const rows = rowsOf(node.id).filter(r => r.status === 'pending');
     if (!rows.length) return;
-    const examples = [];
-    let searchesFailed = 0;
-    let searchError = null;
-    for (const r of rows) {
-        let candidates = [];
-        try { candidates = await searchCommons(r.search || r.subject, run); }
-        catch (err) {
-            if (err instanceof ArchiveBusy || err?.name === 'AbortError') throw err;
-            searchesFailed++;
-            searchError = err;
-        }
-        examples.push({ row: r, subject: r.subject, shows: r.shows, candidates });
-    }
+    const examples = rows.map(r => ({ row: r, about: r, subject: r.subject, shows: r.shows, search: r.search || r.subject }));
+    const searched = await searchEach(examples, run);
     // Not one search reached the archive (offline, the archive failing): the
     // topic failed, which the run counts, so a run where every topic did ends
     // failed instead of saying no photo fit.
-    if (searchesFailed === rows.length) throw searchError;
-    run.stats.failed += searchesFailed;
-    const withCandidates = examples.filter(e => e.candidates.length);
-    let picks = examples.map(() => []);
-    if (withCandidates.length) {
-        const chosen = await choosePhotos(node.title, withCandidates, { signal: run.signal });
-        withCandidates.forEach((e, i) => { picks[examples.indexOf(e)] = chosen[i]; });
-    }
+    if (searched.failed === rows.length) throw searched.error;
+    run.stats.failed += searched.failed;
+    await pickFor(node.title, examples, run);
     // One picture is kept once in a course: practice and cards ask it once,
     // so a second copy under another topic would only take an example's place.
     const inCourse = stmt(`SELECT p.hash, p.file_title FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
         WHERE n.project_id = ? AND p.hash IS NOT NULL`).all(projectId);
-    const usedHashes = new Set(inCourse.map(r => r.hash));
-    const usedFiles = new Set(inCourse.map(r => r.file_title).filter(Boolean));
-    for (let i = 0; i < examples.length; i++) {
-        const { row, candidates } = examples[i];
-        let kept = false;
-        for (const k of picks[i]) {
-            const candidate = candidates[k];
-            if (usedFiles.has(candidate.title)) continue;
-            let photo;
-            try { photo = await downloadPhoto(candidate, run); }
-            catch (err) { if (err instanceof ArchiveBusy || err?.name === 'AbortError') throw err; run.stats.failed++; continue; }
-            if (usedHashes.has(sha256(photo.buf))) continue;
-            let checkedBy = null;
-            if (run.vision && run.stats.looked < MAX_VISION_CHECKS) {
-                run.stats.looked++;
-                const look = await inVisionTurn(run.signal, () => lookAtPhoto(photo.buf, photo.type.mime, row, { signal: run.signal, drawing: candidate.drawing }));
-                if (look.ok === false) { run.stats.refusedByLook++; continue; }
-                if (look.ok === true) checkedBy = look.by;
-            }
-            keepPhoto(projectId, row, candidate, photo.buf, photo.type, checkedBy);
-            usedHashes.add(sha256(photo.buf));
-            usedFiles.add(candidate.title);
-            kept = true;
+    const used = { hashes: new Set(inCourse.map(r => r.hash)), files: new Set(inCourse.map(r => r.file_title).filter(Boolean)) };
+    let unsure = false;
+    for (const e of examples) {
+        const photo = await firstGoodPhoto(e, run, used);
+        if (!photo && e.byTitle) { unsure = true; continue; }
+        if (photo) {
+            keepPhoto(projectId, e.row, photo.candidate, photo.buf, photo.type, photo.checkedBy);
             run.stats.found++;
-            break;
-        }
-        if (!kept) {
-            stmt(`UPDATE node_photos SET status = 'none' WHERE id = ? AND status = 'pending'`).run(row.id);
+        } else {
+            stmt(`UPDATE node_photos SET status = 'none' WHERE id = ? AND status = 'pending'`).run(e.row.id);
             run.stats.none++;
         }
     }
+    // Looked up by file name alone: that nothing fits is not known, so the run ends as the archive being busy.
+    if (unsure) throw new ArchiveBusy(`the photo archive asked to slow down (${SEARCH_FULL})`, true);
 }
+
+const folded = (s) => String(s ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+const wordsOf = (s) => folded(s).match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * Does the archive itself say the photo shows this? True when its title,
+ * description or categories hold every word of one of the `names`.
+ */
+export function archiveNames(candidate, names) {
+    const said = ` ${wordsOf([candidate.title.replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, ''), candidate.description, ...candidate.categories].join(' ')).join(' ')} `;
+    // A script written without spaces has no word edges to hold on to.
+    const holds = (w) => (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(w) ? said.includes(w) : said.includes(` ${w} `));
+    return names.some(n => { const w = wordsOf(n); return w.length > 0 && w.every(holds); });
+}
+
+/** @typedef {{ candidate: NonNullable<ReturnType<typeof candidateOf>>, buf: Buffer, type: { mime: string, ext: string }, checkedBy: string | null }} FoundPhoto */
+
+/**
+ * One photo for each thing on a deck's cards, or none (server/deckSubject.js).
+ * `things` are `{ name, search }`; `used` the file titles, source pages and
+ * hashes the deck has. A photo is taken only when the archive's own words name
+ * the thing, the model picked it among the results, and the vision model, where
+ * one is known to see, did not refuse it. Resolves with one entry per thing:
+ * `{ photo }`, `{ none: true }` or `{ failed: true }` (not asked, or no answer),
+ * and `down` when the archive asked to slow down or cannot be reached.
+ * @param {string} title @param {{ name: string, search?: string }[]} things
+ * @param {{ hashes: Set<string>, files: Set<string>, sources: Set<string> }} used @param {{ signal?: AbortSignal }} [how]
+ * @returns {Promise<{ out: { photo?: FoundPhoto, none?: boolean, failed?: boolean }[], down: boolean, error?: any, stats: object }>}
+ */
+export async function photosForThings(title, things, used, { signal } = {}) {
+    const run = { signal, stats: { requests: 0, waited: 0, failed: 0, looked: 0, refusedByLook: 0 }, vision: await visionReady({ signal, listed: true }), listed: true, maxLooks: Infinity, eachAlone: true };
+    const out = things.map(() => ({ failed: true }));
+    const examples = things.map(t => {
+        const both = t.search && folded(t.search) !== folded(t.name) ? `${t.name} (${t.search})` : t.name;
+        return { names: [t.name, t.search].filter(Boolean), about: { subject: both }, subject: both, search: t.search || t.name };
+    });
+    try {
+        const { failed, error } = await searchEach(examples, run);
+        // A search it refuses is about that thing; any other failure of every search is the archive's.
+        if (failed === examples.length && !error?.refused) return { out, down: true, error, stats: run.stats };
+        for (const e of examples) e.candidates = e.candidates.filter(c => !used.files.has(c.title) && !used.sources.has(c.source) && archiveNames(c, e.names));
+        await pickFor(title, examples, run);
+        for (const [i, e] of examples.entries()) {
+            if (e.failed) continue;
+            const before = run.stats.failed;
+            const photo = await firstGoodPhoto(e, run, used);
+            // A download that failed, or a search by title only, is no verdict on the thing: asked again.
+            out[i] = photo ? { photo } : run.stats.failed > before || e.byTitle ? { failed: true } : { none: true };
+        }
+    } catch (err) {
+        if (!(err instanceof ArchiveBusy)) throw err;
+        return { out, down: true, error: err, stats: run.stats };
+    }
+    return { out, down: false, stats: run.stats };
+}
+
+/** Who made a kept photo, as a card or a page prints it. */
+export const creditOf = (candidate) => ({
+    author: candidate.author ?? null, licence: candidate.licence.name, licenceUrl: candidate.licence.url ?? null, sourceUrl: candidate.source,
+});
 
 /**
  * Find photos for a course (`nodeIds` null) or again for some of its topics.
@@ -991,7 +1114,7 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
  */
 export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin } = {}) {
     projectId = Number(projectId);
-    if (!getAISettings().enabled) return { started: false, reason: 'ai_off' };
+    if (!getAISettings().enabled || !aiMayWork()) return { started: false, reason: 'ai_off' };
     // Asked again, so what the last search said is over, even if this one is stopped before it starts.
     for (const id of nodeIds ?? []) noRoomFor.delete(Number(id));
     const current = running.get(projectId);

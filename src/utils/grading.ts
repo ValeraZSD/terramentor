@@ -5,6 +5,7 @@ import {
     formatOf, parseSequence, parseNumber, defaultTolerance, normalizeTyped, acceptedAnswers, spellingSlipOf,
     readPieces, arrangementsOf, foldPiece, formTested,
 } from '../components/answer/formats';
+import { markedNumber } from '../../server/typedNumber.js';
 import { testsToGradeBy, runnableLanguage } from '../runner/languages';
 import { runVerdict } from '../runner/verdict';
 import { loadRunner } from '../runner/load';
@@ -39,6 +40,10 @@ export interface GradedAnswer {
     /** Explain was pressed on the question before this answer
      *  (`useExplainHelp`): shown and marked as usual, recorded as no evidence. */
     helped?: boolean;
+    /** With `fallback`: only the learner's yes to the model is missing
+     *  (src/modelPermission.ts). The server's sentence, to show in place of
+     *  "could not be reached". */
+    refusal?: string;
 }
 
 /** Can this code question be graded by running it here, in the browser? */
@@ -114,8 +119,8 @@ export function gradeLocally(
         return !!forgiveSpelling && spellingSlipOf(question, answer) !== null;
     }
     if (question.type === 'numeric') {
-        const given = parseNumber(answer);
         const key = parseNumber(question.correct_answer);
+        const given = markedNumber(answer, question.correct_answer, key);
         if (given === null || key === null) return false;
         const stated = Number(question.tolerance);
         const tol = Number.isFinite(stated) && stated >= 0 ? stated : defaultTolerance(question.correct_answer);
@@ -194,7 +199,8 @@ export async function gradeAnswer(
         // only when the task is about them, which a bare comparison cannot
         // tell: the server's fallback leaves both out the same way.
         const same = form ? normalizeTyped(answer) === normalizeTyped(question.correct_answer) : norm(answer) === norm(question.correct_answer);
-        return { correct: same, answer, gradedBy: 'fallback', explanation: question.explanation };
+        const refused = (err as { data?: { modelPermission?: boolean } } | null)?.data?.modelPermission === true;
+        return { correct: same, answer, gradedBy: 'fallback', explanation: question.explanation, ...(refused ? { refusal: (err as Error).message } : {}) };
     }
 }
 

@@ -17,8 +17,7 @@ import { useAICreationContext } from './aiCreationContext';
 import Modal from './Modal';
 import ExportProjectModal from './ExportProjectModal';
 import TaskFailure from './TaskFailure';
-import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, BookPlus, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
-import { MaterialPassPanel } from './ExternalAuthoring';
+import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
 import ProjectFormFields from './ProjectFormFields';
 import LeftOutParts, { leftOutOf } from './creation/LeftOutParts';
 import { Button, IconButton } from './ui/Button';
@@ -37,8 +36,9 @@ import { isWrittenInPhases } from '../utils/tree';
 import { continueCreationForProject } from './creation/creationRuns';
 import { sourceOf } from './projects/madeFrom';
 import { changedOf } from '../utils/changedOf';
-import { api } from '../api';
+import { api, withModel } from '../api';
 import { useNumberFormat } from '../hooks/useNumberFormat';
+import { percent } from '../utils/percent';
 
 /** `away`: it is not on this device, and the computer cannot be reached. A dialog open on it stays, with what was typed. */
 export default function ProjectCard({ project, away = false }: { project: Project; away?: boolean }) {
@@ -88,7 +88,6 @@ export default function ProjectCard({ project, away = false }: { project: Projec
     if (away && showMenu) setShowMenu(false);
     const [showEdit, setShowEdit] = useState(false);
     const [showExport, setShowExport] = useState(false);
-    const [showMaterial, setShowMaterial] = useState(false);
     const [editName, setEditName] = useState(project.name);
     const [editDescription, setEditDescription] = useState(project.description);
     const [editColor, setEditColor] = useState(project.color);
@@ -156,12 +155,6 @@ export default function ProjectCard({ project, away = false }: { project: Projec
         setShowMenu(false);
     };
 
-    const handleAddMaterial = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        setShowMaterial(true);
-        setShowMenu(false);
-    };
-
     const handleSummary = (e: React.MouseEvent) => {
         e.stopPropagation();
         setShowMenu(false);
@@ -188,7 +181,7 @@ export default function ProjectCard({ project, away = false }: { project: Projec
     // A course whose topics could not be written: the same call again, on the
     // input it was started with (the server kept it).
     const retry = async () => {
-        if (stoppedEmpty) { continueCreationForProject(project.id, project.name, project.color); return; }
+        if (stoppedEmpty) { withModel(() => continueCreationForProject(project.id, project.name, project.color)); return; }
         setRetrying(true);
         try {
             await api.retryShortCourse(project.id);
@@ -241,24 +234,18 @@ export default function ProjectCard({ project, away = false }: { project: Projec
                 <MenuItem disabled={down} onSelect={handleEdit} icon={<Edit2 className="w-4 h-4" />}>
                     {t("Edit")}
                 </MenuItem>
-                <MenuItem disabled={down} onSelect={handleExport} icon={<Upload className="w-4 h-4" />}>
-                    {t("Export")}
-                </MenuItem>
-                {!unwritten && download.item}
                 {/* Nothing to plan before its topics are written. */}
                 {!unwritten && (
                     <MenuItem disabled={down} onSelect={handlePlan} icon={<CalendarDays className="w-4 h-4" />}>
                         {hasWindow ? t("Open plan") : t("Set dates")}
                     </MenuItem>
                 )}
-                {/* A deck has no phases and no topics to write readings for:
-                    its material is its cards. Nor has a course whose topics
-                    are not written. */}
-                {!isDeck && !unwritten && (
-                    <MenuItem disabled={down} onSelect={handleAddMaterial} icon={<BookPlus className="w-4 h-4" />}>
-                        {t("Add material")}
-                    </MenuItem>
-                )}
+                {/* No "Add material": the menu manages the course, and its content
+                    is added inside it (the Dashboard's "Add teaching material"). */}
+                <MenuItem disabled={down} onSelect={handleExport} icon={<Upload className="w-4 h-4" />}>
+                    {t("Export")}
+                </MenuItem>
+                {!unwritten && download.item}
                 {/* The finished-project screen shows itself once, the moment
                     the last item is done. This is how it is reached afterwards. */}
                 {(progress >= 100 || status === 'completed') && (
@@ -385,7 +372,7 @@ export default function ProjectCard({ project, away = false }: { project: Projec
                 <ProgressBar decorative value={progress} max={100} size="sm" tone={progress >= 100 ? 'success' : 'accent'} className="flex-1 min-w-8" />
                 {/* A floor of four digits' width, end-aligned: "7%" beside "40%"
                     otherwise ended one card's bar a digit later than the next. */}
-                <span data-row="percent" className="shrink-0 min-w-[4.5ch] text-end text-sm tabular-nums text-slate-600 dark:text-slate-300">{t("{{pct}}%", { pct: num(progress) })}</span>
+                <span data-row="percent" className="shrink-0 min-w-[4.5ch] text-end text-sm tabular-nums text-slate-600 dark:text-slate-300">{percent(progress)}</span>
                 {/* Outlined, not filled: one filled button per card in the course's
                     colour made a grid of many loud hues whose colour said nothing
                     (a red one read as danger, navy as disabled). The colour stays
@@ -434,18 +421,9 @@ export default function ProjectCard({ project, away = false }: { project: Projec
                         namePlaceholder={project.name}
                         descriptionPlaceholder={project.description || t("No description")}
                         nameAutoFocus={true}
-                        underDescription={<LeftOutParts titles={leftOutOf(project.left_out)} />}
+                        underDescription={<LeftOutParts titles={leftOutOf(project.left_out)} projectId={project.id} />}
                     />
                 </div>
-            </Modal>
-
-            <Modal
-                isOpen={showMaterial}
-                onClose={() => setShowMaterial(false)}
-                title={t("Add material — {{name}}", { name: project.name })}
-                maxWidth="max-w-xl"
-            >
-                <MaterialPassPanel projectId={project.id} />
             </Modal>
 
             {showWhy && why && <TaskFailure failure={why} onClose={() => setShowWhy(false)} onRetry={down ? undefined : () => { setShowWhy(false); void retry(); }} />}

@@ -486,7 +486,8 @@ await require('esbuild').build({
             import { placeCiteMarks, pieceCitations } from '../src/utils/citeMarks';
             import * as passage from '../src/utils/passageText';
             import * as selection from '../src/utils/lessonSelection';
-            globalThis.__m = { placeCiteMarks, pieceCitations, ...passage, selection };
+            import * as reach from '../src/utils/serverReach';
+            globalThis.__m = { placeCiteMarks, pieceCitations, ...passage, selection, reach };
             globalThis.__act = React.act;
             globalThis.__mount = (props, Drawn = props.card ? LessonCard : Markdown) => {
                 const host = document.createElement('div');
@@ -774,6 +775,28 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     check('a changed file: it says so, shows the words the answer used, marks none', /has changed since/.test(ch.text) && /has changed since/.test(ch.described ?? '') && ch.quote === kept.text && ch.mark === null, ch.text.slice(0, 160));
     const gone = await says({ ...kept, doc: 'deleted-since' });
     check('a deleted file: it says so and still shows the words', /no longer in your library/.test(gone.text) && gone.quote === kept.text && gone.links.length === 0, gone.text.slice(0, 160));
+    {
+        const { __api: { openPassage }, __m: { reach } } = globalThis;
+        globalThis.__api.openPassage = async () => { throw new TypeError('Failed to fetch'); };
+        await act(async () => reach.noteSilence());
+        const off = await says(kept), bare = await says({ doc: label.uuid, from: 0, to: 9 });
+        check('the computer is gone: it says so and shows the words the answer kept', /can't be reached now\. The source said:/.test(off.text) && off.quote === kept.text && off.links.length === 0, off.text.slice(0, 160));
+        check('...and with no words kept, where the source is', /This source is on your computer/.test(bare.text) && bare.quote === null, bare.text.slice(0, 160));
+        const m = mount({ content: 'It is so.', citations: [{ ...kept, near: 'It is so.', entry: 0 }] }); await settle();
+        await press(m.host.querySelector('[data-cite] button'));
+        globalThis.__api.openPassage = openPassage;
+        await act(async () => reach.noteAnswered()); await settle();
+        check('...the computer is back: the open window reads the source', dialog()?.querySelector('mark')?.textContent === kept.text && !/can't be reached/.test(dialog().textContent), dialog()?.textContent.slice(0, 160));
+        await close();
+        // The computer is back before the request that began without it gives up.
+        let fail, asked = 0; globalThis.__api.openPassage = () => (asked++ ? Promise.reject(new TypeError('Failed to fetch')) : new Promise((_, no) => { fail = no; }));
+        await act(async () => reach.noteSilence());
+        await press(m.host.querySelector('[data-cite] button'));
+        await act(async () => reach.noteAnswered()); await act(async () => fail(new TypeError('Failed to fetch'))); await settle();
+        check('...also when the first request fails only then: asked once more, not for ever', asked === 2 && /Try again/.test(dialog()?.textContent), `${asked}; ${dialog()?.textContent.slice(0, 160)}`);
+        globalThis.__api.openPassage = openPassage;
+        await close(); m.unmount(); reach.resetServerReach();
+    }
     const v = await says({ doc: video.uuid, from: video.content.indexOf('Caffeine blocks'), to: 0, text: 'Caffeine blocks adenosine receptors.' });
     check('a video: "Watch from 2:15", at that second', /Watch from 2:15/.test(v.text) && v.links.some(h => /[?&]t=135s/.test(h)), JSON.stringify(v.links));
     const w = await says({ url: 'https://example.org/bones', text: 'An adult has 206 bones.' }, 'It is so.\n\n---\nSources: [Bones](https://example.org/bones)');

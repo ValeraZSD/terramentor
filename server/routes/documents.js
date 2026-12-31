@@ -16,7 +16,9 @@ import { extractText, isTruncated, MAX_TEXT_ONLY_BYTES } from '../extract.js';
 import { queueRecovery } from '../pdfRecovery.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { documentChunkIds, freeDocumentAssets } from '../documentAssets.js';
-import { claimStaged, discardStaged, keepsOriginal, persistDocument, stageFile, textOnlyRefusal } from '../stagedDocuments.js';
+import { applyReadings, lookForScans, pageReader, readScan, scanStatus, scanSummary, stopReading } from '../scannedPages.js';
+import { claimStaged, discardStaged, keepsOriginal, persistDocument, stageFile, stagedSummary, textOnlyRefusal } from '../stagedDocuments.js';
+import { answerRefused, modelRefusal } from '../modelPermission.js';
 import { getUiLanguage } from '../language.js';
 import { languageFromAcceptHeader } from '../creationLanguage.js';
 import { wrap } from './request.js';
@@ -203,6 +205,10 @@ app.post('/api/documents/upload', handleVaultUpload, wrap((req, res) => withUplo
                 const { docId, chunkCount } = persistDocument({
                     nodeId, projectId, title, text, kind, filename: file.originalname, hash, size, pageCount: meta.pageCount ?? null,
                 });
+                if (kind === 'pdf' && hash) {
+                    await lookForScans(buffer, hash, text);
+                    applyReadings(hash);
+                }
                 return {
                     ok: true, id: docId, title, file_type: kind, file_hash: hash, file_size: size, page_count: meta.pageCount ?? null, status: 'ready', chunks: chunkCount,
                     text_only: !keep, truncated: isTruncated(text),
@@ -265,6 +271,40 @@ app.post('/api/documents/staged/claim', (req, res) => {
     res.json({ documents: [...claimed].map(([stagedId, id]) => ({ stagedId, id })) });
 });
 
+// One staged file again, once its scanned pages are read.
+app.get('/api/documents/staged/:id', (req, res) => {
+    const row = db.prepare('SELECT * FROM staged_documents WHERE id = ?').get(req.params.id);
+    if (!row) return res.status(404).json(keyed('Document not found'));
+    res.json(stagedSummary(row, { hint: getUiLanguage() || languageFromAcceptHeader(req.headers['accept-language']) }));
+});
+
+// The scanned pages of one stored PDF (server/scannedPages.js), by the file's
+// hash: the same pages whether it waits in the New course window or is in a
+// course. Reading starts only here, on the learner's press.
+app.get('/api/scans/:hash', wrap(async (req, res) => {
+    const scan = await scanStatus(req.params.hash);
+    if (!scan) return res.status(404).json(keyed('Document not found'));
+    res.json(scan);
+}));
+
+app.post('/api/scans/:hash/read', wrap(async (req, res) => {
+    const { hash } = req.params;
+    const row = db.prepare('SELECT title, project_id FROM live_documents documents WHERE file_hash = ? ORDER BY id DESC').get(hash)
+        ?? db.prepare('SELECT title, NULL AS project_id FROM staged_documents WHERE file_hash = ?').get(hash);
+    if (!row || !scanSummary(hash)) return res.status(404).json(keyed('Document not found'));
+    // Read by the app itself, a page goes nowhere; read by a model, it needs the learner's yes.
+    const { settings } = await pageReader();
+    const refusal = settings ? modelRefusal(settings) : null;
+    if (refusal) return answerRefused(res, refusal);
+    await readScan(hash, { again: req.body?.again === true, title: row.title, projectId: row.project_id });
+    res.json(await scanStatus(hash));
+}));
+
+app.post('/api/scans/:hash/stop', wrap(async (req, res) => {
+    stopReading(req.params.hash);
+    res.json(await scanStatus(req.params.hash));
+}));
+
 app.delete('/api/documents/staged/:id', (req, res) => {
     res.json({ removed: discardStaged(req.params.id) });
 });
@@ -298,7 +338,7 @@ app.get('/api/documents', (req, res) => {
     else if (projectId) { sql += ' WHERE project_id = ?'; params.push(projectId); }
     sql += ' ORDER BY created_at DESC';
     const documents = db.prepare(sql).all(...params);
-    res.json(documents.map(storedReason));
+    res.json(documents.map(d => ({ ...storedReason(d), scan: d.file_type === 'pdf' ? scanSummary(d.file_hash) : null })));
 });
 
 // Which documents an answer's Sources entries name, so the line can open them. A
@@ -367,7 +407,7 @@ app.post('/api/documents/passage', (req, res) => {
 // Full extracted text of one document, for the vault's "view extracted text"
 // preview.
 app.get('/api/documents/:id/text', (req, res) => {
-    const doc = db.prepare('SELECT title, content, status, error, error_key, error_params FROM live_documents documents WHERE id = ?').get(req.params.id);
+    const doc = db.prepare('SELECT title, content, status, file_hash, error, error_key, error_params FROM live_documents documents WHERE id = ?').get(req.params.id);
     if (!doc) return res.status(404).json(keyed('Document not found'));
     const { error, messageKey, params } = storedReason(doc);
     res.json({
@@ -376,6 +416,7 @@ app.get('/api/documents/:id/text', (req, res) => {
         error,
         ...(messageKey ? { messageKey } : {}),
         ...(params ? { params } : {}),
+        original: !!doc.file_hash && doc.status !== 'failed',
         char_count: doc.content ? doc.content.length : 0,
         content: doc.content || '',
     });

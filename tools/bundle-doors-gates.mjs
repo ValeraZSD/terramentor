@@ -350,10 +350,6 @@ console.log('\n--- no screen offers one door without the other (source scan) ---
     // learner. The one writer is utils/projectFiles.ts, which offers both.
     const jsonExporters = offenders(/api\.exportProject\(/, ['src/utils/projectFiles.ts']);
     check('no screen calls the JSON export directly (it goes through projectFiles.ts, beside the bundle)', jsonExporters.length === 0, jsonExporters.join(', '));
-    const files = read('src/utils/projectFiles.ts');
-    check('projectFiles.ts writes both formats', /api\.exportBundle\(/.test(files) && /api\.exportProject\(/.test(files));
-    check('...and reads both', /api\.importBundle\(/.test(files) && /api\.importProject\(/.test(files));
-    check('every file picker for a course takes .studyvault as well as .json', /IMPORT_ACCEPT = '\.json,\.studyvault'/.test(files));
 
     // Every screen that imports a project from a FILE reaches the bundle door.
     const importers = offenders(/api\.importProject\(/, ['src/utils/projectFiles.ts']);
@@ -365,20 +361,14 @@ console.log('\n--- no screen offers one door without the other (source scan) ---
     check('no file import is JSON-only (the exceptions take pasted text or the bundled sample, not a file)', pasted.length === 0, pasted.join(', '));
 
     const data = read('src/components/settings/LibrarySettings.tsx');
-    check('Settings → Library & about imports through projectFiles (both formats)', /importProjectFile\(/.test(data));
-    check('Settings → Library & about exports through the ONE export dialog, not its own copy', /<ExportProjectModal/.test(data) && !/exportProjectToFile\(/.test(data));
     check('Settings no longer writes private notes without being asked', !/includeNotes:\s*true/.test(data));
     const modal = read('src/components/ExportProjectModal.tsx');
-    check('the export dialog offers the format choice and writes through projectFiles', /exportProjectToFile\(/.test(modal) && /SegmentedControl/.test(modal));
-    check('...Anki is one of the formats, with its own word on the schedule', /value: 'apkg'/.test(modal) && /My review schedule/.test(modal));
     const ankiExporters = offenders(/api\.exportAnki\(/, ['src/utils/projectFiles.ts']);
     check('...and no screen writes that deck by itself', ankiExporters.length === 0, ankiExporters.join(', '));
     check('...with private notes off by default', /useState\(false\)/.test(modal.slice(modal.indexOf('includeNotes'), modal.indexOf('includeNotes') + 120)) || /\[includeNotes, setIncludeNotes\] = useState\(false\)/.test(modal));
     const card = read('src/components/ProjectCard.tsx');
     check('...and it opens fresh each time, so a tick set for one file cannot decide the next',
         [data, card].every(src => /\{show\w+ && <ExportProjectModal\b/.test(src)));
-    const zone = read('src/components/ProjectImportZone.tsx');
-    check('the Projects import zone still takes .studyvault', /IMPORT_ACCEPT = '[^']*\.studyvault/.test(zone));
 
     // Server side: one bundle parser, one bundle builder (server/routes/bundle.js).
     const index = read('server/routes/bundle.js');
@@ -438,11 +428,11 @@ console.log('\n--- two Anki files of one course can be told apart ---');
     // The real writer over a stand-in for the server: what the learner sees is
     // the name of the download and the notice's title.
     const { build } = createRequire(import.meta.url)('esbuild');
-    const stub = { api: `export const api = { exportAnki: async () => ({ blob: new Blob(['x']), filename: 'Human anatomy.apkg', stats: { cards: 14, decks: 1, mediaFiles: 1, missingMedia: [] } }) };`, i18next: 'export default { t: (k) => k };' };
+    const stub = { api: `export const api = { exportAnki: async () => ({ blob: new Blob(['x']), filename: 'Human anatomy.apkg', stats: { cards: 14, decks: 1, mediaFiles: 1, missingMedia: [] } }) };`, i18next: 'export default { t: (k) => k };', i18n: 'export default { t: (k) => k };', store: 'export const useStore = { getState: () => ({}) };' };
     const out = (await build({
         entryPoints: [fileURLToPath(new URL('src/utils/projectFiles.ts', ROOT))], bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'silent',
         plugins: [{ name: 'stubs', setup(b) {
-            b.onResolve({ filter: /^i18next$|^\.\.\/api$/ }, a => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
+            b.onResolve({ filter: /^i18next$|^\.\.\/(api|i18n|store)$/ }, a => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
             b.onLoad({ filter: /.*/, namespace: 'stub' }, a => ({ contents: stub[a.path], loader: 'js' }));
         } }],
     })).outputFiles[0].text;

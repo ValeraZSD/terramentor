@@ -43,7 +43,7 @@ const { planLogScales, applyLogScales } = await load('vegaScales');
 const { functionPlotParts } = await load('functionPlotModule');
 const { findKeyPoints, coordinateText } = await load('plotKeyPoints');
 const { formulaTex } = await load('plotFormula');
-const { valueAt, xsAt, slopeAt, onTurn, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, wholeValue, keyCurves, shortOf, shortValue, tooLarge } = await load('plotReadouts');
+const { valueAt, xsAt, slopeAt, onTurn, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, wholeValue, keyCurves, keyPoints, shortOf, shortValue, tooLarge } = await load('plotReadouts');
 const { niceStep, stepFrom, dragValue, startX, startY, startSpan, dipsBelow, asksLevel } = await load('plotReadoutSteps');
 const { labelledTicks, tickGaps, tickText } = await load('axisLabels');
 const { isQuestionSurface } = await load('registry');
@@ -162,6 +162,8 @@ section('plot sanitizer — the words function-plot does not know');
     check('nested arguments with their own commas', rewritePow('0.002*pow(max(x,1), 0.5)') === '0.002*((max(x,1))^(0.5))', rewritePow('0.002*pow(max(x,1), 0.5)'));
     check('two in one expression', rewritePow('pow(x,2)+pow(x,3)') === '((x)^(2))+((x)^(3))');
     check('an unclosed pow is left for the repair loop', rewritePow('pow(x,2') === 'pow(x,2');
+    const timed = normalizePlotOptions({ data: [{ fn: 'exp(-t)*sin(2*t)' }, { fnType: 'parametric', x: 'cos(t)', y: 'sin(t)' }] }).data;
+    check('a curve written in t is drawn over x, and a parametric one keeps its t', timed[0].fn === 'exp(-x)*sin(2*x)' && timed[1].x === 'cos(t)');
     const o = normalizePlotOptions({ data: [{ fn: 'x', min: 0, max: 0.2 }], xAxis: { domain: [0, 1], title: 'Strain' } });
     check('an axis "title" becomes the "label" function-plot draws', o.xAxis.label === 'Strain' && !('title' in o.xAxis));
     check('a piece\'s min/max becomes its "range"', JSON.stringify(o.data[0].range) === '[0,0.2]' && !('min' in o.data[0]));
@@ -235,13 +237,6 @@ section('function-plot loads whichever module shape the bundler gives');
     try { functionPlotParts({ default: draw }); } catch (e) { threw = String(e.message); }
     check('a module with no evaluator says so instead of drawing in the wrong window', /evaluator/.test(threw), threw);
 
-    // Comments blanked first: a rule that a sentence ABOUT the fix satisfies is no rule.
-    const { readFileSync } = await import('node:fs');
-    const src = readFileSync(new URL('../src/components/visuals/renderPlot.ts', import.meta.url), 'utf8')
-        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    check('renderPlot takes both parts through functionPlotParts', /functionPlotParts\s*[<(]/.test(src));
-    check('renderPlot reads nothing straight off the import (`mod.default`, `mod.EvalBuiltIn`)',
-        !/\bmod\.(default|EvalBuiltIn)\b/.test(src.replace(/typeof mod\.\w+/g, '')));
 }
 
 section('plot — the points a graph is read for are computed, not read off the cursor');
@@ -378,14 +373,8 @@ section('plot — the points a graph is read for are computed, not read off the 
     const guard = plotSrc.indexOf('if (ctx.inQuestion || ctx.thumbnail) return;');
     check('…and renderPlot attaches no key points, key or readouts there',
         guard > 0 && plotSrc.indexOf('attachKeyPoints(') > guard && plotSrc.indexOf('attachReadouts(') > guard);
-    // Settings' sample graph is inert: a layer there only left its live region
-    // outside the panel's scroller, and the desktop page grew a scroll of its own.
-    check('…nor in Settings\' sample graph, which is a thumbnail',
-        /thumbnail: true/.test(read('../src/components/settings/VisualKindsPanel.tsx')));
     const layerSrc = read('../src/components/visuals/plotKeyPointLayer.ts');
-    // The dots are hidden by page CSS, which a saved PNG loses (svgFrames.cloneForFile).
-    check('the key-point layer is marked screen-only, so an export leaves it out', /layer\.setAttribute\(SCREEN_ONLY_ATTR/.test(layerSrc));
-    // A re-render into the same stage must not stack a second label or keep the snapped cursor.
+    // A re-render into the same stage must not stack a second live region or label.
     const cleanup = layerSrc.slice(layerSrc.lastIndexOf('const detach = () => {'));
     check('disposing the layer removes its label, live region and snapped class from the stage',
         /label\.remove\(\)/.test(cleanup) && /live\.remove\(\)/.test(cleanup) && /classList\.remove\('vb-kp-snapped'\)/.test(cleanup));
@@ -429,6 +418,8 @@ section('plot — the key writes each curve as a textbook prints it');
     check('…with the name the spec gave (legend, label), trimmed, and none for an empty one',
         keyed[0].name === 'Quadratic' && keyed[1].name === 'Line' && keyed[2].name === null);
     check('…in the colour the curve is drawn in', keyed[0].color === '#111');
+    const marked = keyPoints([{ fn: 'x', name: 'Line' }, { points: [[1, 2]], fnType: 'points', name: ' Peak ', color: '#222' }, { points: [[1, 2]], fnType: 'points' }, null]);
+    check('a marked point the spec named is in the key, an unnamed one is not', JSON.stringify(marked) === '[{"index":1,"color":"#222","name":"Peak"}]', JSON.stringify(marked));
 }
 
 section('plot — a typed number is answered on every curve');

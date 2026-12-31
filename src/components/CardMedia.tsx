@@ -536,8 +536,8 @@ function CardImage({ item, size, title }: { item: CardMediaRef; size: 'feed' | '
         return (
             <div className="flex max-w-full items-center gap-2 text-xs text-slate-600 dark:text-slate-300 px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800">
                 <ImageOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 truncate" title={item.name || undefined}>
-                    {item.name ? `${item.name} — ` : ''}{t("picture unavailable")}
+                <span className="min-w-0 truncate" title={(!item.prompt && item.name) || undefined}>
+                    {item.name && !item.prompt ? `${item.name} — ` : ''}{t("picture unavailable")}
                 </span>
             </div>
         );

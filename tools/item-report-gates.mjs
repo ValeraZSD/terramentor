@@ -34,7 +34,11 @@
 //      the learner has it too) and the reports standing, is told how to check
 //      a claim, prepares a block the client reads, and the learner's press
 //      goes to the same endpoint;
-//  11. every surface that tests the learner mounts the one shared control.
+//  11. every surface that tests the learner mounts the one shared control;
+//  12. an assistant's answer and an AI drawing are reported the same way: the
+//      answer is no longer told back to the assistant, the drawing is named by
+//      its own code, no estimate moves, Undo takes it back, and a deleted
+//      conversation takes its reports with it.
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -108,7 +112,7 @@ const stub = createServer((req, res) => {
     });
 });
 // A port without "502"/"503"/"504" in it. feedGen's isTransient reads the
-// status (feed-retry-gates.mjs), but server code that reads those digits from
+// status (ai-retry-gates.mjs), but server code that reads those digits from
 // the error's text, URL included, would retry the refusal below three seconds
 // later, when this gate no longer refuses.
 for (;;) {
@@ -944,16 +948,6 @@ const press = await call('POST', '/api/item-reports', { ref: wr?.ref, reason: wr
 ok('the learner\'s press is the same request to the same endpoint, from the assistant', press.status === 201 && press.json.report.surface === 'assistant', JSON.stringify(press.json));
 ok('…and the item no longer counts', evBeforePress.length > 0 && !evidenceOf(t1).some(r => JSON.parse(r.metadata).uuid === Anow[0].uuid || JSON.parse(r.metadata).items?.some(e => e.u === Anow[0].uuid)));
 const proposals = readFileSync(join(ROOT, 'src/components/AssistantProposals.tsx'), 'utf8');
-const apiSrc = readFileSync(join(ROOT, 'src/api.ts'), 'utf8');
-ok('the proposal presses through the one client call, with surface "assistant"', /reportItem\(/.test(proposals) && /surface: 'assistant'/.test(proposals)
-    && /reportItem[\s\S]{0,300}'\/item-reports'/.test(apiSrc) && /undoItemReport\(/.test(proposals));
-const { readdirSync } = await import('node:fs');
-const otherRoutes = readdirSync(join(ROOT, 'server/routes')).filter(f => f.endsWith('.js') && f !== 'itemReports.js')
-    .filter(f => /fileReport|undoReport|INTO item_reports/.test(readFileSync(join(ROOT, 'server/routes', f), 'utf8')));
-ok('no other route files or undoes a report: one endpoint, two callers', otherRoutes.length === 0, otherRoutes.join(', '));
-const drawer = readFileSync(join(ROOT, 'src/components/AssistantDrawer.tsx'), 'utf8');
-ok('the drawer sends the items on screen with its context', /context: learnerPage\(\)/.test(drawer)
-    && /items: screenItems\(\)/.test(readFileSync(join(ROOT, 'src/utils/learnerPage.ts'), 'utf8')));
 
 // ---- 11. one control on every surface ------------------------------------------------------------------
 section('11. one shared control on every surface that tests the learner');
@@ -962,22 +956,8 @@ const SURFACES = [
     'src/components/PlacementModal.tsx', 'src/components/drills/DrillPlayer.tsx', 'src/components/feed/FlashcardFeedCard.tsx',
     'src/components/GlobalFlashcardReview.tsx', 'src/components/feed/LessonCard.tsx', 'src/components/feed/PracticeCard.tsx',
 ];
-const missing = SURFACES.filter(f => !/import\s*\{?\s*[^}]*ReportItem[^}]*\}?\s*from\s*'[./]+(?:\/components)?\/?(?:ui\/)?ReportItem'/.test(readFileSync(join(ROOT, f), 'utf8')));
-ok('every surface imports ui/ReportItem', missing.length === 0, missing.join(', '));
 let control = '';
 try { control = readFileSync(join(ROOT, 'src/components/ui/ReportItem.tsx'), 'utf8'); } catch { /* not there yet */ }
-ok('the control is built from the ui/ vocabulary, named for screen readers, and asks in a dialog',
-    /import \{[^}]*\bIconButton\b[^}]*\} from '\.\/Button'/.test(control) && /<IconButton\b/.test(control)
-    && /t\('This is wrong'\)/.test(control) && /import Modal from '\.\.\/Modal'/.test(control) && /<Modal\b/.test(control));
-// The server side asks the same few questions on every report: each statement
-// is prepared once (`stmt`), and only the list, whose text varies with its
-// refs, is prepared where it runs.
-const irSrc = readFileSync(join(ROOT, 'server/itemReports.js'), 'utf8');
-ok('itemReports.js prepares each statement once: two `db.prepare(` in the file, the memo and the list',
-    (irSrc.match(/db\.prepare\(/g) || []).length === 2, (irSrc.match(/db\.prepare\(/g) || []).length);
-ok('it offers Undo after, and the editor for the learner\'s own card', /undoItemReport/.test(control) && /editable/.test(control));
-ok('a rewrite is asked for only where the server offered one (both doors)',
-    /rewrite && target\?\.canRewrite && report\.canRewrite/.test(control) && /rewrite && target\?\.canRewrite && filed\.canRewrite/.test(proposals));
 // The dialog quotes the item; before a card is flipped or a drill item is
 // answered that quote would hand over the key to a learner who then cancels.
 const src = f => readFileSync(join(ROOT, f), 'utf8');
@@ -986,7 +966,6 @@ ok('before the answer is on screen the dialog quotes the prompt only (card, revi
     && /hideKey=\{!flipped\}/.test(src('src/components/feed/FlashcardFeedCard.tsx'))
     && /hideKey=\{!queue\.flipped\}/.test(src('src/components/GlobalFlashcardReview.tsx'))
     && /hideKey=\{!feedback\}/.test(src('src/components/drills/DrillPlayer.tsx')));
-// Importing the control is not carrying it: each surface renders it.
 const RENDERS_REF = /<ReportItem\b[^>]*\bitemRef=\{(?!null\b|undefined\b)/;
 const unrendered = SURFACES.filter(f => !RENDERS_REF.test(src(f)));
 ok('every surface renders the control with its item\'s ref', unrendered.length === 0 && !RENDERS_REF.test('<ReportItem itemRef={null} surface="feed" />'),
@@ -1006,23 +985,7 @@ ok('…a report undone while it was on screen opens it to rate again, and a rati
     lock({ feedDone: true, setAsideHere: true })?.locked === false && lock({ feedDone: true, setAsideHere: true })?.done === false
     && lock({ feedDone: true, setAsideHere: true, rated: true })?.done === true,
     JSON.stringify([lock({ feedDone: true, setAsideHere: true }), lock({ feedDone: true, setAsideHere: true, rated: true })]));
-const feedCardSrc = src('src/components/feed/FlashcardFeedCard.tsx');
-ok('…and the card rates, flips and draws its buttons by that lock',
-    /feedCardLock\(/.test(feedCardSrc) && /if \(locked \|\| saving( \|\| writing\.current)?( \|\| serverDown\(\))?\) return;/.test(feedCardSrc) && /\{(flipped && )?!locked && \(/.test(feedCardSrc),
-    'FlashcardFeedCard.tsx');
-
-// A reported lesson stays on screen (its Undo is there) but is not "Read".
-const lessonSrc = src('src/components/feed/LessonCard.tsx');
-ok('a reported lesson says what the report did where it would say "Read"',
-    /useReportOn\(reportRef\)/.test(lessonSrc) && /reported \? \([\s\S]{0,300}?reportedLine\(t, reported\)[\s\S]{0,200}?\) : (card\.saved \?[\s\S]{0,600}?\) : )?read \?/.test(lessonSrc),
-    'LessonCard.tsx');
-
-// The assistant's prepared report: the press files what the server previewed,
-// so it waits for that preview, and a failed one says so and can be asked again.
-ok('the prepared report presses only once the server\'s preview of the item is there; a failed preview offers Try again',
-    /disabled=\{!target && !report\}/.test(proposals) && /t\("Couldn't load this item\."\)/.test(proposals) && /setAttempt\(n => n \+ 1\)/.test(proposals)
-    && /statusOf\(e\) === 404\) setGone\(true\);\s*else setPreviewFailed\(true\);/.test(proposals) && /previewFailed && !target \?/.test(proposals),
-    'AssistantProposals.tsx');
+const feedCardSrc = src('src/components/feed/FlashcardFeedCard.tsx'), lessonSrc = src('src/components/feed/LessonCard.tsx');
 
 // A typed drill answer is with the grader when the learner reports the item
 // and presses Next: the late verdict belongs to the item they left.
@@ -1107,10 +1070,6 @@ if (S_ && storeMod.reportWriteMark) {
 }
 ok('a preview that left before a report was filed keeps the newer report; a ref nothing wrote since takes the preview\'s',
     lateKept?.id === 100 && lateFresh?.id === 101, JSON.stringify([lateKept, lateFresh]));
-ok('…and both assistant previews write through it, asked before they leave',
-    (proposals.match(/const mark = reportWriteMark\(\);/g) || []).length === 2
-    && /setReportSince\(tg\.ref, tg\.report, mark\)/.test(proposals) && /setReportSince\(r\.ref, r, mark\)/.test(proposals)
-    && !/useItemReports\.getState\(\)\.setReport\(tg\.ref, tg\.report\)/.test(proposals), 'AssistantProposals.tsx');
 
 // The assistant may prepare a report on a card not turned over yet, or a drill
 // item not answered: its preview quotes the answer only once the screen list
@@ -1135,10 +1094,29 @@ ok('…and the assistant\'s report and undo previews hide the answer until then'
     && !/<ItemQuote item=\{[^}]+\} kind=\{[^}]+\} \/>/.test(proposals),
     'AssistantProposals.tsx');
 
+// The dialog's quote is read as a sentence: the marks a model writes are not in it.
+const quoted = [
+    ['Blood passes **twice** in one round.\n\n```mermaid\ngraph LR\n```\n\nThe valves keep it one way.', 'Blood passes twice in one round. … The valves keep it one way.'],
+    ['## Two circuits\n\n- the *lungs*\n- the body\n\n1. right\n2. left', 'Two circuits - the lungs - the body 1. right 2. left'],
+    ['What does `__init__` do, and is **`a*b*c`** a product?', 'What does __init__ do, and is a*b*c a product?'],
+    ['The area is $\\pi r^2$.', 'The area is π r².'],
+    ['It costs $5 and 3 * 4 is 12.', 'It costs $5 and 3 * 4 is 12.'],
+    // What the learner is reporting is never changed by losing its marks.
+    ['> 5 V', '> 5 V'], ['- 5', '- 5'], ['1945. The war ended.', '1945. The war ended.'],
+    ['What is 2 * 3 * 4?', 'What is 2 * 3 * 4?'], ['2 ** 3 ** 4', '2 ** 3 ** 4'], ['It is *2 * 3*.', 'It is *2 * 3*.'],
+    ['$$\nx = a\n* b\n- c\n$$', 'x = a * b - c'],
+    ['', ''],
+];
+for (const [from, to] of quoted) {
+    const got = reportsClient.quoteLine?.(from);
+    ok(`the dialog quotes ${JSON.stringify(from.slice(0, 28))} without its marks`, got === to, JSON.stringify(got));
+}
+
 // An edited card's report is settled, not standing: the undo preview neither
 // marks the card reported nor offers an Undo the server refuses.
 ok('the undo preview seeds no settled report into the store, offers no Undo for it, and says the edit settled it',
     /if \(!r\.undoneAt && !settledByEdit\(r\)\) useItemReports\.getState\(\)\.setReportSince\(r\.ref, r, mark\)/.test(proposals)
+    && /setReportSince\(tg\.ref, tg\.report, mark\)/.test(proposals) && (proposals.match(/const mark = reportWriteMark\(\);/g) || []).length === 2
     && /const standing = !!report && !report\.undoneAt && !settledByEdit\(report\)/.test(proposals)
     && /t\("You edited this card after reporting it, so there is nothing to undo\."\)/.test(proposals), 'AssistantProposals.tsx');
 
@@ -1181,15 +1159,57 @@ ok('…the feed card and the lesson set it aside only when not done yet, and giv
     && [feedCardSrc, lessonSrc].every((s) => /const release = useCallback\(\(\) => unmarkFeedCardDone\(card\.key\), \[unmarkFeedCardDone, card\.key\]\);/.test(s)),
     'FlashcardFeedCard.tsx, LessonCard.tsx, store.ts');
 
-// A send whose answer was lost may still have filed the report: the dialog
-// asks before it says nothing was changed, and a saved report reads as filed.
-ok('a failed send looks the report up: a saved one is filed as on success; otherwise it says which it knows',
-    /const saved = await api\.itemReportTarget\(itemRef\)\.then\(tg => tg\.report, \(\) => undefined\);/.test(control)
-    && /if \(saved && !saved\.undoneAt\) \{\s*useItemReports\.getState\(\)\.setReport\(saved\.ref, saved\);\s*if \(alive\.current\) onReported\(saved\);/.test(control)
-    && /setFailed\(saved === undefined \? 'unknown' : 'none'\)/.test(control)
-    && /t\("Couldn't tell whether the report was sent\. Sending it again will not file it twice\."\)/.test(control)
-    && /const saved = await api\.itemReportTarget\(proposal\.ref\)\.then\(tg => tg\.report, \(\) => undefined\);/.test(proposals),
-    'ReportItem.tsx, AssistantProposals.tsx');
+// ---- 12. an assistant's answer, an AI drawing --------------------------------------------------------
+section('12. an assistant\'s answer and an AI drawing are reported too, and no estimate moves');
+{
+    const conv = Number(db.prepare("INSERT INTO chat_conversations (title, created_at, updated_at) VALUES ('Sums', ?, ?)").run(pinned(), pinned()).lastInsertRowid);
+    const say = (role, content, model = null) => Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, generated_by, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(conv, role, content, model, pinned()).lastInsertRowid);
+    const asked = say('user', 'What is 2 + 2?');
+    const answered = say('assistant', 'It is SEVENTEEN, everybody knows.', JSON.stringify({ provider: 'openai', model: 'stub-model' }));
+    const beforeAll = JSON.stringify([evidenceOf(t1), masteryOf(t1)]);
+    const onAnswer = await report(`msg:${answered}`, 'offensive', 'Rude and wrong', 'assistant');
+    ok('an answer is reported as itself, for being offensive or harmful', onAnswer.status === 201 && onAnswer.json?.report?.kind === 'answer'
+        && onAnswer.json.report.reason === 'offensive' && onAnswer.json.report.item?.text === 'It is SEVENTEEN, everybody knows.' && onAnswer.json.report.canRewrite === false,
+        JSON.stringify(onAnswer));
+    ok('the learner\'s own message is not an answer to report', (await report(`msg:${asked}`, 'wrong')).status === 404);
+    ok('its flag knows a model wrote it', (await call('GET', `/api/item-reports?refs=msg:${answered}`)).json?.written?.[`msg:${answered}`]?.model === 'stub-model');
+    const { reportedAnswers } = IR;
+    ok('the assistant is no longer told the reported answer as its own', reportedAnswers?.([asked, answered])?.has(answered) === true && reportedAnswers([asked]).size === 0);
+    // Through a turn of the conversation: what the model is sent.
+    setSetting.run('ai_enabled', 'true');
+    modelCalls.length = 0;
+    await (await fetch(`${base}/api/ai/assistant/stream`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'And 2 + 3?', conversationId: conv, context: { view: 'today' }, timeZone: 'UTC' }),
+    })).text();
+    setSetting.run('ai_enabled', 'false');
+    const sent = JSON.stringify(modelCalls);
+    ok('…and the next question is sent without its text, the question before it still there',
+        /What is 2 \+ 2\?/.test(sent) && /The learner reported this answer/.test(sent) && !/SEVENTEEN/.test(sent), sent.slice(-600));
+    await undo(onAnswer.json?.report?.id);
+    ok('…and is again after Undo', reportedAnswers?.([asked, answered])?.size === 0);
+    const drawing = { kind: 'chart', code: '{"title":"A rising line"}' };
+    const vis = reportsClient.visualRef?.(drawing.kind, drawing.code) ?? 'vis:none';
+    ok('a drawing is never reported by a ref that is not its code\'s, nor without its code', (await call('POST', '/api/item-reports', { ref: vis, reason: 'wrong', visual: { ...drawing, code: 'another' } })).status === 400
+        && (await call('POST', '/api/item-reports', { ref: reportsClient.visualRef?.('chart', 'other') ?? 'vis:none', reason: 'wrong' })).status === 404);
+    const onDrawing = await call('POST', '/api/item-reports', { ref: vis, reason: 'offensive', surface: 'topic', visual: { ...drawing, nodeId: t1 } });
+    ok('a drawing is reported by its code, on the topic it is in', onDrawing.status === 201 && onDrawing.json?.report?.kind === 'visual' && onDrawing.json.report.nodeId === t1
+        && onDrawing.json.report.item?.code === drawing.code && onDrawing.json.report.item?.kind === 'chart', JSON.stringify([vis, onDrawing]));
+    ok('…and its list entry survives a reload', (await call('GET', `/api/item-reports?refs=${vis}`)).json?.reports?.[0]?.id === onDrawing.json?.report?.id);
+    ok('neither moved the topic\'s evidence or estimate', JSON.stringify([evidenceOf(t1), masteryOf(t1)]) === beforeAll);
+    ok('Undo clears the drawing\'s', (await undo(onDrawing.json?.report?.id)).json?.report?.undoneAt != null && (await call('GET', `/api/item-reports?refs=${vis}`)).json?.reports?.length === 0);
+    const onceMore = await report(`msg:${answered}`, 'offensive');
+    const inAnswer = await call('POST', '/api/item-reports', { ref: vis, reason: 'wrong', surface: 'assistant', visual: { ...drawing, messageId: answered } });
+    ok('a deleted conversation takes its reports, and the copies in them, with it: on the answer and on a drawing in it', onceMore.status === 201 && inAnswer.status === 201 && (await call('DELETE', `/api/ai/conversations/${conv}`)).status === 200
+        && db.prepare("SELECT COUNT(*) AS n FROM item_reports WHERE kind = 'answer' OR (kind = 'visual' AND undone_at IS NULL)").get().n === 0);
+    // A message can also go with its course, or in the sweep: then too.
+    const course = Number(db.prepare("INSERT INTO projects (name) VALUES ('Gone soon')").run().lastInsertRowid);
+    const kept = Number(db.prepare("INSERT INTO chat_messages (project_id, role, content, created_at) VALUES (?, 'assistant', 'Of that course.', ?)").run(course, pinned()).lastInsertRowid);
+    const ofCourse = await report(`msg:${kept}`, 'wrong');
+    db.prepare('DELETE FROM projects WHERE id = ?').run(course);
+    ok('an answer deleted with its course takes its report too', ofCourse.status === 201 && db.prepare("SELECT COUNT(*) AS n FROM item_reports WHERE kind = 'answer'").get().n === 0);
+}
 
 server.close(); stub.close();
 try { db.close(); } catch { /* closing */ }

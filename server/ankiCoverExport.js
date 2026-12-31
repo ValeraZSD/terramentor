@@ -84,7 +84,7 @@ export function coveredCard(card) {
 }
 
 /** Who made the picture, under which licence and where it is, as the credit field holds it. Read back by `readCredit` (ankiCoverNotes.js). */
-function creditWords(picture, words) {
+export function creditWords(picture, words) {
     const credit = pictureCredit(picture.credit);
     if (!credit) return '';
     const link = (part, text, url) => (url ? `<a class="${part}" href="${words(url).replace(/"/g, '&quot;')}">${words(text)}</a>` : `<span class="${part}">${words(text)}</span>`);

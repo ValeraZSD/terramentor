@@ -34,7 +34,7 @@
  *
  * The rule that keeps it at two: if what opens is words, it is an `Explain`;
  * if what opens is things you can set, it is an `ExpandableSection`. Nothing
- * on this page is a third case. Guard: `tools/settings-vocabulary-gates.mjs`.
+ * on this page is a third case. Report: `tools/style-lint.mjs --only setting`.
  *
  * Both are a native `<details>`. A `<summary>` is not a button, so neither
  * enters the control vocabulary's three heights — but both carry `FOCUS_RING`

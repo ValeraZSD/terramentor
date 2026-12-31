@@ -113,7 +113,7 @@ export function aiHealth(status: AIStatus | null): AIHealthInfo {
         return { level: 'offline', label: t('Off'), detail: t('AI features are turned off in Settings → AI & Models.') };
     }
     if (isAINotConnected(status)) {
-        return { level: 'warning', label: t('No AI model'), detail: t('Connect an AI model to start learning') };
+        return { level: 'warning', label: t('No AI model'), detail: t('Connect an AI model') };
     }
     if (!status.model) {
         return { level: 'warning', label: t('No model'), detail: t('No model is selected. Choose one in Settings → AI & Models.') };
@@ -161,7 +161,7 @@ export function describeAIUnavailable(status: AIStatus | null): AIUnavailableInf
     }
     if (isAINotConnected(status)) {
         return {
-            headline: t('Connect an AI model to start learning'),
+            headline: t('Connect an AI model'),
             detail: t('The model writes your lessons, questions and visuals and answers your questions. A hosted model through OpenRouter takes one press to connect; Settings has every other way.'),
             connect: true,
         };

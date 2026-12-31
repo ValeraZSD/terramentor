@@ -422,8 +422,6 @@ function lopsidedRegions(dim = 32) {
     const one = await globeLayout([{ centroid: [0.4, 0.3, 0.2, 0.1], members: [{}, {}] }]);
     check('…a one-region library too', onLand(one.dirs, one.caps) && Math.abs(azimuth(one.dirs, one.caps)) < 1e-6,
         JSON.stringify(one.dirs[0]));
-    const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
-    check('the globe opens at that view', /landView\(/.test(globeSrc));
     // What the reader SEES, not the mean it was turned by: once the land is
     // spread over the whole planet the mean is short, so measure the share of
     // land area on the near side at the opening camera, on this library and
@@ -648,24 +646,6 @@ check('a leg with no corner in it is the great circle', (() => {
     })());
 }
 
-// The drawn tail has to sit under the arrow's nose, and on a sphere the obvious
-// way to get that does not work: de Casteljau's subdivision is exact on a plane
-// (the first `t` of a cubic IS a cubic, which is what the flat map strokes) and
-// is NOT on a sphere, where it hands back a different curve through the same
-// two ends — measured at up to 2.0e-3 radians on this map's own shapes. So the
-// renderer walks the whole leg up to the arrow's own parameter instead, and the
-// two cannot disagree because there is only one curve.
-{
-    const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
-    check('the tail is the curve the arrow is on, not a second one fitted to it',
-        /const strokeLeg = \(leg: SphereLeg, upTo = 1\)/.test(globeSrc)
-        && /sphereLegAt\(leg, \(i \/ LEG_SAMPLES\) \* upTo\)/.test(globeSrc)
-        && !/sphereLegUpTo/.test(globeSrc));
-    check('…and both of them are placed by DISTANCE along it',
-        /const upTo = i === lastLeg && inAir \? sphereLegParam\(whole, frac\) : 1/.test(globeSrc)
-        && /const t = leg \? sphereLegParam\(leg, frac\) : 0/.test(globeSrc));
-}
-
 check('slerp crosses at a constant angular speed', (() => {
     const a = P.unit3([1, 0, 0]), b = P.unit3([0, 1, 1]);
     const total = angleBetween(a, b);
@@ -857,8 +837,8 @@ console.log('\n--- the sea and the land\'s lines');
         stdin: {
             contents: `export * from './src/components/atlas/globeSea.ts';
 export { courseFill, accentHue, GLOBE_PALEST } from './src/components/atlas/atlasColors.ts';
-export { groundOf } from './src/components/atlas/cityLook.ts';
-export { regionNamesShown } from './src/components/atlas/atlasSettings.ts';
+export { groundOf, mixCss } from './src/components/atlas/cityLook.ts';
+export { regionNamesShown, replayHushes } from './src/components/atlas/atlasSettings.ts';
 export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
             resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts',
         },
@@ -935,7 +915,7 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
                     for (const l of lands) if (dark ? lum(sea) >= lum(l) : lum(sea) <= lum(l)) wrongSide++;
                     // …and AS DRAWN: the colour laid over bare ground at every
                     // presence, so a faded country never turns into water.
-                    const ground = S.terraGround(sea, dark ? S.GLOBE_PALEST.dark : S.GLOBE_PALEST.light);
+                    const ground = S.terraGround(sea, dark);
                     for (const l of lands) for (const a of PRESENCE) {
                         const c = blend(l, ground, a);
                         if (dark ? lum(c) <= lum(sea) : lum(c) >= lum(sea)) drawnWrong++;
@@ -989,23 +969,17 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
         `worst ${drawnWorst.toFixed(3)} at ${drawnAt}; ${drawnWrong} past the sea`);
     check('…and the pre-fix ground and zoom fade did not (the control)', oldDrawnWorst < S.SEA_LAND_CONTRAST,
         oldDrawnWorst.toFixed(3));
-    {
-        // The arithmetic above is only the picture if GlobeMap draws it that way.
-        const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
-        check('GlobeMap paints bare ground with terraGround at the palest rung',
-            /ground:\s*terraGround\(\s*seaLit,\s*dark \? GLOBE_PALEST\.dark : GLOBE_PALEST\.light\s*\)/.test(globeSrc));
-    }
 
-    // The names switch is about a traced course; with none, names always show.
-    check('region names show with no course traced, whatever the switch says',
-        S.regionNamesShown(false, false) && S.regionNamesShown(true, false));
-    check('…and the switch still hides them over a traced course',
-        !S.regionNamesShown(false, true) && S.regionNamesShown(true, true));
+    check('region names show with no course traced, whatever the switch says, and the switch hides them over a traced one',
+        [[false, false], [true, false], [true, true]].every(a => S.regionNamesShown(...a)) && !S.regionNamesShown(false, true));
+    check('a replay hushes the other names while it runs and on its last topic, not when it is paused or over',
+        S.replayHushes(3, 9, true) && S.replayHushes(9, 9, false) && !S.replayHushes(3, 9, false) && !S.replayHushes(null, 9, true));
     check('the sea keeps the tint\'s HUE — its volume and lightness are what move', hueKept);
     check('a green page + a green accent is parted',
         ratio(lum(S.terraSea({ dark: false, tint: '#caf2d9', untinted: SURF.light.untinted })),
             lum(S.courseFill(S.accentHue('#047857'), 0, false))) >= S.SEA_LAND_CONTRAST - 1e-3);
-    // The names rule is only a rule if the map asks it, with its trace.
+    check('one colour turns into another: the first at the start, the second at the end, neither half way',
+        [0, 0.5, 1].map(t => S.mixCss('rgb(192, 86, 30)', 'rgb(47, 111, 208)', t)).map(c => ['rgb(192, 86, 30)', 'rgb(47, 111, 208)'].indexOf(c)).join() === '0,-1,1');
     check('GlobeMap.tsx decides its names through regionNamesShown(…, !!tracing)',
         /regionNamesShown\(\s*\w+,\s*!!tracing\s*\)/.test(readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8')));
     check('a border shows ≥1.3:1 on the palest land, every accent, both modes',

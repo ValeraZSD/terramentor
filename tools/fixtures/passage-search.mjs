@@ -67,7 +67,7 @@ export const QUESTIONS = [
     ['How do chromosomes separate during cell division?', 'en-mitosis', 'en'],
     ["Hi! I was reading my book yesterday evening and got really stuck on one page. Why does the enzyme lose its shape, and what has the active site got to do with it?", 'en-enzyme', 'en'],
     ['Привет! Вчера вечером читал конспект и совсем запутался, помоги разобраться: почему растения на свету выделяют кислород, а не углекислый газ?', 'ru-photo', 'ru'],
-    ['Good morning! My teacher asked us to prepare a short talk for Friday about our favourite holiday, can you help me write a nice opening sentence?', null, 'en'],
+    ['Good morning! We have to prepare a short talk for Friday about our favourite holiday, can you help me write a nice opening sentence?', null, 'en'],
 
     ['Hoe ontstaan wolken eigenlijk?', 'nl-water', 'nl'],
     ["Waarom vallen een veer en een hamer even snel als er geen lucht is?", 'nl-gravity', 'nl'],

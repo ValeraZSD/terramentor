@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { api } from '../../api';
+import { phoneApp } from '../../phoneApp';
 import { useStore } from '../../store';
 import ActionLine from '../ui/ActionLine';
 import { Button, ButtonLink } from '../ui/Button';
@@ -326,7 +327,8 @@ function MarkingScreen({ detail, onChange }: { detail: MockDetail; onChange: (d:
     const width = useElementWidth(wrapRef);
     const rem = useRootFontSize();
     const solution = paper.solutionDocumentId != null ? api.documentOriginalUrl(paper.solutionDocumentId) : null;
-    const side = width >= 48 * rem && solution != null && paper.solutionKind === 'pdf';
+    // The phone app's web view shows no PDF: there it stays a button.
+    const side = width >= 48 * rem && solution != null && paper.solutionKind === 'pdf' && !phoneApp();
 
     // The newest press per part: a failed write drops its part's draft unless
     // that part was pressed again since, so the screen never shows a grade the
@@ -495,7 +497,7 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
         <p className="max-w-sm text-sm text-slate-600 dark:text-slate-300">
             {result.gradeRule || noNTerm ? wholeNTerm(nTermLine()) : t("grade = {{earned}} / {{total}} × {{span}} + {{min}}, the formula printed on the paper.", { earned: fmt(result.earned), total: fmt(result.total), span, min: fmt(paper.gradeMin!) })}
             {(result.gradeRule || noNTerm) && ` ${t("Rounded to one decimal.")}`}
-            {result.passPoints != null && ` ${t("Pass at {{pass}}, which is {{points}} points.", { pass: fmt(paper.passGrade!, { decimals: 1 }), points: fmt(result.passPoints) })}`}
+            {result.passPoints != null && ` ${t("Pass at {{pass}}, which is {{points}} points.", { count: result.passPoints, pass: fmt(paper.passGrade!, { decimals: 1 }), points: fmt(result.passPoints) })}`}
         </p>
     );
 
@@ -517,7 +519,7 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
                         <div>
                             <p className="text-sm text-slate-600 dark:text-slate-300">{noNTerm ? wholeNTerm(t("Grade with N-term {{one}}", { one })) : t("Grade")}</p>
                             <p className="text-5xl font-semibold tabular-nums text-slate-900 dark:text-white">{fmt(result.grade!, { decimals: 1 })}</p>
-                            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t("{{earned}} of {{total}} points", { earned: fmt(result.earned), total: fmt(result.total) })}</p>
+                            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t("{{earned}} of {{total}} points", { count: result.total, earned: fmt(result.earned), total: fmt(result.total) })}</p>
                         </div>
                         {!noNTerm && workedOut}
                     </div>

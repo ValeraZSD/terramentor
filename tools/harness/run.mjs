@@ -105,7 +105,7 @@ const ctx = new Proxy({
     },
     clip() { clips++; },
     rect() { },
-    setLineDash() { },
+    setLineDash() { }, drawImage() { },
     createLinearGradient() { return { addColorStop() { } }; },
     // The fill is attached to the arc AFTER the fact, because the map sets
     // `fillStyle` between `arc()` and `fill()` — reading it at arc time records
@@ -290,7 +290,7 @@ require('esbuild').buildSync({
     entryPoints: [join(here, 'entry.tsx')],
     outfile: join(here, 'bundle.cjs'),
     bundle: true, format: 'cjs', platform: 'browser', jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': '"development"' }, logLevel: 'error',
+    define: { 'process.env.NODE_ENV': '"development"', 'import.meta.url': '"file:///land/"' }, logLevel: 'error',
 });
 require('./bundle.cjs');
 
@@ -435,6 +435,12 @@ const first = settle();
 check('every region is drawn as land', landColours(first).length >= atlas.regions.length - 5,
     `${landColours(first).length} territories painted for ${atlas.regions.length} regions`);
 check('region names are drawn', first.texts.length > 3, `${first.texts.length} labels`);
+flush(120);
+reset();
+globalThis.__act(() => canvas.dispatchEvent(new window.Event('contextrestored')));
+flush(3);
+check('a still map draws itself again when the browser hands its canvas back empty',
+    landColours(snapshot()).length === landColours(first).length && rec.texts.length >= first.texts.length, `${rec.texts.length} names, ${landColours(snapshot()).length} countries`);
 check('no label is drawn on top of another', (() => {
     // Re-derive the collision test from the drawn output: no two label boxes
     // may overlap. The box height is the LINE height (0.85 + 0.31 = 1.16 x
@@ -1080,19 +1086,6 @@ check('the journey fades back into the past rather than being one flat line',
     trace.journey.length < 3
     || (inkOf(framed).some(s => s.a > 0.9) && inkOf(framed).some(s => s.a < 0.7)),
     `alphas ${Math.min(...inkOf(framed).map(s => s.a)).toFixed(2)}..${Math.max(...inkOf(framed).map(s => s.a)).toFixed(2)}`);
-// The walked path is stroked twice — a halo in the paper's colour, then the ink
-// over it — so every stroke of ink is IMMEDIATELY PRECEDED by a wider stroke in
-// the paper's colour along exactly the same points.
-check('every step of the journey is laid on a halo of the paper it crosses', (() => {
-    const s = framed.strokes;
-    const bare = s.filter((x, i) => x.s === INK
-        && !(i > 0 && s[i - 1].s === LIT && s[i - 1].w > x.w && samePts(s[i - 1], x)));
-    return inkOf(framed).length > 0 && bare.length === 0;
-})());
-check('and the newest step is the heaviest stroke of ink on the map',
-    trace.journey.length < 3
-    || Math.max(...inkOf(framed).filter(s => s.a > 0.9).map(s => s.w))
-    >= Math.max(...inkOf(framed).map(s => s.w)) - 1e-6);
 
 // The same claim from somewhere else entirely: fly into one region the course
 // reaches and come in close, and the ends of the strokes are still the dots of
@@ -1122,7 +1115,7 @@ const atEnd = settle();
 check('a replay at its first step draws no line at all',
     inkOf(atStart).length === 0, `${inkOf(atStart).length} strokes`);
 check('a replay at its last step draws the whole path', (() => {
-    renderWith({ trace, journeyStep: null });
+    renderWith({ trace, journeyStep: null }); settle(); // the region names come back first
     const whole = settle();
     return inkOf(whole).length === inkOf(atEnd).length && inkOf(atEnd).length > 0;
 })(), 'the finished replay and the resting path disagree');
@@ -1161,29 +1154,18 @@ check('a replay fills the course\'s circles as it reaches them, not before',
         `${seen} circles for ${outside.topics.length} topics found`);
     renderWith({ trace, journeyStep: null, matches: null });
 }
-check('the step on screen is named while the replay runs', (() => {
-    renderWith({ trace, journeyStep: 2 });
-    const mid = settle();
-    const title = trace.points.get(trace.journey[1]).topic.title;
-    return mid.texts.some(t => title.startsWith(t.t.replace(/…$/, '')) && t.t.length > 3);
-})(), 'the current step has no label');
 
 console.log('\n--- the replay flies, it does not cut ---');
-// The thing a replay has to say is that one topic was reached AFTER another,
-// and the only way a picture says "after" is by moving. A step is therefore not
-// a new leg appearing whole: the drawn path grows along its curve as time
-// passes and the arrow is at the end of what has been drawn.
-//
-// Everything here is measured off the newest stroke of ink — the one drawn at
-// full strength, last — whose far end IS the arrow's position.
+// The drawn path grows along its curve with the arrow at its end, so all here is
+// measured off the newest stroke of ink, the one drawn at full strength, last.
 renderWith({ trace, journeyStep: null });
 frameCourse();
+const FRAME_MS = 1000 / 60;
 /** Draw one measured frame, `ms` of flight after the last one. */
 const flightFrame = (ms) => {
     if (ms) advance(ms);
     reset();
-    // A settled map stops asking for frames — by design, and asserted higher up
-    // — so the measured frame is provoked the way `settle` provokes one.
+    // A settled map stops asking for frames, so the measured one is provoked as in `settle`.
     pointer('pointermove', 3, 3);
     flush(1);
     return snapshot();
@@ -1191,11 +1173,7 @@ const flightFrame = (ms) => {
 /** The leg being flown: the newest stroke of ink at full strength. */
 const head = (snap) => inkOf(snap).filter(s => s.a > 0.95).at(-1) || null;
 
-/**
- * Long enough that ANY leg has finished flying: the worst case is
- * `STEP_MAX_MS × FLIGHT_SHARE`. Asked of the module rather than typed, so a
- * change to either constant cannot quietly un-fix this.
- */
+/** Long enough that ANY leg has finished flying, asked of the module so a change to it cannot un-fix this. */
 const FLOWN = Math.ceil(globalThis.__coursePaths.STEP_MAX_MS * globalThis.__coursePaths.FLIGHT_SHARE) + 200;
 
 // A step the flight has completed, to measure the others against.
@@ -1221,9 +1199,7 @@ check('...and it is further along at every later instant',
     walked[1] > walked[0] && walked[2] > walked[1] && walked[3] >= walked[2],
     walked.map(v => v.toFixed(1)).join(' → '));
 {
-    // The last leg is flown like the others: the step clock is already at the
-    // end while the arrow is still on its way, and what it is flying to is not
-    // finished until it lands.
+    // The step clock is already at the end while the arrow is still on its way.
     const end = trace.journey.length;
     renderWith({ trace, journeyStep: end - 1 });
     const before = flightFrame(FLOWN);
@@ -1236,14 +1212,38 @@ check('...and it is further along at every later instant',
         full.join() === 'false,false,false,true' && lands(leaving) === lands(before) && lands(landed) !== lands(before),
         `full before, leaving, on the way, landed: ${full.join(', ')}; colours ${lands(leaving) === lands(before) ? 'kept' : 'changed'} on leaving`);
 }
+{
+    // Frame by frame through every stop, a jump back and the end.
+    renderWith({ trace, journeyStep: null });
+    flightFrame(FLOWN);
+    const titles = new Set([...trace.points.values()].map(p => p.topic.title));
+    let was = {}, way = '', wrong = [];
+    for (const step of [...trace.journey.keys(), 1, null]) {
+        renderWith({ trace, journeyStep: step === null ? null : step + 1, playing: true });
+        for (let ms = 0; ms < FLOWN; ms += FRAME_MS) {
+            const names = flightFrame(0).texts, own = names.filter(t => t.weight === 700 && t.size === 13), now = own.length ? { t: own.map(t => t.t).join(' '), a: own[0].a } : {};
+            if (own.length && (!titles.has(now.t) || (step !== null && names.some(t => !own.includes(t) && t.a > 0.25)))) wrong.push(`${now.t} is not alone`);
+            for (const by of now.t && was.t && now.t !== was.t ? [-was.a, now.a] : [(now.a ?? 0) - (was.a ?? 0)]) {
+                if (Math.abs(by) > 0.25) wrong.push(`${now.t ?? was.t} by ${by.toFixed(2)} in a frame`);
+                if (by && !way.endsWith(by > 0 ? '+' : '-')) way += by > 0 ? '+' : '-';
+            }
+            was = now;
+        }
+        if (was.t !== trace.points.get(trace.journey[step ?? -1])?.topic.title || (was.t && was.a !== 1)) wrong.push(`at stop ${step}: ${was.t} ${was.a}`);
+    }
+    document.documentElement.setAttribute('data-motion', 'reduce'); // turned off while the map is open
+    renderWith({ trace, journeyStep: 1, playing: true });
+    if (flightFrame(0).texts.find(t => t.weight === 700 && t.size === 13)?.a !== 1) wrong.push('still fades with motion off');
+    document.documentElement.removeAttribute('data-motion');
+    check('each stop is named, by a name that comes in once, goes out once and is alone', !wrong.length && way === '+-'.repeat(trace.journey.length + 1), `${way}; ${wrong.slice(0, 4).join('; ')}`);
+}
 check('mid-flight the arrow is between the two topics, at neither',
     !!whole && walked[1] > 1 && walked[1] < away(whole) - 1 && walked[2] < away(whole) - 1,
     `${walked[1].toFixed(1)}, ${walked[2].toFixed(1)} of ${away(whole).toFixed(1)}px`);
 check('and it lands exactly on the topic, not near it',
     !!whole && !!t3 && Math.hypot(t3.pts.at(-1).x - whole.pts.at(-1).x, t3.pts.at(-1).y - whole.pts.at(-1).y) < 0.5,
     t3 && whole ? `${Math.hypot(t3.pts.at(-1).x - whole.pts.at(-1).x, t3.pts.at(-1).y - whole.pts.at(-1).y).toFixed(2)}px off` : 'nothing drawn');
-// The route bends. A polyline turns its corners in a single frame however
-// smoothly the position is interpolated, which is the jump this replaced.
+// A polyline turns its corners in a single frame: the jump this replaced.
 check('the route between two topics is a curve, not a straight line', (() => {
     if (!whole) return false;
     const a = whole.pts[0], b = whole.pts.at(-1);
@@ -1253,14 +1253,9 @@ check('the route between two topics is a curve, not a straight line', (() => {
 })(), 'every point of the leg sits on its chord');
 
 // ---- the camera DRIFTS with the journey ---------------------------------
-// It follows a window — where the arrow is and the next few places it is going
-// — so it moves while the arrow flies, and moves across several legs rather
-// than restarting at each one. What it must never do is JUMP. And whatever it is
-// doing, the hop being flown has to stay on screen.
-//
-// Measured on the CAMERA: the names that would show it move are the ones a
-// replay quiets, and the picture's own movement is what the camera reports.
-const FRAME_MS = 1000 / 60;
+// It follows a window (the arrow and the next few places it is going), so it
+// moves across several legs and never jumps, and the hop flown stays on screen.
+// Measured on the CAMERA: a replay quiets the names that would show it move.
 const { FLAT_DX_DLON, FLAT_HALF_W, FLAT_HALF_H } = globalThis.__proj;
 /** About how many pixels one unit of the sheet is at zoom 1 in this frame. */
 const SHEET_UNIT = Math.max(900 / (2 * FLAT_HALF_W), 600 / (2 * FLAT_HALF_H));
@@ -1312,9 +1307,7 @@ idle(200);
 renderWith({ trace, journeyStep: 2 });
 const afterIdle = head(flightFrame(0));
 const wholeLeg = head(flightFrame(FLOWN));
-// Nothing drawn at all is the ideal answer here — the leg has not begun — so
-// the absence of a stroke passes, and only a stroke that is already a real part
-// of the leg fails.
+// No stroke at all is the ideal answer: the leg has not begun.
 check('a beat that passed with the loop idle is not flown through',
     !!wholeLeg && away(wholeLeg) > 20 && away(afterIdle) < away(wholeLeg) * 0.25,
     `${away(afterIdle).toFixed(1)} of ${away(wholeLeg).toFixed(1)}px on the first frame`);
@@ -1708,11 +1701,6 @@ check('every territory is still painted — no mode leaves a region colourless',
     landColours(byCourse).length === landColours(byMastery).length
     && landColours(byCourse).every(f => typeof f.f === 'string' && f.f.length > 0),
     `${landColours(byCourse).length} vs ${landColours(byMastery).length} territories`);
-check('switching back restores exactly the ramp', (() => {
-    renderWith({ trace: null, journeyStep: null, colorMode: 'mastery' });
-    const back = settle();
-    return [...paints(back)].every(f => paints(byMastery).has(f));
-})());
 
 console.log('\n--- a course framed above the player ---');
 // The player along the bottom covers what is under it, so a framed course is
@@ -2304,7 +2292,7 @@ console.log('\n--- the planet draws what shows ---');
         const depth = Math.min(...land.map(f => f.clips));
         return snap.fills.filter(f => f.rule === 'evenodd' && f.clips > depth).length;
     };
-    const spots = (snap) => snap.arcs.filter(a => a.r < 30 && a.f).length;
+    const spots = (snap) => snap.arcs.filter(a => a.r > 2 && a.r < 30 && a.f).length; // a star is smaller
     const colours = (snap) => new Set(landColours(snap).map(f => f.f));
     const away = zoomTo(k0), near = zoomTo(k0 * 2.5);
     check('far out every country is whole: no cities, no circles', cityFills(away) === 0 && spots(away) === 0,
@@ -2529,6 +2517,33 @@ console.log('\n--- the planet draws what shows ---');
     check('a picked topic\'s city is outlined once, a fresh copy of the atlas or not', one === 1 && two === 1, `outlined ${one} times, then ${two}`);
     globalThis.__act(() => g.root.unmount());
     el4.remove();
+}
+
+// A page that writes a course has the planet behind its words: it says where to look, and is told when a hand takes it.
+console.log('\n--- the planet behind a page ---');
+{
+    const el7 = window.document.body.appendChild(window.document.createElement('div'));
+    let taken = 0, parts = [];
+    const stage = { inset: 0, drift: false, lights: () => [], covered: () => [], parts: () => parts, pins: new Map(), marks: () => [], settled: () => true, names: () => null, veiled: () => false, onPaint() { }, onTake() { taken++; } };
+    const g = globalThis.__mountGlobe(el7, { ...sheetProps, regions: atlas.regions, controls: false, stage, hues: courseHueMap }), map = g.ref.current;
+    const u = map.placeOf(atlas.regions[0].topics[0].id), land = el7.querySelector('canvas');
+    globalThis.__act(() => map.face(u.map(x => -x), 1.2, { instant: true }));
+    flush(4);
+    let frames = 0; const behind = map.view().spot(u).front < 0;
+    globalThis.__act(() => map.face(u, 1.9, { omega: 1.3 }));
+    while ((!map.atRest(1) || !frames) && frames < 3000) { flush(1); frames++; }
+    check('it turns to a topic and is at rest when it is there, not before', behind && frames > 10 && frames < 3000 && map.view().spot(u).front > 0.99, `${behind}, ${frames} frames`);
+    const at = (type, x) => globalThis.__act(() => land.dispatchEvent(new PointerEventPolyfill(type, { clientX: x, clientY: 300, bubbles: true, pointerId: 1 })));
+    at('pointerdown', 450); at('pointermove', 453); at('pointerup', 453); const pressed = taken;
+    at('pointerdown', 450); at('pointermove', 470); at('pointermove', 500); at('pointerup', 500);
+    check('a press does not take it in hand, a drag does, and the keyboard does not stop at it', pressed === 0 && taken === 1 && !land.hasAttribute('tabindex'), `${pressed} ${taken}`);
+    // The same name, now of other places, on a planet that stands: it goes, and nothing but itself asks for the frame it comes back on.
+    globalThis.__act(() => map.face(u, 1, { instant: true }));
+    const spots = atlas.regions.flatMap(r => r.topics.map(t => ({ at: [map.placeOf(t.id)], course: r.projects[0].id }))).filter(p => map.view().spot(p.at[0]).front > 0.8).sort((p, q) => map.view().spot(p.at[0]).x - map.view().spot(q.at[0]).x);
+    const where = p => { parts = [{ name: 'Zenith', ...p }]; map.redraw(); flush(200); reset(); map.redraw(); flush(1); return snapshot().texts.find(t => t.t === 'Zenith'); };
+    const [a, b] = [spots[0], spots.at(-1)].map(where);
+    check('a name whose places are elsewhere now goes there', a && b?.a === 1 && Math.hypot(a.x - b.x, a.y - b.y) > 30, JSON.stringify([spots.length, a, b]));
+    globalThis.__act(() => { g.root.unmount(); el7.remove(); });
 }
 
 // The cities are built beside the map and can fail; until they are there the

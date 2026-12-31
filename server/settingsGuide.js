@@ -149,7 +149,7 @@ export const SETTINGS_GUIDE = {
     'learner-profile': { does: 'What they wrote about themselves, which every lesson and answer is pitched to.', changes: 'How the tutor explains things, from the next message on.',
         readOnly: 'The words are theirs. A sentence they said about themselves can be offered with the remember block; anything else they type on the page.' },
     'remember-offers': { act: 'ask', does: 'Whether the assistant may offer to add a sentence they said about themselves to About you. Nothing is added until they press Add.', changes: 'Off, no such line is offered in answers from now on. What About you already holds stays.',
-        rows: { remember_offers: onOff(k("Let the assistant suggest lines")) } },
+        rows: { remember_offers: onOff(k("Let the assistant suggest additions")) } },
 
     // ---- AI & Models ----------------------------------------------------------
     'ai-enabled': { act: 'ask', does: 'The one switch for every AI feature: lessons, questions, checks and this assistant.', changes: 'Off, this conversation stops working too, and only the page can switch it on again. Saved courses, notes and flashcards still open.',
@@ -186,6 +186,7 @@ export const SETTINGS_GUIDE = {
     embeddings: { does: 'Searching files by meaning, and the map in the atlas, through an embedding model.', changes: 'Changing it re-reads the whole library.', readOnly: 'It can re-index every document, which takes long and may cost money; the page says how much first.' },
     'labs-screen-teacher': { does: 'An experiment: a teacher that sees one shared window and hears the microphone.', changes: 'Whether that screen exists in the app.', readOnly: 'It sends a picture of their screen and their voice to an outside service, so only they turn it on.' },
     'labs-screen-teacher-record': { does: 'Keeps what was said in a screen teacher session, the marks, and pictures of the shared window, on this computer only.', changes: 'Whether sessions from now on are kept. Records already kept stay until they delete them, under Past sessions.', readOnly: 'It keeps pictures of their screen, so only they turn it on or off.' },
+    'labs-screen-teacher-limit': { does: 'The cost at which a screen teacher session pauses and asks before it goes on.', changes: 'How much one session may cost before it stops to ask.', readOnly: 'It limits what their own key is charged, so only they change it.' },
     'labs-talk': { does: 'An experiment: a spoken conversation with the tutor about a topic and its files, kept as text.', changes: 'Whether a topic and the assistant offer to start one.', readOnly: 'It sends their voice, the topic and parts of their files to an outside service that charges their key, so only they turn it on.' },
     'labs-talk-limit': { does: 'The cost at which a spoken talk pauses and asks before it goes on.', changes: 'How much one talk may cost before it stops to ask.', readOnly: 'It limits what their own key is charged, so only they change it.' },
 
@@ -216,10 +217,14 @@ export const SETTINGS_GUIDE = {
     'window-mode': { does: 'How the app\'s window opens: a plain window, maximised or full screen.', changes: 'The next time the app starts.', readOnly: 'It is about the computer itself, not the library, so it is set on the page.' },
     'activity-log': { act: 'ask', does: 'A local record of what the app did (never the words of a question), kept on this computer for finding faults.', changes: 'Off, nothing new is written. What is already recorded stays until it is cleared.',
         rows: { activity_log_enabled: onOff(k("Keep a local log")) } },
+    // Kept by the phone app itself (`only: 'phone'`), so `open_setting` never opens these two.
+    'daily-reminder': { does: 'A notification from the phone app on days with topics planned or cards to review.', changes: 'Whether this phone reminds them. Nothing about courses, cards or progress.', readOnly: 'The phone keeps it, not the library, so it is switched on the page, in the phone app.' },
+    'reminder-time': { does: 'The time of day the daily reminder comes.', changes: 'When this phone reminds them.', readOnly: 'The phone keeps it, not the library, so it is set on the page, in the phone app.' },
     version: { does: 'Which version of the app this is.', changes: 'Nothing.', readOnly: 'There is nothing to set.' },
     updates: { does: 'Whether the app looks for a new version, and in which channel.', changes: 'Which version they are offered.', readOnly: 'It decides what software is installed on their computer, so only they set it.' },
     'report-problem': { does: 'Opens a problem report, filled in for them to read before it is sent.', changes: 'Nothing in the app.', readOnly: 'It is an action, not a value. A report can be drafted for them with the report block.' },
     'source-code': { does: 'The app\'s source code and licence.', changes: 'Nothing.', readOnly: 'There is nothing to set.' },
+    licences: { does: 'The open-source software the app is built from, with each licence.', changes: 'Nothing: it opens the list.', readOnly: 'There is nothing to set.' },
 };
 
 /** The guide for an entry's id, or null. */

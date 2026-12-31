@@ -66,6 +66,7 @@ const preview = {
 
 const calls = [];
 const store = {
+    projects: [],
     addToast: (...a) => calls.push(['toast', ...a]),
     a11y: { readAloud: false, speechRate: 100, readingLine: false, confirmAnswers: false, cardAudioAutoplay: true },
     consumeAnkiImportFile: () => null,
@@ -88,7 +89,7 @@ await require('esbuild').build({
             build.onResolve({ filter: /\/store$/ }, () => ({ path: 'store-stub', namespace: 'stub' }));
             build.onResolve({ filter: /\/api$/ }, () => ({ path: 'api-stub', namespace: 'stub' }));
             build.onLoad({ filter: /^store-stub$/, namespace: 'stub' }, () => ({
-                contents: `export const useStore = (sel) => sel(globalThis.__store);`, loader: 'js',
+                contents: `export const useStore = Object.assign((sel) => sel(globalThis.__store), { getState: () => globalThis.__store });`, loader: 'js',
             }));
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
                 contents: `export const api = {
@@ -105,6 +106,8 @@ await require('esbuild').build({
                     purgeDeleted: async (table, id) => { globalThis.__calls.push(['purge', table, id]); return { removed: true }; },
                     // A preview picture with no alt looks up its stored description.
                     mediaInfo: async () => null,
+                    // No model connected: the deck keeps the default look.
+                    courseLook: async () => ({ look: null }),
                 };
                 export const newAttemptId = () => 'attempt';`,
                 loader: 'js',
@@ -210,7 +213,7 @@ check('the button carries the number', !!commit, true);
 check('it is in the pinned footer, outside the scroll',
     commit.closest('div.shrink-0.border-t') !== null && commit.closest('.overscroll-contain') === null, true);
 check('the undo promise is made before the click',
-    text().includes('You can undo it in one click'), true);
+    text().includes('You can undo it afterwards'), true);
 const wait = () => new Promise(r => setTimeout(r, 20));
 globalThis.__commitFails = true;
 click(commit);
@@ -221,6 +224,7 @@ click(byText('button', CARDS));
 await wait();
 const commitCall = calls.find(c => c[0] === 'commit');
 check('the import was requested with the choices made', commitCall[1], {
+    icon: 'book', color: '#3B82F6',
     stagingId: 'stg1', projectName: 'Core 2k', swapFrontBack: false,
     keepSchedule: true, includeMedia: true,
 });
@@ -258,7 +262,7 @@ check('...and its staged parse is released', calls.some(c => c[0] === 'cancel' &
 // Selecting text and letting go over the backdrop is not a tap on it.
 await dropFile();
 check('a preview is open', !!byText('button', CARDS), true);
-const nameInput = window.document.querySelector('label input:not([type=checkbox])');
+const nameInput = window.document.querySelector('[role="dialog"] input:not([type=checkbox])');
 act(() => nameInput.dispatchEvent(new window.Event('pointerdown', { bubbles: true })));
 click(backdropEl());
 check('a drag that starts inside the dialog and ends on the backdrop keeps it open', !!byText('button', CARDS), true);

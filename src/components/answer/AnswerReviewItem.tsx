@@ -9,6 +9,8 @@ import AnswerInput from './AnswerInput';
 import AnswerKey from './AnswerKey';
 import SpellingNote from './SpellingNote';
 import SpellingOffer from './SpellingOffer';
+import NumberNote from './NumberNote';
+import { markedReading, useDecimalMarks } from './numberReading';
 import { formatOf, answerAsText } from './formats';
 import { FLAG_FLOAT, ReportLink, ReportScope } from '../ui/ReportItem';
 import type { RunResult } from '../../runner/protocol';
@@ -24,7 +26,7 @@ import { explainRegion } from '../../utils/lessonSelection';
  * few classes apart; the day's ledger now opens a finished sitting and needs the
  * same row a third time, so it is drawn here once.
  */
-export default function AnswerReviewItem({ question, answer, correct, partial = false, unmarked = false, explanation, run, nodeId, nodeTitle, projectName, projectId, surface, badge, report }: {
+export default function AnswerReviewItem({ question, answer, correct, partial = false, unmarked = false, refusal, explanation, run, nodeId, nodeTitle, projectName, projectId, surface, badge, report }: {
     question: QuizQuestion;
     /** What the learner answered — for an unanswered ordering, the order served. */
     answer: string;
@@ -35,6 +37,8 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
      *  nor wrong, and its key is kept back for a later check. `'computer'`:
      *  given without the computer, which alone can mark it. */
     unmarked?: boolean | 'computer';
+    /** Why there is no verdict, where the server said (`GradedAnswer.refusal`). */
+    refusal?: string;
     /** The grader's explanation; the question's own is the fallback. */
     explanation?: string;
     /** A code answer graded by running it: the test rows behind the verdict. */
@@ -57,6 +61,7 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
     const missed = !correct && !unmarked;
     const said = unmarked ? '' : explanation || question.explanation;
     const look = VERDICT_LOOK[kind];
+    const marks = useDecimalMarks(projectId);
     const Mark = look.icon;
     // A review question from another topic is explained from that topic.
     const helpTopic = questionTopic(question, { nodeId, nodeTitle });
@@ -88,9 +93,9 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                                 {unmarked && (
                                     <p className={`text-sm font-semibold mb-1 ${look.text}`}>
                                         {t("Not marked")}
-                                        <span className="font-normal text-slate-600 dark:text-slate-300"> · {unmarked === 'computer'
+                                        <span className="font-normal text-slate-600 dark:text-slate-300"> · {refusal ?? (unmarked === 'computer'
                                             ? t("This answer could not be marked without your computer, so it is left out of the score.")
-                                            : t("The AI model could not be reached, so this answer is left out of the score.")}</span>
+                                            : t("The AI model could not be reached, so this answer is left out of the score."))}</span>
                                     </p>
                                 )}
                                 {kind === 'partial' && (
@@ -119,6 +124,7 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                                 </span>
                             </p>
                         )}
+                        {missed && <NumberNote reading={markedReading(question, answer, correct, marks)} />}
                         {missed && (
                             <div className="mt-1.5">
                                 <AnswerKey question={question} />

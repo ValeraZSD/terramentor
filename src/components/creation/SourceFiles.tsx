@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type { StagedDocument } from '../../types';
+import type { FileScan, StagedDocument } from '../../types';
 import { useStore } from '../../store';
 import ActionLine from '../ui/ActionLine';
 import { Button, IconButton } from '../ui/Button';
@@ -25,10 +25,11 @@ import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { cx } from '../ui/vocabulary';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
-import type { NumberOptions } from '../../utils/numberFormat';
+import { humanSize } from '../../utils/fileSize';
 import { serverText } from '../../utils/serverText';
 import { readReason } from '../shortCourses/readReasons';
 import type { ShortReadFail } from '../shortCourses/shortCourseTypes';
+import ScanReader, { scanOpen } from '../ScanReader';
 import OwnLine from '../ui/OwnLine';
 import { KEEP_ORIGINAL_BYTES } from '../../utils/uploadLimits';
 import { PROBLEM_BOX, PROBLEM_REASON, PROBLEM_TONE } from './problemStyle';
@@ -46,15 +47,12 @@ export interface SourceFile {
     error?: string;
     /** A link: what was pasted, read again by Try again. */
     url?: string;
+    /** A file given from outside the window, so the learner cannot pick it
+     *  again: sent again by Try again. */
+    file?: File;
     /** A link that could not be read: why, and the way on the reader offers. */
     fail?: ShortReadFail;
 }
-
-/** The digits follow the interface language (`fmt`); KB and MB are the symbols. */
-const humanSize = (bytes: number, fmt: (value: number, options?: NumberOptions) => string) =>
-    bytes < 1024 * 1024
-        ? `${fmt(Math.max(1, Math.round(bytes / 1024)))} KB`
-        : `${fmt(bytes / 1024 / 1024, { decimals: 1 })} MB`;
 
 /** Material the run can build from: read, with text in it. */
 export const usableSource = (f: SourceFile) => f.status === 'done' && !!f.doc?.ok && !f.doc.noText;
@@ -163,12 +161,17 @@ async function droppedFiles(dt: DataTransfer): Promise<{ loose: File[]; inFolder
     return { loose, inFolder };
 }
 
-/** What the window does with a failed link's way on. */
+/** What the window does with a failed row's way on, and with a file's scanned pages. */
 export interface LinkFixes {
     onRetry: (key: string) => void;
     onTranscript: (key: string, text: string) => void;
     /** A video with nothing to read: its title names the course instead. */
     onUseTitle: (key: string) => void;
+    onScan: (key: string, scan: FileScan) => void;
+    /** Asked before a way out of the window (Settings): true once it has closed. */
+    mayLeave: () => Promise<boolean>;
+    /** A run on its scanned pages ended. */
+    onScanned: (key: string) => void;
 }
 
 export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes, draft = '', onDraft }: {
@@ -287,11 +290,11 @@ export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes, dr
     />;
 
     return (
-        // LAST in the window and optional: a course is made from a name and a
-        // goal, and FROM material only when there is some. At the bottom, the
-        // list grows where nothing is under it, so a source arriving moves
-        // nothing the learner has already filled in. A drop (files, a folder,
-        // a link dragged from a browser tab) lands anywhere on the section.
+        // Near the end of the window and optional: a course is made from a name
+        // and a goal, and FROM material only when there is some. Only the
+        // lessons' language is under it, so a source arriving moves nothing
+        // else the learner has filled in. A drop (files, a folder, a link
+        // dragged from a browser tab) lands anywhere on the section.
         <div
             data-material=""
             className={cx('min-w-0 rounded-xl', dragOver && 'ring-2 ring-accent ring-offset-4 ring-offset-white dark:ring-offset-slate-800')}
@@ -474,13 +477,16 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         icon = refusedIcon(isLink);
         line = whyRefused(file, t);
         tone = PROBLEM_REASON;
+        if (file.error && file.file) fix = <Button size="sm" variant="neutral" onClick={() => fixes.onRetry(file.key)}>{t("Try again")}</Button>;
     } else if (doc?.ok && doc.noText) {
         // Not drawn as an error: an amber triangle on a screen about to be
         // confirmed read as "I did something wrong", amber text as a failure.
         // An amber FILE mark, the row's name quieter than the files that are
         // used, and one clause that says what happens to it.
-        icon = <FileX className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />;
-        line = t("No text found, so it will be skipped.");
+        // A scan's pages say for themselves, below, what is not read.
+        const scan = scanOpen(doc.scan);
+        icon = scan ? refusedIcon(false) : <FileX className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />;
+        line = scan ? null : t("No text found, so it will be skipped.");
     } else if (doc?.ok && source) {
         // A link, as a person would name it: what it is, how long, where.
         const Kind = source.kind === 'video' ? SquarePlay : source.kind === 'page' ? Globe : source.kind === 'pdf' ? FileText : File;
@@ -518,25 +524,37 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     // per-file limit); a link has none.
     const failed = !isLink && !!(file.error || (doc && !doc.ok));
     const refused = whyRefused(file, t) != null;
-    const leftOut = !!(doc?.ok && doc.noText);
+    const scanned = doc?.ok && doc.scan && scanOpen(doc.scan) ? doc.scan : null;
+    const leftOut = !!(doc?.ok && doc.noText && !scanned);
     const name = rowName(file);
+    const about = (
+        <div>
+            {/* The words go around the way out in the corner of a narrow row. */}
+            {scanned && <span aria-hidden="true" className="float-end h-10 w-9 [@container_(min-width:28rem)]:hidden" />}
+            <div className="flex items-baseline gap-2">
+                <span className={cx('min-w-0 truncate text-sm font-medium', leftOut ? 'text-slate-500 dark:text-slate-400' : 'text-slate-800 dark:text-slate-100')} title={file.url || undefined}><OwnLine>{name}</OwnLine></span>
+                {failed && <span className="shrink-0 text-sm text-slate-600 dark:text-slate-400">{humanSize(file.size, fmt)}</span>}
+            </div>
+            {line && <p className={cx('text-sm', tone)} title={title}>{line}</p>}
+            {kept && <p className="text-sm text-slate-500 dark:text-slate-400">{kept}</p>}
+        </div>
+    );
     return (
         // Every row is the height of a two-line one, and a one-line row
         // CENTRES in it: rows of three heights in one list read as ragged.
-        <li data-refused={refused || undefined} className={cx('rounded-lg border px-3 py-2', refused ? PROBLEM_BOX
+        <li data-refused={refused || undefined} className={cx('rounded-lg border px-3 py-2', scanned && '[container-type:inline-size]', refused ? PROBLEM_BOX
             : 'border-slate-200 bg-slate-100/70 dark:border-transparent dark:bg-slate-700/40')}>
-            <div className={cx('flex min-h-10 gap-3', line ? 'items-start' : 'items-center')}>
-                <span className={cx(line && 'mt-0.5')}>{icon}</span>
+            {/* A scan's button stands in the row's middle beside the way out; on a
+                narrow row it has the last line, and the way out the corner. */}
+            <div className={cx('relative flex min-h-10 gap-3', line || scanned ? 'items-start' : 'items-center', scanned && '[@container_(min-width:28rem)]:items-center')}>
+                <span className={cx((line || scanned) && 'mt-0.5', scanned && 'self-start')}>{icon}</span>
                 <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-2">
-                        <span className={cx('min-w-0 truncate text-sm font-medium', leftOut ? 'text-slate-500 dark:text-slate-400' : 'text-slate-800 dark:text-slate-100')} title={file.url || undefined}><OwnLine>{name}</OwnLine></span>
-                        {failed && <span className="shrink-0 text-sm text-slate-600 dark:text-slate-400">{humanSize(file.size, fmt)}</span>}
-                    </div>
-                    {line && <p className={cx('text-sm', tone)} title={title}>{line}</p>}
-                    {kept && <p className="text-sm text-slate-500 dark:text-slate-400">{kept}</p>}
+                    {scanned ? (
+                        <ScanReader head={about} scan={scanned} mayLeave={fixes.mayLeave} onScan={scan => fixes.onScan(file.key, scan)} onDone={() => fixes.onScanned(file.key)} />
+                    ) : about}
                     {fix && <div className="mt-2">{fix}</div>}
                 </div>
-                <IconButton size="sm" label={t("Remove {{name}}", { name })} icon={<X className="h-4 w-4" />} onClick={onRemove} />
+                <IconButton size="sm" className={cx(scanned && '[@container_(max-width:27.99rem)]:absolute [@container_(max-width:27.99rem)]:end-0 [@container_(max-width:27.99rem)]:top-0')} label={t("Remove {{name}}", { name })} icon={<X className="h-4 w-4" />} onClick={onRemove} />
             </div>
             {pasting && file.fail?.fix === 'transcript' && (
                 // The video's own words, copied from YouTube, in place of the

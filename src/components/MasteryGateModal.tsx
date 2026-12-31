@@ -1,12 +1,13 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { api, newAttemptId } from '../api';
-import { X, ShieldCheck, AlertTriangle, Brain, Check, Info } from 'lucide-react';
+import { X, ShieldCheck, AlertTriangle, Brain, Check, Info, PenLine } from 'lucide-react';
 import { QuizQuestion, DrawnQuestion } from '../types';
 import QuestionStem from './QuestionStem';
 import AnswerInput from './answer/AnswerInput';
 import AnswerReviewItem from './answer/AnswerReviewItem';
 import CheckRing, { ringStartOf, type RingStart } from './CheckRing';
 import { formatOf, answerHint, defaultAnswer } from './answer/formats';
+import { needsSettling, useDecimalMarks } from './answer/numberReading';
 import { isUnchecked, askedEntry } from './UncheckedKeyNote';
 import { gradeAnswer, needsComputer, notMarked, type GradedAnswer } from '../utils/grading';
 import { useStore } from '../store';
@@ -48,7 +49,7 @@ import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } fr
 /** `helped`: Explain was pressed on the question before Submit; marked and
  *  shown, and left out of the score like an answer nobody marked.
  *  `unmarked: 'computer'`: handed in without the computer, which alone can mark it. */
-type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean | 'computer'; helped?: boolean; /** The server left its question out: its bank no longer holds it. */ uncounted?: boolean; explanation?: string; run?: GradedAnswer['run'] };
+type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean | 'computer'; refusal?: string; helped?: boolean; /** The server left its question out: its bank no longer holds it. */ uncounted?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -180,6 +181,8 @@ export default function MasteryGateModal({
     // the check until the verifier confirms some of them. Not a failure to
     // show raw output for; the learner comes back later.
     const [uncheckedOnly, setUncheckedOnly] = useState(false);
+    // Only the learner's yes to the model is missing (src/modelPermission.ts).
+    const [toWrite, setToWrite] = useState(false);
     // Drawn from the course kept on this device, and too few of the topic's
     // questions can be marked without the computer: drawn again once it is back.
     const [tooFewHere, setTooFewHere] = useState(false);
@@ -271,6 +274,7 @@ export default function MasteryGateModal({
         setRetake(false);
         setNotTopic(false);
         setUncheckedOnly(false);
+        setToWrite(false);
         setTooFewHere(false);
 
         let cancelled = false;
@@ -477,6 +481,18 @@ export default function MasteryGateModal({
                             }
                             break;
                         }
+                    }
+
+                    // "Not now" to the model question: nothing failed, the
+                    // questions are offered instead (as `LessonToWrite`).
+                    if (genErr?.modelPermission) {
+                        if (!cancelled) {
+                            setToWrite(true);
+                            setError(t("AI writes the questions for you"));
+                            setLoading(false);
+                            setGenerating(false);
+                        }
+                        return;
                     }
 
                     if (genErr) {
@@ -699,7 +715,7 @@ export default function MasteryGateModal({
                 if (away && needsComputer(q)) { results[i] = { correct: false, unmarked: 'computer', ...wasHelped }; continue; }
                 const graded = await gradeAnswer(q, userAnswer, { nodeId: q.ghostNodeId ?? nodeId });
                 if (graded.correct && !helped.has(i)) correct++;
-                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), ...(notMarked(graded) ? { unmarked: true } : {}), ...wasHelped, explanation: graded.explanation, run: graded.run };
+                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), ...(notMarked(graded) ? { unmarked: true, ...(graded.refusal ? { refusal: graded.refusal } : {}) } : {}), ...wasHelped, explanation: graded.explanation, run: graded.run };
             }
             setAnswerResults(results);
 
@@ -716,7 +732,10 @@ export default function MasteryGateModal({
             // judges none): nothing is sent, so nothing is recorded, and the
             // answers stay for Submit to grade again.
             if (unmarked.size > 0 && total < minQ) {
-                const tooFew = t("The AI model could not be reached, so only {{marked}} of {{total}} answers could be marked, and a mastery check needs at least {{min}}. Nothing was recorded.", { marked: total, total: questions.length - out.size, min: minQ });
+                const counts = { marked: total, total: questions.length - out.size, min: minQ };
+                const tooFew = Object.values(results).some(r => r.refusal)
+                    ? t("Only {{marked}} of {{total}} answers could be marked without AI, and a mastery check needs at least {{min}}. Nothing was recorded.", counts)
+                    : t("The AI model could not be reached, so only {{marked}} of {{total}} answers could be marked, and a mastery check needs at least {{min}}. Nothing was recorded.", counts);
                 setSubmitError(`${tooFew} ${t("Your answers are still here: submit them again to try once more.")}`);
                 return;
             }
@@ -927,9 +946,19 @@ export default function MasteryGateModal({
     // to type in, and on the last one submits the check, as the footer's
     // main button does; not where that one keeps the check for later. The result then takes the focus the answer box held, so a
     // screen reader says whether it passed.
+    // A number that reads two ways, or not at all, is never marked as it
+    // stands: Submit opens its question instead, where the box asks.
+    const marks = useDecimalMarks(projectId);
+    const submitSettled = () => {
+        const unsettled = questions.findIndex((q, i) => !isReported(i) && needsSettling(q, answers[i] ?? '', marks));
+        if (unsettled < 0) { void handleSubmit(); return; }
+        setCurrentQ(unsettled);
+        // Submit keeps the focus as it turns into Next, so the box takes it here.
+        requestAnimationFrame(() => answerArea.current?.querySelector<HTMLElement>('input')?.focus());
+    };
     const answerOnEnter = () => {
         if (currentQ < questions.length - 1) { setTypeOn(true); setCurrentQ(currentQ + 1); }
-        else if (allAnswered && canHandIn && !nowOrLater && !locked && !submitting) void handleSubmit();
+        else if (allAnswered && canHandIn && !nowOrLater && !locked && !submitting) submitSettled();
     };
     // Moved on by Enter to a question with nothing to type in (a choice): its
     // first option takes the focus the answer box held, as in a drill.
@@ -1091,7 +1120,8 @@ export default function MasteryGateModal({
 
                     {error && !submitted && (
                         <div className="flex flex-col items-center justify-center py-12 text-center px-4">
-                            {uncheckedOnly || tooFewHere
+                            {toWrite ? <PenLine className="w-10 h-10 text-accent-fg mb-3" aria-hidden="true" />
+                                : uncheckedOnly || tooFewHere
                                 ? <Info className="w-10 h-10 text-slate-500 dark:text-slate-400 mb-3" aria-hidden="true" />
                                 : <AlertTriangle className="w-10 h-10 text-amber-500 mb-3" />}
                             <p className="text-slate-600 dark:text-slate-300">{error}</p>
@@ -1130,6 +1160,7 @@ export default function MasteryGateModal({
                                                 <AnswerInput
                                                     key={currentQ}
                                                     question={q}
+                                                    projectId={projectId}
                                                     value={answers[currentQ] || ''}
                                                     onChange={(answer) => handleAnswer(currentQ, answer)}
                                                     // Handed in: what is on screen is what
@@ -1251,6 +1282,8 @@ export default function MasteryGateModal({
                                     <p className="text-help text-secondary text-balance mt-3">
                                         {computerMarks
                                             ? t("{{count}} answers could not be marked without your computer, so they are left out of the score.", { count: unmarkedCount })
+                                            : Object.values(answerResults).some(r => r.refusal)
+                                            ? t("Answers that need AI to be marked are left out of the score.")
                                             : t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
                                     </p>
                                 )}
@@ -1294,6 +1327,7 @@ export default function MasteryGateModal({
                                                     correct={answerResults[i]?.correct ?? false}
                                                     partial={answerResults[i]?.partial}
                                                     unmarked={answerResults[i]?.unmarked}
+                                                    refusal={answerResults[i]?.refusal}
                                                     explanation={answerResults[i]?.explanation}
                                                     run={answerResults[i]?.run}
                                                     nodeId={nodeId}
@@ -1383,7 +1417,7 @@ export default function MasteryGateModal({
                             back, and then the check loads by itself. */}
                         {!uncheckedOnly && !notTopic && (
                             <Button variant="primary" wrap className="shrink-0 max-w-[60%] only:max-w-full self-stretch" onClick={tooFewHere && down ? onClose : () => setDrawSeq(s => s + 1)}>
-                                {tooFewHere && down ? t("Close") : t("Try again")}
+                                {toWrite ? t("Write the questions") : tooFewHere && down ? t("Close") : t("Try again")}
                             </Button>
                         )}
                     </DialogFooter>
@@ -1444,7 +1478,7 @@ export default function MasteryGateModal({
                                 check cannot be handed in at all. Three buttons do not fit a phone's row:
                                 two rows, each edge to edge. */}
                             {nowOrLater && (
-                                <Button wrap className="max-sm:w-full" onClick={handleSubmit} busy={submitting}>
+                                <Button wrap className="max-sm:w-full" onClick={submitSettled} busy={submitting}>
                                     {submitting ? t("Checking the answer…") : t("Submit mastery check")}
                                 </Button>
                             )}
@@ -1461,7 +1495,7 @@ export default function MasteryGateModal({
                                         {nothingLeft || locked ? t("Close") : t("Save for later")}
                                     </Button>
                                 ) : (
-                                    <Button variant="primary" wrap onClick={handleSubmit} disabled={!allAnswered || !canHandIn} busy={submitting}>
+                                    <Button variant="primary" wrap onClick={submitSettled} disabled={!allAnswered || !canHandIn} busy={submitting}>
                                         {submitting ? t("Checking the answer…") : t("Submit mastery check")}
                                     </Button>
                                 )}

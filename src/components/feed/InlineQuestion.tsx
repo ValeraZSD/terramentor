@@ -7,6 +7,7 @@ import AnswerInput from '../answer/AnswerInput';
 import AnswerKey from '../answer/AnswerKey';
 import SpellingNote from '../answer/SpellingNote';
 import SpellingOffer from '../answer/SpellingOffer';
+import { needsSettling, useDecimalMarks } from '../answer/numberReading';
 import { formatOf, answerHint, defaultAnswer, answerIsComplete, answerAsText, correctVerdict } from '../answer/formats';
 import { useStore } from '../../store';
 import ActionLine from '../ui/ActionLine';
@@ -71,6 +72,8 @@ interface Props {
     reportedNote?: ReactNode;
     /** Who this question is on screen (its feed card's key): an Explain press on a question with no uuid is kept by it. */
     helpKey?: string;
+    /** What to read after a miss, above the help buttons. */
+    reading?: ReactNode;
     /** The learner changed the answer (the answer clock's `input`). */
     onDraft?: () => void;
 }
@@ -83,7 +86,7 @@ interface Props {
  * Both go through `gradeAnswer`, which knows which formats grade locally and
  * which through the checker, so this component knows no format by name.
  */
-export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, heading, reportedNote, helpKey, onDraft }: Props) {
+export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, heading, reportedNote, helpKey, reading, onDraft }: Props) {
     const { t } = useTranslation();
     const [draft, setDraft] = useState('');
     const [checking, setChecking] = useState(false);
@@ -189,7 +192,8 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     // An untouched ordering is already an answer (the served order counts);
     // prose and code are answers once something is typed.
     const answer = draft.trim() ? draft : defaultAnswer(question);
-    const submittable = answerIsComplete(question, answer);
+    const marks = useDecimalMarks(projectId);
+    const submittable = answerIsComplete(question, answer) && !needsSettling(question, answer, marks);
     const submit = () => grade(answer);
 
     // The verdict is said once, and focus that was on the Check button (gone
@@ -255,6 +259,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                         // Remounted when it opens again, so it takes the caret.
                         key={open ? 'again' : 'first'}
                         question={question}
+                        projectId={projectId}
                         value={draft}
                         onChange={(v) => { setDraft(v); onDraft?.(); }}
                         onCommit={format.commitsOnSelect ? grade : undefined}
@@ -350,6 +355,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                         {/* Marked wrong, the learner may know better than the key.
                             "Not marked" is no verdict, so it asks nothing. */}
                         {!final.correct && !final.unsure && <ReportLink className="mt-1.5" />}
+                        {!final.correct && reading}
                         {/* Same escape hatch as the mastery check review: learn the thing
                             you just missed without leaving to go and search for it. */}
                         {!final.correct && nodeId != null && nodeTitle && (

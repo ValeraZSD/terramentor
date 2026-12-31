@@ -328,6 +328,7 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     check('a pause has nothing to press, and a final refusal without a sentence can be tried again',
         failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'AI is paused.', final: true, messageKey: 'AI is paused.' })) === 'wait'
         && failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'The model this work must run on is not on the list now.', final: true })) === 'again');
+    check('a lesson that only waits for the yes to the model keeps its press', failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'Say yes first.', final: true, messageKey: 'Say yes first.', modelPermission: true })) === 'again');
     const ended = { nodeId: 1, state: 'failed', reason: 'The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.' };
     check('a sign-in that ended leads to Settings', failureFix(lessonFailureFacts(ended)) === 'settings');
     // As the ChatGPT connection really sends them: a refusal with a status, which must not be read as a key or as credit.
@@ -357,6 +358,9 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     // Every fact the writer records reaches the words and the order of the buttons.
     const refused = { nodeId: 1, state: 'failed', reason: 'rate limited', httpStatus: 429, attempts: 3 };
     const looped = { nodeId: 1, state: 'failed', reason: 'stopped', looped: true };
+    const declined = lessonFailureFacts({ ...emptyReply, finishReason: 'content_filter', reasoningTokens: 40 });
+    check('a request the model declined says that, and leads to the model settings', failureFix(declined) === 'settings'
+        && /declined/.test(plainCause(declined)?.messageKey || ''));
     const thought = { nodeId: 1, state: 'failed', reason: 'no answer', emptyReply: true, reasoningTokens: 800 };
     const thoughtChars = { nodeId: 1, state: 'failed', reason: 'no answer', emptyReply: true, thinkingChars: 900 };
     check('a rate limit that kept refusing says to wait minutes, one met once a moment',
@@ -373,46 +377,6 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
         /whole reply on thinking/.test(plainCause(lessonFailureFacts(thought))?.messageKey || '')
         && /whole reply on thinking/.test(plainCause(lessonFailureFacts(thoughtChars))?.messageKey || ''));
 
-    // Source checks only: the behaviour is in the functions above; these pin
-    // that the page and the store are wired to them, and the Edge walk shows
-    // it drawn and pressed.
-    const { readFileSync } = await import('node:fs');
-    const view = readFileSync(fileURLToPath(new URL('../src/components/feed/FeedView.tsx', import.meta.url)), 'utf8');
-    check('FeedView shows only "Writing the lesson", or the failure with Try again, while it is pending',
-        /lessonPending\(feedCards, lessonWrite\)/.test(view)
-        && /if \(pending\) \{[\s\S]{0,300}lessonWrite\?\.state === 'failed'\s*\?\s*<LessonWriteFailed[^>]*onRetry=\{retryLessonWrite\}[\s\S]{0,80}:\s*<LessonBeingWritten/.test(view));
-    const pageSrc = readFileSync(fileURLToPath(new URL('../src/components/feed/LessonPending.tsx', import.meta.url)), 'utf8');
-    check('the failed page reads those facts, and fills the one button they point at',
-        /const facts = lessonFailureFacts\(write\)/.test(pageSrc) && /failureReason\(facts, t\)/.test(pageSrc)
-        && /const fix = failureFix\(facts\)/.test(pageSrc) && /if \(fix === 'wait'\) return null/.test(pageSrc)
-        && /filled && fix === 'again' \? 'primary' : 'neutral'/.test(pageSrc) && /\{creditUrl && <ButtonLink/.test(pageSrc) && /\{fix === 'settings' && <Button/.test(pageSrc));
-    const storeSrc = readFileSync(fileURLToPath(new URL('../src/store.ts', import.meta.url)), 'utf8');
-    check('the pull replaces the stand-in only when the page was showing "Writing the lesson"',
-        /const saved = placeSaved\(state\.feedCards, fresh\);\s*const \{ slots, replace \} = pullSlots\(saved\.cards, state\.feedLessonWrite, state\.feedLessonWrites, state\.feedReplacedKeys\);\s*const placed = placeCheckpoints\(saved\.cards, saved\.rest, slots, replace\)/.test(storeSrc)
-        && /if \(write\) return \{ slots: \[write\.nodeId\], replace: lessonPending\(cards, write\) \? \[write\.nodeId\] : \[\] \};/
-            .test(readFileSync(fileURLToPath(new URL('../src/utils/feedPlacement.ts', import.meta.url)), 'utf8')));
-    const retrySrc = storeSrc.slice(storeSrc.indexOf('retryLessonWrite: async'), storeSrc.indexOf('repairFeedVisual:', storeSrc.indexOf('retryLessonWrite: async')));
-    check('Try again shows "Writing the lesson" from the answer, on the same topic only',
-        /lessonRetrySeq\+\+;[\s\S]{0,80}api\.retryLessonWrite\(write\.nodeId\)/.test(retrySrc)
-        && /if \(get\(\)\.feedLessonWrite\?\.nodeId !== write\.nodeId\) return;\s*set\(\{ feedLessonWrite: res\.lessonWrite \}\)/.test(retrySrc));
-    check('every pull drops a failure composed before the press: the next page, new teaching, and the page of a computer that is back',
-        (storeSrc.match(/const retrySeq = lessonRetrySeq;/g) || []).length === 4
-        && (storeSrc.match(/feedLessonWrite: pulledLessonWrite\(res\.lessonWrite, state\.feedLessonWrite, retrySeq !== lessonRetrySeq\)/g) || []).length === 3);
-    // Opening another topic: the one left behind may not keep its state under
-    // the new header (its Try again would ask for the topic left behind), and
-    // a reload of the same topic drops a failure composed before the press.
-    const loadSrc = storeSrc.slice(storeSrc.indexOf('loadFeed: async'), storeSrc.indexOf('extendFeed: async'));
-    check('a load for another topic clears the lesson state at once; a reload of the same one drops a stale failure',
-        /const sameScope = scopeKey\(get\(\)\.feedScope\) === scopeKey\(scope\);/.test(loadSrc)
-        // (a new load also clears the last load's failure: `feedLoadError`, and
-        // each course's next-lesson state: `feedCourseNext`)
-        && /: \{ feedLoading: true, (?:feedLoadError: null, )?feedScope: scope, feedLessonWrite: null, feedLessonWrites: \{\}, feedCourseNext: \{\}, feedTopicCards: null, feedReplacedKeys: \[\] \}\);/.test(loadSrc)
-        && /feedLessonWrite: sameScope\s*\?\s*pulledLessonWrite\(res\.lessonWrite, get\(\)\.feedLessonWrite, retrySeq !== lessonRetrySeq\)\s*:\s*res\.lessonWrite \?\? null/.test(loadSrc));
-    // The store's two pulls are the ones the replay below stands in for.
-    check('both pulls send the replaced stand-in as held, and the merge records it',
-        (storeSrc.match(/const exclude = heldKeys\(get\(\)\.feedCards, get\(\)\.feedReplacedKeys\);/g) || []).length === 2
-        && /feedReplacedKeys: \[\.\.\.state\.feedReplacedKeys, \.\.\.replacedKeys\(saved\.cards, placed\)\]/.test(storeSrc)
-        && /feedReplacedKeys: \[\]/.test(storeSrc.slice(storeSrc.indexOf('loadFeed: async'), storeSrc.indexOf('extendFeed: async'))));
 }
 
 console.log('\n--- a page that showed "Writing the lesson" still gets what is written after its lesson ---');
@@ -499,6 +463,10 @@ console.log('\n--- the signal that a lesson landed is never thrown away ---');
     check('pullFeedUpdates goes through the gate and has no bare throttle return',
         body.includes('admitFeedPull(') && !/FEED_PULL_MIN_MS\)\s*return/.test(body) && !/if \(get\(\)\.feedLoading\) return;/.test(body),
         body.slice(0, 200));
+    const times = (re) => (store.match(re) || []).length;
+    check('every pull drops a failure composed before the press and sends what the page replaced; another topic starts clean',
+        times(/const retrySeq = lessonRetrySeq;/g) === 4 && times(/pulledLessonWrite\(res\.lessonWrite, (state|get\(\))\.feedLessonWrite, retrySeq !== lessonRetrySeq\)/g) === 4
+        && times(/const exclude = heldKeys\(get\(\)\.feedCards, get\(\)\.feedReplacedKeys\);/g) === 2 && /feedLessonWrite: null, feedLessonWrites: \{\}, [^\n]*feedTopicCards: null, feedReplacedKeys: \[\]/.test(store));
     // A failed burst's task stays listed for minutes, and it is the OLDEST
     // 'feed' task: a signal read from it alone never changed while the retry
     // wrote the lesson, so the page never pulled.

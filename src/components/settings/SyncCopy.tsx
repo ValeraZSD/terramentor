@@ -4,11 +4,12 @@ import { k } from '../../i18n';
 import ProgressBar from '../ui/ProgressBar';
 import { SettingNote } from '../ui/SettingRow';
 import type { SyncState } from '../../types';
+import { percent as percentText } from '../../utils/percent';
 
 export const REPLACED_AT_THE_END = k("This computer's library stays as it is until the whole copy is here. What you change here meanwhile goes only into its backup.");
 
 /** How far a first copy is: on the sync page, in the welcome, and on Today (the first load, so not in SyncSettings). */
-export function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; locale: string }) {
+export function CopyRow({ copy }: { copy: NonNullable<SyncState['firstCopy']> }) {
     const { t } = useTranslation();
     const up = copy.way === 'up';
     const done = up ? copy.up.total - copy.up.left : copy.down.done;
@@ -16,7 +17,7 @@ export function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCo
     const label = up ? t("Putting your library online") : t("Copying your library to this computer");
     // A share, not "40 of 100 items": nobody knew what an item was. Rounded
     // down, so it never reads 100% while the last rows still go.
-    const percent = total > 0 ? new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(Math.floor((done / total) * 100) / 100) : null;
+    const percent = total > 0 ? percentText(Math.floor((done / total) * 100)) : null;
     return (
         <div className="px-4 py-3">
             <div role="status">

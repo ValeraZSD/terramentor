@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { api } from '../api';
-import { exportProjectToFile } from '../utils/projectFiles';
+import { exportBundleToFile, exportProjectToFile } from '../utils/projectFiles';
 import VaultPanel from './VaultPanel';
+import DocumentTextDialog, { TextDocument } from './DocumentTextDialog';
 import Checkbox from './Checkbox';
 import { Upload, Loader2, Check, Layers } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -44,6 +45,15 @@ export default function VaultProjectView() {
     const [includeNotes, setIncludeNotes] = useState(false);
     const [includeProgress, setIncludeProgress] = useState(false);
     const optionsRef = useRef<HTMLButtonElement>(null);
+    // A file pressed in the search opens here, once.
+    const searchTarget = useStore(s => s.searchTarget);
+    const setSearchTarget = useStore(s => s.setSearchTarget);
+    const [foundDoc, setFoundDoc] = useState<TextDocument | null>(null);
+    useEffect(() => {
+        if (searchTarget?.kind !== 'document' || searchTarget.projectId !== currentProjectId) return;
+        setFoundDoc({ id: searchTarget.id, title: searchTarget.title, find: searchTarget.words });
+        setSearchTarget(null);
+    }, [searchTarget, currentProjectId, setSearchTarget]);
 
     if (!project) return null;
 
@@ -51,18 +61,7 @@ export default function VaultProjectView() {
         setShowOptions(false);
         setExporting(true);
         try {
-            const { blob, filename } = await api.exportBundle(project.id, { includeNotes, includeProgress });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = filename;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            // Same reason as the Anki export below: a bundle carrying the
-            // vault's originals is large, and revoking synchronously after
-            // click() cancels the download silently.
-            setTimeout(() => URL.revokeObjectURL(url), 60_000);
+            await exportBundleToFile(project.id, { includeNotes, includeProgress });
         } catch (e: any) {
             addToast('error', t("The file wasn't saved"), e.message);
         } finally {
@@ -80,8 +79,8 @@ export default function VaultProjectView() {
     const handleExportAnki = async () => {
         setExportingAnki(true);
         try {
-            const { notice } = await exportProjectToFile(project.id, { format: 'apkg', includeNotes: false, includeResources: false, includeProgress: true });
-            if (notice) addToast(notice.kind, notice.title, notice.detail);
+            const { saved, notice } = await exportProjectToFile(project.id, { format: 'apkg', includeNotes: false, includeResources: false, includeProgress: true });
+            if (saved && notice) addToast(notice.kind, notice.title, notice.detail);
         } catch (e: any) {
             addToast('error', t("The file wasn't saved"), e.message);
         } finally {
@@ -153,6 +152,7 @@ export default function VaultProjectView() {
                     </div>
                 </div>
                 <VaultPanel projectId={project.id} />
+                <DocumentTextDialog doc={foundDoc} onClose={() => setFoundDoc(null)} />
             </div>
         </div>
     );

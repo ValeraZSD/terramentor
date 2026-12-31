@@ -190,6 +190,7 @@ export function createCreationTracker({ seeds = {}, curate = true, carriedOn = f
     let topicsDone = 0;
     let activeMs = 0;              // time spent working (not waiting for a slot)
     let activeSince = null;
+    let pausedAt = null;           // since when the run waits for the learner
     let left = null;               // what the screen shows (timeLeft.js)
     let about = null;
     let share = 0;                 // of the topics, written; never goes back
@@ -206,6 +207,7 @@ export function createCreationTracker({ seeds = {}, curate = true, carriedOn = f
     const tracker = {
         /** Move to the stage this phase belongs to; stamps the stage clock. */
         phase(phaseName, at) {
+            if (pausedAt != null) return stage;
             const next = stageOf(phaseName, stage ?? 'think');
             if (next === stage) return stage;
             if (stage && stageTimes[stage] && stageTimes[stage].end == null) stageTimes[stage].end = at;
@@ -219,6 +221,18 @@ export function createCreationTracker({ seeds = {}, curate = true, carriedOn = f
             stage = next;
             if (!stageTimes[next]) stageTimes[next] = { start: at, end: next === 'done' ? at : null };
             return stage;
+        },
+        /** The run waits for the learner, and then for a slot: no work, and no part of its stage. */
+        pause(at) {
+            pausedAt = at;
+            if (activeSince != null) { activeMs += at - activeSince; activeSince = null; }
+            if (stageTimes[stage]) stageTimes[stage].end = at;
+        },
+        resume(at) {
+            if (pausedAt == null) return;
+            if (stageTimes[stage]) stageTimes[stage] = { start: stageTimes[stage].start + at - pausedAt, end: null };
+            activeSince = at;
+            pausedAt = null;
         },
         begin(kind, at) {
             current = { kind, startedAt: at };
@@ -320,6 +334,7 @@ export function createCreationTracker({ seeds = {}, curate = true, carriedOn = f
                 // How far the bar is. More topics than expected hold it; it never goes back.
                 share: about ? share : null,
                 activeMs: Math.round(active),
+                paused: pausedAt != null,
                 // A course begun by an earlier run: `activeMs` is not what it took.
                 carriedOn,
                 at,

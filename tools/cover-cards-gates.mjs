@@ -1536,7 +1536,7 @@ section('the editor and the keyboard');
             b.onLoad({ filter: /^overlays$/, namespace: 'stub' }, () => ({ contents: 'import * as React from "react"; export const CardsOverPage = ({ cards }) => { const [id] = React.useState(() => String(Math.random())); return React.createElement("p", { "data-run": id, "data-cards": cards.map(c => c.id).join() }); };', resolveDir: here }));
             b.onResolve({ filter: /\/(store|api)$/ }, a => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
             b.onLoad({ filter: /^store$/, namespace: 'stub' }, () => ({ contents: 'const s = globalThis.__store = { addToast() {}, showConfirm: async () => true, a11y: {}, feedScope: { kind: "node", id: 1 } }; export const useStore = Object.assign(f => f(s), { getState: () => s });' }));
-            b.onLoad({ filter: /^api$/, namespace: 'stub' }, () => ({ contents: `export const api = new Proxy({}, { get: (_, k) => globalThis.__api[k] || (async () => ({})) }); export const newAttemptId = () => '0123456789abcdef';` }));
+            b.onLoad({ filter: /^api$/, namespace: 'stub' }, () => ({ contents: `export const api = new Proxy({}, { get: (_, k) => globalThis.__api[k] || (async () => ({})) }); export const newAttemptId = () => '0123456789abcdef'; export const setSignedOutHandler = () => {};` }));
         } }],
     });
     const drawn = { cardId: 1, nodeId: 1, picture: { hash: 'x', w: 800, h: 600 }, hide: 'all', heading: '', note: '', revision: 'r1', highest: 2, shapes: [box(1, 0.1, 'Aorta'), box(2, 0.5, 'Septum')], cards: [{ id: 1, n: 1 }, { id: 2, n: 2 }] };

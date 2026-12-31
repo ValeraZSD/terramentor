@@ -1,5 +1,6 @@
 import type { AITaskFailure, AITaskSummary, LessonWrite } from '../types';
 import { k } from '../i18n';
+import { phoneApp } from '../phoneApp';
 import { failureMessage } from './serverText';
 
 /** What a failure record must carry for a cause to be named: the message, and
@@ -32,6 +33,8 @@ const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message |
  *  rate limit says it too, and that one lifts in a minute; OpenAI's own
  *  empty account carries `insufficient_quota` beside it. */
 const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|requires more credits|credit balance is too low|exceeded_current_quota|no resource package|package has expired|arrearage/i;
+/** In the phone app: it sends nobody to pay elsewhere. */
+export const NO_CREDIT_LEFT = k("The account at the AI provider is out of credit.");
 const outOfCredit = (f: FailureFacts): boolean => NO_CREDIT.test(`${f.message || ''} ${f.responseBody || ''}`);
 
 /** What a ChatGPT plan refuses with: it has no key and no credit to speak of.
@@ -45,9 +48,10 @@ const CHATGPT_SAID: [RegExp, string][] = [
 
 /** Where the learner adds credit, for the providers whose page is known: the
  *  one OpenRouter's own 402 names. Read from the endpoint's host, never from a
- *  link in the reply's body, which any endpoint could fill. */
+ *  link in the reply's body, which any endpoint could fill. None in the phone
+ *  app (`NO_CREDIT_LEFT`). */
 export function addCreditUrl(f: FailureFacts | null | undefined): string | null {
-    return f && outOfCredit(f) && atOpenRouter(f.endpoint) ? 'https://openrouter.ai/settings/credits' : null;
+    return f && !phoneApp() && outOfCredit(f) && atOpenRouter(f.endpoint) ? 'https://openrouter.ai/settings/credits' : null;
 }
 
 /** The app set this address itself, so it is said by its name and is never the
@@ -129,6 +133,7 @@ export function plainCause(f: FailureFacts): { messageKey: string; params?: Reco
         return { messageKey: k("The provider refused the request because a spending limit set there is used up. Raise the limit on the provider's site to go on.") };
     }
     if (outOfCredit(f)) {
+        if (phoneApp()) return { messageKey: NO_CREDIT_LEFT };
         // Named where the page to pay on is known: the button beside it goes there.
         if (addCreditUrl(f)) return { messageKey: k("Your {{who}} account is out of credit. Add credit there, then try again."), params: { who: 'OpenRouter' } };
         return { messageKey: k("Your account at the AI provider is out of credit. Add credit there, then try again.") };
@@ -137,6 +142,9 @@ export function plainCause(f: FailureFacts): { messageKey: string; params?: Reco
     if (plan) return { messageKey: plan[1] };
     if (f.looped) {
         return { messageKey: k('The model went round in circles, saying the same thing over and over, and was stopped. Try again, or pick another model in Settings → AI & Models.') };
+    }
+    if (f.finishReason === 'content_filter') {
+        return { messageKey: k('The AI model declined this request. Word it differently, or pick another model in Settings → AI & Models.') };
     }
     if (f.emptyReply) {
         // The message already carries the numbers (emptyReplyReason in
@@ -212,6 +220,7 @@ const NOT_DONE: Record<AITaskSummary['kind'], string> = {
     embed: k("Search wasn't updated"),
     bulk: k("The study material wasn't finished"),
     recover: k("The maths in your PDF wasn't restored"),
+    scan: k("Your scanned pages weren't all read"),
     placement: k("Your placement wasn't prepared"),
     atlas: k("The names on your atlas weren't written"),
     media_describe: k("Your pictures weren't described"),
@@ -242,8 +251,9 @@ export function failureReason(f: FailureFacts, t: (key: string, params?: Record<
 
 /** AI is held back on purpose (a site's or an account's pause), said in a
  *  sentence of its own. Not every final refusal is one: no model connected is
- *  for the learner to put right, and one without a sentence only ended the run. */
-export const isPause = (f: FailureFacts): boolean => !!f.final && !f.noModel && !!f.messageKey;
+ *  for the learner to put right, a yes to the model they can still give
+ *  (server/modelPermission.js), and one without a sentence only ended the run. */
+export const isPause = (f: FailureFacts): boolean => !!f.final && !f.noModel && !f.modelPermission && !!f.messageKey;
 
 /** The app's own refusals that only Settings can lift: no model chosen, one
  *  that is not installed, a job's connection removed, a wrong address, a ChatGPT sign-in that ended. */
@@ -260,7 +270,8 @@ const NEEDS_SETTINGS = /no model selected|^model ".*" is not installed|choose an
  */
 export type FailureFix = 'credit' | 'settings' | 'wait' | 'again';
 export function failureFix(f: FailureFacts): FailureFix {
-    if (f.interrupted) return 'again';
+    // The press asks for the yes that was missing.
+    if (f.interrupted || f.modelPermission) return 'again';
     if (f.noModel) return 'settings';
     if (isPause(f)) return 'wait';
     if (!spentLimit(f) && addCreditUrl(f)) return 'credit';
@@ -272,6 +283,8 @@ export function failureFix(f: FailureFacts): FailureFix {
     if (paid && !tooLong(f) && (f.httpStatus === 429 || (f.httpStatus ?? 0) >= 500)) return 'again';
     if (outOfCredit(f) || spentLimit(f) || f.httpStatus === 402 || f.httpStatus === 401 || f.httpStatus === 403 || f.httpStatus === 404 || tooLong(f)) return 'settings';
     if (NEEDS_SETTINGS.test(f.message || '')) return 'settings';
+    // The same words to the same model are declined again.
+    if (f.finishReason === 'content_filter') return 'settings';
     if (!f.stalled && !f.looped && onlyThought(f)) return 'settings';
     return 'again';
 }
@@ -283,7 +296,7 @@ export const settingsKey = (f: FailureFacts): string =>
 
 /** Nothing broke: the app was closed, or the site or the account has AI paused.
  *  Said without the red mark of a fault. */
-export const failureIsCalm = (f: FailureFacts): boolean => !!f.interrupted || isPause(f);
+export const failureIsCalm = (f: FailureFacts): boolean => !!f.interrupted || !!f.modelPermission || isPause(f);
 
 /** A topic's failed lesson write (`LessonWrite`, from feedGen's record of the
  *  burst that failed) as the facts `plainCause` and `failureFix` read. */
@@ -296,9 +309,11 @@ export function lessonFailureFacts(write: LessonWrite): FailureFacts {
         attempts: write.attempts ?? null,
         looped: write.looped ?? null,
         emptyReply: write.emptyReply ?? null,
+        finishReason: write.finishReason ?? null,
         reasoningTokens: write.reasoningTokens ?? null,
         final: write.final ?? null,
         noModel: write.noModel ?? null,
+        modelPermission: write.modelPermission ?? null,
         messageKey: write.messageKey ?? null,
         params: write.params ?? null,
         // Only an empty reply says what it spent; nothing else is claimed.

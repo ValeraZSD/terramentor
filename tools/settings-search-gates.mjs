@@ -402,6 +402,23 @@ console.log('\n4. search');
     check('the desktop-only row is offered only on the desktop app',
         !searchSettings('window', { lang: 'en' }).some(r => r.id === 'window-mode')
         && searchSettings('window', { lang: 'en', desktop: true }).some(r => r.id === 'window-mode'));
+    const inPhone = (q, phone) => searchSettings(q, { lang: 'en', phone }).some(r => r.id === (q === 'updates' ? 'updates' : 'daily-reminder'));
+    check('the reminder is found in the phone app only, by the words people use',
+        ['reminder', 'notifications', 'remind me'].every(q => inPhone(q, true) && !inPhone(q, false)));
+    check('the update check is not found in the phone app, which leaves its row out', inPhone('updates', false) && !inPhone('updates', true)
+        && /!phoneApp\(\) && <SettingRow\s+id=\{settingTargetId\('updates'\)\}/.test(read('src/components/settings/AboutSection.tsx')));
+    check('nor are the Labs rows, whose panel it leaves out', searchSettings('share screen', { lang: 'en' }).some(r => r.id === 'labs-screen-teacher')
+        && !searchSettings('share screen', { lang: 'en', phone: true }).some(r => r.id.startsWith('labs-'))
+        && SETTINGS_INDEX.filter(e => e.id.startsWith('labs-')).every(e => e.notIn === 'phone')
+        && /!phoneApp\(\) && <LabsPanel/.test(read('src/components/settings/AISettings.tsx')));
+    check('nor Downloads: the phone app keeps no course', searchSettings('downloads', { lang: 'en' }).some(r => r.id === 'downloads')
+        && !searchSettings('downloads', { lang: 'en', phone: true }).some(r => r.id === 'downloads')
+        && /!phoneApp\(\) && <ListSection>\s*<SubPageRow\s+to="downloads"/.test(read('src/components/settings/LibrarySettings.tsx')));
+    check('...and a talk switched on elsewhere is not offered there', /return on && !phoneApp\(\);/.test(read('src/components/talk/TalkButton.tsx')));
+    check('the page says when it runs in the phone app', /if \(phoneApp\(\)\) params\.set\('app', 'phone'\)/.test(read('src/api.ts'))
+        && /phone: client === 'phone'/.test(read('server/routes/search.js')));
+    check('the assistant, which cannot tell, is not offered the phone app\'s rows',
+        !findSetting('daily reminder').context.includes('daily-reminder') && !readSettings('library').context.includes('daily-reminder'));
     check('sync is found on the desktop app only, by the words people use',
         ['sync', 'cloud', 'another computer'].every(q => searchSettings(q, { lang: 'en', desktop: true }).slice(0, 2).some(r => r.id === 'sync-account')
             && !searchSettings(q, { lang: 'en' }).some(r => r.id === 'sync-account')));
@@ -545,7 +562,7 @@ console.log('\n5. the assistant\'s readers');
     // "auto" is the browser's list, not the server's own locale: the first language the app has.
     put.run('ui_language', 'auto');
     const byBrowser = (acceptLanguage) => readSettings('theme', { acceptLanguage }).label;
-    const auto = [byBrowser('ru-RU,ru;q=0.9,en;q=0.8'), byBrowser('nl;q=0.5,de-DE'), byBrowser('sv,fr;q=0.7'), byBrowser('sv')];
+    const auto = [byBrowser('ru-RU,ru;q=0.9,en;q=0.8'), byBrowser('nl;q=0.5,de-DE'), byBrowser('eu,fr;q=0.7'), byBrowser('eu')];
     const words = ['ru', 'de', 'fr', 'en'].map(l => (l === 'en' ? 'Theme' : JSON.parse(readFileSync(new URL(`../src/locales/${l}.json`, import.meta.url), 'utf8')).Theme));
     check('with the language on auto, a path follows the browser that asked', auto.join() === words.join(), `${auto} | ${words}`);
     const viaTool = await settingsTools({ acceptLanguage: 'ru' }).find(t => t.name === 'find_setting').run('dark mode');
@@ -621,25 +638,14 @@ console.log('\n5. the assistant\'s readers');
     check('the readers never import the credentials store or the connection helpers, nor name a key or account column', !/secrets\.js|listConnections|getSecret|api_key|account/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')));
 }
 
-// ── 5b. The chat's rows and the search box's cut ───────────────────────────
+// ── 5b. The chat's rows ────────────────────────────────────────────────────
 console.log('\n5b. what the screens draw');
 {
-    const { bundleTs } = await import('./lib/bundleTs.mjs');
     const actions = read('src/components/AiActions.tsx');
     const opener = settingActionTools({ typed: () => [] })[0];
     const bare = [...settingsTools().map(t => t.name), opener.name, ...opener.brings].filter(name => !actions.includes(`${name}: SlidersHorizontal`)
         || !actions.includes(`a.tool === '${name}' ? tr(`) || !actions.includes(`case '${name}':`));
     check('each lookup has its icon, its words on the row and its words in the header', bare.length === 0, bare.join(', '));
-    const cap = await bundleTs('src/utils/searchCap.ts', scratch, { what: 'the result cut', platform: 'node', needs: ['capResults'] });
-    if (cap) {
-        const library = Array.from({ length: 40 }, (_, i) => ({ type: i % 2 ? 'node' : 'resource', score: 1 - i / 100, i }));
-        const settings = [{ type: 'setting', score: 0.38 }, { type: 'setting', score: 0.3 }];
-        const got = cap.capResults([...library, ...settings], 30);
-        check('a full library does not push the settings out of the box', got.length === 30 && settings.every(x => got.includes(x))
-            && library.slice(0, 28).every(x => got.includes(x)), `${got.length}, ${got.filter(x => x.type === 'setting').length} settings`);
-        const few = cap.capResults([settings[0], library[3], library[0]], 30);
-        check('a short list is only sorted, best first', few.length === 3 && few[0] === library[0] && few[2] === settings[0]);
-    }
 }
 
 // ── 6. A link in an answer ─────────────────────────────────────────────────

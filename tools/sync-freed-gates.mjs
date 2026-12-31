@@ -526,17 +526,18 @@ console.log('--- a file put here for a row that comes later ---');
     await A.sync();
     // An import on the site is being looked over: its picture is one the course has too.
     siteMedia.put(c.files.picture.bytes, { rowLater: true });
+    siteDb.prepare("INSERT INTO page_readings (file_hash, page, state) SELECT file_hash, 1, 'read' FROM documents WHERE file_hash IS NOT NULL").run();
     forGood(A, c);
     await A.sync();
     await siteDone(1);
-    check('the picture of an import still open stays; the rest goes', which(site, c.files), ['picture']);
+    check('the picture of an import still open stays; the rest goes, with what its scanned pages said', [which(site, c.files), siteDb.prepare('SELECT COUNT(*) FROM page_readings WHERE file_hash NOT IN (SELECT file_hash FROM documents WHERE file_hash IS NOT NULL)').pluck().get()], [['picture'], 0]);
     check('...and is still written down', unnamed(site), 1);
     freed.freeUnnamed?.(siteDb, site.stores, { rounds: false, now: Date.now() + LIMIT_MS, forMs: 60_000 });
     check('...an hour later, with no row come for it, it goes', which(site, c.files), []);
 
     // Every caller that stores a file (keepFile, storageRoom.js) and writes its row after an await says so.
     const later = { 'ankiMedia.js': 1, 'paper.js': 1, 'routes/bundle.js': 1 };
-    const sameTick = { 'chatAttachments.js': 2, 'chatPhotos.js': 1, 'coverCards.js': 1, 'newCard.js': 1, 'stagedDocuments.js': 1, 'topicPhotos.js': 1, 'routes/documents.js': 1 };
+    const sameTick = { 'chatAttachments.js': 2, 'chatPhotos.js': 1, 'coverCards.js': 1, 'newCard.js': 1, 'stagedDocuments.js': 1, 'topicPhotos.js': 1, 'routes/documents.js': 1, 'spokenLines.js': 1, 'wordRecordings.js': 1 };
     const found = { later: {}, sameTick: {} };
     const files = (dir, at = '') => readdirSync(new URL(dir, B), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? files(`${dir}${e.name}/`, `${at}${e.name}/`) : e.name.endsWith('.js') ? [`${at}${e.name}`] : []));
     for (const f of files('./')) {
@@ -554,11 +555,11 @@ console.log('--- every column that names a stored file is known ---');
 {
     const { FILE_ROWS } = await import(B + 'storedFiles.js');
     const known = Object.values(FILE_ROWS).flat().map(([t, c]) => `${t}.${c}`);
-    // Hashes of texts, tokens and prompts (visual_build_failures.hash: a spec), not of a stored file.
+    // Hashes of texts, tokens and prompts (visual_build_failures.hash: a spec), not of a stored file; page_readings' rows go with their file (vaultBlobs.js).
     const OTHER = /^(base_hash|brief_hash|sid_hash|source_hash|spec_hash|text_hash|token_hash|key_hash|code_hash|content_hash|prompt_hash|input_hash)$/;
     const columns = siteDb.prepare("SELECT m.name AS t, c.name AS c FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type = 'table' AND m.name NOT LIKE 'sync_%' AND c.name LIKE '%hash%'").all()
         .filter(x => !OTHER.test(x.c)).map(x => `${x.t}.${x.c}`);
-    check('a column that holds a hash is in storedFiles.js FILE_ROWS (or is no stored file: name it here)', columns.filter(c => !known.includes(c) && c !== 'visual_build_failures.hash'), []);
+    check('a column that holds a hash is in storedFiles.js FILE_ROWS (or is no stored file: name it here)', columns.filter(c => !known.includes(c) && !['visual_build_failures.hash', 'page_readings.file_hash'].includes(c)), []);
     check('...and every one listed is in the schema', known.filter(c => !columns.includes(c)), []);
 }
 

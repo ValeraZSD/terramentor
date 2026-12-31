@@ -28,6 +28,7 @@ import OwnLine from './ui/OwnLine';
 import TalkButton, { useTalkOffered } from './talk/TalkButton';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { useNodeText } from '../utils/nodeText';
+import { percent } from '../utils/percent';
 import { fromDevice } from '../offline/fromDevice';
 
 type Tab = 'details' | 'questions';
@@ -123,6 +124,9 @@ export default function DetailPanel() {
         setTextFor(selectedNodeId);
     }, [selectedNodeId, text?.description, text?.notes]);
     const textShown = textFor != null && textFor === selectedNodeId;
+    // A link pressed in the search stands on this tab.
+    const linkWanted = useStore(s => s.searchTarget?.kind === 'resource' && s.searchTarget.nodeId === selectedNodeId ? s.searchTarget : null);
+    useEffect(() => { if (linkWanted) setActiveTab('details'); }, [linkWanted]);
     // Text from a downloaded course is to be read: saved over the computer's, an
     // edit of it would undo what was written there since.
     const textLocked = fromDevice(text);
@@ -494,7 +498,7 @@ export default function DetailPanel() {
                                 <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
                                     <span>{t("Progress:")}</span>
                                     <StatusBadge status={node.effectiveStatus || (node.progress?.percentage === 100 ? 'completed' : node.progress?.percentage ? 'in_progress' : 'not_started')} showLabel />
-                                    <span>{node.progress?.percentage || 0}%</span>
+                                    <span>{percent(node.progress?.percentage || 0)}</span>
                                 </div>
                             )}
 
@@ -617,7 +621,7 @@ export default function DetailPanel() {
 
                         {/* Resources */}
                         <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
-                            <ResourceList key={selectedNodeId} nodeId={selectedNodeId!} />
+                            <ResourceList key={selectedNodeId} nodeId={selectedNodeId!} settled={textShown || !!textError} />
                         </div>
                     </div>
                 )}

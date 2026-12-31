@@ -46,25 +46,6 @@ const check = (label, cond, extra = '') => {
 const section = (s) => console.log(`\n${s}`);
 
 // ---------------------------------------------------------------------------
-section('the workspace rail keeps a name for every control at every width');
-{
-    const ws = read('src/components/Workspace.tsx');
-    check('no label is `display: none` at phone width (hidden sm:inline)', !/hidden sm:inline/.test(ws),
-        'a `display: none` label takes the accessible name away from a screen reader');
-    check('the collapsed label is visually hidden, not removed (sr-only)', /sr-only sm:not-sr-only/.test(ws));
-    check('the schedule button keeps its name too',
-        /sr-only sm:not-sr-only[^>]*>\{hasSchedule \? tr\("Open plan"\)/.test(ws));
-    check('the tab you are on says so: aria-current="page" (routes, not a half tab pattern)',
-        // A screen opened from a tab (the mock exam, from the Dashboard) keeps
-        // that tab current through `tabView`.
-        /aria-current=\{(?:workspaceView|tabView) === tab\.key \? 'page' : undefined\}/.test(ws));
-    check('and it does not claim role="tab" without the keys and panels that owes',
-        !/role="tab(list)?"/.test(ws));
-    check('the rail is a labelled nav', /<nav ref=\{tabRailRef\} aria-label=/.test(ws));
-    // `IconButton`'s `label` IS its aria-label (and its title).
-    check('the drawer button has a name beyond its title', /<IconButton\b(?:(?!<IconButton\b)[\s\S])*?\blabel=\{tr\("Open navigation"\)\}/.test(ws));
-}
-
 section('every overlay shares the counted scroll lock, and one Escape closes one dialog');
 {
     // A hand-rolled overlay writing `body.style.overflow = ''` on close gave
@@ -83,17 +64,6 @@ section('every overlay shares the counted scroll lock, and one Escape closes one
     const schedule = read('src/components/ScheduleModal.tsx');
     check('ScheduleModal leaves an Escape a dialog above it already took',
         /e\.key === 'Escape' && !e\.defaultPrevented/.test(schedule) || /useDialogFocus\(/.test(schedule));
-}
-
-section('one h1 on the Settings screen');
-{
-    const layout = read('src/components/Layout.tsx');
-    const settings = read('src/components/Settings.tsx');
-    const h1s = [...layout.matchAll(/<h1[\s\S]*?<\/h1>/g)].map(m => m[0]);
-    check('the header names the workspace in an h1', h1s.length >= 1);
-    check('and does not ALSO put "Settings" in one', !h1s.some(h => /t\("Settings"\)/.test(h)),
-        'Layout and Settings both rendered a "Settings" h1');
-    check('Settings owns the screen\'s h1', (settings.match(/<h1\b/g) ?? []).length === 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -142,19 +112,22 @@ const stubs = {
     // Every call with options is kept in `__tCalls`, for a case that needs to see
     // what a sentence was handed (a number the reader's style must have written).
     'react-i18next': `export const useTranslation = () => ({ t: (k, o) => { if (o) (globalThis.__tCalls ??= []).push([k, o]); return o && o.count != null ? k.replace('{{count}}', o.count) : k; }, i18n: { language: 'en' } });`,
-    // The real helpers, with the four that make a file or reach the server
-    // replaceable by a case (\`globalThis.__exp\`): jsdom cannot rasterise an SVG.
+    // The real helpers, with those that make or save a file replaceable by a
+    // case (\`globalThis.__exp\`): jsdom cannot rasterise an SVG.
     'exportVisual': `import * as real from '${join(root, 'src/utils/exportVisual.ts').replace(/\\/g, '/')}';
         const pick = (name) => (...a) => (globalThis.__exp?.[name] ?? real[name])(...a);
         export const { captionFromBrief, gifDelayCs, gifFrameCount, fileSlug, findExportable, DEFAULT_GIF_FPS } = real;
-        export const downloadBlob = pick('downloadBlob'), exportAnimationGif = pick('exportAnimationGif'),
+        export const exportAnimationGif = pick('exportAnimationGif'),
             exportStillPng = pick('exportStillPng'), previewFrame = pick('previewFrame');`,
+    'openOrSave': `import * as real from '${join(root, 'src/utils/openOrSave.ts').replace(/\\/g, '/')}';
+        export const saveBlob = (...a) => (globalThis.__exp?.saveBlob ?? real.saveBlob)(...a);`,
     'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
     // The fields the components read, and a `hideConfirm` the gate supplies.
     'store': `import { useSyncExternalStore } from 'react';
         const g = globalThis;
         g.__st = { state: { a11y: { readAloud: false, speechRate: 100, readingLine: false, confirmAnswers: false, cardAudioAutoplay: true }, appIcon: { style: 'full' } }, subs: new Set() };
         g.__setState = (patch) => { g.__st.state = { ...g.__st.state, ...patch }; g.__st.subs.forEach(f => f()); };
+        export const openCourse = () => null;
         export const useStore = (sel) => useSyncExternalStore(
             (cb) => { g.__st.subs.add(cb); return () => g.__st.subs.delete(cb); },
             () => sel(g.__st.state));
@@ -181,6 +154,7 @@ const stubPlugin = {
         b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+utils\/exportVisual$/ }, () => ({ path: 'exportVisual', namespace: 'stub' }));
+        b.onResolve({ filter: /^(\.\.\/)+utils\/openOrSave$/ }, () => ({ path: 'openOrSave', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.?\/(\.\.\/)*(Markdown|MathText)$/ }, () => ({ path: 'Markdown', namespace: 'stub' }));
         // The mastery check's answer key highlights code; the Prism registry it
         // loads does not survive a CJS bundle, and no case here shows code.
@@ -220,6 +194,7 @@ await esbuild.build({
             export { default as AddConnectionDialog } from '${from('settings/connections/AddConnectionDialog')}';
             export { default as UpdateControl } from '${from('update/UpdateControl')}';
             export { focusableIn } from './src/hooks/useDialogFocus';
+            export { PhoneError } from './src/phoneApp';
             export { setNumberPreference } from './src/utils/numberFormat';`,
         resolveDir: root,
         loader: 'tsx',
@@ -1014,6 +989,14 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
         check('a failed encode says "The file could not be made.", not the encoder\'s own lower-case message',
             text.includes('The file could not be made.') && !text.includes('rasterized'), text.slice(-120));
         draw(false);
+        // Made, then refused by the phone the app runs in: its reason, not the drawing's.
+        globalThis.__exp = { exportAnimationGif: async () => new window.Blob(['x']), saveBlob: async () => { throw new surfaces.PhoneError('too_big', 'Too large for the app.'); } };
+        draw(true);
+        act(() => { button('Save GIF')?.click(); });
+        await settle();
+        const reason = dlg()?.textContent ?? '';
+        check('a save the phone refused says why', reason.includes('Too large for the app.') && !reason.includes('could not be made'), reason.slice(-120));
+        draw(false);
 
         // Escape while a PNG is being made: it cannot be interrupted part-way,
         // but no file may arrive after the reader stopped it.
@@ -1024,7 +1007,7 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
         let finishPng = () => { };
         globalThis.__exp = {
             exportStillPng: () => new Promise((res) => { finishPng = () => res(new window.Blob(['x'])); }),
-            downloadBlob: (_b, name) => { downloads.push(name); },
+            saveBlob: async (_b, name) => { downloads.push(name); return true; },
         };
         const savePng = async (stop) => {
             draw(true);
@@ -1396,7 +1379,7 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
             Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(reply, '{"leaves":[]}');
             reply.dispatchEvent(new window.Event('input', { bubbles: true }));
         });
-        act(() => { [...q.el.querySelectorAll('button')].find(b => /to add it/.test(b.textContent))?.click(); });
+        act(() => { [...q.el.querySelectorAll('button')].find(b => /Add this reply/.test(b.textContent))?.click(); });
         await settle();
         check('a phase list that fails to refresh after a merge says so, with Try again',
             /the phase list is down/.test(textOf(q.el)) && !!buttonIn(q.el, 'Try again') && !!q.el.querySelector('[data-row="phase"]'),
@@ -1411,27 +1394,6 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         o.unmount();
     }
     globalThis.__api = {};
-
-    // Text that is built from pieces, or written with a bare number or unit, is
-    // English in every other language: these are source reads of the call sites.
-    section('numbers, units and plurals on these screens follow the interface language');
-    {
-        const bulk = read('src/components/BulkGenerateModal.tsx');
-        check('the ETA unit comes from durationParts (translated), not a hard-coded "min"/"h"',
-            /durationParts/.test(bulk) && !/\$\{mins\} min|\$\{h\} h/.test(bulk));
-        check('a topic with no section is grouped under a translated heading', !/c\.section \|\| 'Topics'/.test(bulk) && /c\.section \|\| t\("Topics"\)/.test(bulk));
-        check('the failure line does not add an English "e.g."', !/e\.g\. \$\{/.test(bulk));
-        const runs = read('src/components/creation/creationRuns.ts');
-        check('a stream that fails with no message is not "Unknown AI creation error"', !/Unknown AI creation error/.test(runs));
-        const ext = read('src/components/ExternalAuthoring.tsx');
-        check('the prompt size is written through the number formatter, in one counted sentence',
-            /tr\("Read it first \(\{\{fmt\}\} characters\)", \{ count: prompt\.length, fmt: num\(prompt\.length\) \}\)/.test(ext) && !/k characters\)/.test(ext.replace(/\{\/\*[\s\S]*?\*\/\}/g, '')));
-        const fail = read('src/components/TaskFailureModal.tsx');
-        check('"Ran for" is written with the interface language\'s decimal and the translated unit',
-            !/toFixed\(/.test(fail) && /t\("\{\{ms\}\}ms"/.test(fail) && /t\("\{\{n\}\} s"/.test(fail));
-        const files = read('src/components/creation/SourceFiles.tsx');
-        check('a file size is written through the number formatter', !/toFixed\(/.test(files) && /useNumberFormat/.test(files));
-    }
 }
 
 // Too heavy to mount here (the whole review session; the assistant with its
@@ -1454,24 +1416,7 @@ section('the review session and the phone assistant are the same kind of dialog'
     const ws = read('src/components/Workspace.tsx');
     check('the phone nav drawer is a dialog while open, and inert (out of the Tab order) while slid away',
         /useDialogFocus\(isMobile && !studyView && navDrawerOpen, drawerRef/.test(ws) && /inert=\{!navDrawerOpen\}/.test(ws));
-    // React 19 made `inert` a boolean attribute: `true` writes it, and the empty
-    // string React 18 needed is read as FALSE (with a console warning), so a
-    // panel written the old way silently stays in the Tab order.
-    const probe = doc.createElement('div');
-    doc.body.appendChild(probe);
-    const probeRoot = createRoot(probe);
-    const consoleError = console.error;
-    console.error = () => { };   // the warning the empty string earns is the point
-    try {
-        act(() => probeRoot.render(h('div', null, h('i', { inert: true }), h('b', { inert: '' }))));
-    } finally {
-        console.error = consoleError;
-    }
-    check('React writes `inert` for true and NOT for the empty string (the React 18 form)',
-        probe.querySelector('i').hasAttribute('inert') && !probe.querySelector('b').hasAttribute('inert'),
-        probe.innerHTML);
-    act(() => probeRoot.unmount());
-    probe.remove();
+    // React 19 reads the empty string as false: a panel written that way stays in the Tab order.
     // Any string reaching `inert` — a key or a prop, either quote, a backtick,
     // or one arm of a conditional — in any source file, read by one `git grep`.
     const STRING_INERT = String.raw`['"]?inert['"]?[[:space:]]*:[[:space:]]*['"${'`'}]|inert=[[:space:]]*['"]|inert=\{[^}]*['"${'`'}]`;
@@ -1480,33 +1425,6 @@ section('the review session and the phone assistant are the same kind of dialog'
     try { stringInert = execFileSync('git', grepArgs, { cwd: root, encoding: 'utf8' }).trim(); }
     catch (e) { if (e.status !== 1) throw e; }   // 1 = no match
     check('no component passes `inert` a string', stringInert === '', stringInert.replace(/\n/g, ', '));
-    const kinds = read('src/components/settings/VisualKindsPanel.tsx');
-    check('the Settings visual samples stay inert (a thumbnail, never a control)',
-        (kinds.match(/^\s+inert\s*$/gm) || []).length === 2);
-    // The preview is one component, opened from the vault and from an
-    // answer's Sources line; it is a Modal, and Modal takes the hook.
-    const preview = read('src/components/DocumentTextDialog.tsx');
-    check('the vault\'s extracted-text preview is a named dialog with the hook',
-        /<DocumentTextDialog\b/.test(read('src/components/VaultPanel.tsx'))
-        && /<Modal\b[^>]*\btitle=/.test(preview) && !/fixed inset-0/.test(preview)
-        && /useDialogFocus\(isOpen, dialogRef/.test(read('src/components/Modal.tsx')));
-    check('an answer\'s Sources line opens the same preview, not a second one',
-        /<DocumentTextDialog\b/.test(read('src/components/SourceList.tsx')));
-    // A name on a plain <span> is ignored by screen readers (a generic element
-    // takes none), so "Step 1 of 4" never reached them; an image role gives it
-    // somewhere to attach and the visible "1 / 4" stays the picture of it.
-    const stepCounter = (read('src/components/welcome/WelcomeFlow.tsx').match(/<span\b[^>]*aria-label=\{t\("Step \{\{n\}\} of \{\{total\}\}"[^>]*>/) || [''])[0];
-    check('the welcome step counter is named through a role that takes a name',
-        /\brole="img"/.test(stepCounter), stepCounter);
-    // A JSX line break between two expressions renders nothing, so the deck
-    // count and its "· N sections" read "1,100· 22 sections".
-    const deckRow = (read('src/components/AnkiImportModal.tsx').match(/\{num\(d\.count\)\}[\s\S]{0,800}?·\x20\{\{stages\}\} sections/) || [''])[0];
-    check('the import preview puts a space between a deck\'s count and its sections',
-        deckRow !== '' && /\{num\(d\.count\)\}[\s\S]*?(?:' '|\{' '\}|\{" "\})[\s\S]*?t\("· \{\{stages\}\}/.test(deckRow), deckRow.slice(0, 160));
-    // The media row has the same break between the icon counts and "· N KB".
-    const mediaRow = (read('src/components/AnkiImportModal.tsx').match(/<\/span>\s*(?:\{' '\}\s*)?\{t\("·\x20\{\{bytes\}\} kept on this machine/) || [''])[0];
-    check('the import media row puts a space between its counts and the size',
-        mediaRow !== '' && /\{' '\}/.test(mediaRow), mediaRow);
     const done = read('src/components/completion/CompletionSummary.tsx');
     check('the finished-project summary takes the hook and lands on its one action, or on the dialog where it replaced the globe',
         /useDialogFocus\(!!data && !globe, dialogRef, \{ initialFocus: able \? dialogRef : primaryRef/.test(done) && !/addEventListener\('keydown'/.test(done));

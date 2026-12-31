@@ -400,7 +400,7 @@ try {
         check('the panel holds every way to send on the server\'s answer, not on the main model',
             // `|| down`: the computer known gone holds Send too (offline-answers-gates).
             /const cannotAnswer = status\?\.chatReady === false( \|\| down)?;/.test(drawer)
-            && /if \(!cannotAnswer\) send\(input\);/.test(drawer)
+            && /if \(!cannotAnswer\) withModel\(\(\) => send\(input\)\);/.test(drawer)
             && /<Chip key=\{p\} disabled=\{cannotAnswer\}/.test(drawer)
             && /disabled=\{cannotAnswer \|\| composer\.busy/.test(drawer)
             && (drawer.match(/disabled=\{cannotAnswer\}/g) || []).length === 3);
@@ -652,9 +652,6 @@ try {
         check('Ollama chosen with no model picked is not ready either', unpicked.chatReady === false && unpicked.coursesReady === false,
             JSON.stringify({ chatReady: unpicked.chatReady, coursesReady: unpicked.coursesReady }));
         check('the status passes no server bookkeeping through', !('chosen' in polled), Object.keys(polled).join(','));
-        const form = readFileSync(new URL('../src/components/NewProjectModal.tsx', import.meta.url), 'utf8');
-        check('New course holds Create with AI only when the course job has no model either',
-            /setNoModel\(isAINotConnected\(s\) && s\.coursesReady === false\)/.test(form));
     }
 
     console.log('\n--- a learner who chose Ollama, with it down ---');

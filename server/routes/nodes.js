@@ -19,6 +19,9 @@ import { getGateConfig } from '../settingsStore.js';
 import { BY_APP, restore, softDelete } from '../softDelete.js';
 import { emptiedAbove, lineOf, nestRefusal } from '../topicWork.js';
 import { findResourcesForSubElement } from '../resourceSearch.js';
+import { readLinkTitle } from '../linkReader.js';
+import { lessonReadsLinks } from '../lessonSources.js';
+import { uiLanguage } from '../settingsTools.js';
 import { learnerGoal } from '../creationStages.js';
 import { routeTable } from './routeTable.js';
 import { apiError, errorBody, errorFields, k, keyed } from '../clientError.js';
@@ -815,6 +818,21 @@ app.put('/api/resources/:id', (req, res) => {
     // Only what this save changed: ticking a link done sends its title too.
     markLearnerEdit('resource', resource.uuid, ['title', 'url', 'type'].filter(k => (before[k] ?? null) !== (resource[k] ?? null)));
     res.json(resource);
+});
+
+const liveResource = lazyStatement('SELECT * FROM live_resources resources WHERE id = ?');
+/** The name a pasted link has until its page is read (`extractDomain`, src/components/ResourceList.tsx). */
+const siteOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
+
+// Name a link just pasted by its page's title (server/linkReader.js). Only while it is still named by its site: a name
+// the learner gave, before or while the page is read, stays. A page that cannot be read leaves the row as it is.
+app.post('/api/resources/:id/title', async (req, res) => {
+    const row = liveResource().get(req.params.id);
+    if (!row) return res.status(404).json(keyed('Resource not found'));
+    if (!row.url || row.title !== siteOf(row.url) || !lessonReadsLinks()) return res.json(row);
+    const title = await readLinkTitle(row.url, { lang: uiLanguage(req.headers['accept-language']) });
+    if (title) db.prepare('UPDATE resources SET title = ? WHERE id = ? AND title = ? AND url = ?').run(title, row.id, row.title, row.url);
+    res.json(liveResource().get(row.id) ?? row);
 });
 
 app.delete('/api/resources/:id', (req, res) => {

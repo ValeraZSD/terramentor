@@ -123,7 +123,8 @@ function StepperFrame({ label, onLess, onMore, lessDisabled, moreDisabled, inval
                 aria-label={t("Less: {{setting}}", { setting: label })} className={cx(arrow, 'border-e border-line')}>
                 <Minus className="w-4 h-4" aria-hidden="true" />
             </button>
-            <div className="relative flex flex-1 items-center">{children}</div>
+            {/* A number reads left to right in every language: "100%", never "%100". */}
+            <div dir="ltr" className="relative flex flex-1 items-center">{children}</div>
             <button type="button" onClick={onMore} disabled={moreDisabled}
                 aria-label={t("More: {{setting}}", { setting: label })} className={cx(arrow, 'border-s border-line')}>
                 <Plus className="w-4 h-4" aria-hidden="true" />

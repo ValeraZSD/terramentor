@@ -57,7 +57,7 @@ check('...and French with "je" in it is still French', det('Je veux apprendre la
 check('English -> en', det('I want to learn the basics of organic chemistry') === 'en');
 check('German -> de', det('Ich will Statistik lernen und die Grundlagen verstehen') === 'de');
 check('Japanese kana -> ja', det('プログラミングを学びたいです') === 'ja');
-check('Han only -> zh', det('我想学习线性代数的基础知识') === 'zh');
+check('Han only -> zh, Traditional characters -> zh-Hant', det('我想学习线性代数的基础知识') === 'zh' && det('線性代數') === 'zh-Hant');
 // Persian is written in the Arabic script, so the script alone said Arabic and
 // a Persian learner's course came out in Arabic. The letters each one has and
 // the other lacks decide it.
@@ -146,6 +146,10 @@ console.log('\n--- the planning panel shows the notes ---');
     let partial;
     try { await readPlanningNotes(dropped(), () => {}); } catch (err) { partial = err.partial; }
     check('a stream that fails part-way keeps the notes read so far', partial === 'Начало плана.', partial);
+    const refused = async function* () { yield { type: 'thinking', content: 'Hmm.' }; yield { type: 'content', content: 'Начало плана.' }; throw Object.assign(new Error('declined'), { finishReason: 'content_filter' }); };
+    let refusal;
+    try { await readPlanningNotes(refused(), () => {}); } catch (err) { refusal = err; }
+    check('...but a declined one leaves nothing for the outline to read', refusal?.finishReason === 'content_filter' && !refusal.partial, String(refusal?.partial));
 }
 
 /* ── 4. validation of what the model proposes ───────────────────────────── */

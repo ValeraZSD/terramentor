@@ -60,7 +60,7 @@ function progressReporter(onProgress?: (message: string) => void, onBuildKey?: (
  *
  * Not a failure: nothing is wrong with the block, it is simply a description
  * waiting for its one model call. Thrown as an ordinary Error it draws as an
- * amber "Couldn't render this animation" — an error card over the most normal
+ * amber "Couldn't draw this" — an error card over the most normal
  * state a brief can be in (every brief passes through it while the reply is
  * still streaming) — so the shell tells this apart from a real render failure
  * by the class, and shows an offer instead of a warning.
@@ -98,6 +98,11 @@ export function declinedReason(declined: string | undefined): UndrawnReason {
 
 export function isUndrawnError(e: unknown): e is VisualUndrawnError {
     return e instanceof Error && (e as { undrawn?: boolean }).undrawn === true;
+}
+
+/** Refused only for want of the learner's yes to the model (src/modelPermission.ts). */
+export function waitsForPermission(e: unknown): boolean {
+    return e instanceof Error && (e as { modelPermission?: boolean }).modelPermission === true;
 }
 
 /**
@@ -150,7 +155,11 @@ export async function resolveVisualSpec(kind: string, code: string, ctx: VisualC
     // model gate, or a drawing this model already failed. A press never is.
     const { spec, declined, lastError } = await api.authorVisual(
         kind, text, { auto: !ctx.requested, origin: ctx.origin }, progressReporter(ctx.onProgress, ctx.onBuildKey), ctx.signal,
-    );
+    ).catch((e: unknown) => {
+        // Only the learner's yes to the model is missing: the offer stays, and its press asks.
+        if (waitsForPermission(e)) throw new VisualUndrawnError(kind);
+        throw e;
+    });
     if (!spec && declined) throw new VisualUndrawnError(kind, declinedReason(declined), lastError || '');
     return spec;
 }

@@ -277,7 +277,7 @@ ok('guard passes the dev proxy (the browser judged the page it sees)', runGuard(
 const indexForOrder = fs.readFileSync(path.join(root, 'server/app.js'), 'utf8');
 const at = (s) => indexForOrder.indexOf(s);
 ok('origin guard and headers run before the body parsers and CORS',
-    at("app.use('/api', originGuard)") > 0 && at("res.setHeader('X-Content-Type-Options', 'nosniff')") < at("app.use('/api', originGuard)")
+    at("app.use('/api', originGuard)") > 0 && at(': PAGE_HEADERS;') > 0 && at(': PAGE_HEADERS;') < at('Object.entries(headers)) res.setHeader(') && at('Object.entries(headers)) res.setHeader(') < at("app.use('/api', originGuard)")
     && at("app.use('/api', originGuard)") < at('app.use(PUBLIC_JSON_PATHS, publicJson)') && at("app.use('/api', originGuard)") < at('app.use(cors('));
 
 // --- 2b. the aggregate cap on a multipart upload ----------------------------
@@ -410,6 +410,7 @@ ok('a finished safeFetch leaves no socket open, under a 600 s keep-alive hint',
 
 // The server's HTTP layer as text, for the wiring scans below.
 const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
+const { PAGE_HEADERS } = await import('../server/pageHeaders.js');
 
 // --- 5b. …and the KEY does not travel with it ------------------------------
 // Re-vetting the address says nothing about whether the new host should be
@@ -1080,7 +1081,7 @@ const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
 <polyline points="0,0 10,10 20,0" fill="none"/><polygon points="0,0 10,10 20,0" fill-rule="evenodd"/>
 <use href="#sy" x="100" y="10" width="20" height="20"/><use xlink:href="#sy" x="130" y="10" width="20" height="20"/>
 <circle class="dot" cx="5" cy="5" r="4" transform-origin="5 5"/>
-<text x="10" y="80" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle" dominant-baseline="middle" letter-spacing="1" textLength="80" lengthAdjust="spacingAndGlyphs">a<tspan dx="2" dy="1" fill="#333">b</tspan></text>
+<text x="10" y="80" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle" dominant-baseline="middle" letter-spacing="1">a<tspan dx="2" dy="1" fill="#333">b</tspan></text>
 <text font-size="12"><textPath href="#orbit" startOffset="10%">around</textPath></text>
 <circle r="5"><animateMotion dur="4s" repeatCount="indefinite" rotate="auto" keyPoints="0;1" keyTimes="0;1" calcMode="linear"><mpath href="#orbit"/></animateMotion></circle>
 <rect width="5" height="5"><animate attributeName="x" from="0" to="50" by="5" dur="2s" begin="0s" end="indefinite" fill="freeze" restart="always" repeatDur="indefinite" additive="sum" accumulate="none" attributeType="XML"/></rect>
@@ -1260,8 +1261,8 @@ const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
         && /async sanitize\(uri: string\) \{[\s\S]{0,400}?throw new Error\(reason\);\s*\}/.test(vegaSrc));
     ok('charts: a refused address is the chart\'s error, not "zero rows"', /if \(refused\.length\) throw new Error\(refused\[0\]\);/.test(vegaSrc));
     ok('markdown: a pressed remote image sends no referrer', /<img src=\{src\}[^>]*referrerPolicy="no-referrer"/.test(md));
-    ok('enforced CSP carries object-src/base-uri/form-action/frame-ancestors/frame-src', /const CSP_ENFORCED = \[\s*"object-src 'none'",\s*"base-uri 'self'",\s*"form-action 'self'",\s*"frame-ancestors 'self'",\s*"frame-src 'self'",/.test(indexSrc)
-        && indexSrc.includes("res.setHeader('Content-Security-Policy', CSP_ENFORCED)"));
+    ok('enforced CSP carries object-src/base-uri/form-action/frame-ancestors/frame-src', ["object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'", "frame-src 'self'"]
+        .every((d) => PAGE_HEADERS['Content-Security-Policy'].split('; ').includes(d)));
 }
 
 // --- 12. a reader of untrusted input starts with almost no environment -------

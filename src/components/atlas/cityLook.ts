@@ -21,23 +21,22 @@ type Lab = [number, number, number];
 /** How far up the ladder ground may climb: the last stretch belongs to circles
  *  alone, so a finished topic still stands on a finished country. */
 export const GROUND_TOP = 2.4;
-/** How bright a proven circle is: past the ladder's own end on either theme, so
- *  it stands 3:1 off the strongest ground there is (`GROUND_TOP`), a course of
- *  the purest pink beside any other included. */
-export const PROOF_LUMINANCE = { light: 0.06, dark: 0.91 };
+/** How bright a proven circle is: nearly white on either theme, so it stands 3:1
+ *  off the strongest ground there is (`GROUND_TOP`), a course of the purest pink
+ *  beside any other included. */
+export const PROOF_LUMINANCE = { light: 0.96, dark: 0.91 };
 /**
- * The most colour each rung of ground may carry on a dark page. Equal
- * brightness is not equal loudness: an untouched indigo carried two and a half
- * times the colour of an untouched teal, and outshouted countries half proven.
+ * The most colour each rung of ground may carry. Equal brightness is not equal
+ * loudness: an untouched indigo carried two and a half times the colour of an
+ * untouched teal, and outshouted countries half proven.
  */
-const DARK_CHROMA = [0.07, 0.095, 0.13, 0.17, 1];
+const MOST_CHROMA = { light: [0.12, 0.145, 0.18, 0.2, 1], dark: [0.07, 0.095, 0.13, 0.17, 1] };
 /**
- * How much of the page's own shade goes over a pointed-at or picked city:
- * paler on a light page, deeper on a dark one. Either way the ground moves AWAY
- * from the circle, which is what is being pointed at. Lit with ink on a dark
- * page the ground came toward it, and a proven circle fell to 2.6:1.
+ * How much of the planet's deep tone goes over a pointed-at or picked city: the
+ * ground moves AWAY from the circle, which is what is being pointed at. Lit
+ * instead it came toward it, and a proven circle fell to 2.6:1.
  */
-export const PICKED_WASH = { light: 0.4, dark: 0.2 };
+export const PICKED_WASH = 0.2;
 /** How far a city's ground leans from its country's colour toward its own. */
 export const LEAN = 0.34;
 
@@ -127,6 +126,9 @@ function toCss([L, a, b]: Lab): string {
 const parse = (css: string): Rgb => (css.match(/\d+/g) ?? ['0', '0', '0']).slice(0, 3).map(Number) as Rgb;
 const mix = (p: Lab, q: Lab, t: number): Lab => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
 
+/** One colour on its way to another, as even in the middle as at the ends. */
+export const mixCss = (from: string, to: string, t: number): string => toCss(mix(toLab(parse(from)), toLab(parse(to)), t));
+
 export interface GroundTopic { id: number; projectId: number; /** 0 untouched, 0.5 under way, 1 done. */ share: number }
 export interface Ground { country: string; cities: Map<number, string> }
 
@@ -135,7 +137,7 @@ function ladder(hue: CourseHue | undefined, mode: AtlasColorMode, accent: string
     const of = mode === 'course' ? hue : accentHue(accent);
     const rungs = [0, 1, 2, 3, 4].map(step => toLab(parse(courseFill(of, step, dark))))
         .map(([l, a, b], i): Lab => {
-            const loud = dark ? Math.hypot(a, b) / DARK_CHROMA[i] : 0;
+            const loud = Math.hypot(a, b) / (dark ? MOST_CHROMA.dark : MOST_CHROMA.light)[i];
             return loud > 1 ? [l, a / loud, b / loud] : [l, a, b];
         });
     return (at: number): Lab => {
@@ -189,7 +191,7 @@ export const courseSwatches = (
 ): CourseSwatch[] => projects.map(p => ({
     id: p.id,
     name: p.name,
-    color: courseFill(hues.get(p.id), dark ? 4 : 3, dark),
+    color: courseFill(hues.get(p.id), dark ? 4 : 2, dark),
     steps: keySteps(hues.get(p.id), 'course', accent, dark),
 }));
 

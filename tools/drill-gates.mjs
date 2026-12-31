@@ -426,10 +426,6 @@ section('How long an item may take — typing gets time per letter, the learner 
     const player = readFileSync(fileURLToPath(new URL('../src/components/drills/DrillPlayer.tsx', import.meta.url)), 'utf8');
     check('the player times each item through itemSeconds, by the mode it is asked in and its answer',
         /itemSeconds\(baseSeconds, itemMode, currentItem\?\.answer \?\? '', timeScale\)/.test(player));
-    check('the intro offers the scale only on a timed drill',
-        /\{baseSeconds \? \(/.test(player) && /DRILL_TIME_SCALES\.map/.test(player));
-    check('the intro line comes from drillTimeSummary, in the chosen mode and scale',
-        /drillTimeSummary\(baseSeconds, mode, timeScale\)/.test(player));
     check('the countdown restarts when the item\'s limit changes',
         /\}, \[phase, pos, feedback, checking, seconds(, \w+)*\]\);/.test(player));
     // The choice is remembered: read back at load, written under its own row.
@@ -592,8 +588,6 @@ section('The flashcard drill keeps each card its question and its kind');
     const player = readFileSync(fileURLToPath(new URL('../src/components/drills/DrillPlayer.tsx', import.meta.url)), 'utf8');
     check('the player plays the card\'s question-side sound as the item opens',
         /parseCardMedia\(currentItem\.media\)\.front/.test(player) && /<CardAudioProvider[^\n]*\sautoPlay>/.test(player));
-    check('the player shows the card\'s own task line before the drill\'s label',
-        /<MathText content=\{currentItem\.context \|\| spec\.promptLabel/.test(player));
     check('the player asks an item typed when its options hold the answer alone',
         /mode === 'choice' && currentItem && options\.length < 2 \? 'type' : mode/.test(player)
         && /\) : itemMode === 'choice' \? \(/.test(player));

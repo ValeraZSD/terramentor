@@ -24,6 +24,7 @@ import ServingEndpointsPicker from './ServingEndpointsPicker';
 import ModelJobsSection from './ModelJobsSection';
 import JobModelsSection from './JobModelsSection';
 import LabsPanel from './LabsPanel';
+import { phoneApp } from '../../phoneApp';
 import { switchSaver } from '../../utils/switchSaver';
 import { failureText } from '../../utils/failureText';
 import { useEmbeddingStatus } from './useEmbeddingStatus';
@@ -32,6 +33,7 @@ import type { ClientSettingKey } from '../../settingKeys';
 import { serverText } from '../../utils/serverText';
 import { clientExtension } from '../../clientExtension';
 import { hostOf } from '../../utils/url';
+import { percent } from '../../utils/percent';
 
 // ---------------------------------------------------------------------------
 // Model guidance — deliberately NAMES NO MODEL.
@@ -760,7 +762,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                             <div className="flex items-center justify-between text-sm text-secondary mb-1">
                                                 <span className="truncate">{installProgress.status}</span>
                                                 {installProgress.total && installProgress.completed && (
-                                                    <span className="ms-2 tabular-nums">{getInstallProgressPercent()}%</span>
+                                                    <span className="ms-2 tabular-nums">{percent(getInstallProgressPercent())}</span>
                                                 )}
                                             </div>
                                             {installProgress.total && installProgress.completed && (
@@ -793,7 +795,8 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                     <SubPageRow to="visuals" hint={tr("Diagrams, charts, animations, widgets")} />
                     <SubPageRow to="jobs" hint={tr("Links, photos, PDF formulas, semantic search")} />
                 </ListSection>
-                <LabsPanel active={active && sub === null} snapshot={snapshot} />
+                {/* The screen teacher needs a screen to share, which a phone app's page is never given. */}
+                {!phoneApp() && <LabsPanel active={active && sub === null} snapshot={snapshot} />}
             </MainPage>
 
             {/* Every kind the tutor may draw, with a switch each. */}

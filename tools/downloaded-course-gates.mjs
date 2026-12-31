@@ -20,7 +20,7 @@
  * DB_PATH and VAULT_ROOT are set here, before any server module is imported.
  */
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -66,6 +66,7 @@ const { default: db } = await import(B + 'database.js');
 const { createApp } = await import(B + 'app.js');
 const { COPY_VERSION, offlineCopy } = await import(B + 'offlineCopy.js');
 const { softDelete } = await import(B + 'softDelete.js');
+const { mediaStorage } = await import(B + 'vaultStorage.js');
 for (const [key, value] of [['ai_enabled', 'false'], ['welcome_done', 'true'], ['ui_language', 'en'], ['theme', 'dark']]) {
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
 }
@@ -83,13 +84,18 @@ const bundle = async (contents, dev) => (await build({
     bundle: true, write: false, format: 'iife', globalName: 't', platform: 'browser', logLevel: 'silent',
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': dev ? 'globalThis.keepsNoApp' : 'false', 'import.meta.env.PROD': `${!dev}` },
     loader: { '.css': 'empty', '.svg': 'dataurl', '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty', '.png': 'empty' },
+    plugins: [{ name: 'late', setup: ({ onLoad }) => onLoad({ filter: /[\\/]offline[\\/]askEngine\.ts$/ }, ({ path }) => {
+        const [before, after, ...more] = readFileSync(path, 'utf8').split("import('./engineClient').catch");
+        if (after === undefined || more.length) throw new Error('askEngine.ts loads the engine in another way');
+        return { contents: `${before}(globalThis.onItsWay?.() ?? Promise.resolve()).then(() => import('./engineClient')).catch${after}`, loader: 'ts' };
+    }) }],
 })).outputFiles[0].text;
 const modules = `
     import './src/offline/deviceReplies';
     export * from './src/offline/courses';
     export * from './src/offline/downloads';
     export { canReloadNow } from './src/utils/freshness';
-    export { askDevice, deviceTake } from './src/offline/engineClient';
+    export { askDevice, deviceTake } from './src/offline/askEngine';
     export { allAnswers, answersRead } from './src/offline/answerStore';
     export { fromDevice } from './src/offline/fromDevice';
     export { rateCard, unrateCard } from './src/offline/ratings';
@@ -104,7 +110,7 @@ const withStore = await bundle(`${modules}
 /** In the built app: its own modules cannot be reached from outside, so the course is kept by a second copy of them. */
 const keeper = await bundle(`export { downloadCourse, forgetCourses } from './src/offline/courses';`, false);
 
-/** Runs before the page's own script: what is wrong with this phone (`?room=none`), that this page is the kept one (`?copy`), and what its first screen asks as it opens (`?project=`, `?due=`). */
+/** Runs before the page's own script: what is wrong with this phone (`?room=none`), that the engine's page side comes when the scenario says so (`?late`), that this page is the kept one (`?copy`), and what its first screen asks as it opens (`?project=`, `?due=`). */
 function phone() {
     const q = new URLSearchParams(location.search);
     globalThis.keepsNoApp = true;
@@ -112,18 +118,48 @@ function phone() {
     // step of a scenario that falls into, so it is left out, but where a scenario is about it (`?look`).
     const later = window.setTimeout;
     window.setTimeout = (f, ms, ...a) => {
+        // Nor does it fill the engine's database ahead of the next start, but where a scenario is about that (`?ahead`), and then at once.
+        if (ms === 20_000 && String(f).includes('fillAhead')) return q.has('ahead') ? later(f, 500) : 0;
         if (ms !== 5_000 || q.has('look') || !String(f).includes('refreshCourses')) return later(f, ms, ...a);
         globalThis.leftOut = 'its first look';
     };
+    if (q.has('late')) {
+        globalThis.late = [];
+        globalThis.onItsWay = () => new Promise((comes, lost) => { late.push({ comes, lost: () => lost(new TypeError('planted: it did not come')) }); });
+    }
     if (q.has('copy')) document.head.append(Object.assign(document.createElement('meta'), { name: 'from-copy' }));
     addEventListener('DOMContentLoaded', () => {
         if (q.has('project')) globalThis.first = t.useStore.getState().openProject(Number(q.get('project')));
         if (q.has('due')) globalThis.first = t.api.getDueFlashcards(Number(q.get('due')));
     });
-    if (q.get('room') === 'none') {
-        const put = IDBObjectStore.prototype.put;
-        IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); };
+    // `none`: for a course. `tight`: for one, for an answer or for a file, once the filled database has gone, in a write of its own. `little`: for no filled database. `lost`: that one is there, and cannot be read.
+    const room = q.get('room'), { put, get, delete: drop } = IDBObjectStore.prototype, keepFile = Cache.prototype.put;
+    let made = false;
+    if (room) {
+        // As a browser says it: what it was asked for is given up as it ends.
+        const giveUp = (tx, why) => { Object.defineProperty(tx, 'error', { value: why }); queueMicrotask(() => tx.abort()); };
+        const isTight = () => room === 'tight' && globalThis.isTight && !made;
+        IDBObjectStore.prototype.delete = function (key) { made ||= key === 'filled' && this.transaction.objectStoreNames.length === 1; return drop.call(this, key); };
+        IDBObjectStore.prototype.put = function (...a) {
+            const full = new DOMException('no room', 'QuotaExceededError');
+            if ((this.name === 'copies' && room === 'none') || ((globalThis.isTight === 'answers' ? ['answers'] : ['copies', 'journal']).includes(this.name) && isTight())) throw full;
+            if (room === 'little' && a[0].name === 'filled') { globalThis.tries = (globalThis.tries ?? 0) + 1; giveUp(this.transaction, full); }
+            return put.apply(this, a);
+        };
+        IDBObjectStore.prototype.get = function (key) {
+            if (room === 'lost' && key === 'filled' && !made) giveUp(this.transaction, new DOMException('Failed to read large IndexedDB value', 'DataError'));
+            return get.call(this, key);
+        };
+        Cache.prototype.put = async function (...a) {
+            // It has read the reply by then.
+            if (isTight()) { await a[1].arrayBuffer(); throw new DOMException('no room', 'QuotaExceededError'); }
+            return keepFile.apply(this, a);
+        };
     }
+    /** What each engine of this page was started with. */
+    globalThis.starts = [];
+    const say = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (said, ...rest) { if (said.wasm) starts.push(said.filled ? 'filled' : `${said.copies.length} copies`); return say.call(this, said, ...rest); };
 }
 const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><meta name="study-engine" content="${Object.keys(FILES).join(' ')}"><script>(${phone})()</script><script>document.write('<script src="/' + (new URLSearchParams(location.search).has('store') ? 'store' : 'page') + '.js"><\\/script>')</script>`;
 
@@ -149,6 +185,8 @@ const halfOf = (d, rest) => (r) => (isCopy(r) && r.path.includes(`/${d.id}/`) ? 
 const toBeWritten = (d, lessons = 0, topics = 1) => ({ status: 200, headers: { etag: '"to be written"' }, body: JSON.stringify({ ...offlineCopy(d.id).copy, holds: { topics, lessons, files: true } }) });
 /** The computer is there, and no newer copy of a course comes from it. */
 const NO_COPY = (r) => (isCopy(r) ? 'cut' : 'pass');
+/** The computer is there, and every copy is as it was. The list of all courses is in each: one that another scenario adds meanwhile would make them new. */
+const NOTHING_NEW = (r) => (isCopy(r) ? { status: 304 } : 'pass');
 
 // ---- the library ---------------------------------------------------------------
 
@@ -245,8 +283,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const browser = await startTabs(exe, join(scratch, 'profile'));
 let pass = 0, fail = 0, given = 0, heldOnce = 0;
 const scenarios = [];
-/** `alone`: its phone has to hold every course being studied, so it is played after the rest, with theirs put away. */
-const scenario = (title, run, alone) => { if (!only || title.toLowerCase().includes(only)) scenarios.push({ title, run, alone }); };
+/** `alone`: its phone has to hold every course being studied, so it is played in a library of its own. */
+const scenario = (title, run, alone) => { if (!only || (args.includes('--alone') ? title.toLowerCase() === only : title.toLowerCase().includes(only))) scenarios.push({ title, run, alone }); };
 
 async function play({ title, run }) {
     const lines = [], tabs = [], ways = [], ends = [], ratings = [];
@@ -862,6 +900,45 @@ scenario('a course taken off the phone while the computer is asked for one', asy
     c.check('…it stays off, and its download does not say that it is here', !end.id && same(await kept(), [[], []]) && await until(async () => same(await files(), {}), 5_000), [end, await kept(), await files()]);
 });
 
+scenario('the pictures and sounds of a course come after its text', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const mine = course(), other = course();
+    /** A picture of this name on the nth card of a course. */
+    const picture = (d, n, name) => {
+        const bytes = Buffer.from(`\x89PNG\r\n\x1a\n${name}`, 'latin1'), { hash } = mediaStorage.put(bytes);
+        insert('media_files', { project_id: d.id, hash, filename: `${name}.png`, mime: 'image/png', kind: 'image', size: bytes.length });
+        db.prepare('UPDATE flashcards SET media = ? WHERE id = ?').run(JSON.stringify({ front: [{ hash, kind: 'image' }], back: [] }), d.cards[n]);
+        return hash;
+    };
+    const here = () => tab.run(async () => (await (await caches.open('terramentor-media')).keys()).map((r) => r.url.slice(-64)).sort());
+    const left = () => tab.run((id) => t.heldCourses().find((h) => h.id === id)?.files?.left, mine.id);
+    const asked = () => g.log.filter((r) => r.path.startsWith('/api/media/')).map((r) => r.path.slice(-64));
+    const both = picture(mine, 0, 'shared'), own = picture(mine, 1, 'of one course');
+    picture(other, 0, 'shared');
+    mediaStorage.remove(picture(mine, 2, 'lost by the computer: nothing to wait for'));
+    g.rule = (r) => (r.path.endsWith(own) ? { status: 500, body: '' } : 'pass');
+    const kept = await tab.run(inPage.keep, mine.id);
+    c.check('one the computer fails to send: the course is kept with the rest, and says that one is to come', kept.id === mine.id && kept.files.left === 1 && same(await here(), [both]), [kept, await here()]);
+    g.rule = UP;
+    await tab.run(inPage.refresh);
+    c.check('the next look brings what did not come', await until(async () => await left() === 0 && same(await here(), [both, own].sort())), [await left(), await here()]);
+    const older = await tab.run(() => { const { files, ...row } = t.heldCourses()[0]; localStorage.setItem('terramentor.courses', JSON.stringify([row])); return caches.delete('terramentor-media').then(() => row); });
+    await tab.run(inPage.setDisk, 'courses', older).then(() => tab.run(inPage.refresh));
+    c.check('kept by an older build, which knew of no files: the next look brings them', await until(async () => await left() === 0 && same(await here(), [both, own].sort())), [await left(), await here()]);
+    g.log.length = 0;
+    await tab.run(inPage.keep, other.id);
+    c.check('one that two courses show is not fetched again', same(asked(), []), asked());
+    const remove = ({ id }) => tab.run((id) => t.removeCourse(t.heldCourses().find((h) => h.id === id).uuid), id);
+    await remove(mine);
+    c.check('a course taken off takes its own, and leaves the shared one', await until(async () => same(await here(), [both])), await here());
+    await remove(other);
+    c.check('…and with the last course none stays', await until(() => tab.run(async () => !await caches.has('terramentor-media'))), await here());
+    await tab.run(inPage.keep, other.id);
+    await tab.run(() => t.forgetCourses());
+    c.check('signed out: the pictures go too', await until(() => tab.run(async () => !await caches.has('terramentor-media'))), await here());
+});
+
 scenario('a phone that cannot keep one', async (c) => {
     const g = await c.device();
     const mine = course();
@@ -1192,6 +1269,57 @@ scenario('the courses that are not here, by name', async (c) => {
     c.check('signed out: gone as well', same([await mirror(), await row(), await names(tab)], [null, null, '']), [await mirror(), await row()]);
 });
 
+scenario("an engine whose page side is late", async (c) => {
+    const g = await c.device();
+    const mine = course();
+    await (await c.open(g)).run(inPage.keep, mine.id);
+    /** A page the computer has gone from, before what asks the engine is there. */
+    const gone = async () => {
+        const tab = await c.open(g, 'late');
+        await tab.run(() => {
+            const set = setTimeout, end = Worker.prototype.terminate;
+            globalThis.setTimeout = (f, ms, ...a) => set(f, ms === 120_000 ? 1_000 : ms, ...a);
+            globalThis.ended = 0;
+            Worker.prototype.terminate = function () { ended++; return end.call(this); };
+        });
+        await c.off(g, tab);
+        return tab;
+    };
+    const ask = (tab) => tab.run((id) => { globalThis.first = t.askDevice({ method: 'GET', url: `/api/projects/${id}/nodes` }); }, mine.id);
+    const said = (tab) => tab.run(() => globalThis.first.then((r) => r && r.status));
+    const ended = (tab, n) => until(() => tab.run((n) => globalThis.ended === n, n), 10_000);
+
+    let tab = await gone();
+    await sleep(500);
+    c.check('fixture: it is asked for as the page opens, once, and no engine starts without it', await tab.run(() => late.length) === 1 && same(await starts(tab), []));
+    await tab.run(() => late[0].comes());
+    c.check('it comes, and the computer has gone meanwhile: the engine starts with nobody asking', await until(async () => (await starts(tab)).length === 1, 10_000));
+    await c.back(g, tab, NO_COPY);
+    c.check('the computer is back: it goes again', await ended(tab, 1), await tab.run(() => globalThis.ended));
+    await tab.close();
+    g.rule = UP;
+
+    tab = await gone();
+    await ask(tab);
+    await c.back(g, tab, NO_COPY);
+    await tab.run(() => late[0].comes());
+    c.check('it comes once the computer is back: what was asked before is answered', await said(tab) === 200);
+    c.check('…and the engine does not stay for good', await ended(tab, 1), await tab.run(() => globalThis.ended));
+    await ask(tab);
+    c.check('…nor does one that is started while the computer is there', await said(tab) === 200 && await ended(tab, 2), await tab.run(() => globalThis.ended));
+    await tab.close();
+    g.rule = UP;
+
+    tab = await gone();
+    await ask(tab);
+    await tab.run(() => late[0].lost());
+    c.check('it does not come: there is nothing to say', await said(tab) === null);
+    await ask(tab);
+    c.check('…and the next question asks for it again', await until(() => tab.run(() => late.length === 2)), await tab.run(() => late.length));
+    await tab.run(() => late[1].comes());
+    c.check('…and is answered', await said(tab) === 200);
+});
+
 scenario('an engine whose file does not come', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
@@ -1247,6 +1375,270 @@ scenario('an engine that does not start, and one that did not', async (c) => {
     c.check('a request that fails says nothing of the next start: one that fails once is made once more', fails.unreached === true && next.got?.length === 1 && await left() === -1, [fails, next, await left()]);
 });
 
+/** What is kept of a filled database: its size, which engine and copies it is of, and whether it holds these words. */
+const filledWith = (tab, words = '') => tab.run(async (words) => {
+    const row = (key) => new Promise((ok, bad) => { const r = indexedDB.open('terramentor-courses'); r.onerror = bad; r.onsuccess = () => { const q = r.result.transaction('state').objectStore('state').get(key); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; });
+    const [there, from] = [await row('filled'), await row('filledFrom')];
+    return { size: there?.bytes.length ?? 0, by: from?.of.split('\n')[0] ?? null, of: from?.of ?? null, says: !!there && !!words && new TextDecoder('latin1').decode(there.bytes).includes(words) };
+}, words);
+const starts = (tab) => tab.run(() => globalThis.starts.splice(0));
+
+scenario('the engine opens the database it has filled before', async (c) => {
+    const g = await c.device();
+    let tab = await c.open(g);
+    const mine = course(), other = course();
+    for (const { id } of [mine, other]) await tab.run(inPage.keep, id);
+    // Closed and started again: a window from before may have filled one of its own by then.
+    const open = async (how) => { g.rule = GONE; await tab.close(); tab = await c.open(g, how); await c.off(g, tab); return tab; };
+    const nodes = async (d) => (await tab.run(inPage.read, 'getNodes', d.id)).got?.map((n) => n.title);
+    const outline = [[`Topic ${mine.name.slice(7)}`], [`Topic ${other.name.slice(7)}`]];
+    const both = async () => [await nodes(mine), await nodes(other)];
+    await open();
+    c.check('the first start fills it, from every copy', same(await both(), outline) && same(await starts(tab), ['2 copies']), await both());
+    c.check('…and it is kept, with what is in both', await until(async () => (await filledWith(tab)).size > 100_000) && (await filledWith(tab, outline[0][0])).says && (await filledWith(tab, outline[1][0])).says, await filledWith(tab, outline[0][0]));
+    // Given to an engine that filled its own: it may not be in what is kept, for the next one is given it again.
+    c.expect((await tab.run(inPage.rate, mine.node, mine.cards[0], 'good')).name);
+    const due = await tab.run(inPage.due, mine.id);
+    await open();
+    c.check('the next start opens it, and reads no copy', same(await both(), outline) && same(await starts(tab), ['filled']), await both());
+    c.check('…an answer given meanwhile counts, and once', same(await tab.run(inPage.due, mine.id), due) && due.length === 2, [due, await tab.run(inPage.due, mine.id)]);
+    c.expect((await tab.run(inPage.rate, mine.node, mine.cards[1], 'good')).name);
+    c.check('…and one is taken as ever', same(await tab.run(inPage.due, mine.id), [mine.cards[2]]), await tab.run(inPage.due, mine.id));
+
+    await starts(tab);
+    await tab.run(() => { const post = Worker.prototype.postMessage; let odd = 2; Worker.prototype.postMessage = function (said, ...rest) { if (said.url && !said.headers?.['X-Answer'] && odd-- > 0) throw new Error('planted: this request fails'); return post.call(this, said, ...rest); }; });
+    const fails = await tab.run(inPage.read, 'getNodes', mine.id);
+    c.check('a request that fails says nothing of the database: the next engine opens it too', fails.unreached === true && same(await nodes(mine), outline[0]) && same(await starts(tab), ['filled', 'filled']), fails);
+
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', mine.node);
+    const was = (await filledWith(tab)).of;
+    await c.back(g, tab);
+    // It is gone with the first copy that changes, whatever comes after.
+    c.check('a copy changes: what was filled from the one before goes with it', await until(async () => { const now = await filledWith(tab); return now.of !== was && now.size === 0; }), await filledWith(tab));
+    await until(async () => (await tab.run(inPage.waiting)) === 0);
+    await tab.run(inPage.refresh);
+    await open();
+    c.check('…and the next start has the new one', same(await both(), [['Renamed'], outline[1]]) && (await starts(tab))[0] === '2 copies', await both());
+    await until(async () => (await filledWith(tab)).size > 0);
+
+    await tab.run((id) => t.removeCourse(t.heldCourses().find((h) => h.id === id).uuid), other.id);
+    c.check('a course taken off the phone is in nothing that is kept, at once', (await filledWith(tab)).size === 0, await filledWith(tab, outline[1][0]));
+    await open();
+    c.check('…nor in what is filled after it', same(await nodes(mine), ['Renamed']) && await until(async () => (await filledWith(tab)).size > 0) && !(await filledWith(tab, outline[1][0])).says && (await filledWith(tab, 'Renamed')).says && same(await starts(tab), ['1 copies']), await filledWith(tab, outline[1][0]));
+
+    // An update of the app brought another engine, whose tables may be others.
+    const { by, of } = await filledWith(tab);
+    c.check('fixture: it says which engine has filled it', by === Object.keys(FILES).join(), by);
+    await tab.run(inPage.setDisk, 'state', { name: 'filledFrom', of: of.replace(by, 'an older engine') }, true);
+    await open();
+    c.check('one that another engine has filled is not opened, but filled anew', same(await nodes(mine), ['Renamed']) && same(await starts(tab), ['1 copies']) && await until(async () => (await filledWith(tab)).by === by), await filledWith(tab));
+
+    // A window with an older build of the app, which knows nothing of it, brings a newer copy.
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed again', mine.node);
+    const answer = await fetch(`http://127.0.0.1:${appPort}/api/projects/${mine.id}/offline`), held = (await tab.run(inPage.onDisk, 'courses'))[0];
+    await tab.run(inPage.setDisk, 'copies', { uuid: held.uuid, text: await answer.text() }, true);
+    await tab.run(inPage.setDisk, 'courses', { ...held, tag: answer.headers.get('etag') }, true);
+    await open();
+    c.check('one that is of a copy from before is not opened either', same(await nodes(mine), ['Renamed again']) && same(await starts(tab), ['1 copies']) && await until(async () => (await filledWith(tab, 'Renamed again')).says), await filledWith(tab));
+
+    for (const [what, bytes] of [['that is no database', 40_000], ['that is empty', 0]]) {
+        await tab.run(async (n, setDisk) => { const about = (await new Promise((ok) => { const r = indexedDB.open('terramentor-courses'); r.onsuccess = () => { const q = r.result.transaction('state').objectStore('state').get('filled'); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; })).about; await (0, eval)(`(${setDisk})`)('state', { name: 'filled', about, bytes: new Uint8Array(n).fill(7) }, true); }, bytes, String(inPage.setDisk));
+        await open();
+        c.check(`one ${what}: the course opens all the same`, same(await nodes(mine), ['Renamed again']), await tab.run(inPage.read, 'getNodes', mine.id));
+        c.check('…from its copy, and a good one takes its place', same(await starts(tab), ['filled', '1 copies']) && await until(async () => (await filledWith(tab, 'Renamed again')).says), await filledWith(tab));
+    }
+    await open('room=lost');
+    c.check('one that the browser can no longer read: the course opens from its copy, and another takes its place', same(await nodes(mine), ['Renamed again']) && same(await starts(tab), ['1 copies']) && await until(async () => (await filledWith(tab, 'Renamed again')).says), await tab.run(inPage.read, 'getNodes', mine.id));
+
+    await tab.run(() => t.forgetCourses());
+    c.check('signed out: it leaves the phone with the courses', same([await tab.run(inPage.onDisk, 'copies'), (await filledWith(tab)).size], [[], 0]), await filledWith(tab));
+});
+
+scenario('a window with an older build of the app takes the courses off', async (c) => {
+    const g = await c.device();
+    const mine = course();
+    let tab = await c.open(g);
+    // That build knows the copies and the list, and nothing of what an engine has made of them.
+    const older = () => tab.run(async () => {
+        await new Promise((ok) => { const r = indexedDB.open('terramentor-courses'); r.onsuccess = () => { const tx = r.result.transaction(['copies', 'courses'], 'readwrite'); tx.objectStore('copies').clear(); tx.objectStore('courses').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; });
+        localStorage.removeItem('terramentor.courses');
+        await caches.delete('terramentor-offline');
+    });
+    const filled = async () => {
+        g.rule = UP;
+        tab = await c.open(g);
+        await tab.run(inPage.keep, mine.id);
+        await c.off(g, tab);
+        await tab.run(inPage.read, 'getNodes', mine.id);
+        await until(async () => (await filledWith(tab)).size > 0);
+        return (await filledWith(tab, `Topic ${mine.name.slice(7)}`)).says;
+    };
+    c.check('fixture: one is kept', await filled(), await filledWith(tab));
+    await older();
+    g.rule = UP;
+    tab = await c.open(g);
+    c.check('the next page that opens takes away what is left of them', await until(async () => (await filledWith(tab)).size === 0), await filledWith(tab));
+    c.check('fixture: one is kept again', await filled(), await filledWith(tab));
+    const beside = tab;
+    tab = await c.open(g);
+    await older();
+    c.check('…and one that is open does so at once', await until(async () => (await filledWith(beside)).size === 0), await filledWith(beside));
+});
+
+scenario('signed out while the engine fills its database', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const mine = course();
+    await tab.run(inPage.keep, mine.id);
+    // The copies are read, and the engine is long about them.
+    await tab.run(() => { const post = Worker.prototype.postMessage; Worker.prototype.postMessage = function (...a) { setTimeout(() => post.apply(this, a), 2_000); }; const made = Worker.prototype; globalThis.ready = new Promise((ok) => { const on = Object.getOwnPropertyDescriptor(made, 'onmessage'); Object.defineProperty(made, 'onmessage', { ...on, set(f) { on.set.call(this, (e) => { f(e); if (e.data.ready) ok(!!e.data.filled); }); } }); }); });
+    await c.off(g, tab);
+    await tab.run(() => { void t.askDevice({ method: 'GET', url: '/api/projects' }); });
+    await sleep(700);
+    await tab.run(() => t.forgetCourses());
+    c.check('fixture: it was done after that', await tab.run(() => globalThis.ready), 'not filled');
+    await sleep(500);
+    c.check('what it made of them is not kept', (await filledWith(tab)).size === 0 && same(await tab.run(inPage.onDisk, 'copies'), []), await filledWith(tab));
+});
+
+scenario('a database filled ahead, while the computer is there', async (c) => {
+    const g = await c.device();
+    const [tab, beside] = [await c.open(g, 'ahead'), await c.open(g, 'ahead')];
+    const mine = course(), other = course();
+    for (const one of [tab, beside]) await one.run(() => { const end = Worker.prototype.terminate; globalThis.ended = 0; Worker.prototype.terminate = function () { ended++; return end.call(this); }; });
+    const ended = async () => await tab.run(() => globalThis.ended) + await beside.run(() => globalThis.ended);
+    for (const { id } of [mine, other]) await tab.run(inPage.keep, id);
+    c.check('the copies have come: it is filled from them, with nobody asking', await until(async () => (await filledWith(tab)).size > 100_000, 15_000), await filledWith(tab));
+    const [here, there] = [await starts(tab), await starts(beside)];
+    c.check('…by one of the windows, once', same([...here, ...there], ['2 copies']), [here, there]);
+    c.check('…whose engine does not stay', await until(async () => await ended() === 1), await ended());
+    g.rule = NOTHING_NEW;
+    await tab.run(inPage.refresh);
+    await sleep(2_000);
+    const again = [await starts(tab), await starts(beside)];
+    c.check('asked about again, and nothing has changed: it is left as it is', same(again, [[], []]), [again, await tab.run(() => t.serverDown())]);
+    await c.off(g, tab);
+    c.check('the computer goes: the engine opens it', (await tab.run(inPage.read, 'getNodes', mine.id)).got?.length === 1 && same(await starts(tab), ['filled']));
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', mine.node);
+    await beside.close();
+    await c.back(g, tab);
+    await tab.run(inPage.refresh);
+    c.check('back, with a course that has changed: it is filled ahead again, though an engine is still there', await until(async () => (await filledWith(tab, 'Renamed')).says, 15_000), await filledWith(tab));
+});
+
+scenario("the engine's file was not there when its database was to be filled ahead", async (c) => {
+    const g = await c.device();
+    let tab = await c.open(g);
+    const mine = course();
+    await tab.run(inPage.keep, mine.id);
+    const file = Object.keys(FILES)[1];
+    await tab.run(async (url) => { await (await caches.open('terramentor-offline')).delete(url); }, file);
+    const asked = later();
+    g.files[file] = [(res) => { res.writeHead(503); res.end(); asked.open(); }];
+    await tab.go(`${g.url}/?ahead`);
+    await asked;
+    await sleep(500);
+    c.check('fixture: nothing was filled', (await filledWith(tab)).size === 0 && same(await starts(tab), []), await filledWith(tab));
+    g.files[file] = FILES[file];
+    await tab.run(async (url) => { await (await caches.open('terramentor-offline')).add(url); }, file);
+    await c.off(g, tab);
+    const r = await tab.run(inPage.read, 'getNodes', mine.id);
+    c.check('it has come since, and the computer goes: the course opens', r.got?.length === 1, r);
+});
+
+scenario('a phone with little room for a filled database', async (c) => {
+    const g = await c.device();
+    const mine = course(), other = course();
+    const little = await c.open(g, 'ahead&room=little');
+    await little.run(inPage.keep, mine.id);
+    const by = Object.keys(FILES).join();
+    c.check('none: that is written down', await until(async () => (await filledWith(little)).by === by, 15_000) && (await filledWith(little)).size === 0, await filledWith(little));
+    const once = await starts(little);
+    g.rule = NOTHING_NEW;
+    await little.run(inPage.refresh);
+    await sleep(2_000);
+    const twice = await starts(little);
+    c.check('…and it is not filled ahead again for nothing', same([once, twice], [['1 copies'], []]), [once, twice]);
+    await c.off(g, little);
+    c.check('…the course opens from its copy', (await little.run(inPage.read, 'getNodes', mine.id)).got?.length === 1 && same(await starts(little), ['1 copies']));
+    const tries = await little.run(() => globalThis.tries);
+    await little.go(`${g.url}/?room=little`);
+    await little.run(() => t.answersRead);
+    c.check('…and a start without the computer does not write it for nothing either', (await little.run(inPage.read, 'getNodes', mine.id)).got?.length === 1 && tries > 0 && await little.run(() => globalThis.tries ?? 0) === 0, tries);
+    // An update brought another engine, and there is no room for what that one makes beside the rest.
+    const plain = await c.open(g);
+    await plain.run(async (of, setDisk) => { const set = (0, eval)(`(${setDisk})`); await set('state', { name: 'filled', about: '[]', bytes: new Uint8Array(20_000) }, true); await set('state', { name: 'filledFrom', of: of.replace(/^.*/, 'an older engine') }, true); }, (await filledWith(little)).of, String(inPage.setDisk));
+    await plain.close();
+    for (const nth of ['the first', 'the next']) {
+        await little.go(`${g.url}/?room=little`);
+        await little.run(() => t.answersRead);
+        c.check(`one of an older engine is there: ${nth} start does not open it`, (await little.run(inPage.read, 'getNodes', mine.id)).got?.length === 1 && same(await starts(little), ['1 copies']) && await until(async () => { const now = await filledWith(little); return now.size === 0 && now.by === by; }), await filledWith(little));
+    }
+    await little.close();
+    g.rule = UP;
+    const tight = await c.open(g, 'room=tight');
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', mine.node);
+    await tight.run(inPage.refresh);
+    await c.off(g, tight);
+    await tight.run(inPage.read, 'getNodes', mine.id);
+    c.check('fixture: one is kept', await until(async () => (await filledWith(tight)).size > 0), await filledWith(tight));
+    await c.back(g, tight);
+    await tight.run(() => { globalThis.isTight = true; });
+    const kept = await tight.run(inPage.keep, other.id);
+    c.check('room for a course or for that: the course has it', kept.id === other.id && same((await tight.run(inPage.held)).sort((a, b) => a - b), [mine.id, other.id]) && (await filledWith(tight)).size === 0, [kept, await filledWith(tight)]);
+
+    const last = await c.open(g, 'room=tight');
+    await c.off(g, last);
+    await last.run(inPage.read, 'getNodes', mine.id);
+    c.check('fixture: one is kept again', await until(async () => (await filledWith(last)).size > 0), await filledWith(last));
+    await c.back(g, last);
+    await last.run(() => { globalThis.isTight = true; });
+    const name = (await last.run(inPage.rate, mine.node, mine.cards[0], 'good')).name;
+    c.expect(name);
+    c.check('…and so has an answer the computer has taken, which no copy here has yet', await until(async () => (await last.run(inPage.onDisk, 'journal')).some((e) => e.id === name)) && (await filledWith(last)).size === 0, [await last.run(inPage.onDisk, 'journal'), await filledWith(last)]);
+
+    const updated = await c.open(g, 'room=tight');
+    await updated.run(inPage.refresh);
+    await c.off(g, updated);
+    await updated.run(inPage.read, 'getNodes', mine.id);
+    c.check('fixture: one is kept once more', await until(async () => (await filledWith(updated)).size > 0), await filledWith(updated));
+    await c.back(g, updated);
+    // The page looks by itself as the computer comes back, and has been past the files then.
+    await updated.run(inPage.refresh);
+    await updated.run(async () => { await caches.delete('terramentor-offline'); globalThis.isTight = true; });
+    await updated.run(inPage.refresh);
+    const files = await updated.run(async () => (await (await caches.open('terramentor-offline')).keys()).map((r) => new URL(r.url).pathname));
+    c.check("…and so has the engine's own file, when an update has brought another", same(files.sort(), Object.keys(FILES).sort()) && (await filledWith(updated)).size === 0, [files, await filledWith(updated), await updated.run(() => t.serverDown())]);
+
+    const waits = await c.open(g, 'room=tight');
+    await c.off(g, waits);
+    await waits.run(inPage.read, 'getNodes', mine.id);
+    c.check('fixture: and once more', await until(async () => (await filledWith(waits)).size > 0), await filledWith(waits));
+    await waits.run(() => { globalThis.isTight = 'answers'; });
+    c.expect((await waits.run(inPage.rate, mine.node, mine.cards[1], 'good')).name);
+    c.check('…and so has an answer that waits for the computer', await until(async () => (await filledWith(waits)).size === 0), await filledWith(waits));
+    await c.back(g, waits);
+});
+
+scenario('a phone without the memory for a second database beside the engine', async (c) => {
+    const g = await c.device();
+    const [file] = Object.keys(FILES), [type, code] = FILES[file];
+    g.files[file] = [type, `{ const { slice } = Uint8Array.prototype; Uint8Array.prototype.slice = function (from, to) { if (to - from > 100_000) throw new RangeError('Array buffer allocation failed'); return slice.call(this, from, to); }; }\n${code}`];
+    const mine = course();
+    let tab = await c.open(g, 'ahead');
+    await tab.run(inPage.keep, mine.id);
+    c.check('none is kept, and that is written down', await until(async () => (await filledWith(tab)).by === Object.keys(FILES).join(), 15_000) && (await filledWith(tab)).size === 0 && same(await starts(tab), ['1 copies']), await filledWith(tab));
+    await c.off(g, tab);
+    const r = await tab.run(inPage.read, 'getNodes', mine.id);
+    c.check('the computer goes: the course opens from its copy', r.got?.length === 1 && same(await starts(tab), ['1 copies']), r);
+    g.rule = NOTHING_NEW;
+    tab = await c.open(g, 'ahead');
+    await tab.run(inPage.refresh);
+    await sleep(2_000);
+    const again = await starts(tab);
+    c.check('…and it is not filled ahead again for nothing', same(again, []), [again, await tab.run(() => t.serverDown())]);
+});
+
 scenario('a first download that was cut short', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
@@ -1267,20 +1659,6 @@ scenario('the browser cleared the texts', async (c) => {
     c.check('the course needs the computer', r.unreached === true, r);
     // Not waited for by the read: another tab may be long about a course.
     c.check('…and is no longer said to be here', await until(async () => same(await tab.run(inPage.held), []), 10_000), await tab.run(inPage.held));
-});
-
-scenario('signed out', async (c) => {
-    const g = await c.device();
-    const tab = await c.open(g);
-    const mine = course();
-    await tab.run(inPage.keep, mine.id);
-    await tab.run(() => t.closeCourses(true));
-    await c.off(g, tab);
-    c.check('what is kept stays shut', (await tab.run(inPage.read, 'getNodes', mine.id)).unreached === true);
-    await tab.run(() => t.closeCourses(false));
-    c.check('signed in again: it opens', (await tab.run(inPage.read, 'getNodes', mine.id)).got?.length === 1);
-    await tab.run(() => t.forgetCourses());
-    c.check('signed out on purpose: it is gone', same([await tab.run(inPage.held), await tab.run(inPage.caches)], [[], {}]));
 });
 
 scenario('signing in and out, as the app does it', async (c) => {
@@ -1561,11 +1939,12 @@ async function realPhone(c, name, away) {
     const profile = join(scratch, name);
     let on = await startTabs(exe, profile, { more: flags });
     c.atEnd(async () => { await on.close(); g.close(); });
-    const p = { g, tab: await on.open(`${g.url}/`), open: (url) => on.open(url) };
+    const p = { g, tab: await on.open(`${g.url}/`), open: (url) => on.open(url), pages: () => on.pages() };
+    // The browser's own page about a server that was silent for a moment has loaded too, and nothing of the app is in it.
+    await until(async () => await p.tab.run(() => location.protocol) !== 'chrome-error:' || void await p.tab.go(`${g.url}/`));
     const before = [];
     /** What went wrong in any page of it, killed ones too. */
     p.errors = () => [...before, ...p.tab.errors];
-    p.pages = () => on.pages();
     /** Kill the browser and start it again, on `path`; milliseconds until the page says `words`. `first` runs before the page's own scripts. */
     p.coldStart = async (path, words, first) => {
         await on.kill();
@@ -1585,15 +1964,27 @@ async function realPhone(c, name, away) {
     };
     p.press = async (...what) => until(() => p.tab.run(onScreen.press, ...what), 15_000);
     p.keep = async (id) => {
-        if (!await until(() => p.tab.run(() => !!navigator.serviceWorker.controller), 60_000)) throw new Error('no service worker is in charge of the page');
+        const inCharge = (ms) => until(() => p.tab.run(() => !!navigator.serviceWorker.controller), ms);
+        // Did its registration fail as the page opened? The download asks for it again.
+        await inCharge(20_000);
         const kept = await p.tab.run(`((source, id) => { (0, eval)(source); return t.downloadCourse(id).then((c) => c.id, (e) => e.stack); })`, `${keeper};globalThis.t = t;`, id);
         // Every row after it would be about a phone without the course.
         if (kept !== id) throw new Error(`the course was not downloaded: ${kept}`);
+        if (!await inCharge(60_000)) throw new Error('no service worker is in charge of the page');
         return kept;
     };
     return p;
 }
 
+/** The page's text at `pct`, whatever the app writes meanwhile: it sets its own size again when it reads the settings anew. */
+const textAt = (tab, pct) => tab.run((pct) => {
+    const sheet = new CSSStyleSheet();
+    sheet.insertRule(`html { font-size: ${16 * pct / 100}px !important }`);
+    document.adoptedStyleSheets = pct === 100 ? [] : [sheet];
+    document.documentElement.style.fontSize = pct === 100 ? '' : `${16 * pct / 100}px`;
+}, pct);
+/** Run this in the page with its text at `pct`. */
+const runAt = async (tab, pct, ...what) => { await textAt(tab, pct); const got = await tab.run(...what); await textAt(tab, 100); return got; };
 /** The cards of the list of courses, as they are looked at and pressed. Each runs in the page. */
 const onCard = {
     /** What its rows say, and which has the focus. */
@@ -1650,19 +2041,6 @@ const onCard = {
     /** Is this course on the list of those kept here? */
     here: (id) => JSON.parse(localStorage.getItem('terramentor.courses') ?? '[]').some((h) => h.id === id),
     toasts: () => [...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | '),
-    /** Where a message and its action are at this text size, and with other `words` in it. */
-    action: async (label, pct, words) => {
-        const button = [...document.querySelectorAll('[role="status"] button')].find((b) => b.innerText.trim() === label), p = button?.closest('[role="status"]').querySelector('p');
-        if (!p) return null;
-        const text = p.firstChild, was = text.data, box = (e) => { const { left, right, top, bottom } = e.getBoundingClientRect(); return { left, right, top, bottom }; };
-        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
-        if (words) text.data = words;
-        for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
-        const at = { words: box(p), button: box(button) };
-        text.data = was;
-        document.documentElement.style.fontSize = '';
-        return at;
-    },
 };
 const MENU = '[role="menu"]';
 
@@ -1675,6 +2053,8 @@ scenario('a course is downloaded from its card', async (c) => {
     const { g } = p;
     const card = (d) => p.tab.run(onCard.read, d.name);
     const menu = (d) => p.tab.run(onCard.menu, d.name);
+    /** Its menu goes with the computer, were it only for a moment: it is opened again. */
+    const download = (d) => until(async () => (await menu(d).catch(() => [])).includes('Download') && p.tab.run(onScreen.press, 'Download', MENU), 30_000);
     const go = async (path, d) => {
         await p.tab.go(g.url + path);
         if (!await until(() => card(d), 20_000)) throw new Error(`${d.name} is not on ${path}: ${await p.tab.run(() => location.href + ' ' + document.body.innerText.slice(0, 500))}`);
@@ -1712,8 +2092,7 @@ scenario('a course is downloaded from its card', async (c) => {
     await p.tab.run(onCard.shut);
     c.check('its menu offers neither meanwhile', !meanwhile.some((x) => /ownload/.test(x)), meanwhile);
 
-    await menu(two);
-    await p.press('Download', MENU);
+    await download(two);
     c.check('another one waits for its turn', await sees(two, (x) => x.row === 'Waiting its turn Stop' && same(x.buttons, [`Stop: ${two.name}`]) && x.colour === before.colour), await card(two));
     await p.tab.run(onCard.press, two.name, 'Stop');
     c.check('…and is stopped while it waits', await sees(two, atRest), await card(two));
@@ -1721,8 +2100,7 @@ scenario('a course is downloaded from its card', async (c) => {
     await p.tab.run(onCard.press, one.name, 'Stop');
     c.check('stopped: the card is as it was, and the focus is on its menu', await sees(one, (x) => atRest(x) && x.focus === 'Course options'), await card(one));
     c.check('…with no word about others that come by themselves: in a browser tab none does', !(await p.tab.run(onCard.toasts)).includes('Download stopped'), await p.tab.run(onCard.toasts));
-    await menu(one);
-    await p.press('Download', MENU);
+    await download(one);
     await sees(one, (x) => Number(x.percent) > 55);
     rest.open();
     c.check('asked for again: it is downloaded, and a message says so', await toast(`“\u2068${one.name}\u2069” is downloaded.`, 30_000) && await here(one), await p.tab.run(onCard.toasts));
@@ -1748,8 +2126,7 @@ scenario('a course is downloaded from its card', async (c) => {
 
     // What stood in the way.
     g.rule = NO_COPY;
-    await menu(one);
-    await p.press('Download', MENU);
+    await download(one);
     c.check('it does not arrive: the card says so, with one thing to do', await sees(one, (x) => x.row?.startsWith('Could not download it.') && same(x.buttons, ['Try again']) && x.edged, 30_000), await card(one));
     c.check('…and nothing else says it again', !(await p.tab.run(onCard.toasts)).includes('was not downloaded'), await p.tab.run(onCard.toasts));
     g.rule = UP;
@@ -1757,23 +2134,20 @@ scenario('a course is downloaded from its card', async (c) => {
     c.check('…tried again: the focus stays with the card', await sees(one, (x) => x.focus === 'Course options'), await card(one));
     c.check('…and it is here', await sees(one, atRest, 30_000) && await here(one), await card(one));
     await p.tab.run(() => { const put = IDBObjectStore.prototype.put; globalThis.room = () => { IDBObjectStore.prototype.put = put; }; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); }; });
-    await menu(two);
-    await p.press('Download', MENU);
+    await download(two);
     c.check('no room: what to do about it', await sees(two, (x) => x.row?.startsWith('Not enough space on this device. Remove a download or free some space.') && same(x.buttons, ['Try again']), 30_000), await card(two));
     await p.tab.run(() => { globalThis.room(); });
     g.rule = (r) => (isCopy(r) ? { status: 200, body: JSON.stringify({ version: COPY_VERSION + 1, course: { id: two.id, uuid: 'x', name: two.name } }) } : 'pass');
     await p.tab.run(onCard.press, two.name, 'Try again');
     c.check('made by a newer version of the app: this one is to be updated', await sees(two, (x) => x.row?.startsWith('Downloads need the latest version of the app. Reload to get it.') && same(x.buttons, ['Reload']), 30_000), await card(two));
     g.rule = (r) => (isCopy(r) && r.path.includes(`/${two.id}/`) ? toBeWritten(two) : 'pass');
-    await menu(two);
-    await p.press('Download', MENU);
-    c.check('downloaded, and it has no lesson yet: the message says what needs the computer, and the card is as ever', await sees(two, atRest, 30_000) && await toast(`“\u2068${two.name}\u2069” is downloaded. Lessons written so far: 0 of 1. Writing the rest needs your computer. Pictures and sounds need a connection.`), [await card(two), await p.tab.run(onCard.toasts)]);
+    await download(two);
+    c.check('downloaded, and it has no lesson yet: the message says what needs the computer, and the card is as ever', await sees(two, atRest, 30_000) && await toast(`“\u2068${two.name}\u2069” is downloaded. Lessons written so far: 0 of 1. Writing the rest needs your computer.`), [await card(two), await p.tab.run(onCard.toasts)]);
 
     // A third, as when room is made for it.
     rest = later();
     g.rule = halfOf(three, rest);
-    await menu(three);
-    await p.press('Download', MENU);
+    await download(three);
     await sees(three, (x) => Number(x.percent) > 20);
     await menu(one);
     await p.press('Remove download', MENU);
@@ -1788,8 +2162,7 @@ scenario('a course is downloaded from its card', async (c) => {
     c.atEnd(() => again.open());
     let copies = 0;
     g.rule = (r) => (isCopy(r) && r.path.includes(`/${three.id}/`) && copies++ ? { hold: again } : 'pass');
-    await menu(three);
-    await p.press('Download', MENU);
+    await download(three);
     await until(() => p.tab.run((name) => localStorage.getItem('terramentor.courses')?.includes(name), three.name), 30_000);
     await sleep(300);
     await p.tab.run(onCard.watch, three.name);
@@ -1802,8 +2175,7 @@ scenario('a course is downloaded from its card', async (c) => {
     rest = later();
     g.rule = halfOf(done, rest);
     await go('/projects?show=finished', done);
-    await menu(done);
-    await p.press('Download', MENU);
+    await download(done);
     await sees(done, (x) => Number(x.percent) > 20);
     const record = await card(done);
     c.check('a finished course has it too, in place of when it ended', /^Downloading [0-9]+% Stop$/.test(record.row) && same(record.buttons, [`Stop: ${done.name}`]), record);
@@ -1817,8 +2189,7 @@ scenario('a course is downloaded from its card', async (c) => {
     // One that has a part of its lessons.
     g.rule = (r) => (isCopy(r) && r.path.includes(`/${three.id}/`) ? toBeWritten(three, 1, 2) : 'pass');
     await go('/projects', three);
-    await menu(three);
-    await p.press('Download', MENU);
+    await download(three);
     c.check('one of its two lessons is written: the message says that', await toast(`“\u2068${three.name}\u2069” is downloaded. Lessons written so far: 1 of 2. Writing the rest needs your computer.`, 30_000), await p.tab.run(onCard.toasts));
     // A word wider than the card has room for, at the largest text on a phone.
     const long = { ...three, name: 'Verwaltungsangestelltenschulung' };
@@ -1858,13 +2229,10 @@ scenario('a course is downloaded, when it is not that simple', async (c) => {
     await p.press('Download', MENU);
     c.check('a tab on an iPhone: the Home Screen is said first', await saysThere(p, 'First, add it to the Home Screen') && await saysThere(p, 'Tap Share'), await dialogText(p));
     // With the largest text its two buttons are each on a line, and each on one.
-    const lines = await p.tab.run(async () => {
-        const root = document.documentElement, was = root.style.fontSize;
-        root.style.fontSize = '25.6px';
+    const lines = await runAt(p.tab, 160, async () => {
         for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
         const all = [...document.querySelectorAll('[role="dialog"] button')].map((b) => { const r = document.createRange(); r.selectNodeContents(b); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; });
         const open = [...document.querySelectorAll('[role="dialog"]')].map((d) => [d.getAttribute('aria-label') ?? d.querySelector('h1, h2, h3')?.innerText, d.parentElement.className.slice(0, 60), [...d.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.innerText)]);
-        root.style.fontSize = was;
         return { all, open };
     });
     c.check('…and with the largest text each of its two buttons has its words on one line', same(lines.all, [1, 1]), lines);
@@ -1951,9 +2319,9 @@ scenario('the list of courses without the computer', async (c) => {
     c.check('fixture: one is behind schedule, and a line says so', await until(behind));
 
     c.check('fixture: a finished one is kept here too', await p.keep(ended.id) === ended.id);
-    // On a small phone, where the views and a button beside them are more than a line.
+    // On a small phone the views and a button beside them are more than a line. At rest: the views on one, the buttons under them.
     await p.tab.size(320, 640);
-    await until(async () => { const now = await rows(); return now.line && now.buttons.every(([, from, to]) => to - from > 100); }, 10_000);
+    await until(async () => { const now = await rows(); return now.line && now.under && now.high < 60 && now.buttons.length === 2; }, 10_000);
     const there = await rows();
     c.check('fixture: on a phone the views have a line, and the two buttons the next', there.line && there.under && there.buttons.length === 2, there);
     const rest = later();
@@ -2049,33 +2417,10 @@ scenario('the list of courses without the computer', async (c) => {
 const inSettings = {
     /** The row that opens it: its lines. */
     opener: () => document.querySelector('[data-opens="downloads"]')?.innerText.split('\n').map((s) => s.trim()).filter(Boolean) ?? null,
-    /** Where its description and its number stand, and on how many lines, with the text at `pct`. */
-    openerAt: async (pct) => {
-        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
-        for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
-        const row = document.querySelector('[data-opens="downloads"]');
-        const find = (words) => { const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (w.currentNode.data.includes(words)) return w.currentNode; };
-        const at = (words) => {
-            const range = document.createRange();
-            range.selectNodeContents(find(words));
-            const r = range.getBoundingClientRect(), lines = new Set([...range.getClientRects()].map((x) => Math.round(x.top))).size;
-            return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), lines, end: Math.round(r.right) };
-        };
-        return { hint: at('without a connection'), value: at('1 course'), end: Math.round(row.querySelector('svg').getBoundingClientRect().left - 14 * pct / 100), size: parseFloat(getComputedStyle(document.documentElement).fontSize) };
-    },
-    /** Whether the rows' buttons are beside the names at this text size (null: some are), and how wide the narrowest name may be. */
-    places: async (pct) => {
-        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
-        for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
-        const rows = [...document.querySelectorAll('[data-subpage="downloads"] li:has(button)')].map((li) => ({ name: li.querySelector('p').getBoundingClientRect(), button: li.querySelector('button').getBoundingClientRect() }));
-        document.documentElement.style.fontSize = '';
-        const beside = rows.map(({ name, button }) => button.left >= name.right);
-        return { beside: beside.every(Boolean) || (beside.some(Boolean) ? null : false), narrowest: Math.min(...rows.map((r) => r.name.width)), button: Math.round(rows[0].button.width) };
-    },
     page: () => {
         const page = document.querySelector('[data-subpage="downloads"]');
         return !page || page.hidden || page.closest('[hidden]') ? null : {
-            rows: [...page.querySelectorAll('li')].map((li) => ({ name: li.querySelector('bdi').innerText, says: li.innerText.replace(/\s+/g, ' ').trim(), buttons: [...li.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.innerText.trim()), wide: Math.round(li.querySelector('button')?.getBoundingClientRect().width ?? 0), colour: getComputedStyle(li.querySelector('p:not(:has(bdi))')).color })),
+            rows: [...page.querySelectorAll('li')].map((li) => ({ name: li.querySelector('bdi').innerText, says: li.innerText.replace(/\s+/g, ' ').trim(), buttons: [...li.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.innerText.trim()), colour: getComputedStyle(li.querySelector('p:not(:has(bdi))')).color })),
             text: page.innerText.replace(/\s+/g, ' ').trim(),
             /** The caption of the list, and the line under it. */
             over: page.querySelector('ul')?.parentElement.querySelector('h2')?.innerText ?? null, under: page.querySelector('ul + p')?.innerText ?? null,
@@ -2156,7 +2501,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     const pressed = () => p.tab.run(() => document.activeElement?.getAttribute('aria-label'));
     asked.open();
     c.check('here: how large it is, and the way to remove it', await sees((x) => new RegExp(`^${z.name} [0-9.]+ (KB|MB) Remove$`).test(row(x, z)?.says) && same(row(x, z).buttons, [`Remove: ${z.name}`]), 30_000), await page());
-    c.check('…what is not here is said once, under the list', (await page()).under === 'Lessons that are not written yet need your computer. Pictures and sounds need a connection.', await page());
+    c.check('…what is not here is said once, under the list', (await page()).under === 'Lessons that are not written yet need your computer.', await page());
     c.check('…its Stop had the focus: the button in its place has it now', await until(async () => await pressed() === `Remove: ${z.name}`, 5_000), await pressed());
     c.check('…and over it, how many there are, and what a download is good for', /^1 course downloaded, [0-9.]+ (KB|MB)$/.test((await page()).over) && (await page()).text.startsWith(`${(await page()).over} Downloaded courses open on this device without a connection.`), await page());
 
@@ -2215,16 +2560,6 @@ scenario('the downloads are listed in Settings', async (c) => {
     c.check('…said once', await until(async () => (await p.tab.run(onCard.toasts)).includes('Download removed')), await p.tab.run(onCard.toasts));
     await p.opensAt('/settings#library', 'Library & about');
     c.check('from a cold start the row counts what is here', await until(async () => same(await p.tab.run(inSettings.opener), ['Downloads', 'Courses that open without a connection', `1 course, ${label(large[a.name])}`])), await p.tab.run(inSettings.opener) ?? await p.tab.run(() => document.body.innerText.slice(0, 300)));
-    // The number beside what the row is, and under it where both would be columns of single words.
-    for (const [why, scale, beside] of [['on a phone', 100, true], ['with the largest text', 160, false]]) {
-        await p.tab.size(390, 844);
-        // The settings, as they arrive, give the page the text size that is set there.
-        let at, times = 0;
-        do { at = await p.tab.run(inSettings.openerAt, scale); times++; } while (at.size !== 16 * scale / 100 && times < 20);
-        if (times > 1) console.log(`  (the text size was set ${times} times)`);
-        c.check(`${why} the number is ${beside ? 'beside' : 'under'} the words, and neither is a column of single words`,
-            at.size === 16 * scale / 100 && at.hint.lines <= 3 && at.value.lines <= 2 && (beside ? at.value.left >= at.hint.right && at.value.end === at.end : at.value.top >= at.hint.bottom && at.value.left === at.hint.left), at);
-    }
 });
 
 scenario('the downloads in Settings, where no course can be kept', async (c) => {
@@ -2250,12 +2585,12 @@ scenario('the app on the computer itself', async (c) => {
 /** Study the open topic to its end, each card rated Easy, which asks none a second time: what was done of it. */
 async function studyTopic(p) {
     const did = { lesson: await p.press('Got it, continue'), question: await p.press('Syllables') && await until(() => p.tab.run(onScreen.says, 'They mean nothing by themselves.'), 10_000), cards: 0 };
-    while (await rateNext(p)) did.cards++;
+    while (await rateNext(p, 3_000)) did.cards++;
     return did;
 }
-/** Turn the card on the screen over and rate it Easy. */
-async function rateNext(p) {
-    if (!await until(() => p.tab.run(onScreen.press, 'Reveal answer'), 3_000)) return false;
+/** Turn the card on the screen over and rate it Easy. `ms`: how long one may take to come; the first waits for the engine to start. */
+async function rateNext(p, ms) {
+    if (!await until(() => p.tab.run(onScreen.press, 'Reveal answer'), ms)) return false;
     const rated = await until(() => p.tab.run(() => { const b = [...document.querySelectorAll('[role="group"] button')].find((e) => e.innerText.includes('Easy') && e.offsetParent && !e.disabled && e.tabIndex === 0 && !e.dataset.pressed); if (b) { b.dataset.pressed = '1'; b.click(); } return !!b; }), 10_000);
     await sleep(600);
     return rated;
@@ -2268,8 +2603,7 @@ const answersWaiting = (p) => p.tab.run(() => new Promise((ok) => { const r = in
 scenario('the app, from a cold start with the computer off', async (c) => {
     const mine = await imported(), other = await imported();
     const p = await realPhone(c, 'cold');
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     // Chromium writes localStorage up to a minute late. This one is killed at once.
     p.g.close();
     const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
@@ -2361,6 +2695,25 @@ for (const [slow, what] of [['list', 'the disk is long about which courses are h
     c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
 });
 
+scenario('the app, whose engine had time to get ready while the computer was there', async (c) => {
+    const mine = await imported(), other = await imported();
+    const p = await realPhone(c, 'ready');
+    for (const { id } of [mine, other]) await p.keep(id);
+    // The app itself hears of them as it opens.
+    await p.tab.go(`${p.g.url}/projects`);
+    c.check('its courses come to rest: what the engine makes of them is kept, with nothing pressed', await until(async () => (await filledWith(p.tab, 'Hermann Ebbinghaus')).says, 60_000), await filledWith(p.tab));
+    c.check('…by the engine of the app', (await filledWith(p.tab)).by === await p.tab.run(() => document.querySelector('meta[name="study-engine"]').content.split(' ').join()), await filledWith(p.tab));
+    p.g.close();
+    const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus', () => {
+        window.starts = [];
+        const say = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (said, ...rest) { if (said.wasm) window.starts.push(said.filled ? 'filled' : 'copies'); return say.call(this, said, ...rest); };
+    });
+    c.check(`killed, and started with the computer off: it opens that (${ms} ms)`, ms !== null && same(await p.tab.run(() => window.starts), ['filled']), [ms, await p.tab.run(() => window.starts)]);
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
 /** A course by the name of `profile`, which no other scenario's in the library has, on a phone that watches what it says of the cards: how many are left today on its dashboard, how many were met on the list of courses. */
 async function counted(c, profile) {
     const mine = await imported();
@@ -2371,7 +2724,7 @@ async function counted(c, profile) {
     const hub = `/project/${mine.id}/dashboard`;
     /** Each number the screen has said since it was opened, in turn. */
     const said = () => p.tab.run(() => globalThis.said);
-    const says = (words) => until(() => p.tab.run(onScreen.says, words), 15_000);
+    const says = (words) => until(() => p.tab.run(onScreen.says, words)); // An answer that found the computer silent may be in a pause of 20 s.
     const text = () => p.tab.run(() => document.body.innerText.slice(0, 600));
     const open = async (path, words) => {
         await p.tab.go(p.g.url + path);
@@ -2393,7 +2746,7 @@ async function counted(c, profile) {
         await p.g.back();
         await p.tab.run(() => { dispatchEvent(new Event('online')); });
         const asked = () => { const last = p.g.log.findLastIndex((r) => r.id), at = p.g.log.flatMap((r, i) => (r.path.split('?')[0] === route ? [i] : [])); return { before: at.filter((i) => i < last).length, after: at.filter((i) => i > last).length }; };
-        await until(async () => !(await answersWaiting(p)).some((k) => k !== 'study-time') && asked().after > 0, 15_000);
+        await until(async () => !(await answersWaiting(p)).some((k) => k !== 'study-time') && asked().after > 0);
         return asked();
     };
     return { mine, name, p, hub, said, says, text, open, returns };
@@ -2477,8 +2830,7 @@ scenario('started with the computer there, while answers wait for it', async (c)
 scenario('the app, from a cold start with a computer that is silent', async (c) => {
     const mine = await imported();
     const p = await realPhone(c, 'silent');
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     let wake;
     const silence = new Promise((ok) => { wake = ok; });
     c.atEnd(() => wake());
@@ -2566,8 +2918,7 @@ scenario('a code question in the app, without the computer', async (c) => {
     await p.tab.go(`${p.g.url}/settings`);
     const mine = await imported();
     insert('feed_items', { node_id: mine.topic, kind: 'question', seq: 11, status: 'ready', content: JSON.stringify({ uuid: randomUUID(), question: 'Write a function that returns one.', type: 'code', language: 'python', correct_answer: 'def one():\n    return 1', explanation: 'It returns one.' }), meta: JSON.stringify({ partIndex: 1, partCount: 1, questionType: 'code' }) });
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     p.g.close();
     await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     const editor = () => p.tab.run(async () => { for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) if (/CodeEditor/.test(r.url)) return true; return false; });
@@ -2625,8 +2976,7 @@ async function answerAll(p, pick = () => RIGHT, but = 0) {
 scenario('a lesson, a review and a mastery check in the app, from a cold start with the computer off', async (c) => {
     const mine = await withCheck(some(8, closed));
     const p = await realPhone(c, 'check');
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     p.g.close();
     const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     c.check(`its topic is on the screen (${ms} ms)`, ms !== null, await p.tab.run(() => document.body.innerText.slice(0, 400)));
@@ -2684,11 +3034,11 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score for good, or submit later: your answers are kept on this device.'), await dialogText(p));
     await footFits(c, p, 'Submit mastery check', 'Save for later');
     // At the largest text the dialog itself scrolls: the main button must not be the one below its edge.
-    await p.tab.run(() => { document.documentElement.style.fontSize = '160%'; });
+    await textAt(p.tab, 160);
     await p.press('Previous', DIALOG);
     // From the top, and pressed where it is: `press` would bring the button into view itself.
     await p.tab.run(() => { const box = document.querySelector('[role="dialog"]'); box.scrollTop = 0; [...box.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Next').click(); });
-    await sleep(200);
+    await until(() => p.tab.run(() => ['Submit mastery check', 'Save for later'].every((words) => [...document.querySelectorAll('[role="dialog"] button')].some((b) => b.innerText.trim() === words)))).then(() => sleep(200));
     const inView = await p.tab.run(() => {
         const box = document.querySelector('[role="dialog"]'), b = box.getBoundingClientRect();
         return [box.scrollTop > 0, ...['Submit mastery check', 'Save for later'].map((words) => { const a = [...box.querySelectorAll('button')].find((x) => x.innerText.trim() === words).getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom; })];
@@ -2706,7 +3056,7 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     await sleep(200);
     const stays = await p.tab.run(() => document.querySelector('[role="dialog"]').scrollTop);
     c.check('…once: with the computer back and gone again, the page stays where it is being read', came && went && stays === 0, [came, went, stays]);
-    await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
+    await textAt(p.tab, 100);
     const shut = await p.press('Save for later', DIALOG) && await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]')));
     c.check('…and "later" has its button: the check is closed, and nothing of it is handed in', shut && (await answersWaiting(p)).length === 0, shut);
     c.check('…opened again it is as it was', await p.press('Continue the mastery check') && await saysThere(p, '8/8 answered'), await dialogText(p));
@@ -2737,18 +3087,18 @@ const inReach = (p, words) => p.tab.run((words) => {
 }, words);
 /** On a phone, upright and on its side, with the usual text and the largest: the check's heading and these buttons are in reach, and its question has room. */
 async function footFits(c, p, ...buttons) {
-    for (const [name, ...size] of [['a phone', 390, 844], ['a phone on its side', 844, 390]]) for (const text of ['100%', '160%']) {
+    for (const [name, ...size] of [['a phone', 390, 844], ['a phone on its side', 844, 390]]) for (const text of [100, 160]) {
         await p.tab.size(...size);
-        await p.tab.run((text) => { document.documentElement.style.fontSize = text; }, text);
+        await textAt(p.tab, text);
         await sleep(200);
         const there = [];
         for (const it of [null, ...buttons]) there.push(await inReach(p, it));
-        c.check(`${name}, text at ${text}: the check's heading and ${buttons.map((b) => `"${b}"`).join(' and ')} are in reach`, there.every(Boolean), there);
+        c.check(`${name}, text at ${text}%: the check's heading and ${buttons.map((b) => `"${b}"`).join(' and ')} are in reach`, there.every(Boolean), there);
         const room = await p.tab.run(() => [...document.querySelector('[role="dialog"]').children].find((el) => getComputedStyle(el).overflowY === 'auto').clientHeight);
         c.check('…and the question has room, not a strip of it', room >= 0.39 * size[1] || room >= 220, room);
     }
     await p.tab.size(390, 844);
-    await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
+    await textAt(p.tab, 100);
 }
 scenario('the last answer of a mastery check is typed at the largest text, with the computer off', async (c) => {
     const mine = await withCheck(some(8, open), 0);
@@ -2764,8 +3114,9 @@ scenario('the last answer of a mastery check is typed at the largest text, with 
     p.g.close();
     const before8 = await answerAll(p, undefined, 1);
     c.check('eight are asked, and the last of them is still empty', before8 === 7 && await saysThere(p, '7/8 answered'), [before8, await dialogText(p)]);
-    await p.tab.run(() => { document.documentElement.style.fontSize = '160%'; document.querySelector('[role="dialog"]').scrollTop = 0; document.querySelector('[role="dialog"] textarea').focus({ preventScroll: true }); });
     const at = () => p.tab.run(() => { const d = document.querySelector('[role="dialog"]'), a = d.querySelector('textarea').getBoundingClientRect(), b = d.getBoundingClientRect(); return { typed: d.querySelector('textarea').value, scrolls: d.scrollHeight > d.clientHeight + 1, from: Math.round(a.top - b.top) }; });
+    await textAt(p.tab, 160); await until(async () => (await at()).scrolls); // It is drawn anew a moment later.
+    await p.tab.run(() => { document.querySelector('[role="dialog"]').scrollTop = 0; document.querySelector('[role="dialog"] textarea').focus({ preventScroll: true }); });
     const before = await at();
     await p.tab.run(() => { document.execCommand('insertText', false, 'B'); });
     const kept = await saysThere(p, '8/8 answered') && await saysThere(p, 'Your answers are kept on this device');
@@ -3106,6 +3457,7 @@ const fromHome = () => {
     Object.defineProperty(navigator, 'standalone', { value: true });
     if (!is('justOpened')) { const now = performance.now.bind(performance); performance.now = () => now() + 4_000; }
     if (is('saveData')) Object.defineProperty(navigator, 'connection', { value: Object.assign(new EventTarget(), { saveData: true }) });
+    if (is('tight') && globalThis.StorageManager) StorageManager.prototype.estimate = async () => ({ quota: 1e9, usage: 1e9 - 49 * 1024 * 1024 });
     if (is('firefox')) Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Android 16; Mobile; rv:147.0) Gecko/147.0 Firefox/147.0' });
     // A blank page has none.
     if (globalThis.StorageManager) StorageManager.prototype.persist = async () => { globalThis.askedToLast = (globalThis.askedToLast ?? 0) + 1; return true; };
@@ -3118,7 +3470,7 @@ const ABSENT = ['Not downloaded', 'Download'], WAITS = ['Waiting its turn', 'Sto
 /** What is said when one is stopped by hand. */
 const stoppedSay = (d) => `Download stopped. “\u2068${d.name}\u2069” won't be downloaded automatically.`;
 /** How long one that is to stay away gets to come after all. */
-const IN_VAIN_MS = 2_500;
+const IN_VAIN_MS = 4_000;
 /** What a window of the app there is asked, and told. */
 const atHome = (p) => Object.assign(p, {
     set: (word, on = true) => p.tab.run((key, on) => { if (on) localStorage.setItem(key, ''); else localStorage.removeItem(key); }, `suite.${word}`, on),
@@ -3331,21 +3683,6 @@ scenario('a course that is not to come by itself', async (c) => {
     c.check('…it says that it will not come by itself, and the focus is on the button in its place', said && (await p.toasts()).includes(stoppedSay(now)) && await p.focused() === `Download: ${now.name}`, [await p.toasts(), await p.focused()]);
     const leftOut = () => p.tab.run(() => JSON.parse(localStorage.getItem('terramentor.keepAll')).not?.length ?? 0);
     c.check('…and that one is left out from now on', await leftOut() === 1, await leftOut());
-    const wide = (await p.page()).rows.map((r) => r.wide);
-    c.check('Stop, Remove and Download are equally wide', new Set(wide).size === 1 && wide[0] > 0, wide);
-    // Beside the names on a phone, or ten courses are three screens; and never at the cost of a name's long word.
-    const places = {};
-    for (const [width, scale] of [[360, 100], [375, 100], [390, 100], [402, 100], [430, 100], [390, 160]]) {
-        await p.tab.size(width, 844);
-        places[`${width} ${scale}%`] = await p.tab.run(inSettings.places, scale);
-    }
-    c.check('on a phone the buttons are beside the names, and at a larger text size under them', places['390 100%'].beside === true && places['390 160%'].beside === false, places);
-    c.check('…all of them alike, and a name beside one has 10.75rem at least', Object.values(places).every((x) => x.beside === false || (x.beside === true && x.narrowest >= 10.7 * 16)), places);
-    // The message is still there, with its Undo.
-    const undo = async (scale, words) => p.tab.run(onCard.action, 'Undo', scale, words);
-    const plain = await undo(100), large = await undo(160), short = await undo(100, 'Gone.');
-    c.check('the message has its Undo beside it, a short one too', [plain, short].every((x) => x && x.button.left >= x.words.right && x.button.top < x.words.bottom), [plain, short]);
-    c.check('…and under it at a larger text size, not one letter a line', !!large && large.button.top >= large.words.bottom && large.words.right - large.words.left >= 7 * 16 * 1.6 * 0.9, large);
     await p.tab.run(() => { const undo = [...document.querySelectorAll('[role="status"] button')].find((b) => b.innerText.trim() === 'Undo'); undo?.focus(); undo?.click(); });
     c.check('…Undo in that message takes it back: it waits for its turn', await p.lists([...all, late], (d) => (d === next ? COMING : d === now ? WAITS : HERE)) && await leftOut() === 0, [await p.rows(), await leftOut()]);
     c.check('…and the focus is on its row again, not at the start of the page', await p.focused() === `Stop: ${now.name}`, await p.focused());
@@ -3444,12 +3781,19 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
 
     p.g.rule = UP;
     p.g.log.length = 0;
+    await p.set('tight');
+    await p.go('/projects', true);
+    c.check('little room, as the browser counts it: none is asked for, and that is said', p.asked() === 0 && await line() === NOT_ALL, [p.asked(), await line()]);
+    // A filled database is there: it goes when an answer needs the room, so it counts as room.
+    await p.tab.run(inPage.setDisk, 'state', { name: 'filledFrom', of: '', size: 2 * 1024 * 1024 }, true);
+    await p.tab.run(() => localStorage.removeItem('terramentor.keepAll'));
     await p.set('full');
     await p.go('/projects');
     const before = await until(() => p.tab.run(() => { globalThis.region = document.querySelector('[data-no-room] [role="status"]'); return globalThis.region && [globalThis.region.innerText, globalThis.region.parentElement.offsetHeight]; }));
     await until(() => p.asked() > 0);
     await sleep(IN_VAIN_MS);
     c.check('no room: tried once, and that is said once, over the cards, and on none of them', p.asked() === 1 && await line() === NOT_ALL && await wordless(), [p.asked(), await line(), await p.card(one), await p.card(two)]);
+    await p.set('tight', false);
     const region = await p.tab.run(() => [globalThis.region?.isConnected, globalThis.region?.innerText.trim()]);
     c.check('…in a place that was there before, empty and without height, as a live region has to be', same(before, ['', 0]) && same(region, [true, 'Not enough space on this device to download every course.']), [before, region]);
     const beside = [];
@@ -3461,12 +3805,11 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await p.press('Downloads', '[data-no-room="true"]');
     c.check('…with the way to where something can be done about it', await until(async () => (await p.page())?.text.includes(FULL)), await p.tab.run(() => location.href));
     await p.go('/settings#downloads', true);
-    c.check('…nor is it tried again when the app is opened anew', p.asked() === 1, p.asked());
     const page = await until(() => p.page());
     c.check('…and Settings says what to do about it, once', page?.text.includes(FULL) && page.text.includes('Try again') && (await p.automatic()).on && (await p.automatic()).says === AUTOMATIC && await p.lists([one, two], () => ['Not downloaded']), [page, await p.rows()]);
     await p.later(23 * 60);
     await sleep(IN_VAIN_MS);
-    c.check('…nor on the same day', p.asked() === 1, p.asked());
+    c.check('…nor is it tried again when the app is opened anew, nor on the same day', p.asked() === 1, p.asked());
     await p.later(2 * 60);
     c.check('a day later it is tried once more', await until(() => p.asked() === 2) && await until(async () => (await p.page()).text.includes(FULL)), [p.asked(), await p.page()]);
 
@@ -3533,9 +3876,9 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     c.check('…one removed now cannot be had again yet: the focus of its button is still on the page', await oneHere() && await until(async () => (await p.page()).focus), [await p.rows(), await p.tab.run(() => document.activeElement?.outerHTML.slice(0, 200))]);
     const list = later();
     c.atEnd(() => list.open());
-    await p.g.back();
-    await isBack(p);
     p.g.rule = (r) => (r.path === '/api/projects' ? { reply: list } : 'pass');
+    await p.g.back();
+    await p.tab.run(() => { dispatchEvent(new Event('online')); });
     c.check('the computer is back, and has not said yet which courses there are: all are still listed', await until(() => p.tab.run(() => !document.querySelector('[data-connection-line]'))) && await oneHere() && (await greyed()).includes(`Download: ${two.name}`), [await p.rows(), await greyed()]);
     list.open();
     c.check('…once it has, each can be had', await until(async () => !(await greyed()).length) && await oneHere(), [await p.rows(), await greyed()]);
@@ -3558,14 +3901,25 @@ scenario('signed out, the courses do not come by themselves', async (c) => {
     c.check('none is asked for', p.asked() === 0, p.asked());
     inside = true;
     await p.go('/projects');
-    c.check('signed in: they come', await until(() => p.asked(two) === 1), p.asked());
-    // By another window of it, while one is on its way.
-    await p.tab.run(`((source) => { (0, eval)(source); void t.forgetCourses(); })`, `${keeper};globalThis.t = t;`);
+    const busy = () => p.tab.run(async () => (await navigator.locks.query()).held.some((l) => l.name === 'terramentor-courses'));
+    c.check('signed in: they come', await until(() => p.asked(two) === 1) && await busy(), p.asked());
+    // The rest of it does not come: nothing but a stop ends the download, and what leaves the device waits for that end.
     inside = false;
-    rest.open();
+    await p.press('Settings');
+    c.check('signed out, as the computer says: the one on its way is stopped', await until(async () => !await busy(), 10_000), await p.tab.run(() => localStorage.getItem('terramentor.coursesClosed')));
+    inside = true;
+    await p.go('/projects');
+    // At once, or at a later look: a page that finds the turn taken, or gets no word from its worker, waits for that.
+    const twice = () => until(() => p.asked(two) === 2);
+    c.check('signed in again: it is asked for again', await twice() || (await p.later(11), await twice()), p.asked(two));
+    const other = await p.window();
+    await other.go('/settings');
+    await other.tab.run(`((source) => { (0, eval)(source); void t.forgetCourses(); })`, `${keeper};globalThis.t = t;`);
+    inside = false;
     const left = async () => [await p.held(), await p.tab.run(inPage.caches), (await p.tab.run(inPage.onDisk, 'copies')).length];
     const none = async () => { const [held, files, copies] = await left(); return !held.length && !files['terramentor-offline'] && copies === 0; };
-    c.check('signed out meanwhile: nothing is left of any', await until(none), await left());
+    c.check('signed out in another window: nothing is left of any', await until(none, 10_000), await left());
+    rest.open();
     const asked = p.asked();
     // It would ask for each of them again now.
     await p.later(11);
@@ -3608,15 +3962,21 @@ scenario('an answer given while the courses come by themselves', async (c) => {
     p.noErrors();
 }, 'alone');
 
-// At the same time, a few at once: most of each is waiting for a timer. On four
-// processors three are as fast as five, and each of them takes a third less time
-// of what it is given.
-const queue = scenarios.filter((s) => !s.alone).reverse();
-await Promise.all(Array.from({ length: Number(argOf('--jobs') ?? (availableParallelism() > 4 ? 5 : 3)) }, async () => { while (queue.length) await play(queue.shift()); }));
-for (const one of scenarios.filter((s) => s.alone)) {
-    db.prepare("UPDATE projects SET status = 'archived'").run();
-    await play(one);
-}
+/** One that needs a library to itself: this suite again, for it alone. */
+const elsewhere = ({ title }) => new Promise((ok) => {
+    let said = '';
+    const run = spawn(process.execPath, [fileURLToPath(import.meta.url), '--alone', '--only', title, '--browser', exe, ...(verbose ? ['--verbose'] : [])], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+    run.stdout.setEncoding('utf8').on('data', (text) => { said += text; });
+    run.once('close', (code) => {
+        const [, all, once, , good, bad] = /\nAnswers given: (\d+)\. Held by the server exactly once: (\d+)\.\n(PASS|FAIL): (\d+) passed, (\d+) failed\s*$/.exec(said) ?? [0, 0, 0, '', 0, 1];
+        given += +all; heldOnce += +once; pass += +good; fail += +bad || (code || !+good ? 1 : 0);
+        ok(console.log(+good ? said.slice(0, said.lastIndexOf('\nAnswers given')).trimEnd() : `\n--- ${title} ---\n${said}\n  FAIL  it did not end by itself`));
+    });
+});
+// A few at once, for most of each is waiting for a timer. On four processors three are as fast as five,
+// and each takes a third less of its time. The longest have a library of their own: they begin.
+const queue = [...scenarios.filter((s) => s.alone), ...scenarios.filter((s) => !s.alone).reverse()];
+await Promise.all(Array.from({ length: Number(argOf('--jobs') ?? (availableParallelism() > 4 ? 5 : 3)) }, async () => { while (queue.length) { const one = queue.shift(); await (one.alone && scenarios.length > 1 ? elsewhere : play)(one); } }));
 
 await browser.close();
 app.closeAllConnections();

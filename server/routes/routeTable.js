@@ -15,10 +15,15 @@
 const METHODS = ['get', 'post', 'put', 'delete', 'patch', 'all', 'use', 'set'];
 const tables = [];
 
+/**
+ * Typed as the Express app it stands for.
+ * @param {string} name
+ * @returns {import('express').Express & { takeRoutes(): unknown }}
+ */
 export function routeTable(name) {
     let pending = [];
     const blocks = [];
-    const table = { name, blocks };
+    const table = /** @type {any} */ ({ name, blocks });
     for (const method of METHODS) {
         table[method] = (...args) => {
             // `app.get('setting')` reads a setting on a real app; there is no app here to read.

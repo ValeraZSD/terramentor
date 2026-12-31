@@ -11,7 +11,8 @@ import { formatStudyTime } from '../../utils/studyTime';
 import { accentSolidTriplet } from '../../utils/color';
 import { useAccentVars } from '../../hooks/useAccentVars';
 import { readVisualPalette, parseColor, rgbToHex, ensureContrast, readableOn } from '../visuals/palette';
-import { downloadBlob, fileSlug } from '../../utils/exportVisual';
+import { fileSlug } from '../../utils/exportVisual';
+import { saveBlob } from '../../utils/openOrSave';
 import { Button, IconButton } from '../ui/Button';
 import ScrollShade from '../ui/ScrollShade';
 import { FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
@@ -128,7 +129,7 @@ export default function CompletionSummary() {
     const savePicture = async (paint: () => Promise<Blob>) => {
         setSaving(true);
         try {
-            downloadBlob(await paint(), `${fileSlug(project.name, 'course')}-complete.png`);
+            await saveBlob(await paint(), `${fileSlug(project.name, 'course')}-complete.png`);
         } catch (e: unknown) {
             addToast('error', t("Could not save the picture"), (e as Error)?.message);
         } finally {
@@ -196,7 +197,7 @@ export default function CompletionSummary() {
     const actions: SummaryAction[] = alreadyFiled
         ? [{ label: t("Done"), run: () => closeCompletion(), busy: false }]
         : [
-            { label: t("Move it to Completed"), run: fileAsCompleted, busy: filing },
+            { label: t("Move it to Finished"), run: fileAsCompleted, busy: filing },
             { label: t("Keep it in Active"), run: () => closeCompletion(), busy: false },
         ];
     const note = alreadyFiled ? '' : filingNote(data, text);

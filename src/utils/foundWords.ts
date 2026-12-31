@@ -52,6 +52,31 @@ export function wordHits(text: string, parts: string[]): [number, number][] {
     return hits;
 }
 
+/** How far apart a query's words may start and still be one place. */
+const TOGETHER = 200;
+
+/** The first of `starts` (rising offsets of hits in `text`) where the most of `parts` stand together. */
+export function bestHit(text: string, starts: number[], parts: string[]): number {
+    // The whole word at each start says which parts it answers; a cut of the text could end inside one.
+    const spots: number[][] = parts.map(() => []);
+    const wordAt = new RegExp(WORD_RE.source, 'uy');
+    for (const start of starts) {
+        wordAt.lastIndex = start;
+        const word = fold((wordAt.exec(text)?.[0] ?? '').normalize('NFC'));
+        parts.forEach((p, i) => { if (wordAnswers(word, p)) spots[i].push(start); });
+    }
+    const next = parts.map(() => 0);
+    let best = 0, most = 0;
+    for (let i = 0; i < starts.length && most < parts.length; i++) {
+        const together = spots.filter((at, p) => {
+            while (at[next[p]] < starts[i]) next[p]++;
+            return at[next[p]] < starts[i] + TOGETHER;
+        }).length;
+        if (together > most) { best = i; most = together; }
+    }
+    return best;
+}
+
 // Text a reader does not read as the message: what a screen reader alone
 // hears, KaTeX's hidden MathML copy, controls (a "Save" under a diagram is not
 // a word of the answer), drawn pictures, and form fields.

@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-    AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2,
+    AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, Dumbbell, ExternalLink, Flag, Layers, Lightbulb, Link2,
     Folder, FolderPlus, ListPlus, ListTree, Loader2, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound, X,
 } from 'lucide-react';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import Checkbox from './Checkbox';
-import { ItemQuote, reasonLabel, reportedLine, undoItemReport } from './ui/ReportItem';
+import { clientExtension } from '../clientExtension';
+import { ItemQuote, failureLine, reasonLabel, reportedLine, undoItemReport, useReportCopy, type ReportFailure } from './ui/ReportItem';
 import { ActionBlock, ActionFoot, ActionState, ActionToggle } from './ActionBlock';
 import { keyWasShown, reportWriteMark, useItemReports } from '../utils/itemReportStore';
 import type { ItemReport, ItemReportTarget } from '../utils/itemReports';
@@ -17,15 +18,15 @@ import { useOpenMasteryCheck } from '../hooks/useOpenMasteryCheck';
 import Markdown from './Markdown';
 import { Button } from './ui/Button';
 import ReportProblemDialog from './ReportProblemDialog';
-import { ProjectIcon, PROJECT_ICONS } from './ProjectIcon';
+import CourseTile from './CourseTile';
+import { PROJECT_ICONS } from './ProjectIcon';
 import { useLanguages } from './ProjectFormFields';
 import {
     linkOf, liveOutcome, similarFront, shortCourseMade, shownAddress, PROJECT_FIELDS, type CardProposal, type CheckTarget, type CourseDraftProposal, type LinkProposal,
-    type OutlineProposal, type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
-    type WordListProposal, type WrongProposal,
+    type OutlineProposal, type PracticeTarget, type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
+    type SubjectDeckProposal, type WordListProposal, type WrongProposal,
 } from '../utils/assistantWrites';
 import { REPORT_FORMS } from '../utils/report';
-import { accentSolidTriplet } from '../utils/color';
 import { projectColourName } from '../../server/projectFields.js';
 import { useCreationRuns } from './creation/creationRuns';
 import { useNumberFormat } from '../hooks/useNumberFormat';
@@ -33,8 +34,9 @@ import { listFormat, uiLocale } from '../utils/locale';
 import { k } from '../i18n';
 import { cx } from './ui/vocabulary';
 import { freeColour } from '../utils/freeColour';
+import { wearLook } from '../utils/lateLook';
 import { LANGUAGES, readLanguage } from '../../server/languageCatalog.js';
-import { WORD_ASK_MAX } from '../utils/wordList';
+import { DECK_PHOTO_MAX, WORD_ASK_MAX } from '../utils/wordList';
 import { taskStateKey } from '../utils/taskList';
 import { readReason } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
@@ -101,6 +103,20 @@ export function CheckButtons({ checks, labels }: { checks: CheckTarget[]; labels
                 </Button>
             ))}
         </div>
+    );
+}
+
+/** Practice of a course's weakest topics, the course page's own button. */
+export function PracticeButton({ practice, onOpen }: { practice: PracticeTarget | null; onOpen: () => void }) {
+    const { t } = useTranslation();
+    const course = useStore(s => s.projects.find(p => p.id === practice?.projectId));
+    const practiseWeakest = useStore(s => s.practiseWeakest);
+    if (!practice || !course) return null;
+    return (
+        <Button className="max-w-full self-start" icon={<Dumbbell className="w-4 h-4 shrink-0" aria-hidden="true" />} title={course.name}
+            onClick={() => { practiseWeakest(course.id, practice.section); onOpen(); }}>
+            <span className="min-w-0 truncate">{t("Practise your weakest topics")}</span>
+        </Button>
     );
 }
 
@@ -509,19 +525,6 @@ function ApplyFoot({ outcome, stale, busy, inPlace, canApply, onApply, onUndo, a
     );
 }
 
-/** A course's tile as its card draws it: the colour made safe for white, the drawing on it. */
-function CourseTile({ icon, color, size = 'md' }: { icon: string | null | undefined; color: string | null | undefined; size?: 'sm' | 'md' }) {
-    return (
-        <span
-            className={`flex shrink-0 items-center justify-center rounded-lg text-white ${size === 'sm' ? 'h-7 w-7' : 'h-9 w-9'}`}
-            style={{ backgroundColor: `rgb(${accentSolidTriplet(String(color || '#3B82F6'))})` }}
-            aria-hidden="true"
-        >
-            <ProjectIcon icon={icon} className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-        </span>
-    );
-}
-
 const ICON_LABEL = new Map(PROJECT_ICONS.map(d => [d.name, d.label]));
 
 const STATUS_WORDS: Record<string, string> = { active: k("Active"), completed: k("Finished"), archived: k("Archived") };
@@ -835,7 +838,7 @@ export function TopicChangeProposals({ topics, labels, turnKey }: { topics: Topi
 type OutlineOutcome = { state: 'applied' | 'undone'; editId: number; steps: OutlineStep[]; kept?: string[] };
 const outlineOutcomes = new Map<string, OutlineOutcome>();
 
-const HELD_STATUS: Record<string, string> = { in_progress: k("Started"), completed: k("Done"), skipped: k("Skipped") };
+const HELD_STATUS: Record<string, string> = { in_progress: k("Started"), completed: k("Completed"), skipped: k("Skipped") };
 
 /** What a topic holds of the learner's, in words: "Started · 3 cards met · Your notes". */
 function heldWords(t: TFunction, num: (n: number) => string, f: OutlineFacts | undefined): string | null {
@@ -1799,7 +1802,7 @@ const pressIds = new Map<string, string>();
  * Where choosing the words failed, the button asks for them again from here.
  */
 function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
-    proposal: WordListProposal; cardKey: string; source: string | null; ready: boolean; onOpen: (projectId: number) => void;
+    proposal: WordListProposal | SubjectDeckProposal; cardKey: string; source: string | null; ready: boolean; onOpen: (projectId: number) => void;
 }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
@@ -1829,6 +1832,8 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [place, tasks, projects.length]);
 
+    const subject = 'subject' in proposal ? proposal : null;
+    const most = subject?.pictures ? DECK_PHOTO_MAX : WORD_ASK_MAX;
     const nameOf = (code: string) => displayLanguage(code, LANGUAGES.find(l => l.code === code)?.name ?? code);
     const meaning = proposal.translateTo ?? readLanguage(uiLocale())?.code ?? 'en';
     const make = async () => {
@@ -1837,7 +1842,10 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
         pressIds.set(cardKey, from);
         try {
             const { translateTo: _said, ...list } = proposal;
-            const { projectId, taskId } = await api.makeAssistantWordList({ ...list, translateTo: meaning, color: freeColour(projects), source: from });
+            const look = { icon: 'book', color: freeColour(projects) };
+            const { projectId, taskId, existed } = await api.makeAssistantWordList({ ...list, translateTo: meaning, color: look.color, source: from });
+            // Its name picks its icon and colour, as a new course's title does.
+            if (!existed) void api.courseLook(proposal.name).then(r => wearLook(projectId, look, r.look), () => { /* it keeps the first one */ });
             // The deck is being made, whether or not the look below gets through.
             if (taskId) setMade({ projectId, list: { live: true, cards: 0, words: proposal.count, running: true, held: false, choosing: true } });
             wordListsDeclined.delete(cardKey);
@@ -1861,6 +1869,7 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
     const main = useRef<HTMLButtonElement>(null);
     const decline = () => { wordListsDeclined.add(cardKey); setDeclined(true); main.current?.focus(); };
     const list = deck?.list;
+    const own = deck ? projects.find(p => p.id === deck.projectId) : undefined;
     const failed = !!list && ready && list.choosing && !list.running && !list.held;
     // The app took the empty deck away again: said until the next press.
     const ended = busy ? undefined : made?.list.ended;
@@ -1874,11 +1883,15 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
     }, [said]);
     const state = list
         ? list.running ? <ActionState tone="busy">{t("Making the deck…")}</ActionState>
-            : failed ? <ActionState tone="warning">{t("The words could not be chosen. Nothing is lost.")}</ActionState>
-            : list.choosing ? <ActionState tone="unsure">{t("The words are not chosen yet.")}</ActionState>
+            : failed ? <ActionState tone="warning">{t("The cards could not be chosen. Nothing is lost.")}</ActionState>
+            : list.choosing ? <ActionState tone="unsure">{t("The cards are not chosen yet.")}</ActionState>
                 : <>
-                    {(list.cards > 0 || list.words === 0) && <ActionState tone="done" plain={list.words > 0}>{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>}
-                    {list.words > 0 && <ActionState tone="unsure">{t("{{fmt}} words do not have a card yet.", { count: list.words, fmt: num(list.words) })}</ActionState>}
+                    {(list.cards > 0 || list.words === 0) && <ActionState tone="done" plain={list.words > 0 || !!list.photos}>{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>}
+                    {list.photos ? <>
+                        <ActionState tone="unsure">{t("{{fmt}} cards wait for a photo.", { count: list.photos, fmt: num(list.photos) })}</ActionState>
+                        {!!list.unwritten && <ActionState tone="unsure">{t("{{fmt}} cards are not written yet.", { count: list.unwritten, fmt: num(list.unwritten) })}</ActionState>}
+                    </> : list.words > 0 && <ActionState tone="unsure">{subject ? t("{{fmt}} cards are not written yet.", { count: list.words, fmt: num(list.words) })
+                            : t("{{fmt}} words do not have a card yet.", { count: list.words, fmt: num(list.words) })}</ActionState>}
                 </>
         : !ready ? <ActionState plain>{t("Writing it needs an AI connection.")}</ActionState>
             : declined || ended === 'stopped' ? <ActionState plain>{t("Nothing was made.")}</ActionState>
@@ -1886,21 +1899,30 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
                     <ActionState tone="unsure">{t("You already have every word it came up with, so no deck was made.")}</ActionState>
                     <ActionState plain>{t("Ask for harder words or another topic.")}</ActionState>
                 </>
-                    : ended === 'none' ? <ActionState tone="unsure">{t("No words came back that could be used, so no deck was made.")}</ActionState> : null;
+                    : ended === 'none' ? <ActionState tone="unsure">{t("Nothing came back that could be used, so no deck was made.")}</ActionState> : null;
     return (
         <ActionBlock icon={ListPlus} heading={t("A new deck")} data-word-list={list ? 'made' : declined ? 'declined' : 'offered'}>
             <div className="px-3 py-2 space-y-2">
                 <div className="flex items-center gap-2.5">
-                    <CourseTile icon="book" color={deck ? projects.find(p => p.id === deck.projectId)?.color : freeColour(projects)} />
+                    <CourseTile icon={own?.icon ?? 'book'} color={own?.color ?? freeColour(projects)} />
                     <div className="min-w-0">
                         <p dir="auto" className="text-help font-medium text-strong break-words">{proposal.name}</p>
                         <p className="text-help text-muted break-words">
-                            {t("Up to {{count}} words", { count: proposal.count })} · {t("{{words}}, with meanings in {{meanings}}", { words: nameOf(proposal.wordLanguage), meanings: nameOf(meaning) })}
+                            {'subject' in proposal
+                                ? <>{t("Up to {{count}} cards", { count: proposal.count })}{proposal.pictures && <> · {proposal.pictures === 'front' ? t("a photo is the question") : t("a photo beside the answer")}</>}</>
+                                : <>{t("Up to {{count}} words", { count: proposal.count })} · {t("{{words}}, with meanings in {{meanings}}", { words: nameOf(proposal.wordLanguage), meanings: nameOf(meaning) })}</>}
                         </p>
                     </div>
                 </div>
-                {proposal.about && <p dir="auto" className="text-help leading-6 text-normal break-words">{proposal.about}</p>}
-                {!deck && !declined && !ended && <p className="text-help text-muted">{t("Leaves out the words you already have.")}{proposal.count >= WORD_ASK_MAX && <> {t("A list holds at most {{max}} words.", { max: num(WORD_ASK_MAX) })}</>}</p>}
+                {proposal.about && <p dir="auto" className="text-help leading-6 text-normal break-words">{proposal.about.charAt(0).toUpperCase() + proposal.about.slice(1)}</p>}
+                {!deck && !declined && !ended && (!subject || subject.pictures || proposal.count >= most) && (
+                    <p className="text-help text-muted">
+                        {!subject ? t("Leaves out the words you already have. Looks up each word on Wikimedia Commons for a person's recording. Your device's voice reads the rest, if it knows the language.")
+                            : subject.pictures === 'front' ? t("Free photos from Wikimedia Commons, with their authors named. A card with no sure photo is left out.")
+                            : subject.pictures && t("Free photos from Wikimedia Commons, with their authors named. A card with no sure photo stays without one.")}
+                        {proposal.count >= most && <> {subject ? t("At most {{max}} cards at a time.", { max: num(most) }) : t("A list holds at most {{max}} words.", { max: num(most) })}</>}
+                    </p>
+                )}
             </div>
             <ActionFoot state={state}>
                 {ready && !deck && !declined && !ended && <Button size="sm" variant="quiet" icon={<X className="w-3.5 h-3.5" aria-hidden="true" />} disabled={busy} onClick={decline}>{t("Not now")}</Button>}
@@ -1921,7 +1943,7 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
 }
 
 export function WordListProposals({ lists, turnKey, ready, onOpen }: {
-    lists: WordListProposal[]; turnKey: string; ready: boolean; onOpen: (projectId: number) => void;
+    lists: (WordListProposal | SubjectDeckProposal)[]; turnKey: string; ready: boolean; onOpen: (projectId: number) => void;
 }) {
     if (!lists.length) return null;
     return (
@@ -2021,7 +2043,7 @@ function WrongPreview({ proposal }: { proposal: Extract<WrongProposal, { ref: st
     const [gone, setGone] = useState(false);
     const [rewrite, setRewrite] = useState(proposal.rewrite);
     const [busy, setBusy] = useState(false);
-    const [failed, setFailed] = useState<'none' | 'unknown' | null>(null);
+    const [failed, setFailed] = useState<ReportFailure | null>(null);
     // The press files what the server previewed, so it waits for the preview;
     // a preview that did not load says so and is asked for again.
     const [attempt, setAttempt] = useState(0);
@@ -2054,9 +2076,21 @@ function WrongPreview({ proposal }: { proposal: Extract<WrongProposal, { ref: st
         return () => { live = false; };
     }, [proposal.ref, attempt]);
 
+    // The model's name goes with the copy, so it is asked for only where one is sent.
+    const model = useItemReports(s => s.written[ref]?.model ?? null);
+    useEffect(() => { if (clientExtension.reportTo && target) void useItemReports.getState().load([target.ref]); }, [target]);
+    const copy = useReportCopy(target, { reason: proposal.reason, note: proposal.note, withKey: keySeen, model });
+
     const press = async () => {
         setBusy(true);
         setFailed(null);
+        let copied = false;
+        try { copied = await copy.send(); }
+        catch (e) {
+            setFailed(copy.failure(e));
+            setBusy(false);
+            return;
+        }
         try {
             const { report: filed } = await api.reportItem({ ref: proposal.ref, reason: proposal.reason, note: proposal.note, surface: 'assistant' });
             let out: ItemReport = filed;
@@ -2070,7 +2104,7 @@ function WrongPreview({ proposal }: { proposal: Extract<WrongProposal, { ref: st
             // As in the item's own dialog: a lost answer may have filed it.
             const saved = await api.itemReportTarget(proposal.ref).then(tg => tg.report, () => undefined);
             if (saved && !saved.undoneAt) useItemReports.getState().setReport(saved.ref, saved);
-            else setFailed(saved === undefined ? 'unknown' : 'none');
+            else setFailed({ why: copied ? 'copied' : saved === undefined ? 'unknown' : 'none' });
         } finally {
             setBusy(false);
         }
@@ -2102,16 +2136,11 @@ function WrongPreview({ proposal }: { proposal: Extract<WrongProposal, { ref: st
                         {t('Write a new one to replace it')}
                     </label>
                 )}
+                {!report && !gone && copy.notice}
                 {!report && !gone && target && (
                     <p className="text-help text-secondary">{reportedLine(t, target)}</p>
                 )}
-                {failed && (
-                    <p role="alert" className="text-help text-danger">
-                        {failed === 'none'
-                            ? t("Couldn't send the report. Nothing was changed.")
-                            : t("Couldn't tell whether the report was sent. Sending it again will not file it twice.")}
-                    </p>
-                )}
+                {failed && <p role="alert" className="text-help text-danger">{failureLine(t, failed)}</p>}
             </div>
             <ActionFoot
                 state={gone ? <ActionState plain>{t('That item is not here any more.')}</ActionState>

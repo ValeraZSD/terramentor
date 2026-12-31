@@ -23,6 +23,14 @@ export function isWrittenInPhases(project) {
     return project?.creation_finished === 0;
 }
 
+/**
+ * What the changes of a finished course's parts added to it (server/courseParts.js),
+ * as SQL over `nodes` ids of project `?`: a course that was finished has nothing
+ * else for a continued run to write. No row: no such change stands.
+ */
+export const partsAddedSql = `SELECT j.value FROM assistant_edits e, json_each(e.after, '$.created') j
+    WHERE e.kind = 'parts' AND e.target_id = ? AND e.undone_at IS NULL`;
+
 /** The same test in SQL, over a `projects` row aliased `alias`. */
 export const writtenInPhasesSql = (alias) => `${alias}.creation_finished = 0`;
 

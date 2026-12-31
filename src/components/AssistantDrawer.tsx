@@ -1,6 +1,6 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAppNavigate } from '../hooks/useAppNavigate';
-import { api } from '../api';
+import { api, withModel } from '../api';
 import { BreakProposals } from './breaks/BreakProposals';
 import { useStore } from '../store';
 import Markdown from './Markdown';
@@ -10,7 +10,7 @@ import { modelLine, modelMarks, sameModel, type ModelIdentity, type ModelMark } 
 import { inlineArrow, isRtl } from '../utils/direction';
 import { splitChecks, splitWriteBlocks, untypedOfSend } from '../utils/assistantWrites';
 import {
-    CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, OutlineProposals, ProjectChangeProposals,
+    CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, OutlineProposals, PracticeButton, ProjectChangeProposals,
     RememberProposals, ReportProposals, SaveProposals, TopicChangeProposals, WordListProposals, WrongProposals,
 } from './AssistantProposals';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
@@ -18,6 +18,9 @@ import { CompareFootContext } from './CompareCard';
 import { compareTopicIds, type CompareCardProposal } from '../utils/compareBlocks';
 import { choicesLive, splitChoices } from '../utils/assistantChoices';
 import { ChoiceButtons } from './AssistantChoices';
+import { screenItems } from '../utils/itemReportStore';
+import { answerRef } from '../utils/itemReports';
+import ReportItem from './ui/ReportItem';
 import { learnerPage } from '../utils/learnerPage';
 import AttachMenu from './attachments/AttachMenu';
 import AttachmentChips from './attachments/AttachmentChips';
@@ -1535,6 +1538,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         settledPhotos = Array.isArray(evt.photos) ? evt.photos as ChatPhoto[] : null;
                         settledCitations = Array.isArray(evt.citations) ? evt.citations as Citation[] : null;
                     }
+                    // Stopped, and none of its text kept: the model had declined.
+                    else if (stopped) full = '';
                     settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                     if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
                     wroteIt = { answered_by: evt.answeredBy ?? null, settings_before: evt.settingsBefore ?? null };
@@ -1943,7 +1948,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 untyped: sentUntyped,
             }, {
                 signal: controller.signal,
-                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; settledPhotos = meta.photos ?? null; settledCitations = meta.citations ?? null; terminal = true; stopped = !!meta.cancelled; },
+                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; settledPhotos = meta.photos ?? null; settledCitations = meta.citations ?? null; terminal = true; stopped = !!meta.cancelled; if (stopped && !settled?.trim()) full = ''; },
                 onThinkingChunk: delta => { if (delta.trim()) reasoned = true; appendReasoning(assistantId, delta); },
                 onTask: id => { taskId = id; liveTaskRef.current = id; attachedRef.current.add(id); },
                 onNote: setNote,
@@ -1964,7 +1969,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // reasoned first is kept by the server; it stays on the follow-up
             // path, which reads it back and raises the card under it.
             // One that changed a setting is kept too (server/chatTurn.js `saveAssistant`).
+            // One the model declined keeps its question there, whatever it wrote;
+            // files sent without words stay on the card, to be sent again.
+            const refused = e?.failure?.finishReason === 'content_filter';
+            if (refused && !message) { full = ''; reasoned = false; }
             if (e?.turnEnded && !full.trim() && !reasoned && !changesOf(actionsRef.current).length) terminal = true;
+            if (refused && message) terminal = false;
             if (!controller.signal.aborted) {
                 // A send that never reached the computer: said at once, not
                 // after the probe raises the line (up to its eight seconds),
@@ -2159,7 +2169,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const mine = open && input === asking && !holdsFiles;
         if (mine && !turnRunning && (loadingHistory || checking || talkPhase === 'starting')) return;
         setAsking(null);
-        if (mine && !unreadRef.current && status && !statusStale && !cannotAnswer && !turnRunning && !talking) void send(asking);
+        if (mine && !unreadRef.current && status && !statusStale && !cannotAnswer && !turnRunning && !talking) withModel(() => send(asking));
         // Asked while a talk goes on: the tutor in it answers, or a paused one says so and holds it in its field.
         else if (mine && talking) void askInTalk(asking).then(said => { if (said) setInput(now => (now === asking ? '' : now)); });
     }, [asking, open, input, holdsFiles, loadingHistory, status, statusStale, checking, cannotAnswer, turnRunning, talkPhase, talking, send]);
@@ -2937,7 +2947,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 live={!streaming && !talking && choicesLive(displayMessages, index, streaming)}
                                                 disabled={cannotAnswer}
                                                 onPick={(answer, byKeyboard) => {
-                                                    send(answer, { keepComposer: true });
+                                                    withModel(() => send(answer, { keepComposer: true }));
                                                     // The buttons go with the press: from the keyboard the
                                                     // composer is next, otherwise the conversation, so focus
                                                     // never falls out of the panel.
@@ -2968,6 +2978,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 (utils/assistantWrites.ts). Nothing
                                                 here happens until they press it. */}
                                             <CheckButtons checks={splitChecks(m.content).checks} labels={labels} />
+                                            <PracticeButton practice={splitChecks(m.content).practice} onOpen={() => { if (!docked) onClose(); }} />
                                             <CardProposals cards={writes.cards} labels={labels} turnKey={turnKey} />
                                             {/* An item on their screen it checked and
                                                 found wrong: Report sends the same
@@ -3055,6 +3066,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                         className={readAloudOn ? '' : '-ms-2'}
                                                         onFailed={() => addToast('error', tr("Could not copy"), tr("Your browser blocked clipboard access."))}
                                                     />
+                                                    <ReportItem itemRef={isStreaming ? null : answerRef(savedId)} surface="assistant" />
                                                 </div>
                                             )}
                                             {/* Topics this answer pointed at. The ids are its idea;
@@ -3110,7 +3122,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                 });
                                 return;
                             }
-                            send(t, { keepComposer: tapped, resend: retryFiles, untyped: turnError.untyped });
+                            withModel(() => send(t, { keepComposer: tapped, resend: retryFiles, untyped: turnError.untyped }));
                         }}
                         onDismiss={() => setTurnError(null)}
                         /* With no model connected a retry meets the same
@@ -3196,7 +3208,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     <Button
                         size="sm"
                         disabled={cannotAnswer}
-                        onClick={() => { const ask = tr("Please continue your previous answer from exactly where you stopped."); send(ask, { untyped: [ask] }); }}
+                        onClick={() => { const ask = tr("Please continue your previous answer from exactly where you stopped."); withModel(() => send(ask, { untyped: [ask] })); }}
                         title={tr("Ask the AI to continue where it stopped")}
                         icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
                     >
@@ -3208,7 +3220,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 {messages.length === 0 && !talkWords && !streaming && !showList && composer.files.length === 0 && (
                     <div className="flex flex-wrap gap-1.5">
                         {(behind ? [...QUICK_PROMPTS, BEHIND_PROMPT] : QUICK_PROMPTS).map(p => (
-                            <Chip key={p} disabled={cannotAnswer} onClick={() => send(tr(p), { untyped: [tr(p)] })}>
+                            <Chip key={p} disabled={cannotAnswer} onClick={() => withModel(() => send(tr(p), { untyped: [tr(p)] }))}>
                                 {tr(p)}
                             </Chip>
                         ))}
@@ -3263,7 +3275,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             // (Safari has already ended it by then, and says 229).
                             // Nor is a key still held down: the Enter that opened this panel from search
                             // would send the question it only filled in.
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); if (e.repeat) return; if (!cannotAnswer) send(input); }
+                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); if (e.repeat) return; if (!cannotAnswer) withModel(() => send(input)); }
                         }}
                         // A picture or file on the clipboard (a screenshot, a
                         // file copied in Explorer) is an attachment, not text:
@@ -3299,7 +3311,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         <IconButton
                             size="lg"
                             variant="primary"
-                            onClick={() => send(input)}
+                            onClick={() => withModel(() => send(input))}
                             // Files alone are a message; an upload still running is waited for.
                             // and one that failed holds Send until it is retried or removed.
                             disabled={cannotAnswer || composer.busy || composer.failed.length > 0 || (!input.trim() && !composer.ready.length)}

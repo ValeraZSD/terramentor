@@ -74,10 +74,10 @@ export const CONFIG = {
     visual: [
         'src/components/**', 'src/**/*.css', 'src/**/*.tsx', 'src/locales/en.json',
         'index.html', 'tailwind.config.js', 'postcss.config.js',
-        'public/**', 'brand/**', 'docs/screenshots/**', 'docs/**/*.{png,jpg,jpeg,gif,webp,svg,mp4}',
+        'public/**', 'brand/**', 'docs/screenshots/**', 'docs/**/*.{png,jpg,jpeg,gif,webp,avif,svg,mp4}',
         'desktop/**/*.html', 'desktop/**/*.css',
     ],
-    visualIgnore: ['**/*.test.*', '**/*.spec.*', '**/__tests__/**', 'tools/**', 'server/**'],
+    visualIgnore: ['**/*.{test,spec}.{ts,tsx,js,mjs}', '**/__tests__/**', 'tools/**', 'server/**'],
     // A change to what decides a merge is merged by a person. So is the lock file:
     // the review leaves it out (.coderabbit.yaml filters it), so no review read it.
     // What runs the required checks is merged by a person too: a pull request could otherwise
@@ -90,8 +90,8 @@ export const CONFIG = {
     // lists equal). Nothing reviewed a file there, so only the kinds below merge unattended:
     // pictures a person passes with `visual-seen` (and the screenshot manifest that travels
     // with them), and the machine-translated locales. An SVG is text: by hand.
-    unreviewed: ['src/locales/{ar,de,es,fa,fr,hi,id,it,ja,ko,nl,pl,pt,ru,th,tr,uk,vi,zh}.json', 'package-lock.json', 'dist/**', 'public/icons/**', 'docs/screenshots/**'],
-    unreviewedOk: ['src/locales/*.json', 'public/icons/**/*.{png,ico,icns,webp}', 'docs/screenshots/**/*.{png,jpg,jpeg,gif,webp,mp4}', 'docs/screenshots/manifest.json'],
+    unreviewed: ['src/locales/{ar,cs,de,es,fa,fr,he,hi,id,it,ja,ko,nl,pl,pt,ro,ru,sv,th,tr,uk,vi,zh,zh-Hant}.json', 'package-lock.json', 'dist/**', 'public/icons/**', 'docs/screenshots/**'],
+    unreviewedOk: ['src/locales/*.json', 'public/icons/**/*.{png,ico,icns,webp,avif}', 'docs/screenshots/**/*.{png,jpg,jpeg,gif,webp,avif,mp4}', 'docs/screenshots/manifest.json'],
     advisoryCheck: (run) => /^coderabbit/i.test(run.app || '') || run.name.toLowerCase() === 'coderabbit',
     advisoryStatus: (context) => /^coderabbit/i.test(context),
     baseBranch: 'main',

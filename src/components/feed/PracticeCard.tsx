@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
+import { isCancelledRefusal } from '../../cancelledRefusal';
 import { useStore } from '../../store';
 import { announce } from '../../utils/a11y';
 import Markdown from '../Markdown';
@@ -22,6 +23,7 @@ import UncheckedKeyNote from '../UncheckedKeyNote';
 import { explainRegion } from '../../utils/lessonSelection';
 import { serverText } from '../../utils/serverText';
 import { useAnswerClock } from '../../hooks/useAnswerClock';
+import { holdReload } from '../../utils/freshness';
 import { failureText } from '../../utils/failureText';
 
 interface Props {
@@ -85,6 +87,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     // The server's word on the mark, not the card's: a later audit can confirm
     // the exercise while the learner works it, and then the mark counts.
     const [unproven, setUnproven] = useState(false);
+    // The photo and the ticks are on this page alone until they are sent.
+    const holding = busy || (phase !== 'brief' && phase !== 'result');
+    useEffect(() => (holding ? holdReload('paper-exercise') : undefined), [holding]);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const previewRef = useRef<HTMLDivElement>(null);
@@ -259,7 +264,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             }
             setPhase('adjust');
         } catch (err: any) {
-            setProblem(isUnreached(err)
+            // "Not now" to the model question is an answer, not a problem.
+            if (!isCancelledRefusal(err.message)) setProblem(isUnreached(err)
                 ? t("Couldn't reach your computer, so this answer wasn't checked. Your photo is still here. Check your connection, then send it again.")
                 : failureText(err, t("The photo wasn't marked. Try again.")));
             setPhase('adjust');
@@ -277,7 +283,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             setSolution(referenceSolution);
             setPhase('selfmark');
         } catch (err: any) {
-            setProblem(failureText(err, t("Couldn't open the solution. Try again.")));
+            if (!isCancelledRefusal(err.message)) setProblem(failureText(err, t("Couldn't open the solution. Try again.")));
         } finally {
             setBusy(false);
         }
@@ -366,7 +372,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                         <span className="text-2xs font-medium px-2 py-0.5 rounded-full bg-accent/10 text-accent-fg whitespace-nowrap">
                             {t("{{totalWeight}} marks", { count: totalWeight, totalWeight })}
                         </span>
-                        {done && <Check className="w-4 h-4 text-emerald-500" aria-label={t("Done")} />}
+                        {done && <Check className="w-4 h-4 text-emerald-500" aria-label={t("Completed")} />}
                         <ReportItem
                             itemRef={feedRowRef(card.feedItemId)}
                             surface="paper"

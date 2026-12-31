@@ -30,6 +30,7 @@ import { createAnthropicFetch } from './anthropicWire.js';
 import { createChatgptFetch } from './chatgptWire.js';
 import { assertNotMetadata } from './netSafety.js';
 import { extension } from './extension.js';
+import { permitted } from './modelPermission.js';
 import { ERROR_BODY_BYTES, boundedResponse, errorSummary, readCappedText, secretsOf, withoutKeyLinks, withoutSecret } from './httpBody.js';
 
 const HOST_WIRES = {
@@ -343,6 +344,7 @@ export function modelFetch(fetchImpl = fetch) {
 
 const guardedFetch = modelFetch(fetch);
 const anthropicFetch = createAnthropicFetch({ fetchImpl: guardedFetch });
+const anthropicFetchOneModel = createAnthropicFetch({ fetchImpl: guardedFetch, handover: false });
 
 /**
  * The fetch an OpenAI-shaped request to this settings object's endpoint goes
@@ -352,13 +354,17 @@ const anthropicFetch = createAnthropicFetch({ fetchImpl: guardedFetch });
 export function wireFetch(settings, options = {}) {
     const inner = wireFetchOf(settings, options);
     const wrap = extension().modelFetch;
-    return typeof wrap === 'function' ? wrap(inner, settings) : inner;
+    // The learner's yes is asked for before anything else sees the request (modelPermission.js).
+    return permitted(typeof wrap === 'function' ? wrap(inner, settings) : inner, settings);
 }
 
 function wireFetchOf(settings, { fetchImpl = fetch } = {}) {
     const send = fetchImpl === fetch ? guardedFetch : modelFetch(fetchImpl);
     switch (wireOf(settings)) {
-        case 'anthropic': return fetchImpl === fetch ? anthropicFetch : createAnthropicFetch({ fetchImpl: send });
+        // `oneModel` (ai.js sentOn): no other model may finish this call.
+        case 'anthropic':
+            if (fetchImpl !== fetch) return createAnthropicFetch({ fetchImpl: send, handover: !settings.oneModel });
+            return settings.oneModel ? anthropicFetchOneModel : anthropicFetch;
         case 'chatgpt': return createChatgptFetch({
             fetchImpl: send,
             apiBase: process.env.CHATGPT_API_BASE || 'https://api.openai.com/v1',

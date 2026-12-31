@@ -19,6 +19,8 @@
 //     is all there is, so nothing is dropped), or in a tab that cannot
 //     remember it tried (its storage refused: it would reload forever), it
 //     shows a line and a Reload button.
+//     The phone app shows it at once: its files come from the app itself, so
+//     a reload by itself would load the same ones;
 //   - a page that does come up after a repair reports that it recovered; one
 //     that comes up while the repair runs is left running, and told that its
 //     service worker and saved pages are gone.
@@ -41,11 +43,13 @@
     var STEP_MS = 3000;
     var TEXT = {
         "ar": ["تحتاج هذه الشاشة إلى إعادة تحميل", "إعادة التحميل", "دوراتك وتقدّمك في أمان."],
+        "cs": ["Tuto obrazovku je třeba znovu načíst", "Načíst znovu", "Vaše kurzy a pokrok jsou v bezpečí."],
         "de": ["Dieser Bildschirm muss neu geladen werden", "Neu laden", "Deine Kurse und dein Fortschritt sind sicher."],
         "en": ["This screen needs a reload", "Reload", "Your courses and progress are safe."],
         "es": ["Esta pantalla necesita recargarse", "Recargar", "Tus cursos y tu progreso están a salvo."],
         "fa": ["این صفحه نیاز به بارگذاری دوباره دارد", "بارگذاری مجدد", "دوره‌ها و پیشرفت شما در امان هستند."],
         "fr": ["Cet écran doit être rechargé", "Recharger", "Vos cours et votre progression sont en sécurité."],
+        "he": ["המסך הזה צריך טעינה מחדש", "טעינה מחדש", "הקורסים וההתקדמות שלך שמורים."],
         "hi": ["इस स्क्रीन को रीलोड करना होगा", "रीलोड करें", "आपके कोर्स और प्रगति सुरक्षित हैं।"],
         "id": ["Layar ini perlu dimuat ulang", "Muat ulang", "Kursus dan progres Anda aman."],
         "it": ["Questa schermata richiede un ricaricamento", "Ricarica", "I tuoi corsi e i tuoi progressi sono al sicuro."],
@@ -54,12 +58,15 @@
         "nl": ["Dit scherm moet opnieuw geladen worden", "Herladen", "Je cursussen en voortgang zijn veilig."],
         "pl": ["Ten ekran wymaga odświeżenia", "Odśwież", "Twoje kursy i postępy są bezpieczne."],
         "pt": ["Este ecrã precisa de ser recarregado", "Recarregar", "Os seus cursos e o seu progresso estão a salvo."],
+        "ro": ["Acest ecran trebuie reîncărcat", "Reîncărcare", "Cursurile și progresul dumneavoastră sunt în siguranță."],
         "ru": ["Этот экран нужно перезагрузить", "Перезагрузить", "Ваши курсы и прогресс в сохранности."],
+        "sv": ["Den här skärmen behöver läsas in på nytt", "Ladda om", "Dina kurser och dina framsteg är i säkerhet."],
         "th": ["หน้าจอนี้ต้องโหลดใหม่", "โหลดใหม่", "คอร์สและความคืบหน้าของคุณยังปลอดภัย"],
         "tr": ["Bu ekranın yeniden yüklenmesi gerekiyor", "Yeniden yükle", "Kurslarınız ve ilerlemeniz güvende."],
         "uk": ["Цей екран потребує перезавантаження", "Перезавантажити", "Ваші курси й прогрес у безпеці."],
         "vi": ["Màn hình này cần được tải lại", "Tải lại", "Các khóa học và tiến độ của bạn vẫn an toàn."],
-        "zh": ["此页面需要重新加载", "重新加载", "你的课程和进度都完好无损。"]
+        "zh": ["此页面需要重新加载", "重新加载", "你的课程和进度都完好无损。"],
+        "zh-Hant": ["此畫面需要重新載入", "重新載入", "你的課程和進度都完好無損。"]
     };
 
     var meta = document.querySelector('meta[name="build-id"]');
@@ -79,6 +86,10 @@
     function mounted() {
         var root = document.getElementById('root');
         return !!(root && root.firstElementChild);
+    }
+    function inPhoneApp() {
+        var c = window.Capacitor;
+        return !!(c && c.Plugins && c.Plugins.Phone);
     }
     function tried() {
         try { return sessionStorage.getItem(KEY) === '1'; } catch (e) { return false; }
@@ -149,7 +160,7 @@
         }, STEP_MS).then(function () {
             return step(function () {
                 return typeof caches !== 'undefined'
-                    ? caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== 'terramentor-offline'; }).map(function (k) { return caches.delete(k); })); })
+                    ? caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== 'terramentor-offline' && k !== 'terramentor-media'; }).map(function (k) { return caches.delete(k); })); })
                     : null;
             }, STEP_MS);
         });
@@ -165,8 +176,9 @@
         // An update's film, or a reload's water, would lie over the one thing to press.
         try { if (window.terramentorMoment) window.terramentorMoment.drop(); } catch (e) { /* no film */ }
         try { if (window.terramentorReload) window.terramentorReload.drop(); } catch (e) { /* no water */ }
-        var lang = (document.documentElement.getAttribute('lang') || 'en').toLowerCase().split('-')[0];
-        var words = TEXT[lang] || TEXT.en;
+        // The page's own code first (zh-Hant has its own words), then its language part.
+        var lang = document.documentElement.getAttribute('lang') || 'en';
+        var words = TEXT[lang] || TEXT[lang.toLowerCase().split('-')[0]] || TEXT.en;
         panel = document.createElement('div');
         panel.setAttribute('data-boot-guard', '');
         panel.setAttribute('role', 'alert');
@@ -278,7 +290,7 @@
             if (online) report({ reason: reason, waitedMs: waited, page: build, server: serverBuild, worker: workerPath(), repaired: again, detail: detail });
             // Reload by itself only once it is sure the next load will know
             // it already tried.
-            if (online && !again && remember(true)) {
+            if (online && !again && !inPhoneApp() && remember(true)) {
                 repair().then(function () {
                     if (stopped || mounted()) { remember(false); leaveRunning(); return; }
                     location.reload();

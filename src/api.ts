@@ -6,7 +6,8 @@ import type { ClientSettingKey } from './settingKeys';
 import type { ModelIdentity } from './utils/modelNames';
 import type { AnswerTiming } from './utils/answerClock';
 import { newAttemptId } from './utils/attemptId';
-import type { ItemReport, ItemReportTarget, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
+import { dueChanged } from './utils/dueChanged';
+import type { ItemReport, ItemReportTarget, ReportedVisual, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
 import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
@@ -16,22 +17,34 @@ import { readServerClock } from './offline/serverClock';
 import { noteTopic } from './offline/topicNames';
 import { noteSource } from './offline/fromDevice';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, serverDown, unreachedError } from './utils/serverReach';
-import { clientExtension } from './clientExtension';
+import { phoneApp, PhoneError, takesForms, type DueTimes } from './phoneApp';
+import { phoneSignedOut, takeSignedOut } from './phoneSession';
+import { filenameFrom, saveBlob } from './utils/openOrSave';
+import { holdReload } from './utils/freshness';
+import { sendFormThroughApp } from './utils/formThroughApp';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import type { Cover, FoundLabel, NewPicture } from './utils/covers';
+import { askForModel, asksForModel, keepRefusalQuiet, needsModelPermission } from './modelPermission';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonRating, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasArrivals, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep, CourseParts, CoursePartsPlan, PartsQuestion } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
 import type { LearnerPage } from './utils/learnerPage';
 import type { ExplainKind } from './utils/lessonSelection';
-import type { Citation, OpenedPassage } from './types';
+import type { Citation, FileScan, OpenedPassage } from './types';
 
 const BASE = '/api';
+
+/** GET /api/review: every review owed now over all active courses, and when the next one comes due. */
+export interface ReviewStart {
+    owed: number;
+    courses: { id: number; name: string; color: string | null; icon: string | null; owed: number }[];
+    next: string | null;
+}
 
 // When a protected request comes back 401 (session expired or gate switched on),
 // the app registers a handler here so it can flip to the locked/login state
@@ -63,9 +76,16 @@ export function setSignedOutHandler(fn: () => void) {
 
 function authRequired(body: Record<string, unknown> | null | undefined) {
     onSignedOut?.();
-    // A client extension may take a signed-out answer elsewhere (src/clientExtension.ts).
-    if (clientExtension.onSignedOut?.(body ?? {}) === true) return;
+    // A client extension or the phone app may take a signed-out answer elsewhere (src/phoneSession.ts).
+    if (takeSignedOut(body ?? {})) return;
     onAuthRequired?.();
+}
+
+/** The phone app is signed out: a request could only be refused, so none is
+ *  sent. Null in a browser, and while signed in. */
+function signedOutRefusal(): Error | null {
+    if (!phoneApp() || !phoneSignedOut()) return null;
+    return Object.assign(new Error('API error: 401'), { status: 401, data: { authRequired: true } });
 }
 
 // SSE streams go through the same relative `/api` as everything else. In dev
@@ -102,8 +122,35 @@ export function setDeviceReplies(fn: DeviceReplies | null) {
  * a phone in another zone than the desktop is served its own day. Headers the
  * caller passes are kept as passed; a FormData body still gets no
  * Content-Type, so the browser writes its boundary.
+ *
+ * A request that waits for the learner's yes to the model asks for it and is
+ * sent again once (`modelPermission.ts`); after "Not now" its caller gets the
+ * refusal. `clock` stops a caller's own timeout while the question is open.
+ * `unasked`: nobody pressed for this request, so nobody is asked. `carry` sends
+ * it in the place of `fetch`.
  */
-function apiFetch(url: string, init: RequestInit & { own?: boolean } = {}, background = false): Promise<Response> {
+type Carry = (url: string, init: RequestInit) => Promise<Response>;
+type OwnInit = RequestInit & { own?: boolean };
+interface AskFirst { unasked?: boolean; clock?: { stop: () => void; start: () => void }; carry?: Carry }
+async function apiFetch(url: string, init: OwnInit = {}, background = false, { unasked = false, clock, carry }: AskFirst = {}): Promise<Response> {
+    const sentAt = performance.now();
+    const res = await sendOnce(url, init, background, carry);
+    if (!needsModelPermission(res) || unasked || background) return res;
+    clock?.stop();
+    const answer = await askForModel(sentAt);
+    // A caller that gave up while the question was open gets its cancel: nothing is sent, and nothing was refused.
+    if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (answer === 'allowed') {
+        clock?.start();
+        return sendOnce(url, init, background, carry);
+    }
+    if (answer === 'declined') await keepRefusalQuiet(res, serverText);
+    return res;
+}
+
+function sendOnce(url: string, init: OwnInit, background: boolean, carry: Carry = fetch): Promise<Response> {
+    const refusal = signedOutRefusal();
+    if (refusal) return Promise.reject(refusal);
     const headers = new Headers(init.headers);
     const zone = clientTimeZone();
     if (zone && !headers.has('X-Time-Zone')) headers.set('X-Time-Zone', zone);
@@ -111,14 +158,20 @@ function apiFetch(url: string, init: RequestInit & { own?: boolean } = {}, backg
     // which decides when to say the computer cannot be reached. A request the
     // caller (or our own timeout) aborted is not a silence here: `sendRequest`
     // reports its timeouts itself, and a caller's abort says nothing.
-    const network = (signal = init.signal) => fetch(url, { ...init, headers, signal }).then(
+    const network = (signal = init.signal) => carry(url, { ...init, headers, signal }).then(
         (res) => {
             if (answeredByServer(res)) { noteAnswered(); readServerClock(res, init.method); }
             else noteNoAnswer(undefined, background);
+            // In the phone app every kind of request may bring the news, a
+            // stream or an export as well as a call.
+            if (res.status === 401 && phoneApp()) {
+                void res.clone().json().then((body) => { if (body?.authRequired) takeSignedOut(body); }, () => { /* not ours */ });
+            }
             return res;
         },
         (err) => {
-            if (!signal?.aborted) {
+            // Nor is what the app itself could not do.
+            if (!signal?.aborted && !(err instanceof PhoneError && err.code !== 'offline')) {
                 noteNoAnswer(undefined, background);
                 markUnreached(err, background);
             }
@@ -126,6 +179,56 @@ function apiFetch(url: string, init: RequestInit & { own?: boolean } = {}, backg
         },
     );
     return (init.own ? null : onDevice?.(url, { ...init, headers }, network)) ?? network();
+}
+
+type UploadAnswer = Pick<Response, 'ok' | 'status' | 'json'>;
+
+/**
+ * Every upload: one form, one POST. In the iPhone app the app sends it. The
+ * page does not load itself again meanwhile.
+ *
+ * With `onProgress` (a fraction) it goes by XMLHttpRequest, because fetch
+ * cannot report how far an upload is. A stop through `signal` rejects with an
+ * AbortError; no answer at all rejects, in the words of `unreached` for one
+ * with progress and one the app sends.
+ */
+function sendUpload(path: string, form: FormData, how: UploadHow = {}): Promise<UploadAnswer> {
+    return postForm(path, form, how).finally(holdReload('upload'));
+}
+
+interface UploadHow { signal?: AbortSignal; onProgress?: (fraction: number) => void; unreached?: string }
+
+function postForm(path: string, form: FormData, { signal, onProgress, unreached = 'The upload could not reach the app.' }: UploadHow): Promise<UploadAnswer> {
+    const phone = phoneApp();
+    const carry: Carry | undefined = phone && takesForms()
+        ? (url, init) => sendFormThroughApp(phone, url, form, init, onProgress).catch((e) => { throw e instanceof PhoneError ? new PhoneError(e.code, unreached) : e; })
+        : undefined;
+    if (!onProgress || carry) {
+        return apiFetch(`${BASE}${path}`, { method: 'POST', body: form, signal }, false, { carry }).then((res) => {
+            if (res.ok) noteDueWrite(path, 'POST');
+            return res;
+        });
+    }
+    const refusal = signedOutRefusal();
+    if (refusal) return Promise.reject(refusal);
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${BASE}${path}`);
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+        xhr.onload = () => {
+            let body: any = null;
+            try { body = JSON.parse(xhr.responseText); } catch { /* the caller says it by the status */ }
+            if (xhr.status === 401 && body?.authRequired && phoneApp()) takeSignedOut(body);
+            resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, json: async () => body });
+        };
+        xhr.onerror = () => {
+            noteNoAnswer();
+            reject(Object.assign(new Error(unreached), { unreached: true }));
+        };
+        xhr.onabort = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
+        signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+        xhr.send(form);
+    });
 }
 
 /**
@@ -145,7 +248,11 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
     let timeoutId = setTimeout(() => controller.abort(), timeout);
-    const alive = () => { clearTimeout(timeoutId); timeoutId = setTimeout(() => controller.abort(), timeout); };
+    const clock = {
+        stop: () => clearTimeout(timeoutId),
+        start: () => { timeoutId = setTimeout(() => controller.abort(), timeout); },
+    };
+    const alive = () => { clock.stop(); clock.start(); };
 
     const userSignal = options?.signal;
     if (userSignal?.aborted) controller.abort();
@@ -158,7 +265,7 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
                 headers: { 'Content-Type': 'application/json' },
                 ...options,
                 signal: controller.signal,
-            });
+            }, false, { clock });
         } catch (err) {
             // Our own timeout, not the caller's abort: the server may only be
             // slow (a model call), so the probe decides; the error says it
@@ -217,6 +324,7 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
             throw err;
         }
         noteEvidenceWrite(url, options);
+        noteDueWrite(url, options?.method);
         // Back while this device's reply was being read: no screen would ask the computer any more.
         if (noteSource(res, body) && !serverDown()) return sendRequest<T>(url, options);
         return body;
@@ -240,6 +348,17 @@ export interface EvidenceWrite { path: string; body?: unknown }
 function noteEvidenceWrite(url: string, options?: RequestInit) {
     const m = options?.method?.toUpperCase();
     if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new CustomEvent<EvidenceWrite>(EVIDENCE_CHANGED, { detail: { path: url, body: options?.body } }));
+}
+
+/** The writes that tell who counts what is due (`dueChanged`): a course's status or schedule, a course, topic or card deleted or brought back, a topic added or moved, a check, an import, an update, a report, days off and how the reviews after them are shared out.
+ *  A review and a change of a topic say it themselves (store.ts, `updateNode`): most of them move nothing. */
+const DUE_WRITE = /^(PUT|DELETE) \/projects\/\d+$|^(POST|DELETE) \/projects\/\d+\/schedule$|^POST \/projects\/\d+\/(authoring\/material|mastery\/mastery-check)$|^DELETE \/(nodes|ai\/flashcards|item-reports)\/\d+$|^PUT \/nodes\/(reorder|\d+\/move)$|^POST \/(nodes|nodes\/\d+\/(wrap|undo-move)|deleted\/.+\/restore|import(\/bundle|\/anki\/commit)?|item-reports|course-updates\/(commit|\d+\/undo)|assistant\/edits(\/\d+\/undo)?|breaks(\/\d+\/(end|study)|\/spread(\/undo)?|\/more)?)$|^DELETE \/breaks\/\d+(\?whole=1)?$|^(PUT|DELETE) \/covered-pictures\/\d+$/;
+/** What of a topic decides whether, and on which day, the plan has it. */
+const PLANNED_BY = ['status', 'is_note', 'estimated_weight', 'position', 'parent_id'] as const;
+
+/** After a successful write: tell who counts what is due if it can have moved. */
+function noteDueWrite(url: string, method?: string) {
+    if (method && DUE_WRITE.test(`${method} ${url}`)) dueChanged('plan');
 }
 
 /** How far a quiz being written and checked is, in questions. */
@@ -598,6 +717,10 @@ export interface AIProjectProgress {
     categories?: Array<{ index: number; title: string; description: string }>;
     /** Comes with `categories` or `topics`: parts of the files the goal did not ask for. */
     leftOut?: string[];
+    /** On `choosing_parts`: the run waits for the learner to say which parts to teach. */
+    question?: PartsQuestion;
+    /** On `parts_chosen`: false when no answer came in time. */
+    answered?: boolean;
     elementIndex?: number;
     // Coordinates of the leaf a `resources_saved` event refers to. The live
     // tree is keyed by these, not by title — two phases may name a topic
@@ -662,6 +785,8 @@ export interface CreationTrack {
     /** The part of the topics written, for the bar; never goes back. */
     share: number | null;
     activeMs: number;
+    /** The run waits for the learner's answer: its clocks stand still. */
+    paused?: boolean;
     /** The run finishes a course an earlier one began, so `activeMs` is only its own part. */
     carriedOn?: boolean;
     at: number;
@@ -735,16 +860,6 @@ export const SSE_STALE_MS = 50_000;
  *  hear its session must stop sending within its 35-second limit (useLiveTeacher). */
 export const LIVE_STALE_MS = 20_000;
 
-/**
- * The filename a download should be saved under, read off `Content-Disposition`.
- *
- * The server sends the RFC 5987 pair, and only the second half carries the real
- * name: `filename=` is Latin-1, so a Russian course arrives there as `_` and a
- * Japanese one as `___`. The browser prefers `filename*` on a plain navigation,
- * but these downloads go through a Blob and an `a.download`, so the preference
- * has to be made here too — otherwise every non-Latin course saves under the
- * same indistinguishable name.
- */
 export interface BundleExportOptions {
     /** The learner's private notes. Off unless asked for, on every export path. */
     includeNotes?: boolean;
@@ -768,23 +883,13 @@ async function courseUpdateUpload<T>(step: 'inspect' | 'commit', file: File, fie
     const form = new FormData();
     for (const [k, v] of Object.entries(fields)) form.append(k, v);
     form.append('file', file);
-    const res = await apiFetch(`${BASE}/course-updates/${step}`, { method: 'POST', body: form });
+    const res = await sendUpload(`/course-updates/${step}`, form);
     if (!res.ok) {
         let msg = `Update failed: ${res.status}`;
         try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
         throw Object.assign(new Error(msg), { status: res.status });
     }
     return res.json();
-}
-
-function filenameFrom(res: Response, fallback: string): string {
-    const cd = res.headers.get('Content-Disposition') || '';
-    const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
-    if (star) {
-        try { return decodeURIComponent(star[1].trim()); } catch { /* fall through to the ASCII half */ }
-    }
-    const plain = /filename="?([^";]+)"?/.exec(cd);
-    return plain ? plain[1].trim() : fallback;
 }
 
 /**
@@ -876,6 +981,9 @@ async function* streamChatSse(
     }
 }
 
+/** What a course wears: an icon's stored name and a `#rrggbb`. */
+export interface CourseLook { icon: string; color: string }
+
 /**
  * One AI project creation over SSE, fresh (`/ai/create-project`) or carried on
  * (`/ai/continue-creation`): both send the same frames. A failure before or
@@ -952,6 +1060,24 @@ async function* streamCreationSse(path: string, payload: unknown, signal?: Abort
     }
 }
 
+/**
+ * For a press that changes the screen before its request goes (a message sent,
+ * a course started): asks for the learner's yes first, so "Not now" leaves
+ * everything as it was. Starts at once where no deployment asks; a second
+ * press while the first is being answered starts nothing.
+ */
+let asking = false;
+export function withModel(start: () => void): void {
+    if (!asksForModel()) { start(); return; }
+    if (asking) return;
+    asking = true;
+    void (async () => {
+        let needed = false;
+        try { needed = (await api.getAIStatus()).modelPermission === 'needed'; } catch { /* its own request will say what is wrong */ }
+        return !needed || await askForModel() === 'allowed';
+    })().finally(() => { asking = false; }).then(go => { if (go) start(); });
+}
+
 // One presentation of an answer's id (`utils/attemptId.ts`), named here for every caller.
 export { newAttemptId };
 
@@ -1012,7 +1138,7 @@ export const api = {
     removeSearchProvider: (id: string) => request<{ success: boolean }>(`/search-providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
     // Projects
-    getProjects: () => request<Project[]>('/projects'),
+    getProjects: (own = false) => request<Project[]>('/projects', { own }),
 
     /** Just the ids that are mid-generation. The whole project list runs to hundreds
      *  of kB on a large library and this answer is a few bytes, which is the difference
@@ -1025,6 +1151,8 @@ export const api = {
     getCreationStatus: () => request<{
         generations: Array<{
             projectId: number | null;
+            /** The run writes parts added to a finished course, not a new one. */
+            changes: boolean;
             name: string;
             startedAt: number;
             resourceCounts: Record<string, number>;
@@ -1062,8 +1190,11 @@ export const api = {
             topicsWritten?: number | null;
             /** The parts of the files the goal leaves out, once planned. */
             leftOut?: string[] | null;
+            question?: PartsQuestion | null;
         }>;
     }>('/ai/creation-status'),
+    answerCreationParts: (runId: string, questionId: string, picked: string[], draft = false) =>
+        request<{ success: boolean }>('/ai/creation-parts', { method: 'POST', body: JSON.stringify({ runId, questionId, picked, draft }) }),
     getProject: (id: number) => request<Project>(`/projects/${id}`),
     createProject: (projectData: Partial<Project>) => request<Project>('/projects', { method: 'POST', body: JSON.stringify(projectData) }),
     updateProject: (id: number, updates: ProjectUpdate) => request<Project>(`/projects/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
@@ -1077,7 +1208,7 @@ export const api = {
     purgeDeleted: (table: DeletedItem['table'], id: number) => request<{ removed: boolean }>(`/deleted/${table}/${id}`, { method: 'DELETE' }),
 
     // Nodes
-    getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`)
+    getNodes: (projectId: number, timeout?: number) => request<Node[]>(`/projects/${projectId}/nodes`, timeout ? { timeout } : undefined)
         .then((nodes) => { for (const n of nodes) noteTopic(n.id, n.uuid); return nodes; }),
     /** The rows by name only, for the creation screen's tree. */
     getNodeTitles: (projectId: number) => request<NodeTitle[]>(`/projects/${projectId}/nodes?shape=titles`),
@@ -1086,7 +1217,11 @@ export const api = {
     // `first_topic` makes a phase together with its first topic, in one write.
     createNode: (nodeData: Partial<Node> & { first_topic?: string }) =>
         request<Node & { first_topic?: Node }>('/nodes', { method: 'POST', body: JSON.stringify(nodeData) }),
-    updateNode: (id: number, updates: NodeUpdate) => request<Node>(`/nodes/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
+    updateNode: async (id: number, updates: NodeUpdate) => {
+        const saved = await request<Node>(`/nodes/${id}`, { method: 'PUT', body: JSON.stringify(updates) });
+        if (PLANNED_BY.some((field) => updates[field] !== undefined)) dueChanged('plan');
+        return saved;
+    },
     // `removed`: the phase or section that went with it, having held nothing else.
     deleteNode: (id: number) => request<{ success: boolean; removed?: EmptiedRow | null }>(`/nodes/${id}`, { method: 'DELETE' }),
     deleteEffect: (id: number) => request<{ removes: EmptiedRow | null }>(`/nodes/${id}/delete-effect`),
@@ -1105,6 +1240,8 @@ export const api = {
     // Resources
     getResources: (nodeId: number) => request<Resource[]>(`/nodes/${nodeId}/resources`),
     createResource: (resData: Partial<Resource>) => request<Resource>('/resources', { method: 'POST', body: JSON.stringify(resData) }),
+    /** Name a pasted link by its page's title; the row comes back as it was when that cannot be told. */
+    nameResource: (id: number) => request<Resource>(`/resources/${id}/title`, { method: 'POST' }),
     updateResource: (id: number, updates: Partial<Resource>) => request<Resource>(`/resources/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
     deleteResource: (id: number) => request<{ success: boolean }>(`/resources/${id}`, { method: 'DELETE' }),
     reorderResources: (resourceIds: number[]) => request<{ success: boolean }>('/resources/reorder', { method: 'PUT', body: JSON.stringify({ resourceIds }) }),
@@ -1225,7 +1362,7 @@ export const api = {
     uploadPagePhoto: async (photo: Blob, name: string): Promise<{ id: string; width: number; height: number }> => {
         const form = new FormData();
         form.append('photo', photo, name);
-        const res = await apiFetch(`${BASE}/page-photo`, { method: 'POST', body: form });
+        const res = await sendUpload('/page-photo', form);
         if (!res.ok) {
             let msg = `Upload failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
@@ -1372,8 +1509,9 @@ export const api = {
     // Vault-aware bundle (.studyvault zip = manifest + original files).
     // Private notes and progress are opt-in here exactly as they are for the
     // plain JSON export — a bundle is the shape a shared course ships in.
+    bundlePath: (projectId: number, options?: BundleExportOptions) => `${BASE}/export/${projectId}/bundle?${bundleParams(options)}`,
     exportBundle: async (projectId: number, options?: BundleExportOptions): Promise<{ blob: Blob; filename: string }> => {
-        const res = await apiFetch(`${BASE}/export/${projectId}/bundle?${bundleParams(options)}`);
+        const res = await apiFetch(api.bundlePath(projectId, options));
         if (!res.ok) {
             let msg = `Export failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* binary */ }
@@ -1404,7 +1542,7 @@ export const api = {
     importBundle: async (file: File): Promise<ImportResult> => {
         const form = new FormData();
         form.append('bundle', file);
-        const res = await apiFetch(`${BASE}/import/bundle`, { method: 'POST', body: form });
+        const res = await sendUpload('/import/bundle', form);
         if (!res.ok) {
             let msg = `Import failed: ${res.status}`;
             let data: unknown;
@@ -1683,38 +1821,27 @@ export const api = {
     },
 
     /**
-     * Upload ONE file attached in the assistant composer. XHR, not fetch,
-     * because the chip shows how far the upload is and fetch cannot report
-     * upload progress. Resolves with the server's verdict on the file — its
+     * Upload ONE file attached in the assistant composer, whose chip shows how
+     * far the upload is. Resolves with the server's verdict on the file — its
      * summary, or a refusal with the reason — and rejects only when the
      * request itself failed (offline, aborted, a refused body).
      */
-    uploadAttachment: (file: Blob, name: string, { onProgress, signal }: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {}) =>
-        new Promise<ChatAttachment | AttachmentRefusal>((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            const form = new FormData();
-            form.append('files', file, name);
-            xhr.open('POST', `${BASE}/ai/attachments`);
-            xhr.responseType = 'json';
-            xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
-            xhr.onload = () => {
-                const body: any = xhr.response;
-                if (xhr.status >= 200 && xhr.status < 300 && body?.attachments?.[0]) {
-                    const first = body.attachments[0];
-                    return resolve(first.ok ? { ...first, modelSees: body.modelSees ?? null } : { ...first, error: serverText(first) ?? first.error });
-                }
-                if (xhr.status === 401 && body?.authRequired) authRequired(body);
-                // A refused body (too big, too many) is an answer about the file.
-                if (xhr.status === 413 || (xhr.status === 400 && body?.reason)) {
-                    return resolve({ ok: false, name, reason: body?.reason || 'too_large', error: serverText(body) || 'Upload refused' });
-                }
-                reject(Object.assign(new Error(serverText(body) || `Upload failed (HTTP ${xhr.status})`), { status: xhr.status }));
-            };
-            xhr.onerror = () => reject(new Error('The upload could not reach the app.'));
-            xhr.onabort = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
-            signal?.addEventListener('abort', () => xhr.abort(), { once: true });
-            xhr.send(form);
-        }),
+    uploadAttachment: async (file: Blob, name: string, { onProgress = () => { }, signal }: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {}): Promise<ChatAttachment | AttachmentRefusal> => {
+        const form = new FormData();
+        form.append('files', file, name);
+        const res = await sendUpload('/ai/attachments', form, { onProgress, signal });
+        const body: any = await res.json();
+        if (res.ok && body?.attachments?.[0]) {
+            const first = body.attachments[0];
+            return first.ok ? { ...first, modelSees: body.modelSees ?? null } : { ...first, error: serverText(first) ?? first.error };
+        }
+        if (res.status === 401 && body?.authRequired) authRequired(body);
+        // A refused body (too big, too many) is an answer about the file.
+        if (res.status === 413 || (res.status === 400 && body?.reason)) {
+            return { ok: false, name, reason: body?.reason || 'too_large', error: serverText(body) || 'Upload refused' };
+        }
+        throw Object.assign(new Error(serverText(body) || `Upload failed (HTTP ${res.status})`), { status: res.status });
+    },
     getAttachment: (id: number) => request<ChatAttachment>(`/ai/attachments/${id}`),
     discardAttachment: (id: number) => request<{ removed: boolean }>(`/ai/attachments/${id}`, { method: 'DELETE' }),
     /** The original file: a picture inline, anything else as a download. */
@@ -1793,7 +1920,7 @@ export const api = {
                 raw = errData?.rawResponse ?? errData?.raw_response ?? null;
                 code = errData?.code;
             } catch { /* body wasn't JSON — keep the status-based message */ }
-            throw Object.assign(new Error(message), { rawResponse: raw, code });
+            throw Object.assign(new Error(message), { rawResponse: raw, code, modelPermission: needsModelPermission(response) });
         }
 
         const body = response.body;
@@ -1905,8 +2032,9 @@ export const api = {
         const form = new FormData();
         form.append('data', JSON.stringify(card));
         for (const f of files) form.append(`${f.side}_${f.kind}`, f.file, f.name);
-        const res = await apiFetch(`${BASE}/nodes/${nodeId}/flashcards`, { method: 'POST', body: form, signal });
-        if (!answeredByServer(res)) throw unreachedError(`Upload failed: ${res.status}`);
+        const res = await sendUpload(`/nodes/${nodeId}/flashcards`, form, { signal });
+        // Without progress to report it is the whole response, headers and all.
+        if (!answeredByServer(res as Response)) throw unreachedError(`Upload failed: ${res.status}`);
         if (res.ok) return res.json();
         const said = await res.json().catch(() => null);
         if (res.status === 401 && said?.authRequired) authRequired(said);
@@ -1976,7 +2104,7 @@ export const api = {
     /** "This is wrong" on one item: the one endpoint the item's flag and the
      *  assistant's prepared report both send (server/routes/itemReports.js).
      *  An item already reported returns that report (`existing`). */
-    reportItem: (body: { ref: string; reason: ReportReason; note?: string | null; surface: ReportSurface }) =>
+    reportItem: (body: { ref: string; reason: ReportReason; note?: string | null; surface: ReportSurface; visual?: ReportedVisual }) =>
         request<{ report: ItemReport; existing: boolean }>('/item-reports', { method: 'POST', body: JSON.stringify(body) }),
 
     /** Undo a report: everything it took is put back. */
@@ -2005,6 +2133,17 @@ export const api = {
     rewriteItemReport: (id: number) =>
         request<{ report: ItemReport; taskId?: string }>(`/item-reports/${id}/rewrite`, { method: 'POST' }),
 
+    /** Whether a course has parts of files to change (cheap: no file is read). */
+    hasCourseParts: (projectId: number) =>
+        request<{ files: boolean }>(`/projects/${projectId}/has-parts`),
+    /** The files' parts, which of them the course teaches, and why it cannot change now. */
+    getCourseParts: (projectId: number) =>
+        request<CourseParts>(`/projects/${projectId}/parts`),
+    previewCourseParts: (projectId: number, picked: string[]) =>
+        request<CoursePartsPlan>(`/projects/${projectId}/parts/preview`, { method: 'POST', body: JSON.stringify({ picked }) }),
+    applyCourseParts: (projectId: number, picked: string[], stamp: string) =>
+        request<{ id: number; writes: 'outline' | 'topics' | null }>(`/projects/${projectId}/parts/apply`, { method: 'POST', body: JSON.stringify({ picked, stamp }) }),
+
     undoAssistantEdit: (id: number) =>
         request<{ restored?: string[]; kept?: string[]; alreadyUndone?: boolean; gone?: boolean; current?: Record<string, string | number> }>(
             `/assistant/edits/${id}/undo`, { method: 'POST' }),
@@ -2032,7 +2171,9 @@ export const api = {
 
     /** Make the deck of a word list the assistant proposed; its task chooses the words. */
     makeAssistantWordList: (body: {
-        name: string; about: string; count: number; wordLanguage: string; translateTo: string; color: string; source: string;
+        name: string; about: string; count: number; translateTo: string; color: string; source: string;
+        /** A word list names its language; a deck on another subject its photos. */
+        wordLanguage?: string; subject?: true; pictures?: 'front' | 'back' | null; besides?: number | null;
     }) => request<{ projectId: number; taskId: string | null; existed: boolean }>('/assistant/word-lists', {
         method: 'POST',
         body: JSON.stringify(body),
@@ -2130,6 +2271,8 @@ export const api = {
         // Where the block is read — recorded on the task so the dock can say
         // where the repair came from and take the reader back (ids only).
         origin?: import('./types').AITaskOrigin,
+        // A repair the block started by itself, not a press.
+        unasked = false,
     ): Promise<{ code: string; redrawn: boolean }> => {
         const response = await apiFetch(`${SSE_BASE}/ai/repair-visual`, {
             method: 'POST',
@@ -2143,7 +2286,7 @@ export const api = {
                 origin,
             }),
             signal,
-        });
+        }, false, { unasked });
 
         // A non-2xx never carries an SSE stream — reading it as one would find no
         // `data:` lines and silently resolve with an empty fix, masking the real
@@ -2151,7 +2294,7 @@ export const api = {
         if (!response.ok) {
             let msg = `Visual repair failed (HTTP ${response.status})`;
             try { const d: any = await response.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
-            throw new Error(msg);
+            throw Object.assign(new Error(msg), { modelPermission: needsModelPermission(response) });
         }
 
         const body = response.body;
@@ -2183,7 +2326,9 @@ export const api = {
     // may sit "queued" for a while; `onEvent` receives lifecycle updates the
     // block UI shows live. A cached build resolves immediately. On a repair
     // pass, `error` (+ optional `previousHtml`) bypasses the cache and asks the
-    // builder to fix the broken build. `cacheOnly` never starts a build: a
+    // builder to fix the broken build. `improve` asks for a better version of
+    // `previousHtml` (`picture`: a data: URL of it, for a model that sees).
+    // `cacheOnly` never starts a build: a
     // miss resolves with empty html (history blocks use it so re-rendering old
     // chats can't silently enqueue expensive LLM work).
     // `auto` marks a build nobody pressed for (a finished reply's widget): the
@@ -2192,23 +2337,23 @@ export const api = {
     // block is read, recorded on the task (ids only).
     compileWidget: async (
         spec: string,
-        opts: { error?: string; previousHtml?: string; force?: boolean; cacheOnly?: boolean; auto?: boolean; origin?: import('./types').AITaskOrigin } = {},
+        opts: { error?: string; previousHtml?: string; improve?: boolean; picture?: string; force?: boolean; cacheOnly?: boolean; auto?: boolean; origin?: import('./types').AITaskOrigin } = {},
         onEvent?: (evt: { status?: string; queuePosition?: number | null; thinking?: number; progress?: number; buildKey?: string }) => void,
         signal?: AbortSignal,
-    ): Promise<{ html: string; cached: boolean; declined?: string; lastError?: string }> => {
+    ): Promise<{ html: string; cached: boolean; before?: string; declined?: string; lastError?: string }> => {
         const response = await apiFetch(`${SSE_BASE}/ai/widget/compile`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ spec, ...opts }),
             signal,
-        });
+        }, false, { unasked: !!opts.auto });
         if (!response.ok) {
             let msg = `widget build request failed (${response.status})`;
             try {
                 const j = await response.json();
                 msg = serverText(j) ?? msg;
             } catch { /* non-JSON error body */ }
-            throw new Error(msg);
+            throw Object.assign(new Error(msg), { modelPermission: needsModelPermission(response) });
         }
         // Which build the server answered for, so the block can watch the task
         // list for it (a build another device starts, finishes or fails).
@@ -2236,11 +2381,16 @@ export const api = {
             }
             if (json.done) {
                 if (!json.html) throw new Error('the build produced no HTML.');
-                return { html: json.html as string, cached: !!json.cached };
+                return { html: json.html as string, cached: !!json.cached, before: typeof json.before === 'string' ? json.before : '' };
             }
         }
         throw new Error('the widget build stream ended without a result.');
     },
+
+    // Keep this build as the spec's, over a newer one that did not run or that
+    // the learner went back from. `over`: only if that one is still the stored one.
+    keepWidgetBuild: (spec: string, html: string, over?: string) =>
+        request<{ kept: boolean }>('/ai/widget/build', { method: 'PUT', body: JSON.stringify({ spec, html, over }) }),
 
     // The specialist authoring pass for ```animation and ```p5 (server/
     // visualAuthor.js). Same protocol as compileWidget above, deliberately —
@@ -2259,14 +2409,14 @@ export const api = {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ kind, brief, ...opts }),
             signal,
-        });
+        }, false, { unasked: !!opts.auto });
         if (!response.ok) {
             let msg = `visual authoring request failed (${response.status})`;
             try {
                 const j = await response.json();
                 msg = serverText(j) ?? msg;
             } catch { /* non-JSON error body */ }
-            throw new Error(msg);
+            throw Object.assign(new Error(msg), { modelPermission: needsModelPermission(response) });
         }
         // Which build the server answered for, so the block can watch the task
         // list for it (a build another device starts, finishes or fails).
@@ -2354,6 +2504,12 @@ export const api = {
             signal,
         });
 
+        // As `streamGenerateQuiz`: a refusal is JSON, not a stream.
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(serverText(data) ?? `Flashcard generation failed (HTTP ${response.status})`);
+        }
+
         const body = response.body;
         if (!body) throw new Error('No response body');
 
@@ -2401,7 +2557,7 @@ export const api = {
         const form = new FormData();
         form.append('data', JSON.stringify({ ...data, credit: picture.credit }));
         form.append('picture', picture.blob, picture.name);
-        const res = await apiFetch(`${BASE}/nodes/${nodeId}/covered-pictures`, { method: 'POST', body: form });
+        const res = await sendUpload(`/nodes/${nodeId}/covered-pictures`, form);
         if (!res.ok) {
             let msg = `Upload failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
@@ -2423,7 +2579,7 @@ export const api = {
     findLabels: async (picture: Pick<NewPicture, 'blob' | 'name'>, signal?: AbortSignal): Promise<FoundLabel[]> => {
         const form = new FormData();
         form.append('picture', picture.blob, picture.name);
-        const res = await apiFetch(`${BASE}/covered-pictures/labels`, { method: 'POST', body: form, signal });
+        const res = await sendUpload('/covered-pictures/labels', form, { signal });
         if (!res.ok) throw new Error(`Finding labels failed: ${res.status}`);
         return (await res.json()).labels;
     },
@@ -2452,13 +2608,13 @@ export const api = {
     // multipart Content-Type/boundary, so this bypasses the JSON `request` helper.
     uploadDocumentFiles: async (
         files: File[],
-        opts: { projectId?: number; nodeId?: number; signal?: AbortSignal }
+        opts: { projectId?: number; nodeId?: number; signal?: AbortSignal; onProgress?: (fraction: number) => void }
     ): Promise<{ documents: UploadedDocument[] }> => {
         const form = new FormData();
         files.forEach(f => form.append('files', f));
         if (opts.projectId) form.append('projectId', String(opts.projectId));
         if (opts.nodeId) form.append('nodeId', String(opts.nodeId));
-        const res = await apiFetch(`${BASE}/documents/upload`, { method: 'POST', body: form, signal: opts.signal });
+        const res = await sendUpload('/documents/upload', form, { signal: opts.signal, onProgress: opts.onProgress });
         if (!res.ok) {
             let msg = `Upload failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
@@ -2472,7 +2628,7 @@ export const api = {
     stageDocumentFiles: async (files: File[]): Promise<{ documents: StagedDocument[] }> => {
         const form = new FormData();
         files.forEach(f => form.append('files', f));
-        const res = await apiFetch(`${BASE}/documents/staged`, { method: 'POST', body: form });
+        const res = await sendUpload('/documents/staged', form);
         if (!res.ok) {
             let msg = `Upload failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
@@ -2487,6 +2643,15 @@ export const api = {
             method: 'POST',
             body: JSON.stringify({ projectId, ids }),
         }),
+
+    getStagedDocument: (id: string) => request<StagedDocument>(`/documents/staged/${encodeURIComponent(id)}`),
+
+    /** The scanned pages of a stored PDF; reading them starts only with `readScan`. */
+    getScan: (hash: string) => request<FileScan>(`/scans/${hash}`),
+    /** `again`: also the pages that could not be read before. */
+    readScan: (hash: string, again: boolean) =>
+        request<FileScan>(`/scans/${hash}/read`, { method: 'POST', body: JSON.stringify({ again }) }),
+    stopScan: (hash: string) => request<FileScan>(`/scans/${hash}/stop`, { method: 'POST' }),
 
     discardStagedDocument: (id: string) =>
         request<{ removed: boolean }>(`/documents/staged/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -2514,7 +2679,7 @@ export const api = {
 
     // Full extracted text of one document, for the "view extracted text" preview.
     getDocumentText: (id: number) =>
-        request<{ title: string; status?: string; error?: string | null; char_count: number; content: string }>(
+        request<{ title: string; status?: string; error?: string | null; original?: boolean; char_count: number; content: string }>(
             `/documents/${id}/text`
         ),
 
@@ -2622,7 +2787,7 @@ export const api = {
         }),
     /**
      * A course to keep on this device (src/offline/courses.ts): its text, its size in bytes and its tag; null when it is
-     * still as `tag` says. No screen waits for it. `onShare`: how much of it has come, 0 to 1.
+     * still as `tag` says. No screen waits for it. `onShare`: how much of it has come, its pictures and sounds included, 0 to 1.
      */
     getCourseCopy: (id: number, tag?: string, { signal, onShare }: { signal?: AbortSignal; onShare?: (share: number) => void } = {}): Promise<{ text: string; size: number; tag: string } | null> =>
         sendRequest<{ text: string; size: number; tag: string }>(`/projects/${id}/offline`, {
@@ -2630,7 +2795,7 @@ export const api = {
             timeout: 120_000,
             signal,
             read: async (res, alive) => {
-                const whole = Number(res.headers.get('X-Body-Length'));
+                const whole = Number(res.headers.get('X-Body-Length')), files = Number(res.headers.get('X-Files-Length')) || 0;
                 const pieces = res.body!.getReader(), decoder = new TextDecoder();
                 let text = '', size = 0;
                 for (;;) {
@@ -2639,7 +2804,7 @@ export const api = {
                     alive();
                     size += value.length;
                     text += decoder.decode(value, { stream: true });
-                    if (whole > 0) onShare?.(Math.min(size / whole, 1));
+                    if (whole > 0) onShare?.(Math.min(size, whole) / (whole + files));
                 }
                 return { text: text + decoder.decode(), size, tag: res.headers.get('ETag') ?? '' };
             },
@@ -2675,6 +2840,11 @@ export const api = {
     ): AsyncGenerator<AIProjectProgress> =>
         streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds, size, deadline: deadline || null }, signal),
 
+    /** The icon and colour that suit a new course's title; `look: null` when the model has none to offer.
+     *  Waits a little longer than the server does (`COURSE_LOOK.limitMs`). */
+    courseLook: (name: string, signal?: AbortSignal) =>
+        request<{ look: CourseLook | null }>('/ai/course-look', { method: 'POST', body: JSON.stringify({ name }), signal, timeout: 50000 }),
+
     /** Carry on a creation that stopped: the server writes only what is missing
      *  from the project (a phase's sections, a section's topics, a topic's link
      *  pass) and streams the same frames a fresh run does. */
@@ -2698,25 +2868,19 @@ export const api = {
             }
         ),
 
-    downloadDebugLog: (logData: any, filename: string = 'ai-creation-debug') => {
-        const blob = new Blob([JSON.stringify(logData, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${filename}-${todayStr()}.json`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-    },
+    downloadDebugLog: (logData: any, filename: string = 'ai-creation-debug') =>
+        saveBlob(new Blob([JSON.stringify(logData, null, 2)], { type: 'application/json' }), `${filename}-${todayStr()}.json`),
 
     // Unified Search
-    search: (query: string, options?: { projectId?: number; limit?: number; lang?: string }) => {
+    search: (query: string, options?: { near?: number; limit?: number; lang?: string }) => {
         const params = new URLSearchParams({ q: query });
-        if (options?.projectId) params.set('projectId', String(options.projectId));
+        // The open course: the whole library is searched, its results come first.
+        if (options?.near) params.set('near', String(options.near));
         if (options?.limit) params.set('limit', String(options.limit));
         // The UI language: settings are matched by their names in it and in English.
         if (options?.lang) params.set('lang', options.lang);
+        // Settings has rows only the phone app draws, and leaves one out there.
+        if (phoneApp()) params.set('app', 'phone');
         return request<SearchResults>(`/search?${params}`);
     },
 
@@ -2752,14 +2916,19 @@ export const api = {
 
     // ATLAS — the library as one space (server/atlas.js). Never rejects on a
     // missing topic space: `available:false` + `reason` is the answer.
-    getAtlas: (opts: { refresh?: boolean; archived?: boolean } = {}) => {
+    getAtlas: (opts: { refresh?: boolean; archived?: boolean; names?: boolean } = {}) => {
         const params = new URLSearchParams();
         if (opts.refresh) params.set('refresh', 'true');
         if (opts.archived) params.set('archived', 'true');
+        // false: no model is asked to name what has no name yet.
+        if (opts.names === false) params.set('names', 'false');
         const qs = params.toString();
         // Many new topics are seated first, which takes longer than an ordinary answer.
         return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
+    /** Vectors and places for what a course being written has so far. A library's first vectors take a while. */
+    mapArrivals: (projectId: number) =>
+        request<AtlasArrivals>('/atlas/arrivals', { method: 'POST', body: JSON.stringify({ projectId }), timeout: 120000 }),
     /** Lays the whole map out again: every place may move. Answers with the new map. `press` names
      *  the press: asked again with the same name, one that took too long is not drawn twice. */
     redrawAtlas: (press: string) => request<AtlasData>('/atlas/redraw', { method: 'POST', body: JSON.stringify({ press }), timeout: 120_000 }),
@@ -2789,10 +2958,15 @@ export const api = {
         // Today's course blocks already on screen, in order: the block the
         // reader is in continues before the next course opens.
         if (!scope && courses && courses.length) params.set('courses', courses.join(','));
-        // Three scopes, one endpoint: nothing (the whole library), one course,
-        // or one topic/section. See `composeFeed` in server/feed.js.
+        // Four scopes, one endpoint: nothing (the whole library), one course,
+        // one topic/section, or practice of a course's weakest topics. See `composeFeed` in server/feed.js.
         if (scope?.kind === 'node') params.set('nodeId', String(scope.id));
         else if (scope?.kind === 'project') params.set('projectId', String(scope.id));
+        else if (scope?.kind === 'practice') {
+            params.set('projectId', String(scope.id));
+            params.set('weakest', String(scope.section ?? 0));
+            params.set('rounds', String(practice?.rounds ?? 1));
+        }
         // Practice presses on a finished topic's page: how many rounds of its
         // own questions it holds so far (on a section's page, a topic under it).
         if (scope?.kind === 'node' && practice && practice.rounds > 0) {
@@ -2909,7 +3083,7 @@ export const api = {
         // Before the image, so the server has it as the file arrives.
         if (timing) form.append('timing', JSON.stringify(timing));
         form.append('image', image, 'scan.jpg');
-        const res = await apiFetch(`${BASE}/paper/${feedItemId}/grade`, { method: 'POST', body: form });
+        const res = await sendUpload(`/paper/${feedItemId}/grade`, form);
         if (!res.ok) {
             let msg = `Grading failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
@@ -2930,6 +3104,11 @@ export const api = {
         ),
 
     getAllDueFlashcards: () => request<GlobalDueFlashcard[]>('/flashcards/due').then(noteCardTopics),
+    /** What /review opens on, and its session's cards: reviews owed now, no new ones (server/dueTimes.js). */
+    getReviewStart: () => request<ReviewStart>('/review'),
+    /** For the phone app's reminder (src/utils/dueHandOver.ts). */
+    getDueTimes: () => request<DueTimes>('/due-times'),
+    getDueReviews: () => request<GlobalDueFlashcard[]>('/flashcards/due?only=reviews').then(noteCardTopics),
 
     /** The ledger behind the feed header's chips — see server/today.js. */
     getTodayActivity: (date?: string) =>
@@ -2946,32 +3125,24 @@ export const api = {
     /**
      * Upload a deck and get back a preview. Writes nothing.
      *
-     * Uses XHR rather than fetch for one reason: a real Anki collection with
-     * media can be hundreds of megabytes, and fetch cannot report upload
-     * progress. A silent two-minute wait on a big file reads as a hang, which is
-     * the point at which people close the tab.
+     * With progress, because a real Anki collection with media can be hundreds
+     * of megabytes: a silent two-minute wait on a big file reads as a hang,
+     * which is the point at which people close the tab.
      */
-    inspectAnkiDeck: (file: File, onProgress?: (pct: number) => void) =>
-        new Promise<AnkiPreview>((resolve, reject) => {
-            const form = new FormData();
-            form.append('deck', file);
-            const xhr = new XMLHttpRequest();
-            xhr.open('POST', `${BASE}/import/anki/inspect`);
-            xhr.upload.onprogress = (e) => {
-                if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100));
-            };
-            xhr.onload = () => {
-                let body: any = null;
-                try { body = JSON.parse(xhr.responseText); } catch { /* handled below */ }
-                if (xhr.status >= 200 && xhr.status < 300 && body) resolve(body as AnkiPreview);
-                else reject(new Error(serverText(body) || `Import failed (${xhr.status})`));
-            };
-            xhr.onerror = () => reject(new Error('The upload failed before it reached the server.'));
-            xhr.send(form);
-        }),
+    inspectAnkiDeck: async (file: File, onProgress?: (pct: number) => void): Promise<AnkiPreview> => {
+        const form = new FormData();
+        form.append('deck', file);
+        const res = await sendUpload('/import/anki/inspect', form, {
+            onProgress: (fraction) => onProgress?.(Math.round(fraction * 100)),
+            unreached: 'The upload failed before it reached the server.',
+        });
+        const body: any = await res.json();
+        if (res.ok && body) return body as AnkiPreview;
+        throw new Error(serverText(body) || `Import failed (${res.status})`);
+    },
 
     commitAnkiImport: (body: {
-        stagingId: string; projectName: string; swapFrontBack: boolean; keepSchedule: boolean;
+        stagingId: string; projectName: string; icon: string; color: string; swapFrontBack: boolean; keepSchedule: boolean;
         includeMedia?: boolean;
     }) => request<AnkiImportResult>('/import/anki/commit', {
         method: 'POST',
@@ -2983,7 +3154,7 @@ export const api = {
 
     /** A deck from a pasted word list; a model's meanings and sentences follow as a task. */
     createWordListDeck: (body: {
-        name: string; text: string; wordLanguage?: string | null; translateTo?: string; examples: boolean;
+        name: string; text: string; icon: string; color: string; wordLanguage?: string | null; translateTo?: string; examples: boolean;
     }) => request<import('./types').WordListDeckResult>('/decks/word-list', {
         method: 'POST',
         body: JSON.stringify(body),

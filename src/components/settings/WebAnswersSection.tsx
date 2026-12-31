@@ -14,6 +14,7 @@ import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import { serverText } from '../../utils/serverText';
 import { announce } from '../../utils/a11y';
+import MarkedText, { marked } from '../ui/MarkedText';
 
 // The hosted search backends. Their keys are write-only — Settings types a
 // replacement and never reads the stored value back.
@@ -352,7 +353,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                 <Field
                                     label={<>{tr("Search engine")}{' '}<span className="font-normal text-muted">{tr("(optional)")}</span></>}
                                     help={tr("A self-hosted SearXNG instance. Its results are added on top of the built-in Wikipedia, DuckDuckGo and GitHub sources — both when the AI curates learning resources and when it answers with the web.")}
-                                    hint={<>{tr("Self-hosted meta-search engine. Run")}{' '}<code className="bg-fill px-1 rounded">docker run -d -p 8080:8080 searxng/searxng</code> {tr("to get started.")}</>}
+                                    hint={<MarkedText as="code" className="bg-fill px-1 rounded" text={tr("Self-hosted meta-search engine. To get started, run {{command}}.", { command: marked('docker run -d -p 8080:8080 searxng/searxng') })} />}
                                 >
                                     {id => (
                                         // The buttons beside the field while the ROW

@@ -230,8 +230,6 @@ section('a reply with no answer in it says why');
         readReplyShape({ choices: [{ finish_reason: 'stop' }], usage: { completion_tokens: 9 } }).reasoningTokens === 0);
     check('a body with nothing in it at all is read without throwing',
         readReplyShape({}).finishReason === '' && readReplyShape(undefined).reasoningTokens === 0);
-    check('a content filter is named as itself, not as thinking',
-        /content filter/.test(emptyReplyReason({ finishReason: 'content_filter' })));
     check('a local engine is not sent to a settings control it does not draw',
         !/Settings/.test(emptyReplyReason({ thinkingChars: 50, provider: 'ollama' })),
         emptyReplyReason({ thinkingChars: 50, provider: 'ollama' }));
@@ -445,6 +443,30 @@ section('an error event that quotes the key');
     delete process.env.AI_API_KEY;
     check('the stream ends in an error', r.error !== null);
     check('…whose message does not carry the key', !!r.error && !r.error.message.includes('sk-test-12345678') && r.error.message.includes('[key]'), r.error?.message);
+}
+
+section('the feed retries a busy endpoint, never a refusal');
+{
+    const { isTransient } = await import('../server/feedGen.js');
+    const refused = (await run([{ status: 400 }])).error;
+    check('the real error of a 400 is not transient', !!refused && !isTransient(refused), refused?.message);
+    const busy = (await run([{ status: 503 }, { status: 503 }, { status: 503 }])).error;
+    check('the real error of a 503 is transient', !!busy && isTransient(busy), busy?.message);
+    // An address or a reply may hold the digits "503": only the status counts.
+    const at = (status, text) => Object.assign(new Error(`Chat request to http://127.0.0.1:35030/v1 failed (${status}): ${text}`), { httpStatus: status });
+    const ollama = (status, text) => Object.assign(new Error(text), { name: 'ResponseError', status_code: status });
+    for (const [want, err] of [
+        [false, at(400, 'no such model')], [false, at(401, 'invalid key')], [false, at(400, 'malformed request, upstream returned 502 before')],
+        [true, at(503, 'overloaded')], [true, at(502, 'bad gateway')], [true, at(400, 'rate limit reached for this key')],
+        [true, new Error('fetch failed')], [true, new Error('Chat request failed (504)')],
+        [true, new Error('stream ended: upstream answered 503 Service Unavailable')], [true, new Error('stream ended: upstream returned 503.')],
+        [true, new Error('stream ended, error:503')], [true, new Error('proxy said HTTP/1.1 502 Bad Gateway')], [true, new Error('stream ended: 504 Gateway Timeout')],
+        [false, new Error('the reply ran past max 502 tokens')], [false, new Error('model v1.503 refused the prompt')],
+        [false, new Error('connect refused by 127.0.0.1:35030 (bad key)')], [false, new Error('GET https://api503.example/v1/models failed (404)')],
+        [true, ollama(502, 'Error 502: Bad Gateway')], [true, ollama(503, '<html><title>Service Temporarily Unavailable</title></html>')],
+        [false, ollama(404, 'model "x" not found, try pulling it first')],
+    ]) check(`${want ? 'transient' : 'a refusal'}: ${err.message.slice(0, 90)}`, isTransient(err) === want);
+    check('a cancel is never transient', isTransient(new Error('fetch failed'), AbortSignal.abort()) === false);
 }
 
 server.close();

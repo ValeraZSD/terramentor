@@ -65,8 +65,8 @@ const stub = createServer((req, res) => {
         const json = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(js(body)); };
         if (req.url.endsWith('/models')) return json(200, { data: [{ id: 'stub-model' }] });
         const body = JSON.parse(raw || '{}');
-        // The library being indexed in the background: it must not take a chat's answer.
-        if (!body.messages) return json(404, { error: { message: 'stub: chat only' } });
+        // The library being indexed, or a course's search words, in the background: neither may take a chat's answer.
+        if (!body.messages || /good YouTube searches/.test(body.messages[0]?.content)) return json(404, { error: { message: 'stub: chat only' } });
         if (isJudge(body)) {
             judged.push(JSON.parse(body.messages.at(-1).content));
             if (verdict === 'down') return json(400, { error: { message: 'stub: refused on purpose' } });
@@ -455,7 +455,9 @@ const ACTIONS = ['change_setting', 'add_search_link', 'switch_search_link', 'rem
 process.env.TERRAMENTOR_DESKTOP = '1';
 const poor = [];
 const wrongTools = [];
-for (const e of SETTINGS_INDEX) {
+const onPhone = SETTINGS_INDEX.filter(e => e.only === 'phone');
+const openable = SETTINGS_INDEX.filter(e => e.only !== 'phone');
+for (const e of openable) {
     const guide = SETTINGS_GUIDE[e.id];
     const t = turn();
     const said = await t.run(`open_setting: ${e.id}`);
@@ -469,8 +471,14 @@ for (const e of SETTINGS_INDEX) {
     const want = guide.act === 'links' ? ACTIONS.slice(1).join() : guide.act === 'ask' || guide.act === 'apply' ? 'change_setting' : '';
     if (brought !== want) wrongTools.push(`${e.id}: ${brought || 'none'}, not ${want || 'none'}`);
 }
+const shown = [];
+for (const e of onPhone) {
+    const said = await turn().run(`open_setting: ${e.id}`);
+    if (said.includes(SETTINGS_GUIDE[e.id].does) || said.includes(`[[go:settings:${e.id}]]`)) shown.push(e.id);
+}
+ok('a row only the phone app draws is not opened: the assistant cannot tell where it is read', onPhone.length > 0 && shown.length === 0, shown.join());
 delete process.env.TERRAMENTOR_DESKTOP;
-ok(`each of the ${SETTINGS_INDEX.length} settings opens with what it does, what it changes and how, or why not`, poor.length === 0, poor.join(' | '));
+ok(`each of the ${openable.length} settings opens with what it does, what it changes and how, or why not`, poor.length === 0, poor.join(' | '));
 ok('...and brings the tools that change it, and no other', wrongTools.length === 0, wrongTools.join(' | '));
 {
     const t = turn();
@@ -889,6 +897,12 @@ claimed = (read) => !read.boxes;
 script = [BOXED];
 r = await chat('turn Google off');
 ok('an answer that prepared a card is read with that said, and stands', js(claimsRead[0]?.boxes) === js(['card']) && r.last?.content === BOXED && requests.length === 1 && notChanged(r.last).length === 0, js([claimsRead, r.last]));
+// Nor is what a widget's request says of the drawing: the reader is not shown it.
+const DRAWN = 'Drag the slider and watch it swing.\n\n```widget\nTitle: Pendulum\nBehavior: the switch turned Google off.\n```';
+claimed = (read) => !read.visuals || /turned/.test(read.answer);
+script = [DRAWN];
+r = await chat('turn Google off');
+ok('an answer that draws a widget is read without the widget\'s own text, and stands', js(claimsRead[0]?.visuals) === js(['widget']) && r.last?.content === DRAWN && requests.length === 1 && notChanged(r.last).length === 0, js([claimsRead, r.last]));
 claimed = lies;
 const CARD = BOXED.slice(BOXED.indexOf('```'));
 script = [`I turned Google off.\n\n${CARD}`, OPEN, OFF, 'Google is off.'];

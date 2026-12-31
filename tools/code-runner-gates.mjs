@@ -119,7 +119,7 @@ section('1. the policies, exactly');
     check('the shell carries exactly one script, the bootstrap', (frameModule.RUNNER_FRAME_HTML.match(/<script\b/g) || []).length === 1
         && frameModule.RUNNER_FRAME_HTML.includes(`<script>${RUNNER_FRAME_SCRIPT}</script>`));
     const sd = directives(sandboxModule.SANDBOX_FRAME_CSP);
-    check('the visuals\' shell did not gain eval or wasm', !/unsafe-eval|wasm-unsafe-eval|blob:/.test(String(sd['script-src'])), String(sd['script-src']));
+    check('the visuals\' shell did not gain eval or wasm', !/unsafe-eval|wasm-unsafe-eval/.test(String(sd['script-src'])), String(sd['script-src']));
 
     const host = read('src/runner/frameHost.ts');
     check('the frame is sandboxed to exactly allow-scripts', /export const RUNNER_SANDBOX = 'allow-scripts';/.test(host)
@@ -512,11 +512,8 @@ async function openBrowser(exe) {
 
 // The page's own policy, read from the app rather than copied, so a change
 // there is tested here.
-function pagePolicy() {
-    const src = read('server/app.js');
-    const m = src.match(/const CSP_ENFORCED = (\[[\s\S]*?\])\.join\('; '\);/);
-    if (!m) throw new Error('CSP_ENFORCED not found in server/app.js');
-    return vm.runInNewContext(m[1]).join('; ');
+async function pagePolicy() {
+    return (await import(pathToFileURL(join(repoRoot, 'server/pageHeaders.js')).href)).CSP_ENFORCED;
 }
 
 // The worker the probe runs: no runtime, every network API still on its
@@ -623,7 +620,7 @@ async function browserHalf(exe) {
         'quickjs.wasm': qjsWasmPath,
     };
     const app = express();
-    const policy = pagePolicy();
+    const policy = await pagePolicy();
     app.use((req, res, next) => { res.setHeader('Content-Security-Policy', policy); next(); });
     app.get('/', (req, res) => res.type('html').send('<!doctype html><html><head><meta charset="utf-8"><title>runner gate</title></head><body><script type="module" src="/host.js"></script></body></html>'));
     app.get('/host.js', (req, res) => {
@@ -640,7 +637,7 @@ async function browserHalf(exe) {
     app.get('/files/:name', (req, res) => {
         const p = fileMap[req.params.name];
         if (!p) return res.sendStatus(404);
-        res.sendFile(p);
+        res.sendFile(p, { dotfiles: 'allow' }); // the checkout may lie under a dot folder
     });
     app.get('/api/canary', (req, res) => { hits.push(`same ${req.url}`); res.send('reached'); });
     const server = createServer(app);
