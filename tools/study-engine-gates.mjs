@@ -92,6 +92,8 @@ const onServer = async (method, path, body, headers = {}) => {
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const isoAgo = (ms) => new Date(Date.now() - ms).toISOString();
+/** The day in ZONE, `inDays` from now: a run over midnight UTC stays on its day. */
+const day = (inDays) => isoAgo(-inDays * DAY - ahead * HOUR).slice(0, 10);
 /** The header of an answer given `ago` earlier. */
 const late = (ago, id = randomUUID()) => { const now = Date.now(); return { 'x-answer': JSON.stringify({ id, at: now - ago, sent: now }) }; };
 
@@ -108,7 +110,7 @@ const sampleId = (await onServer('POST', '/api/import', sample)).body.id;
 
 /** A course with one section of topics, each with a lesson, questions, cards, a bank and written work. */
 function course(name, word, titles) {
-    const id = insert('projects', { name: `${name}${word}`, description: `About ${name}${word}.`, summary: `In short${word}.`, content_language: 'en', start_date: isoAgo(20 * DAY).slice(0, 10), deadline: isoAgo(-40 * DAY).slice(0, 10), study_days: [1, 2, 3, 4, 5, 6, 7] });
+    const id = insert('projects', { name: `${name}${word}`, description: `About ${name}${word}.`, summary: `In short${word}.`, content_language: 'en', start_date: day(-20), deadline: day(40), study_days: [1, 2, 3, 4, 5, 6, 7] });
     const part = insert('nodes', { project_id: id, title: `Section${word}`, position: 0 });
     const topics = titles.map((title, i) => {
         const node = insert('nodes', { project_id: id, parent_id: part, title: `${title}${word}`, description: `What ${title}${word} is.`, position: i, estimated_weight: 1 + i, chat_draft: `half a question ${PRIVATE}` });
@@ -483,7 +485,7 @@ const sittingsOf = (course) => db.prepare('SELECT evidence_id AS id, uuid FROM s
 /** Every read of the phone about these courses, and those about no course. */
 function reads(courses) {
     const out = ['/api/settings', '/api/projects', '/api/feed?limit=15', '/api/feed?limit=50', '/api/feed/header', '/api/flashcards/due', '/api/paper/capability', '/api/today/activity', '/api/schedule/overview'];
-    out.push(`/api/today/activity?date=${isoAgo(9 * DAY).slice(0, 10)}`, `/api/today/activity?date=${isoAgo(DAY).slice(0, 10)}`, '/api/schedule/overview?series=1');
+    out.push(`/api/today/activity?date=${day(-9)}`, `/api/today/activity?date=${day(-1)}`, '/api/schedule/overview?series=1');
     for (const id of courses) {
         out.push(`/api/projects/${id}`, `/api/projects/${id}/nodes`, `/api/projects/${id}/nodes?shape=titles`, `/api/feed?projectId=${id}&limit=20`, `/api/feed?projectId=${id}&limit=20&updates=1`,
             ...['flashcards', 'flashcards/due', 'deck', 'deck/queue', 'deck/queue?newLimit=5&ahead=1', 'deck/retention-forecast', 'mastery', 'daily-plan', 'ghost-questions', 'quizzes', 'study-dashboard', 'pace', 'photo-practice', 'photo-practice/round']
@@ -759,7 +761,6 @@ section('8. some of the courses');
 {
     // A library of its own, for what is said here depends on every course in it.
     db.prepare('DELETE FROM projects').run();
-    const day = (inDays) => isoAgo(-inDays * DAY).slice(0, 10);
     /** A course begun ten weeks ago: `done` topics finished in each of the last five weeks, and `open` ones with a lesson each. */
     const begun = (name, { done = 0, open = 0, due = null, status = 'active' }) => {
         const id = insert('projects', { name, status, content_language: 'en', start_date: due === null ? null : day(-60), deadline: due === null ? null : day(due), study_days: [1, 2, 3, 4, 5, 6, 7], created_at: isoAgo(75 * DAY) });
