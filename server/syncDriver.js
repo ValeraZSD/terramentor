@@ -493,15 +493,14 @@ export function createSyncDriver(deps) {
                 askAgain(asked, there);
                 return;
             }
-            // Copied first all the same: a disk with no room for it stops here.
             const backup = backupHere();
             try {
                 // Until it answers, an emptied account may be this computer's own doing.
                 amend({ sent: true });
                 const done = await master.replace(deviceId(db), s.choiceMaster);
                 if (done?.refused) { backup.drop(); amend({ sent: false }); s.paused = done; return; }
-                // This library is still here; the one replaced is saved where it was.
-                backup.drop();
+                // The copy stays, as promised before a first sync, and pushes no older one
+                // out: this library is still here, and they may be of others.
                 s.choiceMaster = typeof done?.master === 'string' ? done.master : null;
             } catch (err) {
                 backup.drop();
