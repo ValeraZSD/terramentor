@@ -58,7 +58,7 @@ starts first. The window shows the course before anything happens: its name,
 its topics and its first card, with one button to add it. Nothing is added
 until you press it. A file holding a whole library asks first; a newer edition
 of a course you have offers its update. macOS does not open course files from
-Finder yet: use *New course → Import* there.
+Finder yet: use *New course → Import a course* there.
 
 **macOS**: the zip holds `Terramentor.app` and a README. Drag the app into
 Applications and open it from there. The app is not notarized, so the first
