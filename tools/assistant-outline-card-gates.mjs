@@ -102,7 +102,7 @@ await esbuild.build({
     plugins: [stubPlugin], logLevel: 'silent',
 });
 const React = require('react');
-const { createRoot } = require('react-dom/client');
+const { createRoot } = require('react-dom/client'), { MemoryRouter } = require('react-router-dom');
 const { OutlineProposals, CourseDraftProposals, useCreationRuns, takeDraft } = require(out);
 check('the drawer has an outline card to draw', typeof OutlineProposals === 'function');
 if (typeof OutlineProposals !== 'function') finish();
@@ -493,7 +493,7 @@ console.log('--- 8. the page of that deck ---');
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
     const headers = [];
-    const draw = (projectId) => act(async () => { root.render(h(CardsPanel, { key: projectId, projectId, onDeck: d => headers.push(d.project.name) })); });
+    const draw = (projectId) => act(async () => { root.render(h(MemoryRouter, null, h(CardsPanel, { key: projectId, projectId, onDeck: d => headers.push(d.project.name) }))); });
     let step = 0;
     const move = async (deck, status = 'running') => { now = deck; await act(async () => { globalThis.__setState({ aiTasks: [{ id: 't', kind: 'flashcards', projectId: 77, status, progress: { percent: ++step } }] }); }); await wait(40); };
     await draw(77); await wait(40);

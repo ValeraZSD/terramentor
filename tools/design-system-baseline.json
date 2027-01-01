@@ -667,8 +667,8 @@
   "dark": 9
  },
  "src/components/mockExam/CourseMock.tsx": {
-  "raw": 78,
-  "dark": 40
+  "raw": 76,
+  "dark": 39
  },
  "src/components/mockExam/ExamFrame.tsx": {
   "raw": 35,
@@ -758,8 +758,8 @@
   "dark": 7
  },
  "src/components/update/UpdateDialog.tsx": {
-  "raw": 14,
-  "dark": 8
+  "raw": 12,
+  "dark": 7
  },
  "src/components/update/UpdateHoverCard.tsx": {
   "raw": 2,
