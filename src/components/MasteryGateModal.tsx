@@ -11,7 +11,7 @@ import { needsSettling, useDecimalMarks } from './answer/numberReading';
 import { isUnchecked, askedEntry } from './UncheckedKeyNote';
 import { gradeAnswer, needsComputer, notMarked, type GradedAnswer } from '../utils/grading';
 import { useStore } from '../store';
-import { useAppNavigate } from '../hooks/useAppNavigate';
+import { AiSettingsButton } from './AiSettingsLink';
 import { aiRuntime, timeoutHint } from '../utils/aiHints';
 import { Explain } from './ui/Disclosure';
 import { aiFailure, failureText, plainReason } from '../utils/failureText';
@@ -87,7 +87,6 @@ export default function MasteryGateModal({
     onShowOnAtlas,
 }: MasteryGateModalProps) {
     const { t } = useTranslation();
-    const navigate = useAppNavigate();
     const num = useNumberFormat();
     const [questions, setQuestions] = useState<DrawnQuestion[]>([]);
     // How many questions the topic's bank holds, when it holds more than the
@@ -1136,9 +1135,7 @@ export default function MasteryGateModal({
                                 ? <Info className="w-10 h-10 text-slate-500 dark:text-slate-400 mb-3" aria-hidden="true" />
                                 : <AlertTriangle className="w-10 h-10 text-amber-500 mb-3" />}
                             <p className="text-slate-600 dark:text-slate-300">{error}</p>
-                            {fixLabel && (
-                                <Button className="mt-4" onClick={() => { onClose(); navigate('/settings#ai'); }}>{t(fixLabel)}</Button>
-                            )}
+                            {fixLabel && <AiSettingsButton onLeave={onClose}>{t(fixLabel)}</AiSettingsButton>}
 
                             {(rawOutput || (errorDetail && errorDetail !== error)) && (
                                 <Explain summary={t("Technical details")} className="mt-3 w-full text-start">

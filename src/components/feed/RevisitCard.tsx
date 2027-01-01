@@ -3,8 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import ActionLine from '../ui/ActionLine';
-import TextLink from '../ui/TextLink';
-import { useAppNavigate } from '../../hooks/useAppNavigate';
+import AiSettingsLink from '../AiSettingsLink';
 import { useServerDown } from '../../hooks/useServerDown';
 import type { FeedRevisitCard } from '../../types';
 import { failureReason, lessonFailureFacts } from '../../utils/failureCause';
@@ -22,7 +21,6 @@ import { LessonFailureActions } from './LessonPending';
  */
 export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
     const { t } = useTranslation();
-    const navigate = useAppNavigate();
     const practiseTopic = useStore(s => s.practiseTopic);
     const writeTopicLesson = useStore(s => s.writeTopicLesson);
     // The topic's questions already drawn onto the page by Practice.
@@ -81,7 +79,7 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
                 </p>
             ) : !card.canWrite && (
                 <p className="text-sm text-slate-600 dark:text-slate-300">
-                    <TextLink name="ai-settings" onClick={() => navigate('/settings#ai')}>{t("Connect an AI model in Settings to write a lesson.")}</TextLink>
+                    <AiSettingsLink>{t("Connect an AI model in Settings to write a lesson.")}</AiSettingsLink>
                 </p>
             )}
         </div>
