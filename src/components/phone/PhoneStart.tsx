@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { onSignInEnded, phoneApp, phoneErrorCode, type PhoneErrorCode } from '../../phoneApp';
-import { useStore } from '../../store';
-import { BrandMark } from '../BrandMark';
+import { BrandLockup } from '../BrandLogo';
 import { Button } from '../ui/Button';
 import { StartPictures } from './StartPictures';
 
@@ -19,7 +18,6 @@ type Way = 'new' | 'have';
  */
 export default function PhoneStart({ ended }: { ended: boolean }) {
     const { t } = useTranslation();
-    const detailed = useStore(s => s.appIcon.style === 'full');
     const [way, setWay] = useState<Way>(ended ? 'have' : 'new');
     const [step, setStep] = useState<'rest' | 'starting' | 'waiting'>('rest');
     const [error, setError] = useState<PhoneErrorCode | null>(null);
@@ -58,10 +56,7 @@ export default function PhoneStart({ ended }: { ended: boolean }) {
             <div className="mx-auto flex min-h-full max-w-md flex-col justify-center gap-6 text-center safe-px-6 safe-py-6 [@media(max-height:30rem)_and_(orientation:landscape)]:max-w-4xl [@media(max-height:30rem)_and_(orientation:landscape)]:flex-row [@media(max-height:30rem)_and_(orientation:landscape)]:items-center">
                 {!ended && <StartPictures className="mx-auto min-h-0 w-full flex-1 basis-0 max-h-[min(24rem,44dvh)] [@media(max-height:30rem)_and_(orientation:landscape)]:max-h-[80dvh]" />}
                 <div className="flex min-w-0 flex-col [@media(max-height:30rem)_and_(orientation:landscape)]:flex-1">
-                    <Name dir="ltr" translate="no" className="flex items-center justify-center gap-2.5 text-xl tracking-tight text-strong">
-                        <BrandMark grid={detailed} className="h-8 w-8 shrink-0" />
-                        <span><span className="font-semibold">Terra</span>mentor</span>
-                    </Name>
+                    <Name className="flex justify-center"><BrandLockup word /></Name>
                     {!ended && <h1 className="mt-3 text-balance text-2xl font-semibold tracking-tight text-strong">{t("Your AI tutor for lifelong learning")}</h1>}
                     {/* Room for three lines, so what is said here never moves the buttons. */}
                     <div className="mt-2 min-h-[4.5rem] text-balance text-base text-secondary">
