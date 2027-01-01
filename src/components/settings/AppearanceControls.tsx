@@ -139,8 +139,9 @@ export function ThemeCards() {
 
 /** The language and number menus stand one over the other in a card: at their own
  *  widths their left edges missed each other by a few pixels. On a box round the menu:
- *  "Larger text and buttons" sets a minimum of its own on every control. */
-export const MENU_FLOOR = 'grid min-w-[min(17rem,75vw)]';
+ *  "Larger text and buttons" sets a minimum of its own on every control. An empty
+ *  first line holds the width, so a narrower row still shrinks the menu. */
+export const MENU_FLOOR = "grid max-w-full grid-cols-[minmax(0,1fr)] before:w-[17rem] before:max-w-full before:content-['']";
 
 /** The interface-language select alone; the row supplies the label it points at. */
 export function LanguageRow({ id = 'ui-language' }: { id?: string }) {

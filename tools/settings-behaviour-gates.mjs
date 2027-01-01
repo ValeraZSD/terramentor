@@ -406,25 +406,25 @@ section('the device list offers Remove only where the server would take it');
     });
     // The same list where every row keeps its Remove: nothing to explain.
     const all = { devices: (await globalThis.__api.getDevices()).devices.map(d => ({ ...d, removable: true })), tailscale: { login: null, on: false, served: false } };
-    globalThis.__api = { getDevices: async () => all };
-    await mounted('OtherDevices, this computer or a password session', () => h(OtherDevices, { active: true }), async (el) => {
-        await flush();
-        check('control: the list shows', el.textContent.includes('Tablet'));
-        check('…with Remove on every row it says nothing about removing', !el.textContent.includes(HOW_TO_REMOVE));
-    });
     // With a password set the code costs it again: asked when the button is pressed, never at rest.
-    globalThis.__api = { getDevices: async () => all, pairDevice: async () => { throw new Error('Current password is incorrect'); } };
-    await mounted('OtherDevices, Show code with a password set', () => h(OtherDevices, { active: true }), async (el) => {
+    globalThis.__api = { getDevices: async () => all, getApiKey: async () => ({ apiKey: null }), pairDevice: async () => { throw new Error('Current password is incorrect'); } };
+    await mounted('OtherDevices over SecuritySettings, Show code with a password set', () => h('div', null, h(OtherDevices, { active: true }), h(SecuritySettings)), async (el) => {
         await flush();
+        check('the list shows, and with Remove on every row it says nothing about removing', el.textContent.includes('Tablet') && !el.textContent.includes(HOW_TO_REMOVE));
         const atRest = el.querySelectorAll('input').length;
         await press(buttonNamed(el, /^Show code$/));
         const field = el.querySelector('form input');
         check('Show code opens the password field, with the focus in it', atRest === 0 && !!field && doc.activeElement === field);
         if (!field) return;
+        const row = field.form.parentElement;
         await setInput(field, 'not-the-password');
         await act(async () => { field.form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
         await flush();
-        check('a refused password is said in the row, the form still open', /incorrect/.test(el.querySelector('[role="status"]')?.textContent ?? '') && !!el.querySelector('form'));
+        check('a refused password is said in the row, the form still open', /incorrect/.test(row.querySelector('[role="status"]')?.textContent ?? '') && !!row.querySelector('form'));
+        await press(buttonNamed(el, /^Change password$/));
+        check('a form opened in the other card closes this one and takes the focus', el.querySelectorAll('form').length === 1 && !row.querySelector('form') && el.querySelector('form').contains(doc.activeElement));
+        await press(buttonNamed(el, /^Show code$/));
+        check('…and back: one form, nothing typed kept', el.querySelectorAll('form').length === 1 && row.querySelector('form input')?.value === '');
         await press(buttonNamed(el, /^Cancel$/));
         check('Cancel gives the focus back to Show code', !el.querySelector('form') && doc.activeElement === buttonNamed(el, /^Show code$/), doc.activeElement?.outerHTML.slice(0, 80));
     });

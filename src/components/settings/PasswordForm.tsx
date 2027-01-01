@@ -6,9 +6,13 @@ import { PasswordInput } from '../ui/Field';
 import { NOTE_TEXT } from '../ui/List';
 import { cx, FIELD_SIZE } from '../ui/vocabulary';
 
+/** Closes the form that is open now, on whichever card it stands. */
+let closeOpenForm: (() => void) | null = null;
+
 /** What a settings row's button opens in the row's place: what it does, the
  *  fields side by side, then Cancel and the press that does it. Enter in a
- *  field sends it, Escape closes it. */
+ *  field sends it, Escape closes it. One is open at a time: a second one
+ *  closes the first, and what was typed there goes with it. */
 export default function PasswordForm({ id, title, hint, action, danger = false, busy, disabled, onCancel, onSubmit, children }: {
     /** The row's own target, so a link to the setting finds it open or closed. */
     id?: string;
@@ -27,6 +31,14 @@ export default function PasswordForm({ id, title, hint, action, danger = false, 
     // Opened by a press, so the caret goes to the first field. Escape is the
     // keyboard's way to Cancel, from anywhere in the form.
     useEffect(() => { form.current?.querySelector('input')?.focus(); }, []);
+    const cancel = useRef(onCancel);
+    useEffect(() => { cancel.current = onCancel; }, [onCancel]);
+    useEffect(() => {
+        const close = () => cancel.current();
+        closeOpenForm?.();
+        closeOpenForm = close;
+        return () => { if (closeOpenForm === close) closeOpenForm = null; };
+    }, []);
     useEffect(() => {
         const at = form.current;
         const onKey = (e: KeyboardEvent) => {
