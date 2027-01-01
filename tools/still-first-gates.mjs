@@ -218,8 +218,9 @@ const click = async (el) => { if (!el) return; await act(async () => { el.dispat
 const playButton = () => host.querySelector('button[aria-label="Play the animation"], button[aria-label="Play the simulation"]');
 const stage = () => host.querySelector('.visual-block-stage');
 const scene = () => stage()?.querySelector('svg[viewBox]');
-const strip = () => [...(stage()?.querySelectorAll('div') ?? [])].find(d => /replay/.test(d.textContent || '') && d.querySelector('button'));
-const pauseButton = () => [...(stage()?.querySelectorAll('button') ?? [])].find(b => b.title === 'Pause the animation');
+// The strip stands in the card's own button row, under the drawing.
+const strip = () => host.querySelector('[data-visual-controls]');
+const pauseButton = () => [...(strip()?.querySelectorAll('button') ?? [])].find(b => b.title === 'Pause the animation');
 const button = (re) => [...host.querySelectorAll('button')].find(b => !b.closest('[inert]') && re.test(b.textContent || ''));
 // A drawing arrives after an async render, and a slow CI runner did not always
 // finish inside a fixed wait (red on windows-latest only, on branches that touch
@@ -327,7 +328,7 @@ console.log('\n--- a click on the running picture pauses it, under the same Play
     // A video in a feed pauses where it is tapped and waits under its play
     // mark; here the paused drawing takes the look it had before its first
     // Play, and its Play goes on from the frame it stopped on.
-    const replayButton = () => [...(stage()?.querySelectorAll('button') ?? [])].find(b => b.title === 'Restart the animation');
+    const replayButton = () => [...(strip()?.querySelectorAll('button') ?? [])].find(b => b.title === 'Restart the animation');
     const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
     await settleUntil(600, held);
     await click(playButton());
@@ -1168,7 +1169,7 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('…and the ease only while the fading mark is on screen, never beside the held class', /\$\{status === 'ok' && !held && playLeaving \? 'vb-release' : ''\}/.test(block) && /\{status === 'ok' && !held && playLeaving && <PlayLeaving /.test(block));
     check('Higher contrast and forced colours do not dim it: the drawing keeps its full strength and the mark alone says it waits, by selector, not by source order', /html\[data-contrast="more"\] \.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*\}/.test(css) && /@media \(forced-colors: active\) \{\s*html \.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*\}/.test(css));
     check('…and the button\'s system colours under forced colours, important so the dark theme\'s `.dark` does not outrank them', /'forced-colors:!bg-\[ButtonFace\] forced-colors:!text-\[ButtonText\]'/.test(overlay));
-    check('…its focus an accent ring set off by the stage paper', /live && 'group-focus-visible:ring-2 group-focus-visible:ring-focus group-focus-visible:ring-offset-2 ring-offset-field'/.test(overlay));
+    check('…its focus an accent ring set off by the stage paper', /live && 'group-focus-visible:ring-2 group-focus-visible:ring-focus group-focus-visible:ring-offset-2 ring-offset-\[var\(--vb-paper\)\]'/.test(overlay));
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the OS will */ }

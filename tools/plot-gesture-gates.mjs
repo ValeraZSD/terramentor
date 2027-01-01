@@ -1047,10 +1047,16 @@ async function heldWideDrawing(browserPath) {
             const rgb = (c) => c.match(/[\\d.]+/g).slice(0, 3).map(Number);
             const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
             const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return +((x + 0.05) / (y + 0.05)).toFixed(2); };
-            const paper = getComputedStyle(st).backgroundColor, thumb = getComputedStyle(t).backgroundColor;
+            // As painted: every see-through surface laid over what is under it, down to the first solid one.
+            const painted = (el) => { let c = [255, 255, 255]; const over = [];
+                for (let e = el; e; e = e.parentElement) { const v = getComputedStyle(e).backgroundColor, n = v.match(/[\\d.]+/g).map(Number), a = n.length > 3 ? n[3] : 1;
+                    if (a < 1) { over.unshift([n, a]); continue; } c = n.slice(0, 3); break; }
+                for (const [n, a] of over) c = c.map((v, i) => v + (n[i] - v) * a);
+                return 'rgb(' + c.map(Math.round).join(', ') + ')'; };
+            const paper = painted(st), thumb = painted(t), track = painted(m);
             let op = 1; for (let e = t; e; e = e.parentElement) op *= +getComputedStyle(e).opacity;
             return { shown: mr.width > 0 && mr.height > 0 && getComputedStyle(m).visibility !== 'hidden',
-                ownHidden: getComputedStyle(st).scrollbarWidth === 'none', inStage: st.contains(m), pointer: getComputedStyle(m).pointerEvents, opacity: +op.toFixed(2), contrast: ratio(thumb, paper), onTrack: ratio(thumb, getComputedStyle(m).backgroundColor), colours: [paper, thumb, getComputedStyle(m).backgroundColor].join(" | "),
+                ownHidden: getComputedStyle(st).scrollbarWidth === 'none', inStage: st.contains(m), pointer: getComputedStyle(m).pointerEvents, opacity: +op.toFixed(2), contrast: ratio(thumb, paper), onTrack: ratio(thumb, track), colours: [paper, thumb, track].join(" | "),
                 within: mr.left >= sr.left && mr.right <= sr.right && mr.top >= sr.top && mr.bottom <= sr.bottom,
                 track: Math.round(mr.width), thumb: tr.width, fromLeft: tr.left - mr.left, fromRight: mr.right - tr.right,
                 view: st.clientWidth / st.scrollWidth };

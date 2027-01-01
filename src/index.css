@@ -1722,18 +1722,47 @@ pre:has(> .visual-block) {
   border: 0;
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   color: inherit;
-  background: rgb(var(--c-white));
+  background: var(--vb-paper, rgb(var(--c-white)));
   overflow-y: auto;
   overscroll-behavior: contain;
   z-index: 100; /* for a browser without the top layer */
   --widget-max: max(1000px, 100dvh);
 }
-.dark .visual-block-full {
-  background: rgb(var(--c-slate-900));
+/* Its tools stay on the screen under a widget taller than it: the way out is one of them. */
+.visual-block-full-tools {
+  position: sticky;
+  bottom: 0;
+  background: inherit;
+}
+.visual-block-full .visual-block-stage {
+  margin-inline: 0;
+  padding: 0.75rem;
 }
 .visual-block-full .visual-block-stage > * {
   width: min(100%, max(760px, (100dvh - 7.5rem) / var(--widget-ratio, 1))) !important;
   margin-inline: auto;
+}
+
+/* A drawing has no frame of its own: it stands on the card, in line with the
+   text. `--bleed` is the card's own side margin, named by a card that lets a
+   drawing into it (ChapterGroup): a wide drawing scrolls out to the card's
+   edges, and one that paints its own place (`data-edge`, renderAnimation)
+   fills the card from side to side. Indented text has another margin, so a
+   drawing there keeps to its column. */
+.visual-block-stage {
+  margin-inline: calc(-1 * var(--bleed, 0px));
+  padding-inline: var(--bleed, 0px);
+  padding-bottom: 0.5rem;
+}
+:is(li, blockquote, td, .details-block) .visual-block {
+  --bleed: 0px;
+}
+.visual-block-stage:has(> [data-edge]) {
+  padding: 0;
+}
+.visual-block-stage > [data-world]:not([data-edge]) {
+  border-radius: 0.5rem;
+  overflow: hidden;
 }
 
 /* A stage whose own scroll bar is drawn by the app (visuals/ScrollMeter, on a

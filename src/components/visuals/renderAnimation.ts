@@ -1,12 +1,13 @@
 import type { VisualRenderer } from './registry';
 import { ownIds, sanitizeAnimatedSvg, scaleLabelSizes, smallestLabelUnits } from './sanitizeSvgAnim';
-import { sceneStage } from './animationStage';
-import { themeSvgColors } from './palette';
+import { MAX_LABEL_PX, reachesEdges, sceneStage } from './animationStage';
+import { fillWorld, themeSvgColors, unframe } from './palette';
 import { resolveVisualSpec } from './resolveBrief';
 import { animationLoopSeconds, fitSvgLabels } from './svgLabelFit';
 import { probeFrames } from './svgFrames';
 import i18n from '../../i18n';
 import { motionReduced } from '../../utils/accessibility';
+import { CONTROL_BASE, CONTROL_SIZE_ICON, CONTROL_VARIANT, cx } from '../ui/vocabulary';
 
 // Tier A of the animation system: the model emits one
 // animated SVG (SMIL and/or CSS keyframes) in an ```animation fence and it
@@ -41,19 +42,20 @@ function icon(name: keyof typeof ICONS): string {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 }
 
-function makeButton(label: string, title: string): HTMLButtonElement {
+function makeButton(): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = label;
-    btn.title = title;
-    // Sized as a target, not as text: `text-xs` alone makes these 16px tall, and
-    // pause/replay are the two controls a learner reaches for on a phone while
-    // watching the thing move. 24px is the floor; `-my-1` keeps the strip's own
-    // height where it was.
-    // Slate-500 on the light stage: slate-400 there was 2.6:1, under the 4.5:1
-    // floor, and read as a disabled control.
-    btn.className = 'inline-flex min-h-6 items-center rounded px-1.5 -my-1 text-xs font-mono text-slate-500 dark:text-slate-400 hover:text-accent-fg transition-colors';
+    // The app's own small icon button (ui/Button IconButton), so they stand in
+    // one row with the shell's Fix and Save as their equals.
+    btn.className = cx(CONTROL_BASE, CONTROL_SIZE_ICON.sm, CONTROL_VARIANT.quiet, 'shrink-0 focus-visible:ring-inset');
     return btn;
+}
+
+/** An icon says it, as on any player; its words are its name and its tooltip. */
+function face(btn: HTMLButtonElement, name: keyof typeof ICONS, words: string) {
+    btn.innerHTML = icon(name);
+    btn.title = words;
+    btn.setAttribute('aria-label', words);
 }
 
 const renderAnimation: VisualRenderer = async (el, code, ctx) => {
@@ -76,6 +78,8 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
     // this render when the theme changes, so a scene generated months ago
     // follows the theme it is being read in rather than the one it was born in.
     themeSvgColors(pristine, ctx.palette);
+    unframe(pristine);
+    let world = fillWorld(pristine, ctx.palette);
 
     // DOES ANYTHING MOVE? A generated animation can be dead-still or barely
     // move and still render as a perfectly good picture with pause and replay
@@ -110,8 +114,16 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
     const applyLegibleWidth = () => {
         const [, , frameWidth, frameHeight] = (pristine.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(parseFloat);
         const labelled = Array.from(pristine.querySelectorAll('text')).some(t => t.textContent?.trim());
-        const next = sceneStage(frameWidth, frameHeight, labelled ? smallestLabelUnits(pristine) / type : null, ctx.width);
-        stage.style.width = `${next.width}px`;
+        const units = labelled ? smallestLabelUnits(pristine) / type : null;
+        // A picture of a place runs to the card's edges, as a photo would.
+        const edgeWidth = ctx.width + 2 * (ctx.bleed ?? 0);
+        const edge = world && reachesEdges(frameWidth, frameHeight, units, edgeWidth);
+        const next = edge
+            ? { width: edgeWidth, type: units ? Math.min(1, MAX_LABEL_PX * frameWidth / (units * edgeWidth)) : 1 }
+            : sceneStage(frameWidth, frameHeight, units, ctx.width);
+        stage.style.width = edge ? '100%' : `${next.width}px`;
+        stage.toggleAttribute('data-edge', edge && edgeWidth > ctx.width);
+        stage.toggleAttribute('data-world', world);
         for (const svg of [pristine, current]) if (svg) scaleLabelSizes(svg, next.type / type);
         type = next.type;
     };
@@ -126,19 +138,19 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
     let paused = held || (ctx.still !== false && motionReduced());
 
     const controls = document.createElement('div');
-    controls.className = 'flex items-center justify-end gap-3 pt-2';
-    // Hidden, not removed: the strip keeps its room, so Play does not move
-    // the card's height under the reader's finger.
+    // The shell takes the strip into its own row under the drawing (VisualBlock).
+    controls.dataset.visualControls = '';
+    controls.className = 'flex items-center';
+    // Hidden, not removed: the strip keeps its room, so Play moves nothing
+    // under the reader's finger.
     controls.style.visibility = held ? 'hidden' : '';
     // Reduced motion gives every element a 0.01ms transition of `all`
     // (index.css), visibility included: the strip would still read hidden at
     // the moment Play hands focus to pause, and the focus would be refused.
     controls.style.transitionProperty = 'none';
-    const playBtn = makeButton('', '');
-    const replayBtn = makeButton('', i18n.t("Restart the animation"));
-    replayBtn.innerHTML = `${icon('replay')}<span>${i18n.t("replay")}</span>`;
-    replayBtn.classList.add('gap-1');
-    playBtn.classList.add('gap-1');
+    const playBtn = makeButton();
+    const replayBtn = makeButton();
+    face(replayBtn, 'replay', i18n.t("Restart the animation"));
     controls.append(playBtn, replayBtn);
 
     const applyPauseState = () => {
@@ -150,11 +162,8 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
             current.unpauseAnimations();
             current.classList.remove(PAUSED_CLASS);
         }
-        playBtn.innerHTML = paused
-            ? `${icon('play')}<span>${i18n.t("play")}</span>`
-            : `${icon('pause')}<span>${i18n.t("pause")}</span>`;
-        playBtn.title = paused ? i18n.t("Play the animation") : i18n.t("Pause the animation");
-        playBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+        if (paused) face(playBtn, 'play', i18n.t("Play the animation"));
+        else face(playBtn, 'pause', i18n.t("Pause the animation"));
     };
 
     /** A still scene stands on its poster frame (set on the clock, not by
@@ -242,6 +251,7 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
         const grown = fitSvgLabels(current);
         if (grown) {
             pristine.setAttribute('viewBox', current.getAttribute('viewBox') || '');
+            for (const svg of [pristine, current]) world = fillWorld(svg, ctx.palette);
             // A wider frame at the same stage width is a smaller scene: give the
             // stage back the width the new frame needs to stay above the floor.
             applyLegibleWidth();

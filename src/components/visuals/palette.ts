@@ -367,11 +367,16 @@ function slate(step: number, fallback: string): string {
  * CHANGE when they do, and since a theme became a colour the mode alone no
  * longer does: switching from a lavender page to a cream one is the same mode
  * and an entirely different palette.
+ *
+ * `paper` is the surface the drawing stands on, when the caller has measured it
+ * (`paperUnder`): a drawing has no frame of its own, so a colour that is not
+ * its surroundings' shows as a box.
  */
-export function readVisualPalette(themeKey: string): VisualPalette {
+export function readVisualPalette(themeKey: string, paper?: string | null): VisualPalette {
     const dark = themeKey.split(':')[0] === 'dark';
     const white = parseColor(cssVar('--c-white', '')) ;
-    const bg = dark ? slate(900, '#0f172a') : (white ? rgbToHex(white) : '#ffffff');
+    const page = dark ? slate(900, '#0f172a') : (white ? rgbToHex(white) : '#ffffff');
+    const bg = paper || page;
     const bgRgb = parseColor(bg) ?? { r: 1, g: 1, b: 1 };
 
     const accentRgb = parseColor(cssVar('--accent-rgb', '3 105 161')) ?? { r: 0.01, g: 0.41, b: 0.63 };
@@ -383,7 +388,8 @@ export function readVisualPalette(themeKey: string): VisualPalette {
         bg,
         fg: dark ? slate(100, '#f1f5f9') : slate(800, '#1e293b'),
         muted: dark ? slate(400, '#94a3b8') : slate(500, '#64748b'),
-        border: dark ? slate(700, '#334155') : slate(200, '#e2e8f0'),
+        // A dark card is a step lighter than the dark page: its faint lines are too.
+        border: dark ? slate(bg === page ? 700 : 600, '#334155') : slate(200, '#e2e8f0'),
         accent: rgbToHex(ensureContrast(accentRgb, bgRgb)),
         accentFg: rgbToHex(ensureContrast(accentFgRgb, bgRgb, 4.5)),
         accent2: dark ? '#fbbf24' : '#b45309',
@@ -402,6 +408,94 @@ const COLOR_ATTRS: Array<[string, 'fill' | 'stroke' | 'text']> = [
 ];
 
 /**
+ * The colour behind an element: the surfaces it stands on, laid over each other
+ * up to the first solid one. Null where none is, so the caller keeps its own.
+ */
+export function paperUnder(el: Element | null): string | null {
+    const veils: Array<{ rgb: Rgb; alpha: number }> = [];
+    for (let at = el; at; at = at.parentElement) {
+        const raw = getComputedStyle(at).backgroundColor;
+        const rgb = parseColor(raw);
+        const alpha = colorAlpha(raw);
+        if (!rgb || alpha === 0) continue;
+        if (alpha < 1) { veils.unshift({ rgb, alpha }); continue; }
+        return veils.reduce((under, veil) => mixColors(under, rgbToHex(veil.rgb), veil.alpha), rgbToHex(rgb));
+    }
+    return null;
+}
+
+/** The viewBox as four numbers, or null where the drawing states none. */
+function frameOf(svg: SVGSVGElement): [number, number, number, number] | null {
+    const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    return vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0 ? vb as [number, number, number, number] : null;
+}
+
+/** A rect's place in user units: each length is a number or a percentage of the frame. */
+function rectBox(el: Element, [, , vw, vh]: [number, number, number, number]) {
+    // The common full-bleed backdrop is `width="100%" height="100%"`, which
+    // `parseFloat` alone reads as 100 units and so never as a backdrop.
+    const length = (name: string, whole: number) => {
+        const s = (el.getAttribute(name) || '0').trim();
+        const n = parseFloat(s);
+        return s.endsWith('%') ? (whole * n) / 100 : n;
+    };
+    return { x: length('x', vw), y: length('y', vh), w: length('width', vw), h: length('height', vh) };
+}
+
+const isVeiled = (el: Element) => colorAlpha(el.getAttribute('fill')) < 1 || ['fill-opacity', 'opacity'].some((a) => {
+    const v = parseFloat(el.getAttribute(a) ?? '');
+    return Number.isFinite(v) && v < 1;
+});
+
+/**
+ * Take a drawing's own frame off it: the rounded corners and the outline of a
+ * rect over the whole drawing, in a clip path too. Where the picture ends is
+ * the page's to draw. A rect that moves is a part of the scene and stays.
+ */
+export function unframe(svg: SVGSVGElement): void {
+    const vb = frameOf(svg);
+    if (!vb) return;
+    for (const el of Array.from(svg.querySelectorAll('rect'))) {
+        const { x, y, w, h } = rectBox(el, vb);
+        if (!(w >= vb[2] * 0.96 && h >= vb[3] * 0.96 && x <= vb[0] + vb[2] * 0.04 && y <= vb[1] + vb[3] * 0.04) || el.childElementCount) continue;
+        for (const name of ['rx', 'ry', 'stroke', 'stroke-width']) el.removeAttribute(name);
+    }
+}
+
+/**
+ * Whether a drawing paints its own place from edge to edge (under water, deep
+ * space), in one rect or in bands one above another, rather than standing on
+ * the page. Asked after `themeSvgColors`, which turns a plain backdrop into the
+ * page's colour. If it does, its bands are stretched to the frame's edges, so no
+ * line of the page shows beside them where the frame has grown.
+ */
+export function fillWorld(svg: SVGSVGElement, palette: VisualPalette): boolean {
+    const vb = frameOf(svg);
+    if (!vb) return false;
+    const [vx, vy, vw, vh] = vb;
+    const bands = Array.from(svg.querySelectorAll('rect'))
+        .filter(el => !el.childElementCount && !el.closest('defs, clipPath, mask, pattern, symbol') && !el.hasAttribute('transform') && !isVeiled(el))
+        .filter((el) => {
+            const fill = (el.getAttribute('fill') || '').trim();
+            const rgb = parseColor(fill);
+            return fill.startsWith('url(') || (!!rgb && rgbToHex(rgb) !== palette.bg);
+        })
+        .map(el => ({ el, ...rectBox(el, vb) }))
+        .filter(b => b.w >= vw * 0.9 && b.x <= vx + vw * 0.05)
+        .sort((a, b) => a.y - b.y);
+    if (!bands.length || bands[0].y > vy + vh * 0.05) return false;
+    let foot = bands[0].y;
+    for (const b of bands) if (b.y <= foot + vh * 0.01) foot = Math.max(foot, b.y + b.h);
+    if (foot < vy + vh * 0.9) return false;
+    for (const b of bands) {
+        const top = b.y <= vy + vh * 0.05 ? vy : b.y;
+        const end = b.y + b.h >= foot - vh * 0.01 ? vy + vh : b.y + b.h;
+        for (const [name, v] of [['x', vx], ['y', top], ['width', vw], ['height', end - top]] as const) b.el.setAttribute(name, String(v));
+    }
+    return true;
+}
+
+/**
  * The backdrop an SVG drew for itself, if it drew one.
  *
  * A scene meant for a dark page paints it: a `<rect>` covering the viewBox.
@@ -412,34 +506,17 @@ const COLOR_ATTRS: Array<[string, 'fill' | 'stroke' | 'text']> = [
  * right default.
  */
 function declaredBackdrop(svg: SVGSVGElement): { color: string; el: Element } | null {
-    const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
-    if (vb.length !== 4 || !vb.every(Number.isFinite)) return null;
+    const vb = frameOf(svg);
+    if (!vb) return null;
     const [vx, vy, vw, vh] = vb;
-    if (!(vw > 0 && vh > 0)) return null;
-
-    // A length in a rect is user units or a percentage of the viewBox. The
-    // common full-bleed backdrop is `width="100%" height="100%"`, which
-    // `parseFloat` alone reads as 100 units and so never as a backdrop.
-    const length = (raw: string | null, whole: number) => {
-        const s = (raw || '0').trim();
-        const n = parseFloat(s);
-        return s.endsWith('%') ? (whole * n) / 100 : n;
-    };
     for (const el of Array.from(svg.querySelectorAll('rect'))) {
-        const x = length(el.getAttribute('x'), vw);
-        const y = length(el.getAttribute('y'), vh);
-        const w = length(el.getAttribute('width'), vw);
-        const h = length(el.getAttribute('height'), vh);
+        const { x, y, w, h } = rectBox(el, vb);
         // 96%: a scene often insets its backdrop by a pixel or two.
         if (!(w >= vw * 0.96 && h >= vh * 0.96 && x <= vx + vw * 0.04 && y <= vy + vh * 0.04)) continue;
         const stated = el.getAttribute('fill');
         // A translucent rect over the whole drawing is a dim or a wash drawn
         // after the content, not the surface the content sits on.
-        const veiled = ['fill-opacity', 'opacity'].some((a) => {
-            const v = parseFloat(el.getAttribute(a) ?? '');
-            return Number.isFinite(v) && v < 1;
-        });
-        if (veiled || colorAlpha(stated) < 1) continue;
+        if (isVeiled(el)) continue;
         const fill = parseColor(stated);
         if (fill) return { color: rgbToHex(fill), el };
     }

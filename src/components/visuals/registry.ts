@@ -34,6 +34,8 @@ export interface VisualContext {
     palette: VisualPalette;
     /** Pixel width available to the visual (container width, best-effort). */
     width: number;
+    /** Pixels of the host's own margin on each side of that width, which a picture that fills its frame may cover. */
+    bleed?: number;
     /**
      * Pixel height the visual must fit, when the host has one to give.
      *

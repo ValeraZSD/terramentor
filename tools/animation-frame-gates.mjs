@@ -35,15 +35,16 @@ const check = (label, cond, extra = '') => {
 };
 const section = (name) => console.log(`\n${name}`);
 
-// The width the stage is offered on a phone, measured in Edge on 1 Nov 2026
-// (`.visual-block-stage` minus its padding and borders, i.e. ctx.width):
-//   lesson card at a 360px phone 279, at 390px 309; the assistant drawer at
-//   360px 307, at 390px 337; on a 1280px desktop 559 (lesson) and 459 (drawer).
+// The width the stage is offered, measured in Edge on 1 Jan 2027 (the drawing
+// block's own width, i.e. ctx.width): a drawing has no frame or margin of its
+// own, so it is the width of the text round it.
 // 360px is the narrowest phone width still in common use, and the lesson card
-// is the narrower of the two surfaces, so 279 is the width a scene must fit.
-const NARROWEST_STAGE = 279;
-const PHONE_STAGES = { 'lesson, 360px phone': 279, 'drawer, 360px phone': 307, 'lesson, 390px phone': 309, 'drawer, 390px phone': 337 };
-const DESKTOP_STAGES = { 'lesson, 1280px desktop': 559, 'drawer, 1280px desktop': 459 };
+// is the narrower of the two surfaces, so 291 is the width a scene must fit.
+const NARROWEST_STAGE = 291;
+const PHONE_STAGES = { 'lesson, 360px phone': 291, 'drawer, 360px phone': 328, 'lesson, 390px phone': 321, 'drawer, 390px phone': 358 };
+const DESKTOP_STAGES = { 'lesson, 1280px desktop': 587, 'drawer, 1280px desktop': 487 };
+// From one edge of the lesson card to the other, for a picture of a place.
+const EDGES = { 'lesson, 360px phone': 323, 'lesson, 390px phone': 353, 'lesson, 1280px desktop': 635 };
 
 // ---------------------------------------------------------------------------
 section('the frame the drawing model is told to draw in');
@@ -139,6 +140,62 @@ for (const [w, h] of [[360, 240], [360, 320]]) for (const ctx of [279, 337, 459,
         s.width >= stage.legibleStageWidth(w, S, ctx) && s.width <= Math.max(ctx, stage.legibleStageWidth(w, S, ctx))
         && s.width * h / w <= Math.max(stage.TALL_STAGE + 1, stage.legibleStageWidth(w, S, ctx) * h / w)
         && (ctx < 680 || s.width > stage.legibleStageWidth(w, S, ctx)) && s.type <= 1 && paints >= floorPx && paints <= ceilingPx + 0.05);
+}
+
+section('a picture of a place runs to the card\'s edges, where it fits and its words can be read');
+for (const [where, px] of Object.entries(EDGES)) {
+    check(`${where}: the specialist's own frames reach the edges`, frames.every(f => stage.reachesEdges(f.w, f.h, S, px)),
+        frames.map(f => `${f.w}x${f.h}`).join(', '));
+}
+check('not one that would be taller there than a laptop\'s screen', !stage.reachesEdges(360, 480, S, 635) && stage.reachesEdges(360, 480, S, 353));
+check('nor one whose small words need it to scroll sideways', !stage.reachesEdges(900, 600, 10, 353) && stage.reachesEdges(900, 600, 10, 900));
+check('nor one that states no frame', !stage.reachesEdges(0, 0, S, 635) && !stage.reachesEdges(NaN, NaN, null, 635));
+
+section('a drawing brings no frame of its own');
+{
+    check('the specialist asks for no rounded or outlined backdrop', !/<rect[^>]*\brx=/.test(specialist) && /square corners/.test(specialist));
+    const outfile = join(scratch, 'palette.mjs');
+    await esbuild.build({
+        entryPoints: [join(repoRoot, 'src/components/visuals/palette.ts')],
+        bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent',
+    });
+    const { window } = new (require('jsdom').JSDOM)('<!doctype html><body></body>');
+    Object.assign(globalThis, { window, document: window.document, getComputedStyle: window.getComputedStyle.bind(window) });
+    const { unframe, fillWorld, paperUnder } = await import(pathToFileURL(outfile).href);
+    const draw = (inner, viewBox = '0 0 360 240') => {
+        document.body.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${inner}</svg>`;
+        return document.querySelector('svg');
+    };
+    const at = (el, ...names) => names.map(n => el.getAttribute(n)).join(' ');
+    const palette = { bg: '#ffffff' };
+
+    let svg = draw('<defs><clipPath id="c"><rect width="360" height="240" rx="10"/></clipPath></defs>'
+        + '<rect width="100%" height="100%" rx="10" ry="10" fill="#0b3a5c" stroke="#123456" stroke-width="2"/>'
+        + '<rect x="40" y="40" width="80" height="50" rx="6" stroke="#123456"/>'
+        + '<rect width="360" height="240" rx="10"><animate attributeName="rx" values="10;0" dur="1s"/></rect>');
+    unframe(svg);
+    const [clip, back, box, moving] = svg.querySelectorAll('rect');
+    check('a saved drawing loses the corners and outline of its backdrop, the clip path\'s too',
+        !clip.hasAttribute('rx') && !back.hasAttribute('rx') && !back.hasAttribute('ry') && !back.hasAttribute('stroke') && back.getAttribute('fill') === '#0b3a5c', svg.innerHTML);
+    check('…and keeps those of the things in it, and of a backdrop that moves', at(box, 'rx', 'stroke') === '6 #123456' && moving.getAttribute('rx') === '10', svg.innerHTML);
+
+    // Air over water, drawn a few units short of a frame that then grew for a long label.
+    svg = draw('<rect x="0" y="0" width="360" height="100" fill="#dcebf5"/><rect x="0" y="100" width="360" height="140" fill="url(#deep)"/><circle r="5" fill="#ff8800"/>', '-6 -4 372 248');
+    check('bands from edge to edge are a place', fillWorld(svg, palette));
+    const [air, water] = svg.querySelectorAll('rect');
+    check('…stretched to the frame, their own border where it was', at(air, 'x', 'y', 'width', 'height') === '-6 -4 372 104' && at(water, 'x', 'y', 'width', 'height') === '-6 100 372 144',
+        `${at(air, 'x', 'y', 'width', 'height')} | ${at(water, 'x', 'y', 'width', 'height')}`);
+    const world = (inner) => fillWorld(draw(inner), palette);
+    check('one backdrop is a place too', world('<rect width="100%" height="100%" fill="#0b1026"/>'));
+    check('a backdrop in the page\'s own colour is not', !world('<rect width="360" height="240" fill="#ffffff"/>'));
+    check('nor a dim over the whole drawing', !world('<rect width="360" height="240" fill="#000000" opacity="0.3"/>') && !world('<rect width="360" height="240" fill="rgba(0,0,0,0.3)"/>'));
+    check('nor a strip of ground, nor two bands with the page between them', !world('<rect y="180" width="360" height="60" fill="#886633"/>')
+        && !world('<rect width="360" height="60" fill="#dcebf5"/><rect y="180" width="360" height="60" fill="#886633"/>'));
+    check('nor a drawing with no backdrop', !world('<circle r="20" fill="#ff8800"/>'));
+
+    document.body.innerHTML = '<div style="background-color: rgb(30, 41, 59)"><div style="background-color: rgba(255, 255, 255, 0.5)"><p id="in"></p></div></div><p id="out"></p>';
+    check('the paper under a drawing is the surfaces it stands on, laid over each other', paperUnder(document.getElementById('in')) === '#8f949d', String(paperUnder(document.getElementById('in'))));
+    check('…and none where none is painted', paperUnder(document.getElementById('out')) === null);
 }
 // The scratch database is still open (ai.js opened it on import).
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* temp dir, best effort */ }
