@@ -259,21 +259,19 @@ if (bundle) {
         };
         const offer = await cardOf(PHONE, '/settings', status({}));
         check('above the list, naming the version, with its button', offer.first && /9\.9\.9/.test(offer.text) && offer.buttons.includes('Download update'), JSON.stringify(offer));
-        const on = await cardOf(PHONE, '/settings', status({ phase: 'downloading', version: '9.9.9', step: 'downloading', received: 8.2e6, total: 20.5e6, progress: 0.43 }));
-        check('while it downloads the button itself says and shows how far it is', on.buttons.join() === 'Downloading 43%' && on.fill === '43%', JSON.stringify(on));
-        const starting = await cardOf(PHONE, '/settings', status({ phase: 'downloading', version: '9.9.9', step: 'checking', progress: null }));
-        check('before the size is known it says it is preparing, with no number', starting.buttons.join() === 'Preparing…', JSON.stringify(starting));
-        const ready = await cardOf(PHONE, '/settings', status({ phase: 'ready', version: '9.9.9' }));
-        check('then the same place restarts into it', ready.buttons.join() === 'Restart to update', JSON.stringify(ready));
-        const failed = await cardOf(PHONE, '/settings', status({ phase: 'failed', version: '9.9.9', error: { kind: 'network', message: 'x' } }));
-        check('a download that failed says why and can be tried again', failed.buttons.join() === 'Try again' && /GitHub/.test(failed.text), JSON.stringify(failed));
-        const none = [
-            await cardOf(PHONE, '/settings', { ...status({}), available: false }),
-            await cardOf(PHONE, '/settings', status({}, { controls: false })),
-            await cardOf(PHONE, '/settings', status({}, { offered: false })),
-            await cardOf(PHONE, '/settings#library', status({})),
-            await cardOf(PC, '/settings', status({})),
-        ];
+        const down = (more) => status({ phase: 'downloading', version: '9.9.9', ...more });
+        for (const [name, st, button, and] of [
+            ['while it downloads the button itself says and shows how far it is', down({ step: 'downloading', received: 8.2e6, total: 20.5e6, progress: 0.43 }), 'Downloading 43%', (c) => c.fill === '43%'],
+            ['before the size is known it says it is preparing, with no number', down({ step: 'checking', progress: null }), 'Preparing…'],
+            ['then the same place restarts into it', status({ phase: 'ready', version: '9.9.9' }), 'Restart to update'],
+            ['a download that failed says why and can be tried again', status({ phase: 'failed', version: '9.9.9', error: { kind: 'network', message: 'x' } }), 'Try again', (c) => /GitHub/.test(c.text)],
+        ]) {
+            const card = await cardOf(PHONE, '/settings', st);
+            check(name, card.buttons.join() === button && (and?.(card) ?? true), JSON.stringify(card));
+        }
+        const none = [];
+        for (const [width, url, st] of [[PHONE, '/settings', { ...status({}), available: false }], [PHONE, '/settings', status({}, { controls: false })],
+            [PHONE, '/settings', status({}, { offered: false })], [PHONE, '/settings#library', status({})], [PC, '/settings', status({})]]) none.push(await cardOf(width, url, st));
         check('no card with no update, on a device that may not press it, where the Updates row stands, or on a PC (its header has the button)',
             none.every(c => !c.card), none.map(c => c.card).join());
     }

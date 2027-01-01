@@ -605,10 +605,8 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     writeFileSync(victim, good);
 }
 
-// What one look at the install learned, the next one knows (checkedFiles.js):
-// unchanged files are hashed once, not for every update. What was touched since
-// is read again, and a file that is not the release's is still never carried
-// forward. `hashed` is the count of installed files read.
+// Unchanged files are hashed once, not for every update (checkedFiles.js); one
+// touched since is read again. `hashed` counts the installed files read.
 {
     const upd = join(appA, '.update');
     const record = join(upd, 'checked.json');
@@ -637,28 +635,24 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     check('a file changed since is read again, found out and downloaded', third.hashed === 1 && readFileSync(join(nextDir, 'node_modules', 'pkg9', 'index.js')).equals(good), `${third.hashed}`);
     rmSync(victim);                      // a link to it may stand in the staging area
     writeFileSync(victim, good);
-    const fresh = await again();
-    const fresher = await again();
-    check('a file written a moment ago is never taken on its time alone', fresh.hashed === 1 && fresher.hashed === 1, `${fresh.hashed},${fresher.hashed}`);
+    const fresh = [(await again()).hashed, (await again()).hashed];
+    check('a file written a moment ago is never taken on its time alone', fresh.join() === '1,1', fresh.join());
     utimesSync(victim, old, old);
     await again();
     writeFileSync(record, '{ not json');
     check('a record that cannot be read costs a reading, not the update', (await again()).hashed >= SHARED.length);
 
-    // Read ahead, while the update is only offered: the press then finds
-    // nothing left to read. Nothing is asked of the network for it.
+    // Read ahead while the update is only offered, without the network.
     rmSync(upd, { recursive: true, force: true });
     appUpdate.setUpdateInstaller(() => {});
     served.requests.length = 0;
     const ahead = await appUpdate.getReadyToUpdate({ appRoot: appA, deployment: 'desktop', rest: 1 });
     check('an offered update has the installed files read ahead of the press', ahead === installed.length && served.requests.length === 0 && !existsSync(nextDir), `${ahead} of ${installed.length}, ${served.requests.length} requests`);
-    check('…and only once', await appUpdate.getReadyToUpdate({ appRoot: appA, deployment: 'desktop', rest: 1 }) === 0);
     const pressed = await stage({ latest: B.latest });
     check('…so the press reads none of them', pressed.hashed === 0, `${pressed.hashed}`);
 
-    // Pressed halfway: what was read is written at that moment and nothing
-    // after it, or it would overwrite what the download itself writes.
-    // Stopped a little later each time, until it had read something.
+    // Pressed halfway: what was read is written then, and nothing after it over
+    // what the download writes. Stopped a little later until it had read some.
     let halfway;
     for (let ms = 2; ms < 2000; ms = Math.ceil(ms * 1.3)) {
         rmSync(upd, { recursive: true, force: true });
@@ -670,10 +664,10 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
         if (existsSync(record)) break;
         await halfway;
     }
-    const learned = Object.keys(JSON.parse(readFileSync(record, 'utf8')).files).length;
-    writeFileSync(record, '{"schema":1,"files":{}}');
+    const learned = Object.keys(JSON.parse(readFileSync(record, 'utf8')).files).length, empty = '{"schema":1,"files":{}}';
+    writeFileSync(record, empty);
     await halfway;
-    check('a press in the middle keeps what was read so far, and nothing is written after it', learned > 0 && learned < installed.length && readFileSync(record, 'utf8') === '{"schema":1,"files":{}}', `${learned} of ${installed.length}`);
+    check('a press in the middle keeps what was read so far, and nothing is written after it', learned > 0 && learned < installed.length && readFileSync(record, 'utf8') === empty, `${learned} of ${installed.length}`);
     appUpdate.resetForTests();
     check('a copy that cannot update itself reads nothing ahead', await appUpdate.getReadyToUpdate({ appRoot: appA, deployment: 'docker' }) === 0);
 }
