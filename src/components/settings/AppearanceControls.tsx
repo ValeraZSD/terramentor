@@ -1,4 +1,4 @@
-import { Check, Moon, Sun } from 'lucide-react';
+import { Check, Globe, Moon, Sun } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useStore, type Theme } from '../../store';
@@ -59,14 +59,17 @@ function themePreview(mode: Theme, tint: string) {
  *  "Match your system" is a switch under the pair, not a third card (iOS draws
  *  it the same way): a card is a picture of a mode, and "whichever the system
  *  says" has no picture. With it on, the card lit is the mode in use now;
- *  pressing a card picks that mode and turns the switch off. */
-export function ThemeCards() {
+ *  pressing a card picks that mode and turns the switch off. The welcome leaves
+ *  the switch to Settings (`cardsOnly`): a new library follows the system
+ *  already, and a card is the one answer to ask for there. */
+export function ThemeCards({ cardsOnly = false }: { cardsOnly?: boolean }) {
     const { t: tr } = useTranslation();
     const theme = useStore(s => s.theme);
     const themeChoice = useStore(s => s.themeChoice);
     const themeTint = useStore(s => s.themeTint);
     const setTheme = useStore(s => s.setTheme);
     const following = themeChoice === 'system';
+    const follow = (on: boolean) => void setTheme(on ? 'system' : theme);
     return (
         <div className="space-y-3">
             {/* Side by side while each picture has room for its words; with
@@ -125,14 +128,12 @@ export function ThemeCards() {
                     );
                 })}
             </div>
-            <div className="flex items-center justify-between gap-3">
-                <span aria-hidden="true" className="text-body font-medium text-strong">{tr("Match your system")}</span>
-                <Switch
-                    checked={following}
-                    onChange={on => void setTheme(on ? 'system' : theme)}
-                    label={tr("Match your system")}
-                />
-            </div>
+            {!cardsOnly && (
+                <div className="flex items-center justify-between gap-3">
+                    <span aria-hidden="true" className="text-body font-medium text-strong">{tr("Match your system")}</span>
+                    <Switch checked={following} onChange={follow} label={tr("Match your system")} />
+                </div>
+            )}
         </div>
     );
 }
@@ -161,6 +162,27 @@ export function LanguageRow({ id = 'ui-language' }: { id?: string }) {
                 {LANGUAGES.map(l => <option key={l.code} value={l.code}>{languageLabel(l.code, shown)}</option>)}
             </Select>
         </div>
+    );
+}
+
+/** The same choice in the corner of the welcome: a globe and the language on
+ *  screen. It opens in the computer's own language, so most readers never need
+ *  it, and "Automatic" is left to Settings. */
+export function LanguageCorner() {
+    const { t: tr, i18n } = useTranslation();
+    const chosen = useStore(s => s.uiLanguage);
+    const setUiLanguage = useStore(s => s.setUiLanguage);
+    return (
+        <Select
+            asButton
+            size="sm"
+            icon={<Globe className="w-4 h-4 shrink-0" aria-hidden="true" />}
+            value={resolveLanguagePreference(chosen)}
+            onChange={v => void setUiLanguage(v)}
+            aria-label={tr("Language")}
+        >
+            {LANGUAGES.map(l => <option key={l.code} value={l.code}>{languageLabel(l.code, i18n.language)}</option>)}
+        </Select>
     );
 }
 

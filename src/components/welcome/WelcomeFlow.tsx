@@ -13,12 +13,12 @@ import { useSyncState } from '../../hooks/useSyncState';
 import { countOpening } from '../../hooks/useInstallCount';
 import { PROFILE_MAX, saveAboutYou } from '../../utils/aboutYou';
 import { BrandLockup } from '../BrandLogo';
-import Checkbox from '../Checkbox';
+import SwitchLine from '../ui/SwitchLine';
 import { CountQuestion, WelcomeCountLine } from '../InstallCount';
 import { Button } from '../ui/Button';
 import { ON_ITS_OWN } from '../ui/ActionLine';
 import { Field, TextArea } from '../ui/Field';
-import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
+import { LanguageCorner, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
 import StepBar, { BACK_CORNER, useSaidInView } from './StepBar';
 import SignInStep from './SignInStep';
@@ -256,17 +256,20 @@ export default function WelcomeFlow() {
                     {/* min-h: the later steps have no "Set up later" (their own
                         "Skip for now" is that), and the row must not shrink
                         and pull the card up when it goes. */}
-                    <span className="ms-auto flex items-center gap-3 min-h-8 touch:min-h-11 larger-ui:min-h-11">
+                    <span className="ms-auto flex flex-wrap items-center justify-end gap-x-3 sm:gap-x-4 min-h-8 touch:min-h-11 larger-ui:min-h-11">
                         {/* Two numerals and a slash: how far through, with
                             nothing for a translator to get wrong. Not drawn
                             before the server says whether there is a model step. */}
                         {asked && step !== SIGN_IN_STEP && (
-                            <span role="img" className="shrink-0 whitespace-nowrap text-sm tabular-nums text-muted" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: fixed ? 2 : 3 })}>
+                            <span role="img" className="shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-muted" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: fixed ? 2 : 3 })}>
                                 <span dir="ltr">{step + 1} / {fixed ? 2 : 3}</span>
                             </span>
                         )}
+                        {step === 0 && <LanguageCorner />}
+                        {/* Pulled in by its own padding at both ends, so the space
+                            seen on the two sides of the language is the same. */}
                         {step === 0 && (
-                            <Button size="sm" variant="quiet" className="-me-2.5" onClick={() => void setUpLater()} busy={waiting}>
+                            <Button size="sm" variant="quiet" className="-mx-2.5" onClick={() => void setUpLater()} busy={waiting}>
                                 {t("Set up later")}
                             </Button>
                         )}
@@ -275,7 +278,7 @@ export default function WelcomeFlow() {
 
                 <section className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm p-5 sm:p-8">
                     {step === 0 && (
-                        <div className="space-y-6">
+                        <div className="space-y-7">
                             <div>
                                 <h1 ref={title} tabIndex={-1} className="outline-none text-2xl font-semibold text-strong">{t("Welcome to Terramentor")}</h1>
                                 <p className="mt-1 text-sm font-medium text-accent-fg">{t("AI gets better, so do you.")}</p>
@@ -283,37 +286,29 @@ export default function WelcomeFlow() {
                                     {t("Tell it what you want to learn. An AI model drafts the course and writes every lesson, diagram and question; the app plans it against your deadline, checks what you have really learned, and makes sure you remember it.")}
                                 </p>
                             </div>
-                            <Field label={t("Language")}>
-                                {/* `fit` sizes the select to its options, but its
-                                    wrapper is a block: in a stacked field it spans
-                                    the row and the chevron lands at the far edge. */}
-                                {id => <div className="w-fit max-w-full"><LanguageRow id={id} /></div>}
-                            </Field>
                             <div>
                                 <p className="text-sm font-medium text-slate-900 dark:text-white mb-2">{t("Theme")}</p>
-                                <ThemeCards />
+                                <ThemeCards cardsOnly />
                             </div>
-                            {/* Desktop only, and off until ticked: an app that
+                            {/* Desktop only, and off until switched on: an app that
                                 starts with the computer is a choice the learner
                                 makes, never one made for them. Asked here because
                                 the Settings switch is three levels deep, and
                                 someone who studies from a phone needs the app
                                 running before they ever think to look. Written
-                                when ticked, as everything on these steps is. */}
+                                when switched, as everything on these steps is. */}
                             {login.available && (
                                 <div>
-                                    <label className="flex items-start gap-3 cursor-pointer">
-                                        <Checkbox checked={login.on} disabled={login.busy} onChange={next => void setStartAtLogin(next)} className="mt-0.5" />
-                                        <span className="text-slate-800 dark:text-slate-100">
-                                            {t("Start when I sign in")}
-                                            <span className="block text-sm text-slate-500 dark:text-slate-400">
-                                                {login.trayHosted
-                                                    ? t("Starts quietly in the background when you sign in to this computer, so your phone can reach it any time.")
-                                                    : t("Opens the app when you sign in to this computer.")}
-                                            </span>
-                                        </span>
-                                    </label>
-                                    {loginError && <p ref={loginSaid} role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{t("Could not change the setting")}</p>}
+                                    <SwitchLine
+                                        checked={login.on}
+                                        disabled={login.busy}
+                                        onChange={next => void setStartAtLogin(next)}
+                                        label={t("Start when I sign in")}
+                                        hint={login.trayHosted
+                                            ? t("Starts quietly in the background when you sign in to this computer, so your phone can reach it any time.")
+                                            : t("Opens the app when you sign in to this computer.")}
+                                    />
+                                    {loginError && <p ref={loginSaid} role="alert" className="ms-14 mt-2 text-sm text-red-600 dark:text-red-400">{t("Could not change the setting")}</p>}
                                 </div>
                             )}
                             <p className="text-sm text-slate-500 dark:text-slate-400">{canSignIn ? t("New here? You need no account: your courses are kept on this computer. Everything here can be changed later in Settings.") : t("Everything here can be changed later in Settings.")}</p>
