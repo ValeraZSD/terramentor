@@ -635,9 +635,12 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     check('a file changed since is read again, found out and downloaded', third.hashed === 1 && readFileSync(join(nextDir, 'node_modules', 'pkg9', 'index.js')).equals(good), `${third.hashed}`);
     rmSync(victim);                      // a link to it may stand in the staging area
     writeFileSync(victim, good);
-    const tomorrow = Date.now() / 1000 + 86_400;   // no machine is slow enough to reach it
-    utimesSync(victim, tomorrow, tomorrow);
+    // The clock the look is timed by stands still, at the file's own time.
+    const clock = Date.now, written = clock();
+    Date.now = () => written;
+    utimesSync(victim, written / 1000, written / 1000);
     const fresh = [(await again()).hashed, (await again()).hashed];
+    Date.now = clock;
     check('a file written a moment ago is never taken on its time alone', fresh.join() === '1,1', fresh.join());
     // Counted from the look at it, not from the end of a long read.
     const { openCheckedFiles } = await import('../server/checkedFiles.js');
@@ -923,6 +926,18 @@ check('cut midway: the retry resumes where it stopped', resumed.mode === 'full' 
     const half = await stage({ latest: B.latest, chunkBytes: 1024, fetchImpl: thenRefusing, onProgress: (p) => seen.push(p) });
     const at = seen.findIndex((p) => p.mode === 'full'), stood = seen[at - 1]?.progress;
     check('ranges refused halfway: the whole zip carries the bar on, never back', half.mode === 'full' && reads > 0 && stood > 0 && seen.slice(at).every((p, i) => p.progress >= (seen[at + i - 1]?.progress ?? 0)) && seen.at(-1).progress > 0.999, JSON.stringify([half.mode, reads, stood, seen[at], seen.at(-1)]));
+
+    // The other read ends late, so the reuse beside it, cut off by the refusal,
+    // ends first: what counts is still the refusal, not the cut.
+    rmSync(join(appA, '.update'), { recursive: true, force: true });
+    let working = false, late = 0;
+    const oneRefused = async (url, init) => {
+        if (!working || !init?.headers?.Range) return fetch(url, init);
+        if (late++) await new Promise((r) => setTimeout(r, 300));
+        return new Response('', { status: 416 });
+    };
+    const whole = await stage({ latest: B.latest, fetchImpl: oneRefused, onProgress: () => { working = true; } }).catch((e) => ({ mode: e.name }));
+    check('…also when the reuse of files ends before the last read does', whole.mode === 'full' && late > 1, JSON.stringify([whole.mode, late]));
 }
 
 // Large reads go in pieces, each its own request (a changed runtime is ~80 MB

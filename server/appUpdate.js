@@ -604,16 +604,17 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
     // Two jobs side by side: keeping what the install has (the disk) and
     // downloading what it has not (the network). Either one failing ends the
     // other, and this step ends only when both have: a file still being linked
-    // or written into the staging folder after it would race a second try.
+    // or written into the staging folder after it would race a second try. What
+    // failed first is the reason it is halted with, so the job that is cut off
+    // reports that too, whichever of the two ends first.
     const halt = new AbortController();
     const running = AbortSignal.any([signal, halt.signal]);
-    let failure = null;
-    const orHalt = (work) => work.catch((e) => { failure ??= { error: e }; halt.abort(); });
+    const orHalt = (work) => work.catch((e) => halt.abort(e));
     const folders = new Set();
     const damaged = [];
     let hashed = 0, missed = 0;
     await Promise.all([orHalt(keep(plan.reuse)), orHalt(bring(plan.fetch))]);
-    if (failure) throw failure.error;
+    halt.signal.throwIfAborted();
     // An installed file that is not what its list says is not carried into the
     // next version: it is downloaded like a changed one.
     await bring(damaged);
@@ -692,7 +693,7 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
             }
             if (broken) return;   // another one's write failed meanwhile: write nothing more
             if (made && made.length === f.size && core.sha256(made) === f.sha256) {
-                try { put(nextDir, f.path, made, f.exec); } catch (error) { broken ??= { error }; halt.abort(); }
+                try { put(nextDir, f.path, made, f.exec); } catch (error) { broken ??= { error }; halt.abort(error); }
             } else toDownload.push(e);
         });
         for (const e of todo) {
@@ -734,7 +735,7 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
                     put(nextDir, e.file.path, bytes, e.file.exec);
                     landed(e.file.path);
                 }
-            } catch (e) { stop ??= { error: e }; halt.abort(); return false; }
+            } catch (e) { stop ??= { error: e }; halt.abort(e); return false; }
         });
         if (stop) throw stop.error;
     }
