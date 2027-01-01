@@ -54,7 +54,9 @@ export default function OtherDevices({ active }: { active: boolean }) {
     const [asking, setAsking] = useState(false);
     const [refused, setRefused] = useState<string | null>(null);
     const phoneRow = useRef<HTMLDivElement>(null);
-    const closePhone = () => { setAsking(false); setOffer(null); setPassword(''); setRefused(null); };
+    // Counts the closes: an answer that arrives after one belongs to a form that is gone.
+    const closes = useRef(0);
+    const closePhone = () => { closes.current++; setAsking(false); setOffer(null); setPassword(''); setRefused(null); };
     // Set or removed meanwhile (the card below, another tab): what was typed was for the other state.
     useEffect(() => { setAsking(false); setPassword(''); setRefused(null); }, [authEnabled]);
     // What the press opened took the button's place: closed again, focus goes
@@ -123,8 +125,9 @@ export default function OtherDevices({ active }: { active: boolean }) {
     const showCode = async () => {
         setBusy(true);
         setRefused(null);
-        try { const o = await api.pairDevice(authEnabled ? password : undefined); setOffer(o); setAsking(false); if (o.url) setPassword(''); }
-        catch (e: any) { setRefused(failureText(e, t("Could not make a code."))); }
+        const at = closes.current;
+        try { const o = await api.pairDevice(authEnabled ? password : undefined); if (at !== closes.current) return; setOffer(o); setAsking(false); if (o.url) setPassword(''); }
+        catch (e: any) { if (at === closes.current) setRefused(failureText(e, t("Could not make a code."))); }
         finally { setBusy(false); }
     };
 
