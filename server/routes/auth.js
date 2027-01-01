@@ -11,7 +11,7 @@ import {
     addDevice, claimPairingOffer, connectionOwnerReadable, deviceName, removeDevicesExcept, tailscaleLoginOf, tailscaleOwner, tailscaleTrustOn,
 } from '../devices.js';
 import { refusedSettings } from '../extension.js';
-import { confirmFor, confirmationGeneration,forgetConfirmationOf, forgetConfirmations } from '../reauth.js';
+import { confirmFor, confirmationGeneration, forgetConfirmationOf, forgetConfirmations } from '../reauth.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { k, keyed } from '../clientError.js';
