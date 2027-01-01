@@ -21,7 +21,7 @@
 //   3. Every hook, through the app: the request guard runs first, the sign-in
 //      hook decides a request and adds its fields to the 401 and the status,
 //      a refused setting is not written (and a refused provider makes the
-//      model status say the model is fixed), the update controls go away, trust
+//      model status say the model is fixed), the update controls and their row go away, trust
 //      proxy follows it, a given setup code is checked and never printed, the
 //      model chain and the model fetch are wrapped, a sign-in hook's odd answer
 //      fails the request, and a final refusal keeps its own sentence, is sent
@@ -544,6 +544,12 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
 
     const updates = await call('/api/updates');
     ok('serverControls false: the update panel offers no controls, even on this machine', updates.status === 200 && updates.json?.controls === false, JSON.stringify(updates.json?.controls));
+    ok('...and says they are not offered, so Settings leaves the row out', updates.json?.offered === false, JSON.stringify(updates.json?.offered));
+    const { searchSettings } = await import('../server/settingsSearch.js');
+    const foundUpdates = searchSettings('updates', { lang: 'en' }).map((r) => r.id);
+    const readLibrary = readSettings('library').context;
+    ok('...and neither the settings search nor the assistant offers it, while the version stays', !foundUpdates.includes('updates')
+        && !/update_channel|settings:updates/.test(readLibrary) && /version/i.test(readLibrary), JSON.stringify({ foundUpdates, readLibrary: readLibrary.slice(0, 400) }));
 
     const logged = [];
     const log = console.log;

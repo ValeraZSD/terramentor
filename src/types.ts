@@ -3237,6 +3237,10 @@ export interface UpdateStatus {
     /** False for a device in without the password: it reads the panel and
      *  presses nothing on it. Absent means it may. */
     controls?: boolean;
+    /** False where whoever runs the server updates it, so no device ever can
+     *  (server/extension.js `serverControls`): Settings leaves the row out.
+     *  Absent means it is offered. */
+    offered?: boolean;
     /** Installing on this copy (server/appUpdate.js). Absent from a server
      *  older than one-click updates. */
     install?: UpdateInstall;

@@ -44,7 +44,9 @@
 //                             computer neither writes nor removes it here, and
 //                             it goes down to none (`settingTravels`).
 //   serverControls            false: the update and desktop controls are not
-//                             offered (GET /api/updates `controls`). It hides
+//                             offered (GET /api/updates `offered` and
+//                             `controls`), and Settings, its search and the
+//                             assistant leave the Updates row out. It hides
 //                             them only; refusing their writes is the
 //                             module's `requestGuard`.
 //   modelChain(chain, job, operation)  the connections a model call tries, in
@@ -182,15 +184,23 @@ export function modelFixed() {
     return settingRefused('ai_provider');
 }
 
+/** Whether the update and desktop controls are offered here at all (`serverControls`). */
+export function serverControlsOffered() {
+    return loaded.serverControls !== false;
+}
+
 /**
  * Whether this deployment refuses a write to the settings row `key`, for a
- * screen that would offer it. A hook that throws counts as "not refused", as
- * for `modelFixed`.
+ * screen that would offer it. The update and desktop rows count as refused
+ * where `serverControls` takes their controls away. A hook that throws counts
+ * as "not refused", as for `modelFixed`.
  * @param {string} key
  */
 export function settingRefused(key) {
     try {
-        return !!loaded.settingRefusal?.(settingSpec(key), key);
+        const spec = settingSpec(key);
+        if (spec?.sensitivity === 'desktop' && !serverControlsOffered()) return true;
+        return !!loaded.settingRefusal?.(spec, key);
     } catch (err) {
         console.error('[extension] settingRefusal threw:', err?.message || err);
         return false;
