@@ -6,6 +6,7 @@ import { LANGUAGES, k, languageLabel, resolveLanguagePreference } from '../../i1
 import { themeRamp } from '../../utils/themeRamp';
 import { Select } from '../ui/Field';
 import Switch from '../ui/Switch';
+import SwitchLine from '../ui/SwitchLine';
 
 // Shared by Settings → General and the welcome screen (components/welcome/),
 // which asks the same two questions of a new learner.
@@ -59,16 +60,18 @@ function themePreview(mode: Theme, tint: string) {
  *  "Match your system" is a switch under the pair, not a third card (iOS draws
  *  it the same way): a card is a picture of a mode, and "whichever the system
  *  says" has no picture. With it on, the card lit is the mode in use now;
- *  pressing a card picks that mode and turns the switch off. */
-export function ThemeCards() {
+ *  pressing a card picks that mode and turns the switch off. `switchFirst`
+ *  puts it beside its name, on the welcome's card (`SwitchLine` says why). */
+export function ThemeCards({ switchFirst = false }: { switchFirst?: boolean }) {
     const { t: tr } = useTranslation();
     const theme = useStore(s => s.theme);
     const themeChoice = useStore(s => s.themeChoice);
     const themeTint = useStore(s => s.themeTint);
     const setTheme = useStore(s => s.setTheme);
     const following = themeChoice === 'system';
+    const follow = (on: boolean) => void setTheme(on ? 'system' : theme);
     return (
-        <div className="space-y-3">
+        <div className={switchFirst ? 'space-y-5' : 'space-y-4'}>
             {/* Side by side while each picture has room for its words; with
                 large text on a phone, one above the other. */}
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-3">
@@ -125,14 +128,14 @@ export function ThemeCards() {
                     );
                 })}
             </div>
-            <div className="flex items-center justify-between gap-3">
-                <span aria-hidden="true" className="text-body font-medium text-strong">{tr("Match your system")}</span>
-                <Switch
-                    checked={following}
-                    onChange={on => void setTheme(on ? 'system' : theme)}
-                    label={tr("Match your system")}
-                />
-            </div>
+            {switchFirst
+                ? <SwitchLine checked={following} onChange={follow} label={tr("Match your system")} />
+                : (
+                    <div className="flex items-center justify-between gap-3">
+                        <span aria-hidden="true" className="text-body font-medium text-strong">{tr("Match your system")}</span>
+                        <Switch checked={following} onChange={follow} label={tr("Match your system")} />
+                    </div>
+                )}
         </div>
     );
 }
