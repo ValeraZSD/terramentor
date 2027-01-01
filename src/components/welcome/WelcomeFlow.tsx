@@ -256,18 +256,20 @@ export default function WelcomeFlow() {
                     {/* min-h: the later steps have no "Set up later" (their own
                         "Skip for now" is that), and the row must not shrink
                         and pull the card up when it goes. */}
-                    <span className="ms-auto flex flex-wrap items-center justify-end gap-x-1 sm:gap-x-3 min-h-8 touch:min-h-11 larger-ui:min-h-11">
+                    <span className="ms-auto flex flex-wrap items-center justify-end gap-x-3 sm:gap-x-4 min-h-8 touch:min-h-11 larger-ui:min-h-11">
                         {/* Two numerals and a slash: how far through, with
                             nothing for a translator to get wrong. Not drawn
                             before the server says whether there is a model step. */}
                         {asked && step !== SIGN_IN_STEP && (
-                            <span role="img" className="shrink-0 whitespace-nowrap text-sm tabular-nums text-muted" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: fixed ? 2 : 3 })}>
+                            <span role="img" className="shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-muted" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: fixed ? 2 : 3 })}>
                                 <span dir="ltr">{step + 1} / {fixed ? 2 : 3}</span>
                             </span>
                         )}
                         {step === 0 && <LanguageCorner />}
+                        {/* Pulled in by its own padding at both ends, so the space
+                            seen on the two sides of the language is the same. */}
                         {step === 0 && (
-                            <Button size="sm" variant="quiet" className="-me-2.5" onClick={() => void setUpLater()} busy={waiting}>
+                            <Button size="sm" variant="quiet" className="-mx-2.5" onClick={() => void setUpLater()} busy={waiting}>
                                 {t("Set up later")}
                             </Button>
                         )}

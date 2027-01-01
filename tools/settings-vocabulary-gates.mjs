@@ -36,8 +36,7 @@ const blindComments = (src) => src
 // The rule: a handler that sets the state the switch SHOWS (`checked={x…}` →
 // `setX`) before its write sets that same state again on the failure path (a
 // `catch` or `finally` block, or a `.catch(` callback); `src/utils/switchSaver.ts`
-// does both for you. Every `<Switch>` and `<SwitchLine>` (a switch with its name,
-// which hands its handler straight on) in the interface is judged, and one
+// does both for you. Every `<Switch>` and `<SwitchLine>` is judged, and one
 // whose handler cannot be found is a finding, not a pass.
 /** The bracketed span that starts at `open` (an index of `{` or `(`), counted. */
 const spanAt = (src, open) => {
@@ -109,8 +108,7 @@ function switchRevertsOnFailure(raw, file) {
 
 for (const file of globSync('src/**/*.tsx', { cwd: ROOT }).map((f) => f.replace(/\\/g, '/')).sort()) {
     const src = readFileSync(path.join(ROOT, file), 'utf8');
-    if (!/<Switch(?:Line)?\b/.test(src)) continue;
-    if (file === 'src/components/ui/SwitchLine.tsx') continue; // judged where it is used
+    if (!/<Switch(?:Line)?\b/.test(src) || file.endsWith('/SwitchLine.tsx')) continue; // that one is judged where it is used
     checked++;
     switchRevertsOnFailure(src, file);
 }
@@ -135,18 +133,9 @@ const PRE_FIX = [
     {
         why: 'an inline handler that moves the switch and never puts it back (shape)',
         file: 'src/components/settings/ThisComputerSection.tsx',
-        src: `<Switch checked={keepRunning} label="Keep the server running" onChange={async next => {
+        src: `<SwitchLine checked={keepRunning} label="Keep the server running" onChange={async next => {
             setKeepRunning(next);
             try { await desktopApi.keepRunning(next); }
-            catch { addToast('error', tr("Could not change the setting")); }
-        }} />`,
-    },
-    {
-        why: 'a switch with its name that moves and never goes back (shape)',
-        file: 'src/components/welcome/WelcomeFlow.tsx',
-        src: `<SwitchLine checked={startAtLogin} label="Start when I sign in" onChange={async next => {
-            setStartAtLogin(next);
-            try { await desktopApi.startAtLogin(next); }
             catch { addToast('error', tr("Could not change the setting")); }
         }} />`,
     },

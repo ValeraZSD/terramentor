@@ -174,7 +174,7 @@ export function LanguageCorner() {
     const setUiLanguage = useStore(s => s.setUiLanguage);
     return (
         <Select
-            quiet
+            asButton
             size="sm"
             icon={<Globe className="w-4 h-4 shrink-0" aria-hidden="true" />}
             value={resolveLanguagePreference(chosen)}

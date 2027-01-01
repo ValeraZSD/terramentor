@@ -187,7 +187,7 @@ the welcome's arrow strip (a taller one hides more text; a swipe does the same).
 | `SettingGroup` + `SettingRow` | a row with a control on the right (switch, select, stepper); one that does not fit goes under its name and fills the line, a switch stays at the end | a row that opens a page |
 | `Switch`, `Radio`, `SegmentedControl`, `Select`, `Stepper`, `Slider` | on/off, one of a few, one of many, a number, a range | inventing a toggle from a button |
 | `SwitchLine` | a switch right beside its name, on a card of a few choices (the welcome) | a list of settings (`SettingRow`) |
-| `Select quiet` | a choice in a page's corner, no box, as wide as what it shows (the welcome's language) | a form or a settings row |
+| `Select asButton` | a choice in a page's corner, a button as wide as what it shows (the welcome's language) | a form or a settings row |
 | `Field`, `TextInput`, `TextArea`, `PasswordInput` | text entry; every key or password is `PasswordInput` | |
 | `ActionLine` | buttons on a line of their own: they fill and share a narrow line, and keep their own width from 30rem, at the start or (`end`) the end. A button that stops short of its column fails `tools/axe-gates.mjs` | a dialog's foot (`DialogFooter`) |
 | `ColorField` | every colour choice | |

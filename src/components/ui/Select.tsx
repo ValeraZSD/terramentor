@@ -162,10 +162,10 @@ interface SelectProps {
     /** A long choice takes a second line in the closed box instead of being cut:
      *  for names that differ only at their end ("… 2025", "… 2026"). */
     wrap?: boolean;
-    /** No box: a button as wide as the choice it shows, for one that stands in a
-     *  page's corner rather than in a form (the welcome's language). */
-    quiet?: boolean;
-    /** Before the words, in a `quiet` one: what kind of choice it is. */
+    /** A button as wide as the choice it shows, for one that stands in a page's
+     *  corner rather than in a form (the welcome's language). */
+    asButton?: boolean;
+    /** Before the words, in an `asButton` one: what kind of choice it is. */
     icon?: ReactNode;
     className?: string;
     id?: string;
@@ -180,7 +180,7 @@ interface SelectProps {
 }
 
 export function Select({
-    value, onChange, children, size = 'md', fit = false, wrap = false, quiet = false, icon, className, id, disabled, typingOpens = false, title,
+    value, onChange, children, size = 'md', fit = false, wrap = false, asButton = false, icon, className, id, disabled, typingOpens = false, title,
     'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy,
 }: SelectProps) {
     const options = readOptions(children);
@@ -310,15 +310,15 @@ export function Select({
                     // label plus the tick's gutter), so the open list's edges
                     // line up with the box's instead of overhanging a few px.
                     'relative inline-flex items-center text-start cursor-pointer',
-                    quiet
-                        ? cx(CONTROL_BASE, CONTROL_SIZE[size], CONTROL_VARIANT.quiet, 'max-w-full')
+                    asButton
+                        ? cx(CONTROL_BASE, CONTROL_SIZE[size], CONTROL_VARIANT.neutral, 'max-w-full bg-surface')
                         : cx(fit ? 'w-auto max-w-full pe-12' : 'w-full pe-9', FIELD_BASE, FIELD_SIZE[size]),
                     wrap && '!h-auto min-h-10 py-2',
-                    open && (quiet ? 'bg-fill' : 'border-accent'),
+                    open && 'border-accent',
                     className,
                 )}
             >
-                {quiet && icon}
+                {asButton && icon}
                 {fit ? (
                     <span className="grid min-w-0">
                         {options.map((o, i) => (
@@ -336,7 +336,7 @@ export function Select({
                 )}
                 <ChevronDown
                     className={cx(
-                        quiet ? 'w-3.5 h-3.5 shrink-0' : 'absolute end-3 top-1/2 -translate-y-1/2 w-4 h-4',
+                        asButton ? 'w-3.5 h-3.5 shrink-0' : 'absolute end-3 top-1/2 -translate-y-1/2 w-4 h-4',
                         'text-muted pointer-events-none transition-transform',
                         open && 'rotate-180',
                     )}
