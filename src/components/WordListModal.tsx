@@ -12,6 +12,7 @@ import { wearLook } from '../utils/lateLook';
 import { languageName, useLanguages } from './ProjectFormFields';
 import { api } from '../api';
 import { useStore } from '../store';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { isAIUsable } from '../utils/aiStatus';
 import { failureText } from '../utils/failureText';
 import { holdReload } from '../utils/freshness';
@@ -45,6 +46,8 @@ const PROBLEM_ROWS = 5;
  */
 export default function WordListModal() {
     const { t } = useTranslation();
+    const navigate = useAppNavigate();
+    const openAiSettings = () => navigate('/settings#ai');
     const num = useNumberFormat();
     const open = useStore(s => s.wordListOpen);
     const close = useStore(s => s.closeWordList);
@@ -188,14 +191,15 @@ export default function WordListModal() {
             if (made.modelWork && made.waitingExample) {
                 after.push(t("Example sentences are being written and checked; they appear on the cards as they pass."));
             }
-            if (!made.modelWork && made.waitingTranslation) {
+            const noModel = !made.modelWork && !!made.waitingTranslation;
+            if (noModel) {
                 after.push(t("{{count}} words wait for an AI model. Connect one in Settings and they are added.", { count: made.waitingTranslation }));
             }
             if (made.skipped) after.push(t("{{count}} lines left out.", { count: made.skipped }));
             // Every card may still be on its way (a list of words alone): the
             // title then says the deck exists, the line under it what follows.
             addToast('success', made.cards ? t("Deck made with {{count}} cards", { count: made.cards }) : t("Deck made"),
-                after.join(' ') || undefined);
+                after.join(' ') || undefined, noModel ? { label: t("Set up AI"), run: openAiSettings } : undefined);
         } catch (err) {
             setBusy(false);
             setError(failureText(err, t("The deck could not be made. Your list is still here; try again.")));

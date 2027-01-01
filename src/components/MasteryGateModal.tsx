@@ -11,10 +11,13 @@ import { needsSettling, useDecimalMarks } from './answer/numberReading';
 import { isUnchecked, askedEntry } from './UncheckedKeyNote';
 import { gradeAnswer, needsComputer, notMarked, type GradedAnswer } from '../utils/grading';
 import { useStore } from '../store';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { aiRuntime, timeoutHint } from '../utils/aiHints';
 import { Explain } from './ui/Disclosure';
 import { aiFailure, failureText, plainReason } from '../utils/failureText';
+import { failureFix, settingsKey } from '../utils/failureCause';
 import { useTranslation } from 'react-i18next';
+import { k } from '../i18n';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useArrivalFocus } from '../hooks/useArrivalFocus';
@@ -84,6 +87,7 @@ export default function MasteryGateModal({
     onShowOnAtlas,
 }: MasteryGateModalProps) {
     const { t } = useTranslation();
+    const navigate = useAppNavigate();
     const num = useNumberFormat();
     const [questions, setQuestions] = useState<DrawnQuestion[]>([]);
     // How many questions the topic's bank holds, when it holds more than the
@@ -171,6 +175,8 @@ export default function MasteryGateModal({
     const [rawOutput, setRawOutput] = useState<string | null>(null);
     /** What the model or its server wrote, shown only under the closed details. */
     const [errorDetail, setErrorDetail] = useState<string | null>(null);
+    /** The button's words, where the error is put right in the AI settings. */
+    const [fixLabel, setFixLabel] = useState<string | null>(null);
     // The topic was already completed when the check opened: this is a
     // RETAKE. The score is evidence like any other, but the topic stays
     // completed either way, so nothing here may skip it or finish it again.
@@ -246,6 +252,7 @@ export default function MasteryGateModal({
         setLoading(true);
         setGenerating(true);
         setError(null);
+        setFixLabel(null);
         setSubmitError(null);
         setQuestions([]);
         setCurrentQ(0);
@@ -508,10 +515,13 @@ export default function MasteryGateModal({
                             const refused = aiFailure(reason);
                             if (refused) {
                                 setError(refused);
+                                const facts = { message: reason, noModel: /^no AI model is connected/i.test(reason.trim()) };
+                                if (failureFix(facts) === 'settings') setFixLabel(settingsKey(facts));
                             } else if (reason.includes('No JSON array') || reason.includes('not a JSON array')) {
                                 setError(t("The questions came back unreadable. Try again."));
                             } else if (reason.includes('Failed to generate')) {
                                 setError(t("The questions could not be written. Check in Settings → AI & Models that the model is connected."));
+                                setFixLabel(k("Open AI settings"));
                             } else if (reason.includes('context') || reason.includes('description')) {
                                 setError(t("This topic has nothing to ask about yet. Add a description or some material first."));
                             } else if (reason.includes('timeout') || reason.includes('timed out')) {
@@ -520,6 +530,7 @@ export default function MasteryGateModal({
                                 setError(t("Writing the questions was interrupted. Give it a moment and try again."));
                             } else if (reason.includes('fetch') || reason.includes('network') || reason.includes('connect') || reason.includes('listening')) {
                                 setError(t("The AI model could not be reached. Check in Settings → AI & Models that it is connected and running."));
+                                setFixLabel(k("Open AI settings"));
                             } else {
                                 setError(plainReason(reason) ?? t("The questions could not be written. Try again."));
                             }
@@ -1125,6 +1136,9 @@ export default function MasteryGateModal({
                                 ? <Info className="w-10 h-10 text-slate-500 dark:text-slate-400 mb-3" aria-hidden="true" />
                                 : <AlertTriangle className="w-10 h-10 text-amber-500 mb-3" />}
                             <p className="text-slate-600 dark:text-slate-300">{error}</p>
+                            {fixLabel && (
+                                <Button className="mt-4" onClick={() => { onClose(); navigate('/settings#ai'); }}>{t(fixLabel)}</Button>
+                            )}
 
                             {(rawOutput || (errorDetail && errorDetail !== error)) && (
                                 <Explain summary={t("Technical details")} className="mt-3 w-full text-start">

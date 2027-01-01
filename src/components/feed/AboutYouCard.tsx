@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { create } from 'zustand';
 import { api } from '../../api';
 import { useStore } from '../../store';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { isAIUsable } from '../../utils/aiStatus';
 import { PROFILE_MAX, saveAboutYou, useAboutYou } from '../../utils/aboutYou';
 import { Button, IconButton } from '../ui/Button';
@@ -34,6 +35,8 @@ const setSaving = (saving: boolean) => useDraft.setState({ saving });
  */
 export default function AboutYouCard() {
     const { t } = useTranslation();
+    const navigate = useAppNavigate();
+    const openProfile = () => navigate('/settings#learning/learner-profile');
     const addToast = useStore(s => s.addToast);
     const [show, setShow] = useState(false);
     const { text, saving, saves } = useDraft();
@@ -109,7 +112,8 @@ export default function AboutYouCard() {
             // Never cut and never reported saved: the words stay in the field,
             // and are still there after the trip to Settings the message asks for.
             if (await saveAboutYou(mine) === null) {
-                addToast('error', t("About you is full. Remove a line in Settings, Learning, then add this one."));
+                addToast('error', t("About you is full. Remove a line in Settings, Learning, then add this one."), undefined,
+                    { label: t("Open Settings"), run: openProfile });
                 setSaving(false);
                 return;
             }

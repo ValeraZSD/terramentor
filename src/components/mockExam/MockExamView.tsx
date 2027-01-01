@@ -4,6 +4,7 @@ import { ChevronRight, FileText, Plus, Timer, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import ActionLine from '../ui/ActionLine';
+import NoClockLink from './NoClockLink';
 import { Button, ButtonLink, IconButton } from '../ui/Button';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Select } from '../ui/Select';
@@ -228,7 +229,7 @@ function StartPanel({ data, onStarted, onChanged, onError }: {
                 <Row label={t("Exam clock")}>
                     <span className="text-sm tabular-nums text-slate-900 dark:text-white">
                         {timeScale === 'off'
-                            ? t("No clock: Time limits is Off in Settings")
+                            ? <NoClockLink />
                             : timeScale === '1' ? duration(seconds) : t("{{time}}, with your extra time", { time: duration(seconds) })}
                     </span>
                 </Row>

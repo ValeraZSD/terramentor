@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { useStore } from '../../store';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
 import type { DeckData } from '../../types';
 import { Button } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
@@ -21,7 +22,7 @@ let leftFocused: number | null = null;
  * cards not written yet and the ones that wait for a photo. Without this line a
  * typed word whose meaning never passed the check, or a cancelled run, would
  * be out of sight. Continue asks for all of it again; with no model connected
- * the button is greyed and the line says why. Where it stands (`place`): the
+ * the button goes to connect one instead, and the line says why. Where it stands (`place`): the
  * page's one section while there is no card, a line above the cards while some
  * words have none, and among the cards when only sentences are missing. A run
  * is said here too, except for sentences: the task dock shows that one. The
@@ -37,6 +38,7 @@ export default function WordListWaiting({ projectId, status, place, cards = 0, o
     onStarted: () => void;
 }) {
     const { t } = useTranslation();
+    const navigate = useAppNavigate();
     const addToast = useStore(s => s.addToast);
     const [busy, setBusy] = useState(false);
     const saidRef = useRef<HTMLParagraphElement>(null);
@@ -90,8 +92,9 @@ export default function WordListWaiting({ projectId, status, place, cards = 0, o
                     : t("{{fmt}} cards wait for an example sentence.", { count: status.sentences, fmt: fmt(status.sentences) })}
                 {!status.modelReady && <> {t("Connect an AI model in Settings to write them.")}</>}</>}
             </p>
-            {!status.running && <Button size={place === 'alone' ? 'md' : 'sm'} variant={place === 'alone' ? 'primary' : 'neutral'} busy={busy} disabled={!status.modelReady || busy} onClick={press}>
-                {failed ? t("Try again") : t("Continue")}
+            {!status.running && <Button size={place === 'alone' ? 'md' : 'sm'} variant={place === 'alone' ? 'primary' : 'neutral'} busy={busy} disabled={busy}
+                onClick={status.modelReady ? press : () => navigate('/settings#ai')}>
+                {!status.modelReady ? t("Set up AI") : failed ? t("Try again") : t("Continue")}
             </Button>}
         </div>
     );

@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
+import TextLink from '../ui/TextLink';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { Explain } from '../ui/Disclosure';
 import ReportItem, { ReportLink, ReportScope } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
@@ -62,6 +64,7 @@ type Phase = 'brief' | 'adjust' | 'grading' | 'result' | 'selfmark';
  */
 export default function PracticeCard({ card, done, onDone }: Props) {
     const { t } = useTranslation();
+    const navigate = useAppNavigate();
     const repairFeedVisual = useStore(s => s.repairFeedVisual);
     const keepUnread = useStore(s => s.keepUnread);
     // The exercise's time on screen, and its time to answer: up to the photo
@@ -483,7 +486,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
 
                 {visionAvailable === false && phase === 'brief' && (
                     <p className="mt-2 text-2xs text-slate-500 dark:text-slate-400">
-                        {t("No vision model is configured, so photos can't be marked automatically. Set one under Settings → AI & Models to turn this on.")}
+                        {t("No vision model is configured, so photos can't be marked automatically. Set one under Settings → AI & Models to turn this on.")}{' '}
+                        <TextLink name="ai-settings" onClick={() => navigate('/settings#ai')}>{t("Open AI settings")}</TextLink>
                     </p>
                 )}
 
