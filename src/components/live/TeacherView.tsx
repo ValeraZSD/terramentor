@@ -9,6 +9,7 @@ import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { phoneApp } from '../../phoneApp';
+import { refusedHere } from '../../refusedSettings';
 import { hasPageBehind } from '../../utils/appBack';
 import MarksLayer from './MarksLayer';
 import { useUsd } from './PastSessions';
@@ -83,7 +84,7 @@ function StartPanel({ live }: { live: Live }) {
     const reason = live.problem?.kind === 'server' ? live.problem.reason : undefined;
     const fix = reason === 'key' ? { label: t("Check the key in Settings"), to: '/settings#ai' }
         : reason === 'no-key' ? { label: t("Add a Gemini key"), to: '/settings#ai' }
-            : reason === 'labs-off' ? { label: t("Turn it on in Settings"), to: '/settings#ai/labs-screen-teacher' }
+            : reason === 'labs-off' && !refusedHere('labs_screen_teacher') ? { label: t("Turn it on in Settings"), to: '/settings#ai/labs-screen-teacher' }
                 : null;
     const starting = live.phase === 'starting';
     // Done leaves the way the header's arrow does.
@@ -98,6 +99,9 @@ function StartPanel({ live }: { live: Live }) {
     if (live.phase === 'unreached') {
         body = <p>{t("Terramentor could not be reached.")}</p>;
         actions = <Button variant="primary" onClick={() => void live.refresh()}>{t("Try again")}</Button>;
+    } else if (live.phase === 'off' && refusedHere('labs_screen_teacher')) {
+        body = <p>{t("The screen teacher isn't available here.")}</p>;
+        actions = <Button variant="primary" onClick={leave}>{t("Done")}</Button>;
     } else if (live.phase === 'off') {
         body = <p>{t("The screen teacher is a Labs feature and is turned off. Turn it on in Settings, under AI & Models.")}</p>;
         actions = <Button variant="primary" icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/settings#ai/labs-screen-teacher')}>{t("Turn it on in Settings")}</Button>;

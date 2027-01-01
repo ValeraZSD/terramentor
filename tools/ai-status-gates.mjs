@@ -65,10 +65,10 @@ process.env.AI_OLLAMA_URL = OLLAMA;
 
 // ── the client's status rule, bundled; i18n replaced by an English echo ────
 const stub = join(scratch, 'i18n-stub.js');
-writeFileSync(stub, "export default { t: (k, o) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : '')) };\n");
+writeFileSync(stub, "export const k = (s) => s;\nexport default { t: (k, o) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : '')) };\n");
 const outfile = join(scratch, 'aiStatus.mjs');
 await esbuild.build({
-    entryPoints: [join(repoRoot, 'src/utils/aiStatus.ts')],
+    stdin: { contents: ['utils/aiStatus', 'utils/failureCause', 'utils/report', 'refusedSettings'].map((m) => `export * from './src/${m}.ts';`).join('\n'), resolveDir: repoRoot },
     bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent',
     plugins: [{ name: 'stub-i18n', setup(build) { build.onResolve({ filter: /(^|\/)i18n$/ }, () => ({ path: stub })); } }],
 });
@@ -200,6 +200,19 @@ check('…and no connect buttons: it is connected, it is down', v.connect === fa
 {
     const held = shown({ ...s, available: false, paused: true, error: 'AI is paused for now.', messageKey: undefined });
     check('AI held back on purpose is "Paused" with a grey dot, in its own words, with nothing to repair', held.dot === 'offline' && held.dotLabel === 'Paused' && held.headline === 'AI is paused for now.' && held.detail === '' && !held.connect && !held.usable, JSON.stringify(held));
+}
+
+console.log('\n--- where the server sets the model ---');
+{
+    const broken = [{ message: 'x', httpStatus: 401 }, { message: 'Insufficient credits', httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' }, { message: 'x', httpStatus: 404 }, { message: 'No model selected' }];
+    const before = broken.map(S.failureFix);
+    S.setRefusedSettings(['ai_provider']);
+    const downs = [s, { ...s, connected: false }, { ...s, model: '' }].map(shown);
+    check('down, not connected or without a model: one sentence, nothing to connect, no server named', downs.every((d) => d.headline === "The AI can't be reached right now" && d.dot === 'error' && !d.connect && !/Settings|Local|ollama/i.test(d.headline + d.detail + d.tooltip)), JSON.stringify(downs));
+    check('…switched off is still the learner\'s switch, and a pause its own sentence', shown({ ...s, enabled: false }).dot === 'offline' && shown({ ...s, paused: true, error: 'AI is paused for now.', messageKey: undefined }).headline === 'AI is paused for now.');
+    check('no failure sends the learner to Settings or to pay, as each does elsewhere', JSON.stringify(before) === '["settings","credit","settings","settings"]' && broken.every((f) => S.failureFix(f) === 'again' && !S.addCreditUrl(f)) && S.failureFix({ message: 'x', noModel: true }) === 'wait', JSON.stringify([before, broken.map(S.failureFix)]));
+    check('a problem report leaves out the unused defaults', !('AI provider' in S.diagnostics({ version: null, aiProvider: 'ollama', aiModel: 'm' })));
+    S.setRefusedSettings(undefined);
 }
 
 console.log('\n--- every connection removed ---');

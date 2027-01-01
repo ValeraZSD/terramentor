@@ -64,6 +64,7 @@ import { feedRowRef, questionRef } from './utils/itemReports';
 import { mergeTaskList } from './utils/taskList';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
 import { normalizeDrillTimeScale, type DrillTimeScale } from './components/drills/parseDrill';
+import { setRefusedSettings } from './refusedSettings';
 import { loadedRunner } from './runner/load';
 import type { AnswerTiming } from './utils/answerClock';
 import type { ReviewRating } from './utils/srs';
@@ -2313,7 +2314,8 @@ export const useStore = create<AppState>((set, get) => ({
         }
         try {
             const status = await api.getAuthStatus();
-            const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, refused, ...extra } = status;
+            setRefusedSettings(refused);
             authUnknown = false;
             closeCourses(enabled && !authenticated);
             // A client extension or the phone app may take a signed-out page elsewhere (src/phoneSession.ts).
@@ -2353,7 +2355,8 @@ export const useStore = create<AppState>((set, get) => ({
     recheckAuth: async () => {
         try {
             const status = await api.getAuthStatus();
-            const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, refused, ...extra } = status;
+            setRefusedSettings(refused);
             authUnknown = false;
             closeCourses(enabled && !authenticated);
             // As in loadAuth: a signed-out page may be taken elsewhere.

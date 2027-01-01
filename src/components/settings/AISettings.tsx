@@ -25,6 +25,7 @@ import ModelJobsSection from './ModelJobsSection';
 import JobModelsSection from './JobModelsSection';
 import LabsPanel from './LabsPanel';
 import { phoneApp } from '../../phoneApp';
+import { refusedHere } from '../../refusedSettings';
 import { switchSaver } from '../../utils/switchSaver';
 import { failureText } from '../../utils/failureText';
 import { useEmbeddingStatus } from './useEmbeddingStatus';
@@ -588,7 +589,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         // most needs it. Folded, read once.
                         more={
                             <Explain summary={tr("Where your data goes")}>
-                        {tr("The model you connect here gets the text a lesson or a chat needs, including what you wrote in About you. A model on this computer keeps that text on it. Web searches send words from your topics and questions to search sites; you can turn them off. If you turn on sync, your library is also copied to the server you sync with.")}{' '}{tr("Talks with the tutor and the screen teacher go to Google through your Gemini key, even with a model on this machine. Both are off until you turn them on.")}
+                        {tr("The model you connect here gets the text a lesson or a chat needs, including what you wrote in About you. A model on this computer keeps that text on it. Web searches send words from your topics and questions to search sites; you can turn them off. If you turn on sync, your library is also copied to the server you sync with.")}{refusedHere('labs_talk') && refusedHere('labs_screen_teacher') ? null : <>{' '}{tr("Talks with the tutor and the screen teacher go to Google through your Gemini key, even with a model on this machine. Both are off until you turn them on.")}</>}
                             </Explain>
                         }
                     />

@@ -1,6 +1,7 @@
 import type { AITaskFailure, AITaskSummary, LessonWrite } from '../types';
 import { k } from '../i18n';
 import { phoneApp } from '../phoneApp';
+import { modelSetHere } from '../refusedSettings';
 import { failureMessage } from './serverText';
 
 /** What a failure record must carry for a cause to be named: the message, and
@@ -49,9 +50,9 @@ const CHATGPT_SAID: [RegExp, string][] = [
 /** Where the learner adds credit, for the providers whose page is known: the
  *  one OpenRouter's own 402 names. Read from the endpoint's host, never from a
  *  link in the reply's body, which any endpoint could fill. None in the phone
- *  app (`NO_CREDIT_LEFT`). */
+ *  app (`NO_CREDIT_LEFT`), nor where the account is the server's own. */
 export function addCreditUrl(f: FailureFacts | null | undefined): string | null {
-    return f && !phoneApp() && outOfCredit(f) && atOpenRouter(f.endpoint) ? 'https://openrouter.ai/settings/credits' : null;
+    return f && !phoneApp() && !modelSetHere() && outOfCredit(f) && atOpenRouter(f.endpoint) ? 'https://openrouter.ai/settings/credits' : null;
 }
 
 /** The app set this address itself, so it is said by its name and is never the
@@ -275,6 +276,8 @@ export type FailureFix = 'credit' | 'settings' | 'wait' | 'again';
 export function failureFix(f: FailureFacts): FailureFix {
     // The press asks for the yes that was missing.
     if (f.interrupted || f.modelPermission) return 'again';
+    // The server sets the model: Settings has nothing to put right.
+    if (modelSetHere()) return f.noModel || isPause(f) ? 'wait' : 'again';
     if (f.noModel) return 'settings';
     if (isPause(f)) return 'wait';
     if (!spentLimit(f) && addCreditUrl(f)) return 'credit';

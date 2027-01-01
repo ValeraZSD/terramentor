@@ -107,7 +107,7 @@ const ext = await import(B + 'extension.js');
     refused = '';
     try { await ext.loadExtension(badTrust); } catch (e) { refused = e.message; }
     ok('a trustProxy value Express refuses is refused at load, not at the first request', /trustProxy value Express refuses/.test(refused), refused);
-    ok('...and none of them left a hook behind', Object.keys(ext.extension()).length === 0);
+    ok('...and none of them left a hook behind, nor a setting this server keeps to itself', Object.keys(ext.extension()).length === 0 && ext.refusedSettings().length === 0 && !ext.offeredHere().accounts);
 
     // No module: the app trusts a forwarded address from loopback only, as always.
     const plainApp = (await import(B + 'app.js')).createApp();
@@ -288,7 +288,7 @@ export default {
         if (key === 'theme_tint' || key === 'feed_due_per_day') return 'Not on this copy';
         if (globalThis.__labsRefused && key === 'labs_screen_teacher') return 'Not on this copy';
         if (globalThis.__recordRefused && key === 'labs_screen_teacher_record') return 'Not on this copy';
-        if (globalThis.__fixedModel && key === 'ai_provider' && spec != null) return 'Not on this copy';
+        if (globalThis.__fixedModel && ['ai_provider', 'atlas_naming_model', 'embedding_enabled'].includes(key) && spec != null) return 'Not on this copy';
         return null;
     },
     serverControls: false,
@@ -456,7 +456,11 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         return LABS_ROWS.filter((id) => ids.includes(id)).length;
     };
     const labsRead = () => LABS_ROWS.filter((id) => readSettings(id).count === 1).length;
-    let labsFree, labsWithFixed, labsRefused, labsThrew, foundFree, foundRefused, readFree, readRefused, recordRefused, foundNoRecord, readNoRecord, fixed, fixedList, fixedWrite, refusalThrew, threwList;
+    let labsFree, labsWithFixed, labsRefused, labsThrew, foundFree, foundRefused, readFree, readRefused, recordRefused, foundNoRecord, readNoRecord, fixed, fixedList, fixedWrite, fixedAuth, refusalThrew, threwList;
+    const MODEL_ROWS = ['ai-model', 'job-models', 'atlas-names', 'embeddings'];
+    const modelRead = () => MODEL_ROWS.filter((id) => readSettings(id).count === 1).length;
+    const modelFree = modelRead();
+    let modelRefused;
     try {
         labsFree = await call('/api/live/history');
         foundFree = await labsFound();
@@ -466,6 +470,8 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         fixed = await call('/api/ai/status');
         fixedList = await call('/api/ai/connections');
         fixedWrite = await call('/api/settings/ai_provider', { method: 'PUT', body: { value: 'ollama' } });
+        fixedAuth = await call('/api/auth/status', { headers: { 'X-Person': 'out' } });
+        modelRefused = modelRead();
         globalThis.__fixedModel = false;
         globalThis.__labsRefused = true;
         labsRefused = await call('/api/live/history');
@@ -482,15 +488,12 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         refusalThrew = await call('/api/ai/status');
         threwList = await call('/api/ai/connections');
     } finally {
-        globalThis.__fixedModel = false;
-        globalThis.__labsRefused = false;
-        globalThis.__recordRefused = false;
-        globalThis.__refusalThrows = false;
+        globalThis.__fixedModel = globalThis.__labsRefused = globalThis.__recordRefused = globalThis.__refusalThrows = false;
     }
-    ok('...and fixed when the module refuses the provider setting, as that write is', fixed.status === 200 && fixed.json?.modelFixed === true && fixedWrite.status === 403, `${JSON.stringify(fixed.json?.modelFixed)} ${fixedWrite.status}`);
-    ok('...and a refusal hook that throws leaves the status answering, as not fixed', refusalThrew.status === 200 && refusalThrew.json?.modelFixed === false, `${refusalThrew.status} ${JSON.stringify(refusalThrew.json?.modelFixed)}`);
-    ok('...the connections list says fixed too, so Settings offers no connection the server would refuse', fixedList.status === 200 && fixedList.json?.modelFixed === true, `${fixedList.status} ${JSON.stringify(fixedList.json?.modelFixed)}`);
-    ok('...and lists them as not fixed when the hook throws', threwList.status === 200 && threwList.json?.modelFixed === false, `${threwList.status} ${JSON.stringify(threwList.json?.modelFixed)}`);
+    ok('...and fixed when the module refuses the provider setting, as that write is, on the connections list too', [fixed, fixedList].every((r) => r.status === 200 && r.json?.modelFixed === true) && fixedWrite.status === 403, JSON.stringify([fixed.json?.modelFixed, fixedList.json?.modelFixed, fixedWrite.status]));
+    ok('...and a refusal hook that throws leaves both answering, as not fixed', [refusalThrew, threwList].every((r) => r.status === 200 && r.json?.modelFixed === false), JSON.stringify([refusalThrew, threwList].map((r) => [r.status, r.json?.modelFixed])));
+    ok('...the page is told which settings are refused, also before signing in, and the assistant offers no row for them', ['ai_provider', 'theme_tint'].every((key) => fixedAuth.json?.refused?.includes(key)) && !fixedAuth.json.refused.includes('theme') && modelFree === 4 && modelRefused === 0, JSON.stringify({ refused: fixedAuth.json?.refused, modelFree, modelRefused }));
+    ok('where the module signs people in, the app\'s own ways in are not offered; its password row still is', ['connect-phone', 'tailscale', 'api-key'].every((id) => readSettings(id).count === 0) && readSettings('password').count === 1);
 
     ok('the Labs switch reads as refused only when the module refuses that row, not when it fixes the model',
         labsFree.json?.switchRefused === false && labsWithFixed.json?.switchRefused === false && labsRefused.json?.switchRefused === true && labsThrew.status === 200 && labsThrew.json?.switchRefused === false,

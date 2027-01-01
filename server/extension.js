@@ -144,7 +144,7 @@
 import path from 'node:path';
 import express from 'express';
 import { pathToFileURL } from 'node:url';
-import { SETTING_SCOPES, settingScope, settingSpec } from './settingsSchema.js';
+import { CLIENT_SETTING_KEYS, SETTING_SCOPES, settingScope, settingSpec } from './settingsSchema.js';
 
 /** Every hook and the type its value must have. */
 const HOOK_TYPES = Object.freeze({
@@ -205,6 +205,24 @@ export function settingRefused(key) {
         console.error('[extension] settingRefusal threw:', err?.message || err);
         return false;
     }
+}
+
+/**
+ * Every settings row the page could write that this deployment refuses, for
+ * GET /api/auth/status: the page draws no control for them
+ * (src/refusedSettings.ts). Empty without a module.
+ */
+export function refusedSettings() {
+    return CLIENT_SETTING_KEYS.filter(settingRefused);
+}
+
+/**
+ * What decides here whether a Settings row is offered (settingsIndex.js
+ * `offeredEntries`): the refused rows, and whether the module signs people in
+ * itself, which leaves the app's own ways in (`ownSignIn`) without a use.
+ */
+export function offeredHere() {
+    return { refused: settingRefused, accounts: typeof loaded.authenticate === 'function' };
 }
 
 /**

@@ -2,6 +2,7 @@ import { FeedNoticeCard } from '../../types';
 import { Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n';
+import { modelSetHere } from '../../refusedSettings';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { Button } from '../ui/Button';
 
@@ -54,7 +55,7 @@ export default function NoticeCard({ card }: { card: FeedNoticeCard }) {
                 <Info className="w-4 h-4 text-muted shrink-0 mt-0.5" aria-hidden="true" />
                 <p className="text-sm text-secondary">{t(card.message)}</p>
             </div>
-            {NEEDS_AI.has(card.message) && (
+            {NEEDS_AI.has(card.message) && !(card.message === NO_MODEL && modelSetHere()) && (
                 <Button size="sm" onClick={() => navigate('/settings#ai')}>{t("Set up AI")}</Button>
             )}
         </section>

@@ -11,7 +11,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { extractWords, findMatchRanges, prepareFields, rankPrepared } from './search.js';
-import { settingRefused } from './extension.js';
+import { offeredHere } from './extension.js';
 import { interfaceCodeOf } from './interfaceCode.js';
 import { signsStay } from './signs.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingHref } from './settingsIndex.js';
@@ -192,7 +192,7 @@ export function searchSettings(query, { lang = 'en', limit = 6, desktop = proces
     const base = baseLanguage(lang);
     const table = tableOf(base);
     // What the server refuses is asked now, not kept with the prepared fields.
-    const offered = new Set(offeredEntries({ desktop, phone, refused: settingRefused }));
+    const offered = new Set(offeredEntries({ desktop, phone, ...offeredHere() }));
     const rowsIn = (language) => preparedIn(language, desktop, phone).filter(row => offered.has(row.item));
     let { hits, whole } = rankIn(q, rowsIn(base));
     // A query in another language than the app's ("шрифт" with English set)
