@@ -11,7 +11,7 @@ import { useStore } from '../../store';
 import { useStartAtLogin } from '../../hooks/useStartAtLogin';
 import { useSyncState } from '../../hooks/useSyncState';
 import { PROFILE_MAX, saveAboutYou } from '../../utils/aboutYou';
-import { BrandMark } from '../BrandMark';
+import { BrandLockup } from '../BrandLogo';
 import Checkbox from '../Checkbox';
 import { Button } from '../ui/Button';
 import { ON_ITS_OWN } from '../ui/ActionLine';
@@ -62,7 +62,6 @@ export default function WelcomeFlow() {
     const { t } = useTranslation();
     const navigate = useAppNavigate();
     const finishWelcome = useStore(s => s.finishWelcome);
-    const iconDetailed = useStore(s => s.appIcon.style === 'full');
 
     const [step, setStepState] = useState(readStep);
     const setStep = (n: number) => {
@@ -245,14 +244,11 @@ export default function WelcomeFlow() {
                 {/* Wraps: in large text the row is wider than a small phone, and a page
                     wider than the window puts the buttons held to its bottom off screen. */}
                 <header className="flex flex-wrap items-center justify-between gap-x-3 mb-4 sm:mb-6">
-                    <span className="flex items-center gap-2 min-h-8 touch:min-h-11 larger-ui:min-h-11 text-base font-semibold text-slate-900 dark:text-white">
+                    <span className="flex items-center gap-2 min-h-8 touch:min-h-11 larger-ui:min-h-11">
                         <span id={BACK_CORNER} className="-ms-4 empty:hidden sm:hidden" />
-                        {/* The cut follows the app icon setting, as the assistant's
-                            header does; the default is the detailed one. */}
-                        <BrandMark grid={iconDetailed} className="w-6 h-6" />
                         {/* A phone in large text has no room for the name and the counter
                             in one row; the first step's title says the name. */}
-                        <span className="hidden sm:inline">Terramentor</span>
+                        <BrandLockup word wordClass="hidden sm:inline" />
                     </span>
                     {/* min-h: the later steps have no "Set up later" (their own
                         "Skip for now" is that), and the row must not shrink
