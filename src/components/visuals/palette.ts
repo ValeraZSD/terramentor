@@ -456,8 +456,10 @@ export function unframe(svg: SVGSVGElement): void {
     const vb = frameOf(svg);
     if (!vb) return;
     for (const el of Array.from(svg.querySelectorAll('rect'))) {
+        // A pattern's tile, a symbol and an arrowhead measure in a frame of their own.
+        if (el.childElementCount || el.closest('pattern, symbol, marker')) continue;
         const { x, y, w, h } = rectBox(el, vb);
-        if (!(w >= vb[2] * 0.96 && h >= vb[3] * 0.96 && x <= vb[0] + vb[2] * 0.04 && y <= vb[1] + vb[3] * 0.04) || el.childElementCount) continue;
+        if (!(w >= vb[2] * 0.96 && h >= vb[3] * 0.96 && x <= vb[0] + vb[2] * 0.04 && y <= vb[1] + vb[3] * 0.04)) continue;
         for (const name of ['rx', 'ry', 'stroke', 'stroke-width']) el.removeAttribute(name);
     }
 }
@@ -474,7 +476,7 @@ export function fillWorld(svg: SVGSVGElement, palette: VisualPalette): boolean {
     if (!vb) return false;
     const [vx, vy, vw, vh] = vb;
     const bands = Array.from(svg.querySelectorAll('rect'))
-        .filter(el => !el.childElementCount && !el.closest('defs, clipPath, mask, pattern, symbol') && !el.hasAttribute('transform') && !isVeiled(el))
+        .filter(el => !el.childElementCount && !el.closest('defs, clipPath, mask, pattern, symbol, marker, [transform]') && !isVeiled(el))
         .filter((el) => {
             const fill = (el.getAttribute('fill') || '').trim();
             const rgb = parseColor(fill);
@@ -482,12 +484,19 @@ export function fillWorld(svg: SVGSVGElement, palette: VisualPalette): boolean {
         })
         .map(el => ({ el, ...rectBox(el, vb) }))
         .filter(b => b.w >= vw * 0.9 && b.x <= vx + vw * 0.05)
-        .sort((a, b) => a.y - b.y);
+        .sort((a, b) => a.y - b.y || b.h - a.h);
     if (!bands.length || bands[0].y > vy + vh * 0.05) return false;
-    let foot = bands[0].y;
-    for (const b of bands) if (b.y <= foot + vh * 0.01) foot = Math.max(foot, b.y + b.h);
+    let foot = bands[0].y, left = -Infinity, right = Infinity;
+    for (const b of bands) {
+        if (b.y > foot + vh * 0.01 || b.y + b.h <= foot) continue;
+        foot = b.y + b.h;
+        left = Math.max(left, b.x);
+        right = Math.min(right, b.x + b.w);
+    }
     if (foot < vy + vh * 0.9) return false;
     for (const b of bands) {
+        // One that stops short of the others' sides is a thing in the place: a title's bar, a long table.
+        if (b.x > left + 1 || b.x + b.w < right - 1) continue;
         const top = b.y <= vy + vh * 0.05 ? vy : b.y;
         const end = b.y + b.h >= foot - vh * 0.01 ? vy + vh : b.y + b.h;
         for (const [name, v] of [['x', vx], ['y', top], ['width', vw], ['height', end - top]] as const) b.el.setAttribute(name, String(v));

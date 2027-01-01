@@ -285,6 +285,9 @@ console.log('\n--- a drawn animation in a lesson arrives still, under Play ---')
     const mark = v?.querySelector('svg');
     check('…its mark drawn in lines: a ring and a triangle, outlined in the theme\'s ink, no fill', mark?.getAttribute('fill') === 'none' && mark?.getAttribute('stroke') === 'currentColor' && !!mark?.querySelector('circle') && !!mark?.querySelector('polygon'), mark?.outerHTML?.slice(0, 200) ?? 'no mark');
     check('the strip\'s pause and replay wait under it, keeping their room', strip()?.style.visibility === 'hidden', strip()?.getAttribute('style') ?? 'no strip');
+    const row = button(/^Fix$/)?.closest('[role="group"]');
+    check('…in the one row with Fix and Save, before them, and not in the drawing', !!row && row.contains(strip()) && !stage()?.contains(strip()) && host.querySelectorAll('[data-visual-controls]').length === 1
+        && !!(strip().compareDocumentPosition(button(/^Fix$/)) & window.Node.DOCUMENT_POSITION_FOLLOWING), row?.outerHTML.slice(0, 200));
     const before = scene();
     v?.focus();
     const release = holdFadeFallback();

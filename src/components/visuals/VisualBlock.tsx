@@ -91,6 +91,10 @@ function TwinText({ id, twin }: { id: string; twin: TextTwin }) {
  */
 const TOOL = { size: 'sm', variant: 'quiet' } as const;
 
+/** Lets the row's outer icons stand on the text's edges: the room a button keeps
+ *  round its icon goes outside them, more of it under a finger. */
+const ROW_ENDS = '-mx-2.5 touch:-mx-[0.9375rem]';
+
 /** What opens under a drawing (its code, the "Fix" form), or stands in for one:
  *  a soft ground and no line round it. The lesson is the only frame. */
 const PANEL = 'mt-2 rounded-lg bg-inset';
@@ -1251,10 +1255,12 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const toolsFit = useWordsFit(toolsGhostRef, `${toolWords.join('|')}|${showFull}`);
     const ghost = (ref: RefObject<HTMLDivElement | null>, said: string) => (
         <div ref={ref} aria-hidden="true" className="absolute inset-x-0 top-0 text-xs overflow-hidden invisible pointer-events-none">
-            <div data-word="" className="flex whitespace-nowrap -mx-2.5">
+            <div data-word="" className={cx('flex whitespace-nowrap', ROW_ENDS)}>
                 {/* An animation's pause and replay. */}
                 {kind === 'animation' && <span className="w-16 touch:min-w-[5.5rem] shrink-0" />}
-                {said && <span className="shrink-0 ps-6 pe-3">{said}</span>}
+                {said && <span className="flex shrink-0 gap-1.5 px-2.5"><span className="shrink-0" style={{ width: 14 }} />{said}</span>}
+                {/* The least room between the row's two ends. */}
+                <span className="w-3 shrink-0" />
                 {toolWords.map(word => <span key={word} className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="shrink-0" style={{ width: 14 }} />{word}</span>)}
                 {showFull && <span className="w-8 touch:min-w-11 shrink-0" />}
                 <span className="w-8 touch:min-w-11 larger-ui:min-w-[var(--target-floor)] shrink-0" />
@@ -1283,7 +1289,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             page taller than the window. */}
         <div
             ref={wrapperRef}
-            className={`visual-block ${reportedCard ? 'hidden' : ''} ${full ? 'visual-block-full outline-none' : 'relative my-4'}`}
+            className={`visual-block ${reportedCard ? 'hidden' : ''} ${full ? 'visual-block-full outline-none' : 'relative mt-4 mb-1'}`}
             style={{ '--vb-paper': palette.bg } as CSSProperties}
             {...(full ? { role: 'dialog', tabIndex: -1, 'aria-modal': true, 'aria-label': twin.title || label } : {})}
         >
@@ -1476,7 +1482,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             <div
                 role="group"
                 aria-label={label}
-                className={cx('mt-1 flex flex-wrap items-center justify-between gap-x-3 text-secondary text-xs', full ? 'visual-block-full-tools px-3' : '-mx-2.5')}
+                className={cx('mt-1 flex flex-wrap items-center justify-between gap-x-3 text-secondary text-xs', full ? 'visual-block-full-tools px-3' : ROW_ENDS)}
             >
                 <span className="flex items-center min-w-0">
                     <span ref={controlsRef} className={cx('contents', status !== 'ok' && '!hidden')} />

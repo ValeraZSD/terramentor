@@ -179,12 +179,22 @@ section('a drawing brings no frame of its own');
         !clip.hasAttribute('rx') && !back.hasAttribute('rx') && !back.hasAttribute('ry') && !back.hasAttribute('stroke') && back.getAttribute('fill') === '#0b3a5c', svg.innerHTML);
     check('…and keeps those of the things in it, and of a backdrop that moves', at(box, 'rx', 'stroke') === '6 #123456' && moving.getAttribute('rx') === '10', svg.innerHTML);
 
+    svg = draw('<defs><pattern id="g" width="20" height="20" patternUnits="userSpaceOnUse"><rect width="100%" height="100%" rx="2" fill="none" stroke="#cbd5e1"/></pattern></defs><rect width="360" height="240" fill="url(#g)"/>');
+    unframe(svg);
+    check('…and a pattern\'s tile keeps its lines', at(svg.querySelector('pattern rect'), 'rx', 'stroke') === '2 #cbd5e1', svg.innerHTML);
+
     // Air over water, drawn a few units short of a frame that then grew for a long label.
     svg = draw('<rect x="0" y="0" width="360" height="100" fill="#dcebf5"/><rect x="0" y="100" width="360" height="140" fill="url(#deep)"/><circle r="5" fill="#ff8800"/>', '-6 -4 372 248');
     check('bands from edge to edge are a place', fillWorld(svg, palette));
     const [air, water] = svg.querySelectorAll('rect');
     check('…stretched to the frame, their own border where it was', at(air, 'x', 'y', 'width', 'height') === '-6 -4 372 104' && at(water, 'x', 'y', 'width', 'height') === '-6 100 372 144',
         `${at(air, 'x', 'y', 'width', 'height')} | ${at(water, 'x', 'y', 'width', 'height')}`);
+    svg = draw('<rect width="360" height="240" fill="#0b1026"/><rect y="100" width="360" height="140" fill="#123a5c"/><rect x="15" y="12" width="330" height="24" fill="#2563eb"/>'
+        + '<g transform="translate(0 40)"><rect width="360" height="20" fill="#2563eb"/></g>', '-6 0 372 240');
+    fillWorld(svg, palette);
+    const [sky, sea, bar, moved] = svg.querySelectorAll('rect');
+    check('…a band over the backdrop is stretched with it, a title\'s bar and a moved group are left as drawn', at(sky, 'x', 'width') === '-6 372' && at(sea, 'x', 'y', 'width') === '-6 100 372'
+        && at(bar, 'x', 'y', 'width', 'height') === '15 12 330 24' && !moved.hasAttribute('x') && at(moved, 'width') === '360', svg.innerHTML);
     const world = (inner) => fillWorld(draw(inner), palette);
     check('one backdrop is a place too', world('<rect width="100%" height="100%" fill="#0b1026"/>'));
     check('a backdrop in the page\'s own colour is not', !world('<rect width="360" height="240" fill="#ffffff"/>'));
