@@ -101,6 +101,7 @@ try {
             contents: `
                 import Settings from './src/components/Settings';
                 import { offerAppBack } from './src/utils/appBack';
+                import { useStore } from './src/store';
                 import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
                 import { createElement as h, act } from 'react'; import { createRoot } from 'react-dom/client';
                 function Spy() { window.__nav = useNavigate(); window.__loc = useLocation(); return null; }
@@ -108,7 +109,7 @@ try {
                     h(Route, { path: '/settings', element: h(Settings) }),
                     h(Route, { path: '*', element: h('div', { id: 'elsewhere' }) })));
                 const mount = (el) => { const r = createRoot(el); act(() => r.render(h(App))); return r; };
-                window.__gate = { mount, act, offerAppBack: typeof offerAppBack === 'function' ? offerAppBack : () => false };`,
+                window.__gate = { mount, act, useStore, offerAppBack: typeof offerAppBack === 'function' ? offerAppBack : () => false };`,
             resolveDir: root, loader: 'tsx',
         },
         bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -123,11 +124,12 @@ try {
 const settle = async (w) => { for (let i = 0; i < 6; i++) await new Promise(r => w.setTimeout(r, 0)); };
 
 /** Mount at `url` with Settings `width` px wide. `before` paths are visited first. */
-async function show(width, url, before = []) {
+async function show(width, url, before = [], updateStatus = null) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>',
         { url: `http://localhost${before[0] ?? url}`, runScripts: 'outside-only', pretendToBeVisual: true });
     const w = dom.window;
-    w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
+    // The window is a phone's when Settings is one's width, which only the phone query asks.
+    w.matchMedia = (q) => ({ matches: width < 640 && q === 'not all and (min-width: 640px)', addEventListener() { }, removeEventListener() { } });
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
     w.fetch = () => new Promise(() => { });
@@ -137,7 +139,8 @@ async function show(width, url, before = []) {
     });
     w.console.warn = () => { }; w.console.error = () => { };
     w.eval(bundle);
-    const { mount, act, offerAppBack } = w.__gate;
+    const { mount, act, useStore, offerAppBack } = w.__gate;
+    if (updateStatus) useStore.setState({ updateStatus });
     const r = mount(w.document.getElementById('root'));
     await act(async () => { await settle(w); });
     // Arrive the way the app does: by navigation from somewhere else.
@@ -230,6 +233,45 @@ if (bundle) {
         const tookOnList = await s.appBack();
         check('on the list the arrow is the header\'s own (Settings does not hold it)', tookOnList === false);
         s.close();
+    }
+
+    // The phone's bar marks Settings when an update waits: what the mark is about
+    // stands first there, and its one button goes from the offer to the restart.
+    section('an update waiting is the first thing in Settings on a phone');
+    {
+        const status = (install, more = {}) => ({
+            available: true, current: '9.9.8', latest: { version: '9.9.9' }, repoUrl: 'https://example.invalid/app',
+            install: { supported: true, phase: 'idle', received: 0, total: 0, ...install }, ...more,
+        });
+        const cardOf = async (width, url, st) => {
+            const s = await show(width, url, [], st);
+            const card = s.w.document.querySelector('[data-update-card]');
+            const list = s.w.document.querySelector('[data-row][data-section]');
+            const seen = {
+                card: !!card, text: card?.textContent ?? '', buttons: [...(card?.querySelectorAll('button, a') ?? [])].map(b => b.textContent.trim()),
+                first: !!card && !!list && !!(card.compareDocumentPosition(list) & 4),
+                fill: card?.querySelector('[data-button-progress]')?.style.width ?? null,
+            };
+            s.close();
+            return seen;
+        };
+        const offer = await cardOf(PHONE, '/settings', status({}));
+        check('above the list, naming the version, with its button', offer.first && /9\.9\.9/.test(offer.text) && offer.buttons.includes('Download update'), JSON.stringify(offer));
+        const on = await cardOf(PHONE, '/settings', status({ phase: 'downloading', version: '9.9.9', step: 'downloading', received: 8.2e6, total: 20.5e6, progress: 0.43 }));
+        check('while it downloads the button itself says and shows how far it is', on.buttons.join() === 'Downloading 43%' && on.fill === '43%', JSON.stringify(on));
+        const ready = await cardOf(PHONE, '/settings', status({ phase: 'ready', version: '9.9.9' }));
+        check('then the same place restarts into it', ready.buttons.join() === 'Restart to update', JSON.stringify(ready));
+        const failed = await cardOf(PHONE, '/settings', status({ phase: 'failed', version: '9.9.9', error: { kind: 'network', message: 'x' } }));
+        check('a download that failed says why and can be tried again', failed.buttons.join() === 'Try again' && /GitHub/.test(failed.text), JSON.stringify(failed));
+        const none = [
+            await cardOf(PHONE, '/settings', { ...status({}), available: false }),
+            await cardOf(PHONE, '/settings', status({}, { controls: false })),
+            await cardOf(PHONE, '/settings', status({}, { offered: false })),
+            await cardOf(PHONE, '/settings#library', status({})),
+            await cardOf(PC, '/settings', status({})),
+        ];
+        check('no card with no update, on a device that may not press it, where the Updates row stands, or on a PC (its header has the button)',
+            none.every(c => !c.card), none.map(c => c.card).join());
     }
 
     section('a link from elsewhere straight into a section, on a phone');

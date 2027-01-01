@@ -47,10 +47,10 @@ export function failedHere(status: UpdateStatus | null | undefined): boolean {
 }
 
 /** Whether an update waits for the person: something to press, which the phone's
- *  Settings place carries a mark for. Not while it downloads, and not on a
- *  device that may press nothing about updates. */
+ *  Settings place carries a mark for. Not while it downloads, and not where
+ *  Settings shows no button for it (UpdateCard.tsx). */
 export const updateWaits = (status: UpdateStatus | null | undefined): boolean =>
-    status?.controls !== false && !failedHere(status) && ['available', 'ready', 'failed'].includes(updateView(status).kind);
+    status?.controls !== false && status?.offered !== false && !failedHere(status) && ['available', 'ready', 'failed'].includes(updateView(status).kind);
 
 /**
  * What an update that did not go in says, in the strip and in the dialog that
@@ -100,8 +100,11 @@ export function failureSentence(kind: string, t: TFunction): string {
 }
 
 /** A version for a sentence: non-breaking hyphens, so a phone never ends a
- *  line on "1.3.0-" and starts the next with "nightly.20261026.1". */
-export const unbroken = (version: string): string => version.replace(/-/g, '‑');
+ *  line on "1.3.0-" and starts the next with "nightly.20261026.1", and a
+ *  left-to-right mark before it, or Arabic and Hebrew put the nightly part
+ *  in front of the number. */
+export const unbroken = (version: string): string =>
+    version.includes('-') ? `\u200E${version.replace(/-/g, '‑')}` : version;
 
 /** A release's headline and lines in the interface language: its own
  *  translation, else its English (reworded when the release carries that),

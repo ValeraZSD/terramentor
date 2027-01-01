@@ -7,8 +7,7 @@ import { NOTE_TEXT, ROW_TILE } from '../ui/List';
 import { useStore } from '../../store';
 import UpdateButton from './UpdateButton';
 import UpdateDialog from './UpdateDialog';
-import { DownloadLine } from './DownloadMeter';
-import { failedHere, failureSentence, unbroken, updateView } from './updateView';
+import { failedHere, failureSentence, megabytesOf, unbroken, updateView } from './updateView';
 
 /**
  * The update, first thing in Settings on a phone. The phone's bar marks the
@@ -29,7 +28,7 @@ export default function UpdateCard() {
     const [icon, title, line]: [ReactNode, string, ReactNode] = view.kind === 'ready'
         ? [<PackageCheck key="i" />, t("The update is ready"), name]
         : view.kind === 'downloading'
-            ? [<ArrowDownCircle key="i" />, t("Your update is on its way"), <DownloadLine key="l" />]
+            ? [<ArrowDownCircle key="i" />, t("Your update is on its way"), <span key="l" className="tabular-nums">{megabytesOf(status.install!, t) || name}</span>]
             : view.kind === 'failed'
                 ? [<AlertTriangle key="i" />, t("The update did not download"), failureSentence(view.error.kind, t)]
                 : [<ArrowDownCircle key="i" />, t("Update available"), name];
