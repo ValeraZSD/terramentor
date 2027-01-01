@@ -50,6 +50,8 @@
 //           row of a teacher that was on before (LabsPanel.tsx)
 //   ownSignIn  true: one of the app's own ways in (a connected device, Tailscale, the
 //           API key). Not offered where an extension signs people in itself
+//   ownCopy  true: about a copy its own user runs. Not offered where an extension is
+//           loaded: that copy is run for others, and Settings leaves the row out too
 //
 // `k()` marks a translation key for the extraction tools (tools/lib/i18nKeys.mjs);
 // it is the identity at run time. This file imports nothing, so the page bundles it.
@@ -63,7 +65,7 @@ const k = (key) => key;
  *   id: string, page: SettingsPage, sub?: keyof typeof SETTINGS_SUBPAGES, group: string, label: string, help?: string,
  *   words?: string, terms?: string[], keys?: string[], reader?: 'connections' | 'model' | 'autostart' | 'sync',
  *   secret?: boolean, within?: string, only?: 'desktop' | 'phone', notIn?: 'phone', needs?: 'keyboard' | 'bottom-bar' | 'sync',
- *   unlessRefused?: string[], ownSignIn?: true,
+ *   unlessRefused?: string[], ownSignIn?: true, ownCopy?: true,
  * }} SettingsIndexEntry
  */
 
@@ -290,7 +292,7 @@ export const SETTINGS_INDEX = [
         words: k("update, upgrade, new version, beta, release channel"), keys: ['update_check', 'update_channel'], notIn: 'phone',
         unlessRefused: ['update_check', 'update_channel'] },
     { id: 'install-count', page: 'library', group: k("About"), label: k("Share anonymous statistics"),
-        words: k("statistics, telemetry, analytics, tracking, privacy, usage data, opt out"), notIn: 'phone', within: 'version' },
+        words: k("statistics, telemetry, analytics, tracking, privacy, usage data, opt out"), notIn: 'phone', within: 'version', ownCopy: true },
     { id: 'report-problem', page: 'library', group: k("About"), label: k("Found a problem?"),
         words: k("bug, report a problem, feedback, issue, help"), },
     { id: 'source-code', page: 'library', group: k("About"), label: k("Source code"),
@@ -405,10 +407,11 @@ export function settingHref(entry) {
 /**
  * The entries a build offers: the desktop app's and the phone app's own rows only where they are drawn, and a row
  * Settings leaves out where the server refuses it (`unlessRefused`) only where it is taken. The app's own ways in
- * (`ownSignIn`) go where the deployment has accounts of its own.
- * @param {{ desktop?: boolean, phone?: boolean, refused?: (key: string) => boolean, accounts?: boolean }} [opts]  `refused`, `accounts`: server/extension.js `offeredHere`
+ * (`ownSignIn`) go where the deployment has accounts of its own, and the rows about a copy its own user runs
+ * (`ownCopy`) where it is run for others.
+ * @param {{ desktop?: boolean, phone?: boolean, refused?: (key: string) => boolean, accounts?: boolean, extended?: boolean }} [opts]  `refused`, `accounts`, `extended`: server/extension.js `offeredHere`
  */
-export function offeredEntries({ desktop = false, phone = false, refused = () => false, accounts = false } = {}) {
+export function offeredEntries({ desktop = false, phone = false, refused = () => false, accounts = false, extended = false } = {}) {
     return SETTINGS_INDEX.filter(e => (!e.only || (e.only === 'desktop' ? desktop : phone)) && !(phone && e.notIn === 'phone')
-        && !e.unlessRefused?.some(refused) && !(accounts && e.ownSignIn));
+        && !e.unlessRefused?.some(refused) && !(accounts && e.ownSignIn) && !(extended && e.ownCopy));
 }
