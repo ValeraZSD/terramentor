@@ -45,6 +45,7 @@ import * as nodesApi from './routes/nodes.js';
 import * as onboardingApi from './routes/onboarding.js';
 import * as assistantWritesApi from './routes/assistantWrites.js';
 import * as systemApi from './routes/system.js';
+import * as installCountApi from './routes/installCount.js';
 import * as settingsApi from './routes/settings.js';
 import * as providersApi from './routes/providers.js';
 import * as connectionsApi from './routes/connections.js';
@@ -441,10 +442,12 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // computer's own disk, so not even reading it is a device's to do.
     app.use('/api/desktop/opened-file', (req, res, next) =>
         (ownerPresent(req) ? next() : res.status(403).json(keyed('Only on the computer itself, or with the password'))));
-    app.use('/api/updates', (req, res, next) => {
-        if (req.method === 'GET' || mayPressUpdates(req)) return next();
-        res.status(403).json(keyed('Only on the computer itself, or with the password'));
-    });
+    const notAGuest = (req, res, next) => (req.method === 'GET' || mayPressUpdates(req) ? next()
+        : res.status(403).json(keyed('Only on the computer itself, or with the password')));
+    app.use('/api/updates', notAGuest);
+    // Whether this copy is counted is its owner's answer too; that the app was
+    // opened (the POST) any device that is in may say.
+    app.use('/api/install-count', (req, res, next) => (req.method === 'POST' ? next() : notAGuest(req, res, next)));
     // Where prompts, documents and keys go is the computer's to decide too: the
     // same rows the settings writer keeps for it ('network' in
     // settingsSchema.js) are also written by adding, editing, choosing or
@@ -527,6 +530,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(assistantWritesApi.routes);
     mount(nodesApi.labelRoutes);
     mount(systemApi.routes);
+    mount(installCountApi.routes);
     mount(settingsApi.routes);
     mount(devicesApi.routes);
     mount(providersApi.routes);

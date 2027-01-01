@@ -85,6 +85,34 @@ try {
         check('a start older than the limit (a hung holder) is taken over', [c.claimed, readStartLock(f).pid], [true, 222]);
     }
     {
+        // A start that copies or compacts a large library runs past the limit;
+        // its lock is touched while it works.
+        const takenOver = (startedAgo, touchedAgo) => {
+            const f = lockIn(freshDir());
+            claimStartLock(f, { pid: 111, alive, now: () => T - startedAgo * 60_000 });
+            utimesSync(f, T / 1000 - touchedAgo, T / 1000 - touchedAgo);
+            return claimStartLock(f, { pid: 222, alive, now: at }).claimed;
+        };
+        check('a start past the limit that still touches its lock is waited for', takenOver(10, 5), false);
+        check('…one that stopped touching it is taken over', takenOver(10, 120), true);
+        check('…and so is one still at it after an hour', takenOver(60, 5), true);
+    }
+    {
+        const f = lockIn(freshDir());
+        const a = await settleStart({ lockFile: f, find: async () => null, beatMs: 50 });
+        const old = T / 1000;
+        const touched = () => nodeFs.statSync(f).mtimeMs !== T;
+        utimesSync(f, old, old);
+        // The start itself is synchronous: nothing on this thread runs meanwhile.
+        for (let i = 0; i < 200 && !touched(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+        check('a launch that claimed the lock touches it while it blocks its own thread', touched(), true);
+        markStartLockUp(f, a.token, {});
+        await new Promise((r) => setTimeout(r, 300));
+        utimesSync(f, old, old);
+        await new Promise((r) => setTimeout(r, 300));
+        check('…and no longer once it is up', touched(), false);
+    }
+    {
         const f = lockIn(freshDir());
         const a = claimStartLock(f, { pid: 111, alive, now: at });
         markStartLockUp(f, a.token, { window: false });

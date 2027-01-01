@@ -4,6 +4,18 @@ Every release up to 1.5.0 is one line. From 1.6.0 on, a release opens with its b
 on its line, then a short list of highlights, then one paragraph naming everything.
 Versions are [semantic](https://semver.org/). Git tags start at 1.0.0; the entries before it are dated history.
 
+## [2.0.1] - 2027-01-01
+
+**What you type is kept when you leave the page, and topics land in their own section in every language.**
+
+- A note, an overview or a material text you are typing is saved when you open another topic or go back.
+- When a course is written in Russian, Arabic, Japanese or another script, each topic lands in the section it was written for.
+- The first start after an update takes the time a large library needs, and the update is no longer undone.
+- "Add topic" adds one topic however often you press Enter, and keeps the name you typed when it cannot be added.
+- The app shares anonymous statistics, such as whether it is in use and on which system, to help us improve it.
+
+You can turn the statistics off in Settings → Library & about, in most EU and EEA countries the app asks first, and [the security page](docs/SECURITY.md#anonymous-statistics) lists what is shared; a number, an address or a search key typed in Settings is saved when you go back without leaving the field first; an update waits for a draft in a note and for a message typed to the assistant; connecting OpenRouter keeps the model of the connection you saved there.
+
 ## [2.0.0] - 2027-01-01
 
 **Your library on every computer and in any browser, talk with your tutor, and study on your phone while the computer is off.**

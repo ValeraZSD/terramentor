@@ -13,6 +13,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { countWords } from '../utils/wordCount';
 import { isSaveShortcut } from '../utils/escapeKey';
+import { holdReload } from '../utils/freshness';
 import { explainRegion } from '../utils/lessonSelection';
 import { kindInSentence } from '../utils/inSentence';
 
@@ -46,6 +47,9 @@ interface MarkdownNotesProps {
 
 type ViewMode = 'preview' | 'edit';
 
+/** Drafts whose editor was left and that were not written, by field and topic, each with the text it was typed over: that field opens on them again. */
+const leftDrafts = new Map<string, { text: string; over: string }>();
+
 export default function MarkdownNotes({ value, onChange, onSave, placeholder, label, icon: Icon = FileText, badge, nodeId, surface, explainTitle, locked = false }: MarkdownNotesProps) {
     const { t: tr, i18n } = useTranslation();
     // Lower case inside a sentence is English's rule only: German writes the
@@ -63,12 +67,16 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
             {badge === 'private' ? tr("Private") : tr("Shared")}
         </span>
     );
-    const [mode, setMode] = useState<ViewMode>('preview');
-    const [localValue, setLocalValue] = useState(value);
+    const draftKey = nodeId == null ? '' : `${surface ?? label}:${nodeId}`;
+    const [left] = useState(() => leftDrafts.get(draftKey));
+    const [mode, setMode] = useState<ViewMode>(left === undefined ? 'preview' : 'edit');
+    const [localValue, setLocalValue] = useState(left?.text ?? value);
+    // The stored text the draft was typed over.
+    const over = useRef(left?.over ?? value);
     const [justSaved, setJustSaved] = useState(false);
-    const [isDirty, setIsDirty] = useState(false);
+    const [isDirty, setIsDirty] = useState(left !== undefined);
     const [saving, setSaving] = useState(false);
-    const [saveFailed, setSaveFailed] = useState(false);
+    const [saveFailed, setSaveFailed] = useState(left !== undefined);
     // Refs beside the state: two presses inside one frame both read the
     // pre-render `saving`, so the lock itself cannot be state.
     const savingRef = useRef(false);
@@ -93,12 +101,16 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
     useEffect(() => {
         if (isDirtyRef.current && syncedFor.current === nodeId) return;
         syncedFor.current = nodeId;
+        over.current = value;
         setLocalValue(value);
         setIsDirty(false);
     }, [value, nodeId]);
 
     // Another topic in the same editor: whatever was open belonged to the last one.
+    const openedFor = useRef(nodeId);
     useEffect(() => {
+        if (openedFor.current === nodeId) return;
+        openedFor.current = nodeId;
         saveSeq.current += 1;
         savingRef.current = false;
         setSaving(false);
@@ -129,6 +141,7 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
 
     const enterEdit = useCallback(() => {
         if (locked) return;
+        over.current = value;
         setLocalValue(value);
         setIsDirty(false);
         setSaveFailed(false);
@@ -157,7 +170,8 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
         } catch {
             ok = false;
         }
-        if (seq !== saveSeq.current) return;
+        if (gone.current && !ok && draftKey) leftDrafts.set(draftKey, { text: localValue, over: over.current });
+        if (seq !== saveSeq.current || gone.current) return;
         savingRef.current = false;
         setSaving(false);
         if (!ok) {
@@ -167,7 +181,29 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
         setIsDirty(false);
         setJustSaved(true);
         setMode('preview');
-    }, [localValue, value, isDirty, onSave]);
+    }, [localValue, value, isDirty, onSave, draftKey]);
+
+    // The editor left with a draft in it (another topic opened, Back, another
+    // view): the draft is saved, as every other field of the panel is. A write
+    // refused then is not lost either; the field opens on it next time. So does
+    // a draft whose stored text was changed since by something else: written
+    // unasked, it would undo that. An app update waits for it.
+    useEffect(() => (isDirty ? holdReload('notes-draft') : undefined), [isDirty]);
+    const gone = useRef(false);
+    const atHand = useRef({ text: '', stored: '', dirty: false, save: onSave, key: '' });
+    atHand.current = { text: localValue, stored: value, dirty: isDirty, save: onSave, key: draftKey };
+    useEffect(() => {
+        gone.current = false;
+        leftDrafts.delete(atHand.current.key);
+        return () => {
+            gone.current = true;
+            const { text, stored, dirty, save, key } = atHand.current;
+            if (!dirty || savingRef.current) return;
+            const keep = () => { if (key) leftDrafts.set(key, { text, over: over.current }); };
+            if (key && stored !== over.current) { keep(); return; }
+            void Promise.resolve().then(() => save(text)).catch(() => false).then(ok => { if (ok === false) keep(); });
+        };
+    }, []);
 
     // Leaving an edit that changed something asks first: Escape is the obvious
     // way out of the box and must not throw the text away without a word.
@@ -219,9 +255,9 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
                 e.preventDefault();
                 void keysRef.current.save();
             }
-            // Ctrl/⌘+S saves as Ctrl+Enter does: this box has no save on
-            // leaving it, so the app-wide Ctrl+S (App.tsx) alone would save
-            // nothing here. Once per press, not on key repeat.
+            // Ctrl/⌘+S saves as Ctrl+Enter does: this box saves on leaving the
+            // topic, not on losing the caret, so the app-wide Ctrl+S (App.tsx)
+            // alone would save nothing here. Once per press, not on key repeat.
             if (isSaveShortcut(e)) {
                 e.preventDefault();
                 if (!e.repeat) void keysRef.current.save();

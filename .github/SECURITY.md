@@ -1,7 +1,9 @@
 # Security
 
 Terramentor runs on your own computer: the library is one SQLite file there, no account is
-needed, and there is no telemetry.
+needed, and nothing tracks what you do. An installed release shares
+[anonymous statistics](../docs/SECURITY.md#anonymous-statistics), such as whether it is in use and on
+which system.
 
 ## Reporting a vulnerability
 
@@ -24,5 +26,5 @@ The latest release and the current `main`. Security fixes are not backported to 
 - [how the protections fit together](../docs/SECURITY.md#how-the-protections-fit-together)
 - [what is protected](../docs/SECURITY.md#what-is-protected) and
   [what is not](../docs/SECURITY.md#what-is-not-protected)
-- [how to check the no-telemetry claim yourself](../docs/SECURITY.md#verifying-the-no-telemetry-claim)
+- [how to check what leaves your computer](../docs/SECURITY.md#checking-what-leaves-your-computer)
 - [dependency advisories](../docs/SECURITY.md#dependency-advisories)

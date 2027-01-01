@@ -35,12 +35,13 @@
 //      `previous` of the update before is set aside, and removed once 5 passes
 //   4. start the new version with the same command line the person used
 //   5. wait for it to answer as THIS library on THAT version; if it does not
-//      within the limit, or exits first: stop it, undo the swap, start the old
+//      within the limit (longer while it is still at work on the library:
+//      `stillStarting`), or exits first: stop it, undo the swap, start the old
 //      version, and leave `.update/result.json` saying why — which the old
 //      version shows the person.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { join } from 'node:path';
@@ -114,15 +115,29 @@ async function waitForExit(pids, limitMs) {
  *  the answer's proof must be made from. */
 function probe(port, nonce, ms = 1500) {
     const once = (mod) => new Promise((resolve) => {
-        const req = mod.get({ host: '127.0.0.1', port, path: `/api/desktop/status?nonce=${nonce}`, timeout: ms, rejectUnauthorized: false }, (res) => {
+        const req = mod.get({ host: '127.0.0.1', port, path: `/api/desktop/status?nonce=${nonce}`, signal: AbortSignal.timeout(ms), rejectUnauthorized: false }, (res) => {
             let body = '';
+            res.on('error', () => resolve(null));
             res.on('data', (d) => { body += d; });
             res.on('end', () => { try { resolve(JSON.parse(body)); } catch { resolve(null); } });
         });
-        req.on('timeout', () => req.destroy());
         req.on('error', () => resolve(null));
     });
     return once(http).then((s) => s || once(https));
+}
+
+/** Whether a start is at work on this library: its lock says `starting`, its
+ *  process lives, and it touched the lock in the last 45 seconds (lib.js
+ *  `beatStartLock`). Before it listens, a start may copy or compact the whole
+ *  library, and stopping it there would only throw that work away. The lock is
+ *  written by the version just installed, not this one: one that never touches
+ *  it is given the plain limit. */
+function stillStarting() {
+    try {
+        const lock = readJson(plan.startLockFile);
+        const age = Date.now() - statSync(plan.startLockFile).mtimeMs;
+        return lock?.state === 'starting' && age > -10_000 && age < 45_000 && alive(lock.pid);
+    } catch { return false; }
 }
 
 /** Up when some port answers as this library. The public probe carries no
@@ -140,13 +155,26 @@ function probe(port, nonce, ms = 1500) {
  *  Each start that meets a live copy asks it for a window, hence so few. */
 const HAND_OFF_DELAYS_MS = [1000, 4000];
 async function waitHealthy({ version, run, restart = null }) {
-    const until = Date.now() + (plan.timeoutMs || 120_000);
+    const from = Date.now();
+    let until = from + (plan.timeoutMs || 120_000);
+    let last = Math.max(until, from + 30 * 60_000);
+    // The computer slept: neither the start nor this wait went on meanwhile.
+    // Asked after every step of the wait, none of which takes 10 seconds.
+    let looked = from;
+    const addSleep = () => {
+        const away = Date.now() - looked;
+        looked = Date.now();
+        if (away < 10_000) return;
+        until += away; last += away;
+        try { sayRunning(); } catch { /* the record written at the start stands */ }
+    };
     let handOffs = 0;
     let handedOffAt = null;
     while (Date.now() < until) {
         for (const port of plan.ports || []) {
             const nonce = newNonce();
             const s = await probe(port, nonce);
+            addSleep();
             if (s && s.app === 'terramentor' && s.libraryId === plan.libraryId && (s.version === undefined || s.version === version)
                 && (!instanceKey || provesInstance(s, { key: instanceKey, nonce, port }))) return { ok: true, port };
         }
@@ -163,9 +191,20 @@ async function waitHealthy({ version, run, restart = null }) {
                 restart();
             }
         }
+        // The few seconds are for a start that finishes between two looks.
+        if (stillStarting()) until = Math.max(until, Math.min(last, Date.now() + 15_000));
         await pause(500);
+        addSleep();
     }
-    return { ok: false, why: 'timeout' };
+    return { ok: false, why: 'timeout', seconds: Math.round((Date.now() - from) / 1000) };
+}
+
+/** Read by the launcher: a swap journal with a LIVE updater is work in progress,
+ *  one without is a swap that was cut short (launcher.js). With the time, so a pid
+ *  the system has since handed to some other process is recognised as stale by its
+ *  age; written again after a sleep, which is no age. */
+function sayRunning() {
+    writeFileSync(join(upd, 'updater.pid'), `${process.pid} ${Date.now()}`);
 }
 
 function start() {
@@ -199,11 +238,7 @@ function finish(result) {
 }
 
 (async () => {
-    // Read by the launcher: a swap journal with a LIVE updater is work in
-    // progress, one without is a swap that was cut short (launcher.js).
-    // With the time it started, so a pid the system has since handed to some
-    // other process is recognised as stale by its age (launcher.js).
-    writeFileSync(join(upd, 'updater.pid'), `${process.pid} ${Date.now()}`);
+    sayRunning();
     process.on('exit', () => { try { rmSync(join(upd, 'updater.pid'), { force: true }); } catch { /* gone */ } });
     const ready = readJson(join(upd, 'ready.json'));
     const installed = readJson(join(appRoot, 'package.json'))?.version || '0.0.0';
@@ -358,7 +393,7 @@ async function rollBack({ base, installed, ready, journal, run, up }) {
         ...base, ok: false, step: 'start', failed: ready.version,
         reason: up.why === 'exited'
             ? `Version ${ready.version} stopped while starting, so Terramentor went back to ${installed}.`
-            : `Version ${ready.version} did not start within ${Math.round((plan.timeoutMs || 120_000) / 1000)} seconds, so Terramentor went back to ${installed}.`,
+            : `Version ${ready.version} did not start within ${up.seconds} seconds, so Terramentor went back to ${installed}.`,
         // What the new version itself reported, kept apart so the note can
         // show it under Details without repeating the sentence above.
         ...(said ? { said } : {}),
