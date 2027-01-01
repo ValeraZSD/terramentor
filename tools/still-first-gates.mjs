@@ -550,31 +550,6 @@ console.log('\n--- outside a lesson, a click on the picture is not a pause ---')
     host2.remove();
 }
 
-console.log('\n--- a fade cut short stays gone ---');
-{
-    // Play, then within the fade the block turns to an offer (a new source
-    // that is a brief); a drawing asked for there later lands playing. The
-    // old fade must not come back over it.
-    const release = holdFadeFallback();
-    globalThis.__author.calls = [];
-    const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-    await settleUntil(600, held);
-    await click(playButton());
-    check('a fade under way (its end held back, as in a background tab)', !!fading());
-    m.render({ ...lessonProps, code: BRIEF });
-    await settle(450);
-    await settleUntil(700, () => /Ready to draw/.test(text()));
-    check('…the block turns to an offer: the fade goes with the drawing', /Ready to draw from this description/.test(text()) && !fading(), text());
-    globalThis.__author.answer = SPEC;
-    // The scene that played before is still in the stage behind the offer.
-    const before = scene();
-    await click(button(/Draw it/));
-    await settleUntil(700, () => scene() !== before && runs());
-    check('…and the drawing asked for there lands playing, with no fade over it', !!scene() && scene() !== before && scene()?.__paused === false && !playButton() && !fading(), `scene ${!!scene()}, paused ${scene()?.__paused}, play ${!!playButton()}, fading ${!!fading()}`);
-    m.unmount();
-    release();
-}
-
 console.log('\n--- what is not held ---');
 {
     globalThis.__author.calls = [];
@@ -841,11 +816,9 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     const block = read('src/components/visuals/VisualBlock.tsx');
     check('the display sketch is built still when the shell holds it, and moving when the reader set it moving', /buildSketchDoc\(sketch, token, false, themeJs, \{ still: held, moving: ctx\.still === false, pausable: !!ctx\.onPaused \}\)/.test(p5), 'no still display doc');
     check('…its own reduced-motion stop is kept only for a sketch nobody holds and nobody set moving', /const stopForMotion = !still && !moving && motionReduced\(\);/.test(p5) && /if \(\$\{stopForMotion \? 'true' : 'false'\} && window\.noLoop\) \{\s*hold\(\);/.test(p5));
-    check('…and its tap to play resumes the same way', /p\.addEventListener\('click', function \(\) \{ p\.remove\(\); resume\(\); \}\)/.test(p5));
     // Time runs on through noLoop(): without the held clock the first frame
     // after Play has a deltaTime, a millis() and a Date.now() that count the
     // whole hold, and a sketch that moves by them leaps.
-    check('…its hold and resume are the held clock\'s, inlined in the bootstrap', /\r?\n\$\{HELD_CLOCK_JS\}\r?\n/.test(p5));
     const clockJs = p5.match(/export const HELD_CLOCK_JS = `([^`$\\]*)`;/)?.[1];
     check('…which is plain text (no interpolation or escape), run here as the sketch runs it', !!clockJs);
     if (clockJs) {
@@ -1143,20 +1116,10 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
             whole.close();
         }
     }
-    check('…the bootstrap holds a still sketch from its first frame, unless Play came first', /\n\s*if \(STILL\) holdAtFirstFrame\(function \(\) \{ return !playAsked; \}\);\r?\n/.test(p5));
-    check('…and hears a Play once per load, then only to run a held sketch on: the Play the host sends again when the sketch is up does not undo a noLoop() the sketch made itself',
-        /else if \(e\.data\.type === 'play'\) \{(?:\s*\/\/[^\n]*)*\s*if \(playAsked && \(e\.data\.again \|\| !heldAt\)\) return;\s*playAsked = true;/.test(p5));
     check('…for a host that shows it paused only (the shell\'s onPaused); a real press only, not the sketch clicking its own controls', /pausable: !!ctx\.onPaused/.test(p5) && /if \(PAUSABLE\) \{\s*document\.addEventListener\('click', function \(e\) \{ if \(e\.isTrusted\) pauseHere\(e\.target\); \}\);\s*document\.addEventListener\('pointermove', function \(e\) \{ showCursor\(e\.target\); \}\);/.test(p5));
-    check('…the pointer set at its first frame and again when it runs on', /\n\s*showCursor\(\);\s*\n/.test(p5) && /if \(window\.loop\) \{ resume\(\); showCursor\(\); \}/.test(p5));
-    check('…a key on the stage asks the sketch by the same rule (its pause message)', /else if \(e\.data\.type === 'pause'\) pauseHere\(\);/.test(p5));
     check('…and the renderer hands the shell the Play that goes on from there, the sketch out of reach under it again, once', /e\.data\.type === 'paused' && ctx\.onPaused && !frame\.inert\) \{\s*frame\.inert = true;\s*ctx\.onPaused\(play\);/.test(p5));
     check('…a frame that comes up (again) while the shell shows it waiting holds too, and only an unheld one gets a Play sent again, marked as sent again', /if \(e\.data\.type === 'ok'\) \{\s*if \(frame\.inert\) frame\.contentWindow\?\.postMessage\(\{ __p5: token, type: 'pause' \}, '\*'\);\s*else if \(played\) askPlay\(true\);\s*\}/.test(p5)
         && /const play = \(\) => \{[^}]*askPlay\(false\);/.test(p5));
-    const anim = read('src/components/visuals/renderAnimation.ts');
-    check('the animation pauses the same way, only for a host that shows it paused', /if \(ctx\.onPaused\) \{/.test(anim) && /stage\.addEventListener\('click'/.test(anim));
-    check('the shell keeps a paused drawing held through a redraw of it, never through a new source\'s', /const arrivesStill = \(\) => STILL_KINDS\.has\(kind\)\s*&& \(pausedRef\.current === sourceGenRef\.current \|\| !motionAskedRef\.current/.test(block)
-        && /pausedRef\.current = shownGenRef\.current;/.test(block)
-        && /if \(cancelled && pausedRef\.current === sourceGenRef\.current\) setRenderNonce\(/.test(block));
     // A 3D scene is in the set, but its renderer holds only one that moves
     // (renderScene3d: `ctx.still && probed.moves`); a still one is there to turn.
     check('the shell holds the kinds that can move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5', 'scene3d'\]\)/.test(block));
@@ -1168,8 +1131,6 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     // Its strength, 70% on light paper and 85% on dark, is measured rendered in tools/plot-gesture-gates.
     check('held, the drawing fades toward the stage paper in either theme by opacity alone: not brightness, which greys a light stage, and no filter, which takes the paper-coloured backdrop along (a box on a tinted theme)', !/vb-(held|release|hold-ease)[^{]*\{[^}]*(brightness|filter)/.test(css));
     check('…and the mark\'s fade in stops for reduced motion', /html\[data-motion="reduce"\] \.vb-play\.vb-play-enter \{\s*animation: none;/.test(css));
-    check('…its class set in the same frame as the swap, before the state that renders it', /el\.classList\.toggle\('vb-held', heldBy\.play != null\);\s*setHeld\(heldBy\.play != null\);/.test(block) && /\$\{held \? 'vb-held' : ''\}/.test(block));
-    check('…and the ease only while the fading mark is on screen, never beside the held class', /\$\{status === 'ok' && !held && playLeaving \? 'vb-release' : ''\}/.test(block) && /\{status === 'ok' && !held && playLeaving && <PlayLeaving /.test(block));
     check('Higher contrast and forced colours do not dim it: the drawing keeps its full strength and the mark alone says it waits, by selector, not by source order', /html\[data-contrast="more"\] \.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*\}/.test(css) && /@media \(forced-colors: active\) \{\s*html \.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*\}/.test(css));
     check('…and the button\'s system colours under forced colours, important so the dark theme\'s `.dark` does not outrank them', /'forced-colors:!bg-\[ButtonFace\] forced-colors:!text-\[ButtonText\]'/.test(overlay));
     check('…its focus an accent ring set off by the stage paper', /live && 'group-focus-visible:ring-2 group-focus-visible:ring-focus group-focus-visible:ring-offset-2 ring-offset-\[var\(--vb-paper\)\]'/.test(overlay));

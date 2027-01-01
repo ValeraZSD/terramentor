@@ -464,16 +464,12 @@ await block('5. on screen: the header, the name once, the headings', async () =>
     check('outside a block the same chapter still names its course (the case is real)', bare.textContent.includes('Physics')
         && bare.querySelector('h2')?.textContent.includes('Lenses'));
     // The topic's own Study page has the title in its header, as the page's h1.
-    const parts = { read: 1, total: 3, readParts: [1] };
-    const own = await mount(h(streamCourse.StreamTopic.Provider, { value: P[0] },
-        h(ChapterGroup, { projectName: 'Physics', projectColor: '#2563eb', projectId: physics, nodeTitle: 'Lenses', nodeId: P[0], parts },
-            h(FeedCardShell, { projectName: 'Physics', projectColor: '#2563eb', nodeTitle: 'A question in the topic' }, h('p', null, 'Q')))));
-    check('on the topic’s own page its card does not say the title again, only to a screen reader', !own.textContent.includes('Lenses')
-        && own.querySelector('article')?.getAttribute('aria-label') === 'Lenses' && own.querySelector('article header') === null, own.innerHTML.slice(0, 200));
-    check('...what is in it comes straight under the page’s title, no level skipped', own.querySelector('h1,h2,h3,h4')?.tagName === 'H2', String(own.querySelector('h1,h2,h3,h4')?.tagName));
-    const other = await mount(h(streamCourse.StreamTopic.Provider, { value: P[0] },
-        h(ChapterGroup, { projectName: 'Physics', projectColor: '#2563eb', projectId: physics, nodeTitle: 'Mirrors', nodeId: P[1] }, h('p', null, 'x'))));
-    check('...and another topic’s card on that page keeps its title', other.querySelector('h2')?.textContent.includes('Mirrors'));
+    const on = (nodeTitle, nodeId) => mount(h(streamCourse.StreamTopic.Provider, { value: P[0] }, h(ChapterGroup, { projectName: 'Physics', projectColor: '#2563eb', projectId: physics, nodeTitle, nodeId },
+        h(FeedCardShell, { projectName: 'Physics', projectColor: '#2563eb', nodeTitle: 'A question' }, h('p', null, 'Q')))));
+    const own = await on('Lenses', P[0]);
+    check('on the topic’s own page its card says the title only to a screen reader, and what is in it skips no heading level', !own.textContent.includes('Lenses')
+        && own.querySelector('article')?.getAttribute('aria-label') === 'Lenses' && own.querySelector('h1,h2,h3,h4')?.tagName === 'H2', own.innerHTML.slice(0, 200));
+    check('...another topic’s card there keeps its title', (await on('Mirrors', P[1])).querySelector('h2')?.textContent.includes('Mirrors'));
 });
 
 db.close();

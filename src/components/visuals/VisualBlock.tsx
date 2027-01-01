@@ -1021,7 +1021,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     isDark: paletteRef.current.dark,
                     palette: paletteRef.current,
                     width,
-                    // The stage is pulled out by it (index.css), on each side.
+                    // The stage is pulled out by it (index.css), on each side. Between
+                    // two drawings the picture follows the stage's width by itself.
                     bleed: Math.max(0, -parseFloat(getComputedStyle(el).marginInlineStart) || 0),
                     onProgress: (message) => { if (!cancelled) setProgressMsg(message); },
                     signal: abort.signal,

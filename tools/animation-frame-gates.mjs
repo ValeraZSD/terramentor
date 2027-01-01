@@ -68,17 +68,15 @@ const S = minText ? Number(minText[1]) : NaN;
 // ---------------------------------------------------------------------------
 section('a scene drawn to those rules needs no sideways swipe on a phone 360px or wider');
 
-let stage = null;
-try {
-    const outfile = join(scratch, 'animationStage.mjs');
+const bundled = async (name) => {
+    const outfile = join(scratch, `${name}.mjs`);
     await esbuild.build({
-        entryPoints: [join(repoRoot, 'src/components/visuals/animationStage.ts')],
+        entryPoints: [join(repoRoot, `src/components/visuals/${name}.ts`)],
         bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent',
     });
-    stage = await import(pathToFileURL(outfile).href);
-} catch { stage = null; }
-check('the stage rule is a pure function the gate can run (animationStage.ts)',
-    typeof stage?.legibleStageWidth === 'function');
+    return import(pathToFileURL(outfile).href);
+};
+const stage = await bundled('animationStage');
 const floorPx = stage?.MIN_LABEL_PX;
 check('the floor it protects is still the app\'s 12px', floorPx === 12, String(floorPx));
 
@@ -147,65 +145,41 @@ for (const [where, px] of Object.entries(EDGES)) {
     check(`${where}: the specialist's own frames reach the edges`, frames.every(f => stage.reachesEdges(f.w, f.h, S, px)),
         frames.map(f => `${f.w}x${f.h}`).join(', '));
 }
-check('not one that would be taller there than a laptop\'s screen', !stage.reachesEdges(360, 480, S, 635) && stage.reachesEdges(360, 480, S, 353));
-check('nor one whose small words need it to scroll sideways', !stage.reachesEdges(900, 600, 10, 353) && stage.reachesEdges(900, 600, 10, 900));
-check('nor one that states no frame', !stage.reachesEdges(0, 0, S, 635) && !stage.reachesEdges(NaN, NaN, null, 635));
+check('not one taller there than a laptop\'s screen, too small to read, or with no frame', !stage.reachesEdges(360, 480, S, 635) && stage.reachesEdges(360, 480, S, 353)
+    && !stage.reachesEdges(900, 600, 10, 353) && !stage.reachesEdges(0, 0, S, 635) && !stage.reachesEdges(NaN, NaN, null, 635));
 
 section('a drawing brings no frame of its own');
 {
     check('the specialist asks for no rounded or outlined backdrop', !/<rect[^>]*\brx=/.test(specialist) && /square corners/.test(specialist));
-    const outfile = join(scratch, 'palette.mjs');
-    await esbuild.build({
-        entryPoints: [join(repoRoot, 'src/components/visuals/palette.ts')],
-        bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent',
-    });
     const { window } = new (require('jsdom').JSDOM)('<!doctype html><body></body>');
     Object.assign(globalThis, { window, document: window.document, getComputedStyle: window.getComputedStyle.bind(window) });
-    const { unframe, fillWorld, paperUnder } = await import(pathToFileURL(outfile).href);
+    const { unframe, fillWorld, paperUnder } = await bundled('palette');
     const draw = (inner, viewBox = '0 0 360 240') => {
         document.body.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${inner}</svg>`;
         return document.querySelector('svg');
     };
-    const at = (el, ...names) => names.map(n => el.getAttribute(n)).join(' ');
-    const palette = { bg: '#ffffff' };
-
-    let svg = draw('<defs><clipPath id="c"><rect width="360" height="240" rx="10"/></clipPath></defs>'
-        + '<rect width="100%" height="100%" rx="10" ry="10" fill="#0b3a5c" stroke="#123456" stroke-width="2"/>'
-        + '<rect x="40" y="40" width="80" height="50" rx="6" stroke="#123456"/>'
+    const at = (el, ...names) => names.map(n => el.getAttribute(n) ?? '-').join(' ');
+    const size = (el) => at(el, 'x', 'y', 'width', 'height');
+    let svg = draw('<defs><clipPath id="c"><rect width="360" height="240" rx="10"/></clipPath><pattern id="g" width="20" height="20"><rect width="100%" height="100%" rx="2" stroke="#123456"/></pattern></defs>'
+        + '<rect width="100%" height="100%" rx="10" fill="#0b3a5c" stroke="#123456"/><rect x="40" y="40" width="80" height="50" rx="6" stroke="#123456"/>'
         + '<rect width="360" height="240" rx="10"><animate attributeName="rx" values="10;0" dur="1s"/></rect>');
     unframe(svg);
-    const [clip, back, box, moving] = svg.querySelectorAll('rect');
-    check('a saved drawing loses the corners and outline of its backdrop, the clip path\'s too',
-        !clip.hasAttribute('rx') && !back.hasAttribute('rx') && !back.hasAttribute('ry') && !back.hasAttribute('stroke') && back.getAttribute('fill') === '#0b3a5c', svg.innerHTML);
-    check('…and keeps those of the things in it, and of a backdrop that moves', at(box, 'rx', 'stroke') === '6 #123456' && moving.getAttribute('rx') === '10', svg.innerHTML);
+    check('a saved drawing loses its backdrop\'s corners and outline, and nothing in it: a tile, a box, a backdrop that moves',
+        [...svg.querySelectorAll('rect')].map(r => at(r, 'rx', 'stroke')).join(' | ') === '- - | 2 #123456 | - - | 6 #123456 | 10 -', svg.innerHTML);
 
-    svg = draw('<defs><pattern id="g" width="20" height="20" patternUnits="userSpaceOnUse"><rect width="100%" height="100%" rx="2" fill="none" stroke="#cbd5e1"/></pattern></defs><rect width="360" height="240" fill="url(#g)"/>');
-    unframe(svg);
-    check('…and a pattern\'s tile keeps its lines', at(svg.querySelector('pattern rect'), 'rx', 'stroke') === '2 #cbd5e1', svg.innerHTML);
-
-    // Air over water, drawn a few units short of a frame that then grew for a long label.
-    svg = draw('<rect x="0" y="0" width="360" height="100" fill="#dcebf5"/><rect x="0" y="100" width="360" height="140" fill="url(#deep)"/><circle r="5" fill="#ff8800"/>', '-6 -4 372 248');
-    check('bands from edge to edge are a place', fillWorld(svg, palette));
-    const [air, water] = svg.querySelectorAll('rect');
-    check('…stretched to the frame, their own border where it was', at(air, 'x', 'y', 'width', 'height') === '-6 -4 372 104' && at(water, 'x', 'y', 'width', 'height') === '-6 100 372 144',
-        `${at(air, 'x', 'y', 'width', 'height')} | ${at(water, 'x', 'y', 'width', 'height')}`);
-    svg = draw('<rect width="360" height="240" fill="#0b1026"/><rect y="100" width="360" height="140" fill="#123a5c"/><rect x="15" y="12" width="330" height="24" fill="#2563eb"/>'
-        + '<g transform="translate(0 40)"><rect width="360" height="20" fill="#2563eb"/></g>', '-6 0 372 240');
-    fillWorld(svg, palette);
-    const [sky, sea, bar, moved] = svg.querySelectorAll('rect');
-    check('…a band over the backdrop is stretched with it, a title\'s bar and a moved group are left as drawn', at(sky, 'x', 'width') === '-6 372' && at(sea, 'x', 'y', 'width') === '-6 100 372'
-        && at(bar, 'x', 'y', 'width', 'height') === '15 12 330 24' && !moved.hasAttribute('x') && at(moved, 'width') === '360', svg.innerHTML);
+    const palette = { bg: '#ffffff' };
+    // Air over water, drawn short of a frame that then grew for a long label; a title's bar, a moved group.
+    svg = draw('<rect x="0" y="0" width="360" height="100" fill="#dcebf5"/><rect x="0" y="100" width="360" height="140" fill="url(#deep)"/><rect x="15" y="12" width="330" height="24" fill="#2563eb"/>'
+        + '<g transform="translate(0 40)"><rect x="0" y="0" width="360" height="20" fill="#2563eb"/></g>', '-6 -4 372 248');
+    check('bands from edge to edge are a place, stretched to the frame; a bar and a moved group stay as drawn', fillWorld(svg, palette)
+        && [...svg.querySelectorAll('rect')].map(size).join(' | ') === '-6 -4 372 104 | -6 100 372 144 | 15 12 330 24 | 0 0 360 20', svg.innerHTML);
     const world = (inner) => fillWorld(draw(inner), palette);
-    check('one backdrop is a place too', world('<rect width="100%" height="100%" fill="#0b1026"/>'));
-    check('a backdrop in the page\'s own colour is not', !world('<rect width="360" height="240" fill="#ffffff"/>'));
-    check('nor a dim over the whole drawing', !world('<rect width="360" height="240" fill="#000000" opacity="0.3"/>') && !world('<rect width="360" height="240" fill="rgba(0,0,0,0.3)"/>'));
-    check('nor a strip of ground, nor two bands with the page between them', !world('<rect y="180" width="360" height="60" fill="#886633"/>')
-        && !world('<rect width="360" height="60" fill="#dcebf5"/><rect y="180" width="360" height="60" fill="#886633"/>'));
-    check('nor a drawing with no backdrop', !world('<circle r="20" fill="#ff8800"/>'));
+    const wrong = ['<rect width="360" height="240" fill="#ffffff"/>', '<rect width="360" height="240" fill="#000000" opacity="0.3"/>', '<rect y="180" width="360" height="60" fill="#886633"/>',
+        '<rect width="360" height="60" fill="#dcebf5"/><rect y="180" width="360" height="60" fill="#886633"/>', '<circle r="20" fill="#ff8800"/>'].filter(world);
+    check('one backdrop is a place too; the page\'s own colour, a dim, a strip of ground or no backdrop is not', world('<rect width="100%" height="100%" fill="#0b1026"/>') && !wrong.length, wrong.join());
 
     document.body.innerHTML = '<div style="background-color: rgb(30, 41, 59)"><div style="background-color: rgba(255, 255, 255, 0.5)"><p id="in"></p></div></div><p id="out"></p>';
-    check('the paper under a drawing is the surfaces it stands on, laid over each other', paperUnder(document.getElementById('in')) === '#8f949d', String(paperUnder(document.getElementById('in'))));
-    check('…and none where none is painted', paperUnder(document.getElementById('out')) === null);
+    check('the paper under a drawing is the surfaces it stands on, laid over each other', paperUnder(document.getElementById('in')) === '#8f949d' && paperUnder(document.getElementById('out')) === null, String(paperUnder(document.getElementById('in'))));
 }
 // The scratch database is still open (ai.js opened it on import).
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* temp dir, best effort */ }
