@@ -284,10 +284,8 @@ export default function WelcomeFlow() {
                                 </p>
                             </div>
                             <Field label={t("Language")}>
-                                {/* `fit` sizes the select to its options, but its
-                                    wrapper is a block: in a stacked field it spans
-                                    the row and the chevron lands at the far edge. */}
-                                {id => <div className="w-fit max-w-full"><LanguageRow id={id} /></div>}
+                                {/* As wide as the theme cards under it. */}
+                                {id => <LanguageRow id={id} fill />}
                             </Field>
                             <div>
                                 <p className="text-sm font-medium text-slate-900 dark:text-white mb-2">{t("Theme")}</p>

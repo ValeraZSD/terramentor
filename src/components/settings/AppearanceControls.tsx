@@ -146,17 +146,18 @@ export function ThemeCards({ switchFirst = false }: { switchFirst?: boolean }) {
  *  first line holds the width, so a narrower row still shrinks the menu. */
 export const MENU_FLOOR = "grid max-w-full grid-cols-[minmax(0,1fr)] before:w-[17rem] before:max-w-full before:content-['']";
 
-/** The interface-language select alone; the row supplies the label it points at. */
-export function LanguageRow({ id = 'ui-language' }: { id?: string }) {
+/** The interface-language select alone; the row supplies the label it points at.
+ *  `fill`: as wide as what holds it, in a form with one field under another. */
+export function LanguageRow({ id = 'ui-language', fill = false }: { id?: string; fill?: boolean }) {
     const { t: tr, i18n } = useTranslation();
     const uiLanguage = useStore(s => s.uiLanguage);
     const setUiLanguage = useStore(s => s.setUiLanguage);
     const shown = i18n.language;
     return (
-        <div className={MENU_FLOOR}>
+        <div className={fill ? undefined : MENU_FLOOR}>
             <Select
                 id={id}
-                fit
+                fit={!fill}
                 value={uiLanguage}
                 onChange={v => void setUiLanguage(v)}
             >
