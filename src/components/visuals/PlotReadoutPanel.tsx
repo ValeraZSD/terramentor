@@ -3,7 +3,7 @@
  * its values.
  *
  * At rest it is the key alone, each curve's colour beside its formula as a
- * textbook prints it (plotFormula.ts), and a quiet Values button. Values opens
+ * textbook prints it (plotFormula.ts). Values, in the block's strip, opens
  * the questions a graphing calculator answers, one at a time as its CALC menu
  * has them: y at an x, every x where a curve reaches a y, the slope at an x,
  * the area between two x values. The key becomes the answers: one row per
@@ -57,6 +57,8 @@ export interface ReadoutController {
     /** Called once a pan or zoom rests; `version` changes with it. */
     subscribe(listener: () => void): () => void;
     version(): number;
+    /** Where the Values button stands: in the strip of the block the graph is in. */
+    strip: HTMLElement;
     draw(marks: ReadoutMarks): void;
     /** Whether a pan or zoom has moved the graph from where it was drawn, and the way back. */
     moved(): boolean;
@@ -118,7 +120,7 @@ const PointLabel = ({ point }: { point: KeyPoints }) => (
 
 /** The key of a graph with no curve to read values off: a circle, or points alone. */
 export const PointKey = ({ points }: { points: KeyPoints[] }) => (
-    <ul className="vb-plot-key mt-2 flex flex-wrap gap-x-5 gap-y-1 py-1 text-sm text-normal">
+    <ul className="vb-plot-key mt-2 flex flex-wrap justify-center gap-x-5 gap-y-1 py-1 text-sm text-normal">
         {points.map(p => <PointLabel key={p.index} point={p} />)}
     </ul>
 );
@@ -563,15 +565,17 @@ export default function PlotReadoutPanel({ curves, points, evaluate, controller 
 
     const choose = (q: Question) => { controller.unpin(); saveQuestion(q); setTyping(null); update(prev => ({ ...filled(prev, q), picked: true })); };
     const toggle = () => { setTyping(null); update(prev => (prev.open ? { ...prev, open: false } : { ...filled(prev, prev.picked ? prev.question : firstQuestion()), open: true, picked: true })); };
-    const toggleProps = { 'aria-expanded': open, 'data-readout': 'values', onClick: toggle } as const;
-    // The button turns from Values into Close where it stands; the keyboard stays on it.
-    const pressed = useRef(false);
-    const toggleRef = useRef<HTMLButtonElement>(null);
+    // Centred under the graph: on one line, or, where two or three formulas do
+    // not fit it, one under another as one block with their colours in a column.
+    const keyRef = useRef<HTMLUListElement>(null);
+    const [stacked, setStacked] = useState(false);
     useLayoutEffect(() => {
-        if (pressed.current) toggleRef.current?.focus({ preventScroll: true });
-        pressed.current = false;
-    }, [open]);
-    const onToggle = () => { pressed.current = true; if (!open) controller.unpin(); toggle(); };
+        const items = [...(keyRef.current?.children ?? [])];
+        if (!items.length || !width) return;
+        const gap = 1.25 * rem; // gap-x-5
+        setStacked(items.length < 4 && items.reduce((sum, item) => sum + item.getBoundingClientRect().width + gap, -gap) > width + 1);
+    }, [open, width, rem, curves, points, decimalComma, i18n.language]);
+    const onToggle = () => { if (!open) controller.unpin(); toggle(); };
     // The headings stand level with the box they share a line with.
     const headAt = boxesAbove || xPast ? 'align-bottom pb-2' : question === 'area' && !wide ? 'align-bottom pb-4 touch:pb-5' : 'align-middle pb-2';
 
@@ -591,38 +595,40 @@ export default function PlotReadoutPanel({ curves, points, evaluate, controller 
                 <IconButton size="sm" variant="neutral" dir={i18n.dir()} className="bg-surface" onClick={controller.reset} label={t('Reset view')} icon={<RotateCcw size={14} aria-hidden="true" />} />,
                 controller.corner,
             )}
-            <div className={`flex items-start justify-between gap-x-3 ${open ? '' : 'flex-wrap'}`}>
-                {open ? (
-                    <SegmentedControl
-                        label={t('Values')}
-                        value={question}
-                        onChange={choose}
-                        block={!wide}
-                        // Longer words, larger text: two over two, never three and one.
-                        pairs
-                        options={[
-                            { value: 'y', label: tab(t('Find y')) },
-                            { value: 'x', label: tab(t('Find x')) },
-                            { value: 'slope', label: tab(t('Slope')) },
-                            { value: 'area', label: tab(t('Area')) },
-                        ]}
-                    />
-                ) : (
-                    // A formula too wide to stand beside the button sends it to the next line, never under itself.
-                    <ul className="flex min-h-10 grow basis-[min-content] touch:min-h-11 flex-wrap content-center items-center gap-x-5 gap-y-1 py-1">
-                        {curves.map(c => (
-                            <li key={c.index} className="inline-flex min-w-0 items-center gap-2">
-                                <Swatch color={c.color} />
-                                <CurveLabel curve={c} decimalComma={decimalComma} />
-                            </li>
-                        ))}
-                        {points.map(p => <PointLabel key={p.index} point={p} />)}
-                    </ul>
-                )}
-                {open
-                    ? <IconButton ref={toggleRef} {...toggleProps} onClick={onToggle} label={t('Close')} icon={<X className="w-4 h-4" aria-hidden="true" />} />
-                    : <Button ref={toggleRef} {...toggleProps} onClick={onToggle} className="shrink-0" icon={<Crosshair size={14} aria-hidden="true" />}>{t('Values')}</Button>}
-            </div>
+            {/* It turns from Values into Close where it stands; the keyboard stays on it. */}
+            {createPortal(
+                <Button size="sm" variant="quiet" dir={i18n.dir()} aria-expanded={open} data-readout="values" onClick={onToggle} className="shrink-0 focus-visible:ring-inset touch:min-w-11"
+                    icon={open ? <X size={14} aria-hidden="true" /> : <Crosshair size={14} aria-hidden="true" />}>
+                    <span data-strip-word="">{open ? t('Close') : t('Values')}</span>
+                </Button>,
+                controller.strip,
+            )}
+            {open ? (
+                <SegmentedControl
+                    label={t('Values')}
+                    value={question}
+                    onChange={choose}
+                    block={!wide}
+                    // Longer words, larger text: two over two, never three and one.
+                    pairs
+                    options={[
+                        { value: 'y', label: tab(t('Find y')) },
+                        { value: 'x', label: tab(t('Find x')) },
+                        { value: 'slope', label: tab(t('Slope')) },
+                        { value: 'area', label: tab(t('Area')) },
+                    ]}
+                />
+            ) : (
+                <ul ref={keyRef} className={`flex gap-x-5 gap-y-1 pb-2 ${stacked ? 'mx-auto w-fit flex-col items-start' : 'flex-wrap items-center justify-center'}`}>
+                    {curves.map(c => (
+                        <li key={c.index} className="inline-flex min-w-0 items-center gap-2">
+                            <Swatch color={c.color} />
+                            <CurveLabel curve={c} decimalComma={decimalComma} />
+                        </li>
+                    ))}
+                    {points.map(p => <PointLabel key={p.index} point={p} />)}
+                </ul>
+            )}
             {open && (
                 <>
                     <table ref={tableRef} className="mt-3 w-full border-collapse" data-question={question}>

@@ -310,7 +310,7 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             // ---- 3. the key and its values (PlotReadoutPanel), in the same phone-wide block ----
             section('the key under the graph and its values, at 358px');
             await open('#' + encodeURIComponent('{"data":[{"fn":"x^2 - 4"},{"fn":"2x + 1"}],"xAxis":{"domain":[-4,4]}}'));
-            const q = (js) => page.evaluate(`(() => { const k = document.querySelector('.vb-plot-key'); ${js} })()`);
+            const q = (js) => page.evaluate(`(() => { const k = document.querySelector('.vb-plot-readouts'); ${js} })()`);
             // The field and the text go in as arguments, never spliced into code.
             const type = async (field, text) => {
                 const { result: global } = await page.send('Runtime.evaluate', { expression: 'globalThis' });
@@ -339,7 +339,7 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const atRest = await q(`return { items: k.querySelectorAll('li').length, open: k.querySelector('[data-readout="values"]')?.getAttribute('aria-expanded'), fields: k.querySelectorAll('input').length };`);
             check(`at rest: the key names both curves and one closed Values button, no fields (${JSON.stringify(atRest)})`,
                 atRest.items === 2 && atRest.open === 'false' && atRest.fields === 0);
-            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
+            await q(`const v = k.querySelector('[data-readout="values"]'); v.focus(); v.click();`); await sleep(150);
             const opened = await q(`return { open: k.querySelector('[data-readout="values"]').getAttribute('aria-expanded'), focus: document.activeElement?.dataset?.readout, x: k.querySelector('input').value, fields: k.querySelectorAll('input').length, tabs: k.querySelectorAll('[role="radio"]').length };`);
             check(`Values opens on one question of four, its box already holding a value; focus stays on the button, so no phone keyboard comes up (${JSON.stringify(opened)})`,
                 opened.open === 'true' && opened.focus === 'values' && opened.x === '1' && opened.fields === 1 && opened.tabs === 4);
@@ -876,9 +876,9 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const plain = await asSet(16), large = await asSet(25.6);
             await page.evaluate(`document.querySelector('#g rect.zoom-and-drag').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, clientX: 200, clientY: 380, bubbles: true, cancelable: true }))`); await sleep(400);
             const zoomed = await axes(), small = await asSet(12.8);
-            check(`the axes' numbers grow with the text size, in a picture as wide (${JSON.stringify([plain, large])})`, plain.px === '12px' && plain.left === 47 && plain.right === 24 && large.px === '19.2px' && large.wide === plain.wide && large.left > plain.left);
+            check(`the axes' numbers grow with the text size, in a picture as wide (${JSON.stringify([plain, large])})`, plain.px === '12px' && plain.left === 48 && plain.right === 14 && large.px === '19.2px' && large.wide === plain.wide && large.left > plain.left);
             check(`...whole and apart, zoomed too (${JSON.stringify(zoomed)})`, [large, zoomed].every(a => a.px === '19.2px' && a.left === large.left && a.wide === plain.wide && !a.cut.length && !a.touching));
-            check(`...and never smaller than they were (${small.px})`, small.px === '12px' && small.left === 47);
+            check(`...and never smaller than they were (${small.px})`, small.px === '12px' && small.left === 48);
             await open('#' + encodeURIComponent('{"data":[{"r":"1+cos(theta)","graphType":"polyline","fnType":"polar"}],"coordinateSystem":"polar"}'));
             const polar = () => page.evaluate(`(() => { const s = document.querySelector('#g svg.function-plot'), r = s.getBoundingClientRect(), p = s.querySelector('rect.zoom-and-drag').getBoundingClientRect(); return [r.width, p.left - r.left, p.width].map(Math.round).join(); })()`);
             const polarAt = async (px) => { await page.evaluate(`document.documentElement.style.fontSize = '${px}px'; window.__redraw()`); await sleep(300); return polar(); };

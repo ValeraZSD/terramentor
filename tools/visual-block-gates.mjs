@@ -338,7 +338,7 @@ console.log('\n--- the toolbar: Fix and Save in the row, Code and Copy under "Mo
     check('Save is in place but off while the graph is being drawn', !host.querySelector('svg[data-drawn]') && button(/^Save$/)?.disabled === true, text());
     await settle(600);
     check('the graph is drawn (Save is offered only once something rendered)', !!host.querySelector('svg[data-drawn]'), text());
-    check('only Fix, Save and "More" stand in the row, in that order, and Save is on', button(/^Save$/)?.disabled === false && JSON.stringify([...button(/^Fix$/).parentElement.children].map(b => b.textContent.trim() || b.getAttribute('aria-label'))) === '["Fix","Save","More"]', text());
+    check('only Fix, Save and "More" stand in the row, in that order, and Save is on', button(/^Save$/)?.disabled === false && JSON.stringify([...button(/^Fix$/).closest('[role="group"]').querySelectorAll('button')].map(b => b.textContent.trim() || b.getAttribute('aria-label'))) === '["Fix","Save","More"]', text());
     // `sr-only` is absolute: with no positioned box in the card the twin lands outside the scroller, and the page grows past the window.
     let box = host.querySelector('[data-text-twin]')?.parentElement;
     while (box && !/(^|\s)relative(\s|$)/.test(box.className)) box = box.parentElement;
@@ -361,7 +361,7 @@ console.log('\n--- the toolbar: Fix and Save in the row, Code and Copy under "Mo
     check('Copy from the menu copies the code and says so to a screen reader',
         globalThis.__copied[0] === SPEC && window.document.querySelector('[data-announcer]')?.textContent === 'Copied!',
         `${JSON.stringify(globalThis.__copied)} | ${window.document.querySelector('[data-announcer]')?.textContent}`);
-    check('…and on the card, in words', button(/^Fix$/).parentElement.previousElementSibling.textContent === 'Copied!' && !!more(), text());
+    check('…and on the card, in words', button(/^Fix$/).parentElement.nextElementSibling.firstElementChild.textContent === 'Copied!' && !!more(), text());
     m.unmount();
 }
 

@@ -40,7 +40,7 @@ const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'scene3d', 'widget']);
 // widget): `role="img"` would make every control inside it presentational,
 // so these stages are a named group instead.
 const INTERACTIVE_KINDS: ReadonlySet<string> = new Set(['animation', 'p5', 'scene3d', 'widget']);
-// A function graph holds its key's Values button and fields, except in a
+// A function graph holds the fields its Values button opens, except in a
 // question, where it is drawn without them (renderPlot).
 const stageHoldsControls = (kind: string, surface?: string) =>
     INTERACTIVE_KINDS.has(kind) || (kind === 'plot' && !isQuestionSurface(surface));
@@ -1251,15 +1251,20 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // What a narrow card draws of the row: the buttons with their words, else
     // the icons alone; and "Copied!" in words only where it has room too.
     const toolWords = showSave ? [tr("Fix"), tr("Save")] : [tr("Fix")];
+    const hasValues = kind === 'plot' && !isQuestionSurface(surface);
+    // Pause and replay, or Values, stand a little off the menu: one is the drawing's, the other the app's.
+    const ownGap = (kind === 'animation' || hasValues) && <span className="w-3 shrink-0" />;
     const rowGhostRef = useRef<HTMLDivElement>(null);
     const toolsGhostRef = useRef<HTMLDivElement>(null);
     const rowFits = useWordsFit(rowGhostRef, `${tr("Copied!")}|${toolWords.join('|')}|${showFull}`);
     const toolsFit = useWordsFit(toolsGhostRef, `${toolWords.join('|')}|${showFull}`);
     const ghost = (ref: RefObject<HTMLDivElement | null>, said: string) => (
         <div ref={ref} aria-hidden="true" className="absolute inset-x-0 top-0 text-xs overflow-hidden invisible pointer-events-none">
-            <div data-word="" className={cx('flex whitespace-nowrap', ROW_ENDS)}>
+            <div data-word="" className={cx('flex whitespace-nowrap touch:ps-1', ROW_ENDS)}>
                 {/* An animation's pause and replay. */}
                 {kind === 'animation' && <span className="w-16 touch:min-w-[5.5rem] shrink-0" />}
+                {hasValues && <span className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="shrink-0" style={{ width: 14 }} />{tr("Values")}</span>}
+                {ownGap}
                 {said && <span className="flex shrink-0 gap-1.5 px-2.5"><span className="shrink-0" style={{ width: 14 }} />{said}</span>}
                 {/* The least room between the row's two ends. */}
                 <span className="w-3 shrink-0" />
@@ -1478,19 +1483,16 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     )}
                 </div>
             )}
-            {/* The figure's foot, where a player has its controls: what runs it
-                at the start, what is done about it at the end. One line at
-                every text size: five icons too wide for it narrow. */}
+            {/* The figure's foot: Fix and Save at its start, the same place under
+                every drawing, and at its end what this drawing has of its own
+                (pause and replay, a graph's Values) and the menu, so neither
+                half stands empty. One line at every text size: five icons too
+                wide for it narrow. */}
             <div
                 role="group"
                 aria-label={label}
-                className={cx('flex items-center justify-between text-secondary text-xs', toolsFit ? 'gap-x-3' : 'visual-block-icons', ROW_ENDS, full ? 'visual-block-full-tools' : 'bg-inset')}
+                className={cx('flex items-center justify-between text-secondary text-xs', toolsFit ? 'gap-x-3 touch:ps-1' : 'visual-block-icons', ROW_ENDS, full ? 'visual-block-full-tools' : 'bg-inset')}
             >
-                <span className="flex items-center min-w-0">
-                    <span ref={controlsRef} className={cx('contents', status !== 'ok' && '!hidden')} />
-                    {/* Copied from the menu, which has shut: said here for a moment, so nothing moves. */}
-                    {copied && toolsFit && <span className="flex items-center gap-1.5 px-2.5"><Check size={14} className="text-success" aria-hidden="true" /><span className={cx(!rowFits && 'sr-only')}>{tr("Copied!")}</span></span>}
-                </span>
                 <div className="flex items-center shrink-0">
                     {/* SAME BUTTON, FIRST IN THE ROW, EVERY VISUAL.
 
@@ -1525,6 +1527,12 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                             <span className={cx(!toolsFit && 'sr-only')}>{tr("Save")}</span>
                         </Button>
                     )}
+                </div>
+                <div className="flex items-center min-w-0">
+                    {/* Copied from the menu, which has shut: said here for a moment, in the free middle, so no button moves. */}
+                    {copied && toolsFit && <span className="flex items-center gap-1.5 px-2.5"><Check size={14} className="text-success" aria-hidden="true" /><span className={cx(!rowFits && 'sr-only')}>{tr("Copied!")}</span></span>}
+                    <span ref={controlsRef} className={cx('contents', status !== 'ok' && '!hidden')} />
+                    {toolsFit && ownGap}
                     {showFull && (
                         <IconButton
                             {...TOOL}

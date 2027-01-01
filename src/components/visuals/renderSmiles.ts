@@ -48,6 +48,33 @@ export function appTheme(palette: VisualPalette): Record<string, string> {
     return theme;
 }
 
+/** Every molecule with the room for it is drawn at this scale: letters of 22px. */
+const FULL_SCALE = 1.5;
+/** Room round the outer atoms and letters, in the drawing's units. */
+const EDGE_UNITS = 6;
+
+/**
+ * smiles-drawer fits every molecule in one square: a wide one stood small
+ * between empty bands, and water's two letters filled the whole square. Cut to
+ * what is drawn, it stands in the middle, and every molecule gets one scale,
+ * less only where it is too wide. Measured on the page for a moment, unseen: a
+ * detached drawing has no size.
+ */
+function fillWidth(svg: SVGSVGElement, room: number): void {
+    const bench = document.createElement('div');
+    bench.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none';
+    bench.appendChild(svg);
+    document.body.appendChild(bench);
+    const box = svg.getBBox?.();
+    bench.remove();
+    if (!box?.width) return;
+    const w = box.width + 2 * EDGE_UNITS, h = box.height + 2 * EDGE_UNITS;
+    const scale = Math.min(FULL_SCALE, room / w);
+    svg.setAttribute('viewBox', `${box.x - EDGE_UNITS} ${box.y - EDGE_UNITS} ${w} ${h}`);
+    svg.setAttribute('width', String(Math.round(w * scale)));
+    svg.setAttribute('height', String(Math.round(h * scale)));
+}
+
 const renderSmiles: VisualRenderer = async (el, code, ctx) => {
     const SmilesDrawer = (await import('smiles-drawer')).default;
 
@@ -58,7 +85,9 @@ const renderSmiles: VisualRenderer = async (el, code, ctx) => {
     if (lines.length === 0) throw new Error('no SMILES strings found.');
 
     const perRow = Math.min(lines.length, 2);
-    const size = Math.min(Math.max(Math.floor(ctx.width / perRow) - 24, 200), 340);
+    const each = Math.floor(ctx.width / perRow) - 24;
+    const oneARow = perRow === 1 || each < 200;
+    const size = Math.min(Math.max(each, 200), 340);
 
     // The layout sits on a row of its own, not on `el`: the shell renders into a
     // detached element and moves only its CHILDREN into the stage, so styles set
@@ -67,6 +96,7 @@ const renderSmiles: VisualRenderer = async (el, code, ctx) => {
     row.style.display = 'flex';
     row.style.flexWrap = 'wrap';
     row.style.gap = '8px';
+    row.style.alignItems = 'center';
     row.style.justifyContent = 'center';
     el.appendChild(row);
 
@@ -92,9 +122,11 @@ const renderSmiles: VisualRenderer = async (el, code, ctx) => {
         svg.setAttribute('width', String(size));
         svg.setAttribute('height', String(Math.round(size * 0.75)));
         svg.style.maxWidth = '100%';
+        svg.style.height = 'auto';
         drawer.draw(tree, svg, 'app');
         const graph = moleculeGraph(drawer);
         if (graph) svg.setAttribute(MOLECULE_ATTR, JSON.stringify(graph));
+        if (!ctx.thumbnail) fillWidth(svg, oneARow ? ctx.width : each);
         row.appendChild(svg);
     }
 };

@@ -462,6 +462,10 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     };
     chart.on('after:draw', onDraw);
 
+    // The Values button: the block puts it at the end of its strip, before the menu.
+    const strip = document.createElement('div');
+    strip.dataset.visualControls = '';
+    strip.className = 'flex items-center';
     // The way back after a pan or zoom stands on the graph itself, as a map's
     // does, so the rows under it never move for it.
     const corner = document.createElement('div');
@@ -482,6 +486,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         version: () => version,
         moved: () => plotMoved(chart),
         unpin: () => unpin?.(),
+        strip,
         // The button goes with the press: the graph takes the keyboard on.
         reset: () => { resetPlotView(chart); stage.closest<HTMLElement>('.visual-block-stage')?.focus({ preventScroll: true }); },
         corner,
@@ -498,7 +503,8 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     footer.style.maxWidth = '100%';
     footer.style.margin = '0 auto';
     el.appendChild(footer);
-    const root = createRoot(footer);
+    const root = createRoot(footer.appendChild(document.createElement('div')));
+    footer.appendChild(strip);
     flushSync(() => root.render(createElement(PlotReadoutPanel, { curves, points, evaluate, controller })));
 
     // A redraw is made off the page, where a word has no width to place it by.
@@ -511,11 +517,12 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     keep?.delete(FOCUS_KEEP);
     // Still owed if this picture is redrawn again before its first frame.
     let owed = typeof restore === 'string' ? restore : undefined;
-    const controls = () => [...footer.querySelectorAll<HTMLElement>('button, input')];
+    const controls = () => [strip, footer.firstElementChild].flatMap(part => [...(part?.querySelectorAll<HTMLElement>('button, input') ?? [])]);
     const focusFrame = typeof restore === 'string' ? requestAnimationFrame(() => {
         owed = undefined;
         const field = controls()[Number(restore)];
-        if (!field || !footer.isConnected) return;
+        // Not from a button pressed meanwhile.
+        if (!field || !footer.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
         field.focus({ preventScroll: true });
         if (field instanceof HTMLInputElement) field.setSelectionRange(field.value.length, field.value.length);
     }) : 0;
@@ -527,8 +534,8 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         letGo();
         chart.removeListener?.('after:draw', onDraw);
         listeners.clear();
-        const focused = document.activeElement instanceof HTMLElement && footer.contains(document.activeElement)
-            ? String(controls().indexOf(document.activeElement)) : owed;
+        const at = controls().indexOf(document.activeElement as HTMLElement);
+        const focused = at >= 0 ? String(at) : owed;
         if (focused) keep?.set(FOCUS_KEEP, focused);
         under.remove();
         over.remove();
@@ -539,10 +546,11 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         // The old picture stays on the page until its redraw replaces it
         // (VisualBlock): a still copy of the key holds its place meanwhile,
         // so the row under the graph does not blink out and back.
-        if (footer.isConnected) {
-            const still = footer.cloneNode(true) as HTMLElement;
+        for (const part of [strip, footer]) {
+            if (!part.isConnected) continue;
+            const still = part.cloneNode(true) as HTMLElement;
             still.inert = true;
-            footer.replaceWith(still);
+            part.replaceWith(still);
         }
         // Unmounted after the cleanup returns: React will not unmount a root
         // from inside another root's commit.

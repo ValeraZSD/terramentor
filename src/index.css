@@ -1733,6 +1733,14 @@ pre:has(> .visual-block) {
 .visual-block-icons {
   container-type: inline-size;
 }
+.visual-block-icons [data-strip-word] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .visual-block-icons button {
   width: min(2.75rem, 20cqi);
   min-width: 0;
