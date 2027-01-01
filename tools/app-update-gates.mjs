@@ -635,8 +635,8 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     check('a file changed since is read again, found out and downloaded', third.hashed === 1 && readFileSync(join(nextDir, 'node_modules', 'pkg9', 'index.js')).equals(good), `${third.hashed}`);
     rmSync(victim);                      // a link to it may stand in the staging area
     writeFileSync(victim, good);
-    const ahead = Date.now() / 1000 + 86_400;   // no machine is slow enough to reach it
-    utimesSync(victim, ahead, ahead);
+    const tomorrow = Date.now() / 1000 + 86_400;   // no machine is slow enough to reach it
+    utimesSync(victim, tomorrow, tomorrow);
     const fresh = [(await again()).hashed, (await again()).hashed];
     check('a file written a moment ago is never taken on its time alone', fresh.join() === '1,1', fresh.join());
     // Counted from the look at it, not from the end of a long read.
