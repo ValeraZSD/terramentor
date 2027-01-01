@@ -356,6 +356,8 @@ async function reuse(fromRoot, toRoot, rel, st, folders) {
             try { await link(from, to); return; } catch { /* copied below */ }
         }
     }
+    // Never onto what stands there: it can be a link to the installed file.
+    await rm(to, { force: true });
     await copyFile(from, to);
 }
 
@@ -397,13 +399,19 @@ const DISK_WEIGHT = 0.05;
  * One measure of the whole job, so the bar fills once. `progress` is 0 to 1
  * and never goes back, though more work can turn up on the way (a damaged file
  * that has to be downloaded after all); `received` and `total` are the download
- * alone, for the line that says megabytes.
+ * alone, for the line that says megabytes. `jobs` is how many pieces of work
+ * each say how much they have to do (`planned`): until all have, the first one
+ * done would look like the whole, so there is no progress yet.
  */
-function workMeter(onProgress, mode) {
-    const m = { received: 0, total: 0, disk: 0, diskTotal: 0, finished: 0 };
+function workMeter(onProgress, mode, jobs = 0) {
+    const m = { planned: 0, received: 0, total: 0, disk: 0, diskTotal: 0, finished: 0 };
     let progress = 0;
     return (more = {}) => {
         for (const k of Object.keys(more)) m[k] += more[k];
+        if (m.planned < jobs) {
+            onProgress({ step: m.received < m.total ? 'downloading' : 'checking', received: m.received, total: m.total, progress: null, mode });
+            return;
+        }
         const all = m.total + m.diskTotal * DISK_WEIGHT;
         const done = all > 0 ? (m.received + m.disk * DISK_WEIGHT) / all : 1;
         progress = Math.max(progress, Math.min(1, done * (1 - FINISH_SHARE) + m.finished * FINISH_SHARE));
@@ -588,7 +596,7 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
     try { installed = core.parseFileList(readFileSync(join(appRoot, 'files.json'), 'utf8')); } catch { /* fetch everything */ }
     const plan = core.planFiles(list, installed);
 
-    const meter = workMeter(onProgress, 'delta');
+    const meter = workMeter(onProgress, 'delta', 2);
     // Two jobs side by side: keeping what the install has (the disk) and
     // downloading what it has not (the network). Either one failing ends the
     // other, and this step ends only when both have: a file still being linked
@@ -616,19 +624,19 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
      *  the progress: bytes, not files, as one file is the ~80 MB runtime. */
     async function keep(files) {
         const unknown = [], known = [];
-        await inLanes(files, DISK_LANES, async (f) => {
-            running.throwIfAborted();
-            const st = await stat(join(appRoot, ...f.path.split('/')), { bigint: true }).catch(() => null);
-            if (!st?.isFile() || st.size !== BigInt(f.size)) damaged.push(f);
-            else (checked.has(st, f.sha256) ? known : unknown).push({ f, st });
-        });
-        meter({ diskTotal: unknown.reduce((n, { f }) => n + f.size, 0) });
         // A failure ends every lane before this does (see `orHalt`).
         let broken = null;
         const each = (work) => async (item) => {
             if (broken) return false;
             try { running.throwIfAborted(); await work(item); } catch (e) { broken ??= { error: e }; return false; }
         };
+        await inLanes(files, DISK_LANES, each(async (f) => {
+            const st = await stat(join(appRoot, ...f.path.split('/')), { bigint: true }).catch(() => null);
+            if (!st?.isFile() || st.size !== BigInt(f.size)) damaged.push(f);
+            else (checked.has(st, f.sha256) ? known : unknown).push({ f, st });
+        }));
+        if (broken) throw broken.error;
+        meter({ planned: 1, diskTotal: unknown.reduce((n, { f }) => n + f.size, 0) });
         await Promise.all([
             inLanes(known, DISK_LANES / 2, each(({ f, st }) => reuse(appRoot, nextDir, f.path, st, folders))),
             inLanes(unknown, DISK_LANES, each(async ({ f, st }) => {
@@ -688,7 +696,10 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
             const base = waiting.get(e.file.path.slice(0, -3));
             if (base) base.push(e); else make(e);
         }
-        await fetchEntries(plain, (path) => waiting.get(path).forEach(make)).catch((error) => { broken ??= { error }; });
+        // Its size is in the meter as soon as it is called.
+        const fetching = fetchEntries(plain, (path) => waiting.get(path).forEach(make)).catch((error) => { broken ??= { error }; });
+        meter({ planned: 1 });
+        await fetching;
         await making.idle();
         if (broken) throw broken.error;
         missed += toDownload.length;
@@ -736,7 +747,10 @@ async function stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl
     if (have > asset.size) { rmSync(part, { force: true }); have = 0; }
     needSpace(freeBytes, appRoot, asset.size * 4);
     const meter = workMeter(onProgress, 'full');
-    meter({ received: have, total: asset.size });
+    // The unpacking is counted from the start, as twice the zip until the zip
+    // itself says how much it holds.
+    const unpacked = asset.size * 2;
+    meter({ received: have, total: asset.size, diskTotal: unpacked });
     if (have < asset.size) {
         // An idle limit that is part of the request itself: armed before the
         // headers, re-armed by every chunk, and aborting the fetch when it
@@ -800,7 +814,7 @@ async function stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl
         // still, so every open page stops answering. Let other work in every 50
         // ms.
         let since = Date.now();
-        meter({ diskTotal: files.reduce((n, e) => n + e.usize, 0) });
+        meter({ diskTotal: files.reduce((n, e) => n + e.usize, 0) - unpacked });
         for (const e of files) {
             if (Date.now() - since > 50) {
                 await new Promise((r) => setImmediate(r));
@@ -866,9 +880,11 @@ export function startDownload({ latest, appRoot = APP_ROOT, current, fetchImpl, 
     return true;
 }
 
-/** The hashing under way before anybody pressed (getReadyToUpdate). */
+/** The hashing under way before anybody pressed (getReadyToUpdate). Stopping
+ *  it writes what it learned at once and nothing after: the download that
+ *  follows reads the record, and writes its own. */
 let gettingReady = null;
-const stopGettingReady = () => gettingReady?.abort();
+const stopGettingReady = () => { gettingReady?.stop(); gettingReady = null; };
 
 /**
  * Read the installed files before a download needs to know them, once an update
@@ -882,9 +898,11 @@ const stopGettingReady = () => gettingReady?.abort();
  */
 export async function getReadyToUpdate({ appRoot = APP_ROOT, deployment, rest = 100, log = console } = {}) {
     if (gettingReady || job?.phase === 'downloading' || !installSupport({ appRoot, deployment }).supported) return 0;
-    const controller = gettingReady = new AbortController();
+    const controller = new AbortController();
     const checked = openCheckedFiles(join(updateDir(appRoot), CHECKED_FILE));
     let read = 0;
+    const save = () => { if (read && !controller.signal.aborted) checked.save(); };
+    const mine = gettingReady = { stop() { save(); controller.abort(); } };
     try {
         const core = await loadCore();
         const { files } = core.parseFileList(readFileSync(join(appRoot, 'files.json'), 'utf8'));
@@ -897,15 +915,15 @@ export async function getReadyToUpdate({ appRoot = APP_ROOT, deployment, rest = 
                 if (await core.sha256File(file).catch(() => null) === f.sha256) { checked.add(st, f.sha256); read++; }
             }
             if (Date.now() - since < rest) continue;
-            if (Date.now() - saved > 30_000) { checked.save(); saved = Date.now(); }
+            if (Date.now() - saved > 30_000) { save(); saved = Date.now(); }
             await sleep(rest, undefined, { signal: controller.signal, ref: false }).catch(() => {});
             since = Date.now();
         }
     } catch (e) {
         log.warn?.(`[update] could not read the installed files ahead of an update: ${e?.message || e}`);
     } finally {
-        if (read) checked.save();
-        gettingReady = null;
+        save();
+        if (gettingReady === mine) gettingReady = null;
     }
     return read;
 }

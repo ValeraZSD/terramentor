@@ -624,6 +624,7 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     const first = await stage({ latest: B.latest, onProgress: (p) => steps.push(p) });
     check('the first update reads every installed file it keeps', first.hashed >= SHARED.length, `${first.hashed}`);
     check('the progress of the whole job only goes up, and ends at 1', steps.length > 3 && steps.every((p, i) => p.progress >= (steps[i - 1]?.progress ?? 0)) && steps.at(-1).progress === 1, JSON.stringify(steps.at(-1)));
+    check('…and never stands at the last check while there is still work', steps.every((p) => p.step === 'finishing' || p.progress === null || p.progress < 0.95), JSON.stringify(steps.find((p) => p.step !== 'finishing' && p.progress >= 0.95)));
     check('…and names the download by its own bytes', steps.at(-1).received === steps.at(-1).total && steps.at(-1).total > 0 && steps.at(-1).total < B.zip.length / 3, JSON.stringify(steps.at(-1)));
     const second = await again();
     check('the next one reads none of them again', second.hashed === 0 && second.mode === 'delta', `${second.hashed}`);
@@ -654,6 +655,25 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     check('…and only once', await appUpdate.getReadyToUpdate({ appRoot: appA, deployment: 'desktop', rest: 1 }) === 0);
     const pressed = await stage({ latest: B.latest });
     check('…so the press reads none of them', pressed.hashed === 0, `${pressed.hashed}`);
+
+    // Pressed halfway: what was read is written at that moment and nothing
+    // after it, or it would overwrite what the download itself writes.
+    // Stopped a little later each time, until it had read something.
+    let halfway;
+    for (let ms = 2; ms < 2000; ms = Math.ceil(ms * 1.3)) {
+        rmSync(upd, { recursive: true, force: true });
+        mkdirSync(upd);
+        appUpdate.setUpdateInstaller(() => {});   // the reset below forgets it
+        halfway = appUpdate.getReadyToUpdate({ appRoot: appA, deployment: 'desktop', rest: 1 });
+        await new Promise((r) => setTimeout(r, ms));
+        appUpdate.resetForTests();
+        if (existsSync(record)) break;
+        await halfway;
+    }
+    const learned = Object.keys(JSON.parse(readFileSync(record, 'utf8')).files).length;
+    writeFileSync(record, '{"schema":1,"files":{}}');
+    await halfway;
+    check('a press in the middle keeps what was read so far, and nothing is written after it', learned > 0 && learned < installed.length && readFileSync(record, 'utf8') === '{"schema":1,"files":{}}', `${learned} of ${installed.length}`);
     appUpdate.resetForTests();
     check('a copy that cannot update itself reads nothing ahead', await appUpdate.getReadyToUpdate({ appRoot: appA, deployment: 'docker' }) === 0);
 }
