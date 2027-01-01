@@ -1015,15 +1015,13 @@ sent before that day.
   redirects are not followed.
 - **How it counts without an ID.** The app itself remembers when it was counted, in
   `install-count.json` beside the library, so it can say "the first time this month" instead of
-  sending an ID. That file
-  is never sent and is not part of the library, so a library you restore, copy or sync brings no
-  count with it.
+  sending an ID. That file is never sent and is not part of the library, so a library you restore,
+  copy or sync brings no count with it.
 - **What the server does with it.** It adds one to the totals of the day, the week and the month,
   and once a month one each to the totals for that version, system, chip and language, which are
   kept apart: nothing says which of them came together. It writes down neither the message nor
   the IP address it came from. The address is held in memory only, to limit how many messages
-  one connection can send in an hour. The
-  [privacy policy](https://learn.terramentor.com/site/privacy#counting-installs) says the same.
+  one connection can send in an hour. The [privacy policy](https://learn.terramentor.com/site/privacy#counting-installs) says the same.
 - **You are told or asked before anything is sent.** In most of the EU and EEA the law asks for a
   yes, so there the app asks, once, and counts only after a yes; closing the question is a no.
   Until it is answered, a window opened in another country does not count either.
