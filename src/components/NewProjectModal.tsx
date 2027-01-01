@@ -27,6 +27,7 @@ import ConnectAIActions from './ConnectAIActions';
 import { isAINotConnected } from '../utils/aiStatus';
 import AIUnavailableNotice from './AIUnavailableNotice';
 import { useStore } from '../store';
+import { modelSetHere } from '../refusedSettings';
 import { api, withModel, type SizeChoice } from '../api';
 import { holdReload } from '../utils/freshness';
 import Modal from './Modal';
@@ -159,7 +160,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // Unknown (not asked yet, or the ask failed) is not "none": the run itself
     // still says it in that case.
     const [noModel, setNoModel] = useState(false);
-    // AI is paused for now: the same, with nothing to connect.
+    // AI is paused, or has no model where the server sets it: the same, with nothing to connect.
     const [paused, setPaused] = useState<AIStatus | null>(null);
     useEffect(() => {
         let live = true;
@@ -167,8 +168,9 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         // course job's own list either (a job can have one of its own).
         api.getAIStatus().then(s => {
             if (!live) return;
-            setNoModel(isAINotConnected(s) && s.coursesReady === false);
-            setPaused(s.paused ? s : null);
+            const none = s.coursesReady === false;
+            setNoModel(none && isAINotConnected(s) && !modelSetHere());
+            setPaused(s.paused || (none && s.enabled && modelSetHere()) ? s : null);
         }).catch(() => { });
         return () => { live = false; };
     }, []);

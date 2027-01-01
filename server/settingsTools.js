@@ -20,7 +20,7 @@ import { readSettable } from './assistantSettings.js';
 import { getAISettings } from './ai.js';
 import { appIconFromSettings, ICON_SETTING_KEYS } from './iconArt.js';
 import { isTrayHosted, loginItemState } from './desktop.js';
-import { settingRefused } from './extension.js';
+import { modelFixed, offeredHere, settingRefused } from './extension.js';
 import { getFeedSettings } from './feed.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { listProviders } from './searchProviders.js';
@@ -155,7 +155,8 @@ function connectionsText() {
     const model = modelName(getAISettings().model ?? '');
     const saved = rows.map(r => `${Object.hasOwn(KIND_NAMES, r.kind) ? KIND_NAMES[r.kind] : 'a connection'}${modelName(r.model) ? ` (model ${modelName(r.model)})` : ''}`);
     return [
-        saved.length ? `saved connections: ${saved.join('; ')}` : 'no connection saved',
+        modelFixed() ? 'this server sets the AI model itself: there is nothing to connect or choose'
+            : saved.length ? `saved connections: ${saved.join('; ')}` : 'no connection saved',
         `main model in use: ${model || 'none chosen'}`,
     ].join(' · ');
 }
@@ -195,7 +196,8 @@ function entryValue(entry, now) {
         const starts = !login.supported ? 'not possible here' : login.on ? 'on' : 'off';
         return `starts at sign-in: ${starts} · how it opens then: desktop_autostart_window = ${valueOf('desktop_autostart_window', now)}`;
     }
-    const keys = entry.keys ?? [];
+    // A row may hold a setting this server keeps to itself beside ones it takes: the page draws only those.
+    const keys = (entry.keys ?? []).filter(key => !settingRefused(key));
     if (!keys.length) return 'nothing to read: it is an action or a list on the page';
     return keys.map(key => `${key} = ${valueOf(key, now) ?? '(not readable)'}`).join(' · ');
 }
@@ -235,7 +237,7 @@ export const onDesktop = () => process.env.TERRAMENTOR_DESKTOP === '1';
 
 /** The pages this copy draws a setting on: "Account & sync" is the desktop app's. */
 const pagesHere = () => {
-    const drawn = new Set(offeredEntries({ desktop: onDesktop(), refused: settingRefused }).map(e => e.page));
+    const drawn = new Set(offeredEntries({ desktop: onDesktop(), ...offeredHere() }).map(e => e.page));
     return Object.entries(SETTINGS_PAGES).filter(([id]) => drawn.has(/** @type {import('./settingsIndex.js').SettingsPage} */ (id)));
 };
 
@@ -297,7 +299,7 @@ export function readSettings(arg, { acceptLanguage = '', spoken = false } = {}) 
     const parts = asked.split(/[\s,;]+/).filter(Boolean).slice(0, READ_MAX);
     // Only the rows this copy of the app draws: a desktop row read on the web
     // would give a button to nothing.
-    const offered = offeredEntries({ desktop: onDesktop(), refused: settingRefused });
+    const offered = offeredEntries({ desktop: onDesktop(), ...offeredHere() });
     /** @type {SettingsIndexEntry[]} */
     let entries;
     /** @type {string[]} */

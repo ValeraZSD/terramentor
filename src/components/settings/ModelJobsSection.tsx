@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { refusedHere } from '../../refusedSettings';
 import { useStore } from '../../store';
 import { api, OllamaModel } from '../../api';
 import {
@@ -362,7 +363,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                             {/* Dedicated vision model — so chat can stay on a text-only
                                 model while pages are transcribed by a vision model on the
                                 same provider. Only relevant when vision may run. */}
-                            {(recoveryMode === 'auto' || recoveryMode === 'vision') && (
+                            {(recoveryMode === 'auto' || recoveryMode === 'vision') && !refusedHere('pdf_recovery_vision_model') && (
                                 <div className="pt-2 mt-1 border-t border-line">
                                     <label className="block text-sm font-medium text-normal mb-1">
                                         {tr("Vision model")}
@@ -384,7 +385,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                         </div>
                     </ModelJobRow>
 
-                    <ModelJobRow
+                    {!refusedHere('atlas_naming_model') && <ModelJobRow
                         id={settingTargetId('atlas-names')}
                         icon={MapIcon}
                         title={tr("Atlas region names")}
@@ -417,7 +418,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                         <p className="text-sm text-muted mt-2">
                             {tr("Names are kept per region and survive a model change — switching this only affects regions that have no name yet. You can rename any region by hand on the Atlas page.")}
                         </p>
-                    </ModelJobRow>
+                    </ModelJobRow>}
 
                     <ModelJobRow
                         id={settingTargetId('card-pictures')}
@@ -499,7 +500,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                         )}
                     </ModelJobRow>
 
-                    <ModelJobRow
+                    {!refusedHere('embedding_enabled') && <ModelJobRow
                         id={settingTargetId('embeddings')}
                         icon={Database}
                         title={tr("Vault semantic search")}
@@ -676,7 +677,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                 </Collapse>
                             </>
                         )}
-                    </ModelJobRow>
+                    </ModelJobRow>}
                 </Panel>
             </section>
         </>

@@ -5,6 +5,7 @@ import { dayHeaders } from '../../utils/locale';
 import { hexToRgb } from '../../utils/color';
 import { MousePointer2 } from 'lucide-react';
 import { api } from '../../api';
+import { modelSetHere } from '../../refusedSettings';
 import { useStore, themeKeyOf } from '../../store';
 import Switch from '../ui/Switch';
 import { getVisualKind, loadRenderer } from '../visuals/registry';
@@ -744,7 +745,11 @@ export default function VisualKindsPanel({ active, model }: {
     // runs: a press on that switch after the kind's press must not be undone by
     // a write that captured the old position.
     const anyNow = useRef(true);
-    const showAnyModel = useCallback((on: boolean) => { anyNow.current = on; setAnyModel(on); }, []);
+    // Where the server sets the model its size is nobody's question here, so the
+    // switch is not drawn: unless it is on, which would lock the three for good.
+    // Once drawn it stays for the visit, as a press must not take it away.
+    const [sizeAsked, setSizeAsked] = useState(() => !modelSetHere());
+    const showAnyModel = useCallback((on: boolean) => { anyNow.current = on; setAnyModel(on); if (!on) setSizeAsked(true); }, []);
     // Until the saved list has been read the switches are not real: they all
     // show ON over an empty list, and a press would write that list minus one
     // kind over everything the learner had switched off.
@@ -918,7 +923,7 @@ export default function VisualKindsPanel({ active, model }: {
                 <Switch
                     id={`visual-kind-${spec.id}`}
                     label={name.title}
-                    describedBy={`visual-kind-${spec.id}-what${spec.heavy ? ' visual-skip-small-why' : ''}`}
+                    describedBy={`visual-kind-${spec.id}-what${spec.heavy && sizeAsked ? ' visual-skip-small-why' : ''}`}
                     checked={enabled}
                     disabled={!loaded || skipped}
                     onChange={() => toggle(spec.id)}
@@ -931,8 +936,9 @@ export default function VisualKindsPanel({ active, model }: {
     return (
         <div ref={boxRef}>
             <ListSection tiles={large} intro={tr("Choose what the tutor may make for you. What it already made stays.")}>
-                {samples.filter(spec => !spec.heavy).map(item)}
+                {samples.filter(spec => !spec.heavy || !sizeAsked).map(item)}
             </ListSection>
+            {sizeAsked && <>
             {/* The switch comes before what it governs. It is shown the other way
                 round from what is stored: ON is the size check ('auto'), OFF
                 offers the three to every model ('full'). Off is the start, and a
@@ -957,6 +963,7 @@ export default function VisualKindsPanel({ active, model }: {
             <ListSection tiles={large}>
                 {samples.filter(spec => spec.heavy).map(item)}
             </ListSection>
+            </>}
         </div>
     );
 }
