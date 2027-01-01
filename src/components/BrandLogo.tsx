@@ -8,15 +8,14 @@ import { FOCUS_RING } from './ui/vocabulary';
  * stands, 24 / 18 / 8 (mark, name, gap), the proportions and weights of
  * `brand/terramentor-wordmark.svg` (`wordmarkSvg` in tools/brand.mjs). Real
  * text, so it follows the interface size. The mark is the app icon's cut
- * (Detailed or Simple), as in the assistant's header. `wordClass` is for a
- * place that hides the name where the window is narrow.
+ * (Detailed or Simple), as in the assistant's header.
  */
-export function BrandLockup({ word, wordClass = '' }: { word: boolean; wordClass?: string }) {
+export function BrandLockup({ word }: { word: boolean }) {
     const detailed = useStore(s => s.appIcon.style === 'full');
     return (
         <span dir="ltr" translate="no" className="flex items-center gap-2 whitespace-nowrap text-strong">
             <BrandMark grid={detailed} className="w-6 h-6 shrink-0" />
-            {word && <span className={`text-lg tracking-[-0.02em] ${wordClass}`}><span className="font-semibold">Terra</span>mentor</span>}
+            {word && <span className="text-lg tracking-[-0.02em]"><span className="font-semibold">Terra</span>mentor</span>}
         </span>
     );
 }

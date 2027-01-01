@@ -246,9 +246,8 @@ export default function WelcomeFlow() {
                 <header className="flex flex-wrap items-center justify-between gap-x-3 mb-4 sm:mb-6">
                     <span className="flex items-center gap-2 min-h-8 touch:min-h-11 larger-ui:min-h-11">
                         <span id={BACK_CORNER} className="-ms-4 empty:hidden sm:hidden" />
-                        {/* A phone in large text has no room for the name and the counter
-                            in one row; the first step's title says the name. */}
-                        <BrandLockup word wordClass="hidden sm:inline" />
+                        {/* The mark alone: the first step's title says the name. */}
+                        <BrandLockup word={false} />
                     </span>
                     {/* min-h: the later steps have no "Set up later" (their own
                         "Skip for now" is that), and the row must not shrink
