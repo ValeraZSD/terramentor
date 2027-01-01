@@ -222,6 +222,7 @@ export const SETTINGS_GUIDE = {
     'reminder-time': { does: 'The time of day the daily reminder comes.', changes: 'When this phone reminds them.', readOnly: 'The phone keeps it, not the library, so it is set on the page, in the phone app.' },
     version: { does: 'Which version of the app this is.', changes: 'Nothing.', readOnly: 'There is nothing to set.' },
     updates: { does: 'Whether the app looks for a new version, and in which channel.', changes: 'Which version they are offered.', readOnly: 'It decides what software is installed on their computer, so only they set it.' },
+    'install-count': { does: 'Whether the app shares anonymous statistics with the makers of Terramentor: that it is in use, since when, its version and the system, with no ID. What is shared is listed under it.', changes: 'Whether they are shared. Nothing else in the app.', readOnly: 'It decides what leaves their computer, so only they set it.' },
     'report-problem': { does: 'Opens a problem report, filled in for them to read before it is sent.', changes: 'Nothing in the app.', readOnly: 'It is an action, not a value. A report can be drafted for them with the report block.' },
     'source-code': { does: 'The app\'s source code and licence.', changes: 'Nothing.', readOnly: 'There is nothing to set.' },
     licences: { does: 'The open-source software the app is built from, with each licence.', changes: 'Nothing: it opens the list.', readOnly: 'There is nothing to set.' },

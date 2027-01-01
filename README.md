@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://github.com/ValeraZSD/terramentor/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/ValeraZSD/terramentor?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/github/license/ValeraZSD/terramentor?style=flat-square"></a>
-  <a href="docs/SECURITY.md"><img alt="on your computer: no account needed, no telemetry" src="https://img.shields.io/badge/on_your_computer-no_account_needed%2C_no_telemetry-blueviolet?style=flat-square"></a>
+  <a href="docs/SECURITY.md"><img alt="on your computer: no account needed, no tracking" src="https://img.shields.io/badge/on_your_computer-no_account_needed%2C_no_tracking-blueviolet?style=flat-square"></a>
   <img alt="Windows, macOS and Linux" src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-informational?style=flat-square">
 </p>
 
@@ -224,9 +224,11 @@ you. The [privacy policy](https://terramentor.com/privacy) has the details. The 
 is about the app on your own computer.
 
 Your library is one SQLite file on your own disk, with a folder beside it for documents and card
-media. Without sync, nothing reports back to this project. If you turn sync on, the server you
-connect to keeps a copy of your library and can read it: `learn.terramentor.com`, which this
-project runs, or another one you choose. Apart from that, what leaves the machine is what a lesson or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
+media. Without sync, this project never receives it. From version 2.0.1 the app you install
+shares [anonymous statistics](docs/SECURITY.md#anonymous-statistics), such as whether it is
+in use and on which system, to help us improve it. You can turn this off in Settings, and in most EU and EEA countries
+the app asks you first. If you turn sync on, the server you connect to keeps a copy of your
+library and can read it: `learn.terramentor.com`, which this project runs, or another one you choose. Apart from that, what leaves the machine is what a lesson or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
 course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
 looking, and a topic's links read when its lessons are written (all three on by default, three
 switches in Settings → AI & Models), and the search terms the assistant writes when an answer

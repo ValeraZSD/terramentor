@@ -75,6 +75,7 @@ const SENDERS = [
         'server/ai.js': [1, 'a web page opened'],
         'server/aiConnections.js': [1, 'OpenRouter\'s key facts (GET)'],
         'server/chatgptAuth.js': [4, 'ChatGPT sign-in'],
+        'server/routes/installCount.js': [1, 'anonymous statistics, no text of the learner'],
         'server/searchBackends.js': [3, 'web search'],
     } },
     { what: 'localEndpointFetch', re: /\blocalEndpointFetch\(/g, known: {

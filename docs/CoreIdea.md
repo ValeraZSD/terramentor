@@ -57,7 +57,7 @@ number of days, and questions from fading topics come back as recall questions i
 3. **Missed days are expected.** Re-planning, soft gates and review scheduling exist because
    life interrupts study.
 4. **Your data stays yours.** On your computer it is one SQLite file on your disk, with no account
-   needed and no telemetry. Sync is off until you turn it on; the server you then connect to keeps
+   needed and no tracking. Sync is off until you turn it on; the server you then connect to keeps
    a copy it can read. The model is a hosted one you pick or one you run yourself, and every
    outbound connection the app can make is listed in `SECURITY.md`.
 5. **You can leave with everything.** Courses export as JSON or as one bundle file, decks as Anki
