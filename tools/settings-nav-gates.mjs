@@ -246,6 +246,8 @@ if (bundle) {
         const cardOf = async (width, url, st) => {
             const s = await show(width, url, [], st);
             const card = s.w.document.querySelector('[data-update-card]');
+            // A label kept only for its room is not one that is read.
+            card?.querySelectorAll('.invisible').forEach(e => e.remove());
             const list = s.w.document.querySelector('[data-row][data-section]');
             const seen = {
                 card: !!card, text: card?.textContent ?? '', buttons: [...(card?.querySelectorAll('button, a') ?? [])].map(b => b.textContent.trim()),
@@ -259,6 +261,8 @@ if (bundle) {
         check('above the list, naming the version, with its button', offer.first && /9\.9\.9/.test(offer.text) && offer.buttons.includes('Download update'), JSON.stringify(offer));
         const on = await cardOf(PHONE, '/settings', status({ phase: 'downloading', version: '9.9.9', step: 'downloading', received: 8.2e6, total: 20.5e6, progress: 0.43 }));
         check('while it downloads the button itself says and shows how far it is', on.buttons.join() === 'Downloading 43%' && on.fill === '43%', JSON.stringify(on));
+        const starting = await cardOf(PHONE, '/settings', status({ phase: 'downloading', version: '9.9.9', step: 'checking', progress: null }));
+        check('before the size is known it says it is preparing, with no number', starting.buttons.join() === 'Preparing…', JSON.stringify(starting));
         const ready = await cardOf(PHONE, '/settings', status({ phase: 'ready', version: '9.9.9' }));
         check('then the same place restarts into it', ready.buttons.join() === 'Restart to update', JSON.stringify(ready));
         const failed = await cardOf(PHONE, '/settings', status({ phase: 'failed', version: '9.9.9', error: { kind: 'network', message: 'x' } }));

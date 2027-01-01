@@ -3,6 +3,7 @@ import { ArrowDownCircle, RotateCw } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
 import { useStore } from '../../store';
 import { useSteadyPercent } from '../../hooks/useSteadyPercent';
+import { OneLineOf } from './DownloadMeter';
 import { releasePage, updateView } from './updateView';
 
 /**
@@ -21,8 +22,13 @@ export default function UpdateButton({ onOpen }: { onOpen: () => void }) {
     if (!status || view.kind === 'none') return null;
     if (view.kind === 'downloading') {
         return (
+            // As wide from the first moment as it gets, so it never changes its row.
             <Button progress={percent ?? 0} onClick={onOpen}>
-                {percent === null ? t("Preparing…") : t("Downloading {{percent}}%", { percent })}
+                <OneLineOf
+                    className="text-center"
+                    show={percent === null ? 'preparing' : 'downloading'}
+                    lines={{ preparing: t("Preparing…"), downloading: t("Downloading {{percent}}%", { percent: percent ?? 99 }) }}
+                />
             </Button>
         );
     }
