@@ -35,16 +35,15 @@ const check = (label, cond, extra = '') => {
 };
 const section = (name) => console.log(`\n${name}`);
 
-// The width the stage is offered, measured in Edge on 1 Jan 2027 (the drawing
-// block's own width, i.e. ctx.width): a drawing has no frame or margin of its
-// own, so it is the width of the text round it.
+// The width the stage is offered, measured in Edge on 1 Jan 2027 (ctx.width): the
+// figure is as wide as the text round it, and a drawing stands in from its edges.
 // 360px is the narrowest phone width still in common use, and the lesson card
-// is the narrower of the two surfaces, so 291 is the width a scene must fit.
-const NARROWEST_STAGE = 291;
-const PHONE_STAGES = { 'lesson, 360px phone': 291, 'drawer, 360px phone': 328, 'lesson, 390px phone': 321, 'drawer, 390px phone': 358 };
-const DESKTOP_STAGES = { 'lesson, 1280px desktop': 587, 'drawer, 1280px desktop': 487 };
-// From one edge of the lesson card to the other, for a picture of a place.
-const EDGES = { 'lesson, 360px phone': 323, 'lesson, 390px phone': 353, 'lesson, 1280px desktop': 635 };
+// is the narrower of the two surfaces, so 273 is the width a scene must fit.
+const NARROWEST_STAGE = 273;
+const PHONE_STAGES = { 'lesson, 360px phone': 273, 'drawer, 360px phone': 310, 'lesson, 390px phone': 303, 'drawer, 390px phone': 340 };
+const DESKTOP_STAGES = { 'lesson, 1280px desktop': 561, 'drawer, 1280px desktop': 461 };
+// From one edge of the figure to the other, for a picture of a place.
+const EDGES = { 'lesson, 360px phone': 289, 'lesson, 390px phone': 319, 'lesson, 1280px desktop': 585 };
 
 // ---------------------------------------------------------------------------
 section('the frame the drawing model is told to draw in');
@@ -140,13 +139,13 @@ for (const [w, h] of [[360, 240], [360, 320]]) for (const ctx of [279, 337, 459,
         && (ctx < 680 || s.width > stage.legibleStageWidth(w, S, ctx)) && s.type <= 1 && paints >= floorPx && paints <= ceilingPx + 0.05);
 }
 
-section('a picture of a place runs to the card\'s edges, where it fits and its words can be read');
+section('a picture of a place runs to the figure\'s edges, where it fits and its words can be read');
 for (const [where, px] of Object.entries(EDGES)) {
     check(`${where}: the specialist's own frames reach the edges`, frames.every(f => stage.reachesEdges(f.w, f.h, S, px)),
         frames.map(f => `${f.w}x${f.h}`).join(', '));
 }
-check('not one taller there than a laptop\'s screen, too small to read, or with no frame', !stage.reachesEdges(360, 480, S, 635) && stage.reachesEdges(360, 480, S, 353)
-    && !stage.reachesEdges(900, 600, 10, 353) && !stage.reachesEdges(0, 0, S, 635) && !stage.reachesEdges(NaN, NaN, null, 635));
+check('not one taller there than a laptop\'s screen, too small to read, or with no frame', !stage.reachesEdges(360, 480, S, 585) && stage.reachesEdges(360, 480, S, 319)
+    && !stage.reachesEdges(900, 600, 10, 319) && !stage.reachesEdges(0, 0, S, 585) && !stage.reachesEdges(NaN, NaN, null, 585));
 
 section('a drawing brings no frame of its own');
 {

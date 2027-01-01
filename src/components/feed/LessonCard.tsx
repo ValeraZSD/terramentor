@@ -380,7 +380,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             )}
 
             <ReadingLine>
-            <div ref={bodyRef} data-explainable="" className="[--bleed:var(--card-pad)]">
+            <div ref={bodyRef} data-explainable="">
             {/* A topic learned by sight: the text is cut where it places a
                 photo, and the photo is drawn there from the card's own list
                 (a marker naming a photo the card does not carry draws nothing). */}

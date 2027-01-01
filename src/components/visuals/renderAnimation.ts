@@ -115,8 +115,8 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
         const [, , frameWidth, frameHeight] = (pristine.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(parseFloat);
         const labelled = Array.from(pristine.querySelectorAll('text')).some(t => t.textContent?.trim());
         const units = labelled ? smallestLabelUnits(pristine) / type : null;
-        // A picture of a place runs to the card's edges, as a photo would.
-        const edgeWidth = ctx.width + 2 * (ctx.bleed ?? 0);
+        // A picture of a place fills its figure to the edges, as a photo would.
+        const edgeWidth = ctx.width + 2 * (ctx.pad ?? 0);
         const edge = world && reachesEdges(frameWidth, frameHeight, units, edgeWidth);
         const next = edge
             ? { width: edgeWidth, type: units ? Math.min(1, MAX_LABEL_PX * frameWidth / (units * edgeWidth)) : 1 }

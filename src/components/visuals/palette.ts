@@ -369,8 +369,7 @@ function slate(step: number, fallback: string): string {
  * and an entirely different palette.
  *
  * `paper` is the surface the drawing stands on, when the caller has measured it
- * (`paperUnder`): a drawing has no frame of its own, so a colour that is not
- * its surroundings' shows as a box.
+ * (`paperUnder`): any colour that is not its surroundings' shows as a box.
  */
 export function readVisualPalette(themeKey: string, paper?: string | null): VisualPalette {
     const dark = themeKey.split(':')[0] === 'dark';

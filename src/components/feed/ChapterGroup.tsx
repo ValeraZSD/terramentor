@@ -204,8 +204,7 @@ export default function ChapterGroup({
                     gateMode={gateMode}
                 />
             )}
-            {/* `--card-pad`: its side margin by name, for a drawing that fills the card (LessonCard). */}
-            <div className="px-[--card-pad] [--card-pad:1rem] sm:[--card-pad:1.5rem]">
+            <div className="px-4 sm:px-6">
                 <StreamHeadingShift.Provider value={named ? shift - 1 : shift}>{children}</StreamHeadingShift.Provider>
             </div>
         </article>

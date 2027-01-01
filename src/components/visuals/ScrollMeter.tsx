@@ -68,7 +68,7 @@ export default function ScrollMeter({ stageRef, on }: { stageRef: RefObject<HTML
             ref={barRef}
             data-scroll-meter=""
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0.5 h-1 rounded-full bg-track forced-colors:forced-color-adjust-none forced-colors:bg-[Canvas]"
+            className="pointer-events-none absolute inset-x-2 bottom-0 h-1 sm:inset-x-3 sm:bottom-0.5 rounded-full bg-track forced-colors:forced-color-adjust-none forced-colors:bg-[Canvas]"
         >
             <div
                 className="absolute inset-y-0 rounded-full bg-slate-500 dark:bg-slate-400 forced-colors:bg-[CanvasText]"

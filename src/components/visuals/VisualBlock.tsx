@@ -91,13 +91,14 @@ function TwinText({ id, twin }: { id: string; twin: TextTwin }) {
  */
 const TOOL = { size: 'sm', variant: 'quiet' } as const;
 
-/** Lets the row's outer icons stand on the text's edges: the room a button keeps
- *  round its icon goes outside them, more of it under a finger. */
-const ROW_ENDS = '-mx-2.5 touch:-mx-[0.9375rem]';
+/** One thin line and one set of corners, on whatever ground it stands on. */
+const FIGURE = 'rounded-xl border border-line';
 
-/** What opens under a drawing (its code, the "Fix" form), or stands in for one:
- *  a soft ground and no line round it. The lesson is the only frame. */
-const PANEL = 'mt-2 rounded-lg bg-inset';
+/** The strip's two ends: its outer icons stand as far in as the drawing does. */
+const ROW_ENDS = 'px-0.5 touch:px-0';
+
+/** What opens under the strip (the code, the "Fix" form): more of the same figure. */
+const PANEL = 'border-t border-line';
 
 /**
  * Width is quantised before it reaches the renderers: a visual is re-rendered
@@ -115,6 +116,7 @@ const WIDTH_BUCKET = 48;
  * growth has to clear a bucket before it's worth redrawing, and shrinkage is
  * adopted at once so a visual never sits wider than its container.
  */
+const stagePad = (el: Element | null): number => (el ? parseFloat(getComputedStyle(el).paddingInlineStart) || 0 : 0);
 const settleWidth = (w: number, prev: number): number => {
     if (!prev) return w;
     if (w < prev) return w <= prev - 8 ? w : prev;
@@ -292,11 +294,10 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // every diagram kept the colour it was first drawn with. Visible the moment
     // the two disagree, and invisible for as long as nobody changes it.
     const accentColor = useStore(s => s.accentColor);
-    // The colour the block stands on. A drawing has no frame of its own, so it
-    // is drawn on the card's own paper: a dark card is lighter than the dark
-    // page, and the page's colour would show on it as a box.
+    // The colour the figure stands on, which the drawing is drawn on: any other
+    // would show in it as a box.
     const [paper, setPaper] = useState<string | null>(null);
-    useLayoutEffect(() => setPaper(paperUnder(wrapperRef.current?.parentElement ?? null)), [themeKey]);
+    useLayoutEffect(() => setPaper(paperUnder(wrapperRef.current)), [themeKey]);
     // Read once per theme+accent, not per render: `readVisualPalette` calls
     // getComputedStyle, which forces style resolution.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -917,9 +918,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         const el = wrapperRef.current;
         if (!el) return;
         const measure = () => {
-            // The stage's content is exactly as wide as the block: what it
-            // takes of the card's margins (`--bleed`) it pads itself with.
-            const w = el.clientWidth;
+            const w = el.clientWidth - 2 * stagePad(containerRef.current);
             if (w > 0) setRenderWidth(prev => settleWidth(w, prev));
         };
         measure();
@@ -1021,9 +1020,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     isDark: paletteRef.current.dark,
                     palette: paletteRef.current,
                     width,
-                    // The stage is pulled out by it (index.css), on each side. Between
-                    // two drawings the picture follows the stage's width by itself.
-                    bleed: Math.max(0, -parseFloat(getComputedStyle(el).marginInlineStart) || 0),
+                    pad: stagePad(el),
                     onProgress: (message) => { if (!cancelled) setProgressMsg(message); },
                     signal: abort.signal,
                     // Two consents, kept apart: the host's (a reply that just
@@ -1274,7 +1271,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const keptForQuestion = isQuestionSurface(surface);
     const reportedNote = report && <ReportedNote report={report} takeFocus={reportedHere} onUndone={() => setReportedHere(false)} />;
     const reportedCard = report && !keptForQuestion && (
-        <div className="visual-block relative my-4 flex flex-wrap items-center justify-between gap-x-3 rounded-lg bg-inset ps-4 pe-1.5 py-1.5 text-xs">
+        <div className={`visual-block relative my-4 flex flex-wrap items-center justify-between gap-x-3 ${FIGURE} ps-4 pe-1.5 py-1.5 text-xs`}>
             <span className="text-secondary">{label}</span>
             {reportedNote}
         </div>
@@ -1283,27 +1280,28 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     return (<>
         {reportedCard}
         {full && <div aria-hidden="true" className="my-4" style={{ height: fullFrom }} />}
-        {/* No frame: the lesson it stands in is one already, and a drawing in
-            a bar, in a border, in a card was three. `relative`: the text twin
+        {/* One figure, exactly as wide as the text: the drawing on the card's
+            own ground, its buttons in a strip at the foot, one line round both
+            and no box inside. `relative`: the text twin
             is `sr-only` (absolute) and must be placed against this block;
             otherwise it lands at the foot of whatever scrolls it and makes the
             page taller than the window. */}
         <div
             ref={wrapperRef}
-            className={`visual-block ${reportedCard ? 'hidden' : ''} ${full ? 'visual-block-full outline-none' : 'relative mt-4 mb-1'}`}
+            className={`visual-block ${reportedCard ? 'hidden' : ''} ${full ? 'visual-block-full outline-none' : `relative my-4 overflow-hidden ${FIGURE}`}`}
             style={{ '--vb-paper': palette.bg } as CSSProperties}
             {...(full ? { role: 'dialog', tabIndex: -1, 'aria-modal': true, 'aria-label': twin.title || label } : {})}
         >
             {ghost(rowGhostRef, tr("Copied!"))}
             {ghost(toolsGhostRef, '')}
             {status === 'error' && waiting && (
-                <p role="status" className="flex items-center gap-2 rounded-lg bg-inset px-4 py-2 text-sm text-secondary">
+                <p role="status" className="flex items-center gap-2 px-4 py-2 text-sm text-secondary">
                     <Hourglass size={14} className="shrink-0" aria-hidden="true" />
                     {error}
                 </p>
             )}
             {status === 'error' && !waiting && (
-                <div className="rounded-lg bg-warning-soft px-4 py-2 text-sm text-warning">
+                <div className="bg-warning-soft px-4 py-2 text-sm text-warning">
                     <div className="flex items-start gap-2">
                         <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
                         <span className="break-words flex-1">
@@ -1363,7 +1361,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 />
                 {/* The stage's focus ring, over the drawing: on the stage itself
                     the picture, or a sketch's frame, would cover it. */}
-                <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 [inset-inline:calc(-1*var(--bleed,0px))] peer-focus-visible/stage:ring-2 ring-inset ring-focus peer-focus-visible/stage:outline outline-2 -outline-offset-2 outline-transparent" />
+                <span aria-hidden="true" className="pointer-events-none absolute inset-0 peer-focus-visible/stage:ring-2 ring-inset ring-focus peer-focus-visible/stage:outline outline-2 -outline-offset-2 outline-transparent" />
                 {/* A drawing that moves arrives still, and this is its start
                     (STILL_KINDS), and again when the reader pauses it. Over
                     the stage only: the tools under it stay usable while it
@@ -1399,7 +1397,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 footer carries the build's progress — the offer does not stay on
                 screen, disabled, above its own progress line. */}
             {status === 'undrawn' && (
-                <div className="flex flex-col items-center gap-2 rounded-lg bg-inset px-4 py-6 text-center">
+                <div className="flex flex-col items-center gap-2 px-4 pt-6 pb-2 text-center">
                     <PenLine size={18} className="text-muted" aria-hidden="true" />
                     {briefSummary(activeCode) && (
                         <p className="max-w-prose text-sm text-body leading-snug">
@@ -1456,7 +1454,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 // model writes or repairs it, which takes far longer.
                 <div
                     aria-busy={!repairing && !live && !progressMsg ? true : undefined}
-                    className={cx('flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-lg px-4 py-6 text-sm text-muted', (repairing || live || progressMsg) && 'bg-inset')}
+                    className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-4 pt-6 pb-2 text-sm text-muted"
                 >
                     <Loader2 size={14} className="animate-spin" />
                     {repairing
@@ -1476,14 +1474,13 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     )}
                 </div>
             )}
-            {/* Under the drawing, where a player has its controls: what runs it
-                at the start, what is done about it at the end. The ends stand
-                on the text's own edges. Still wraps, as a last resort: at 160%
-                UI scale on a phone even the icons can be wider than the block. */}
+            {/* The figure's foot, where a player has its controls: what runs it
+                at the start, what is done about it at the end. One line at
+                every text size: five icons too wide for it narrow. */}
             <div
                 role="group"
                 aria-label={label}
-                className={cx('mt-1 flex flex-wrap items-center justify-between gap-x-3 text-secondary text-xs', full ? 'visual-block-full-tools px-3' : ROW_ENDS)}
+                className={cx('flex items-center justify-between text-secondary text-xs', toolsFit ? 'gap-x-3' : 'visual-block-icons', ROW_ENDS, full ? 'visual-block-full-tools' : 'bg-canvas')}
             >
                 <span className="flex items-center min-w-0">
                     <span ref={controlsRef} className={cx('contents', status !== 'ok' && '!hidden')} />
@@ -1637,7 +1634,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             )}
 
             {sourceVisible && (
-                <div className={cx(PANEL, 'overflow-hidden')}>
+                <div className={PANEL}>
                     {sourceIsBrief ? (
                         <>
                             <div className="px-4 pt-2 pb-1 text-2xs font-medium text-slate-500 dark:text-slate-400">

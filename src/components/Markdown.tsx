@@ -85,7 +85,7 @@ const PendingVisual = memo(({ kind, language }: { kind: string; language: string
         // `relative`, as the drawn card (VisualBlock): nothing absolute sits
         // inside today, but one added later is placed against this clipping
         // card, never past the list it sits in.
-        <div className="visual-block relative my-4 rounded-lg bg-inset" role="group" aria-label={label}>
+        <div className="visual-block relative my-4 rounded-xl border border-line" role="group" aria-label={label}>
             <div className="flex items-center gap-2 px-4 py-6 text-sm text-muted justify-center">
                 <Loader2 size={14} className="animate-spin" />
                 {t("Generating…")}
