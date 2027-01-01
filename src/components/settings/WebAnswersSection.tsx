@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
 import { useSaveOnLeaving } from '../../hooks/useSaveOnLeaving';
+import { refusedHere } from '../../refusedSettings';
 import { useStore } from '../../store';
 import { api } from '../../api';
 import { Trash2 } from 'lucide-react';
@@ -310,6 +311,9 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         }
     };
 
+    // A search engine of the learner's own, where the server takes its address.
+    const ownEngine = !refusedHere('searxng_url');
+
     return (
         <>
             {/* ANSWERING WITH THE WEB — the switch and the engine it
@@ -354,11 +358,11 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                         desc={tr("Your own search engine, or a key for a paid one. Optional.")}
                         // Folded, the row still says whether something in it
                         // is set, so a key saved here last month is not hidden.
-                        aside={searxngUrl.trim() || SEARCH_PROVIDERS.some(({ id }) => searchKeySaved[id]) ? tr("In use") : undefined}
+                        aside={(ownEngine && searxngUrl.trim()) || SEARCH_PROVIDERS.some(({ id }) => searchKeySaved[id]) ? tr("In use") : undefined}
                         flushBody
                     >
                         <div className="divide-y divide-hairline">
-                            <div className="p-4">
+                            {ownEngine && <div className="p-4">
                                 <Field
                                     label={<>{tr("Search engine")}{' '}<span className="font-normal text-muted">{tr("(optional)")}</span></>}
                                     help={tr("A self-hosted SearXNG instance. Its results are added on top of the built-in Wikipedia, DuckDuckGo and GitHub sources — both when the AI curates learning resources and when it answers with the web.")}
@@ -405,7 +409,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                         </div>
                                     )}
                                 </Field>
-                            </div>
+                            </div>}
                             <div className="p-4">
                                 {/* One line at the surface, the why behind the
                                     disclosure: the paragraph that rode on the

@@ -9,6 +9,7 @@ import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { phoneApp } from '../../phoneApp';
+import { modelSetHere, refusedHere } from '../../refusedSettings';
 import { hasPageBehind } from '../../utils/appBack';
 import MarksLayer from './MarksLayer';
 import { useUsd } from './PastSessions';
@@ -81,9 +82,12 @@ function StartPanel({ live }: { live: Live }) {
     const problem = problemText(live.problem, t, desktop);
     // A refusal the learner puts right in Settings gets the way there.
     const reason = live.problem?.kind === 'server' ? live.problem.reason : undefined;
-    const fix = reason === 'key' ? { label: t("Check the key in Settings"), to: '/settings#ai' }
-        : reason === 'no-key' ? { label: t("Add a Gemini key"), to: '/settings#ai' }
-            : reason === 'labs-off' ? { label: t("Turn it on in Settings"), to: '/settings#ai/labs-screen-teacher' }
+    // The switch and the key can each be the server's to keep: no way to Settings for that one.
+    const keyHere = modelSetHere();
+    const switchHere = refusedHere('labs_screen_teacher');
+    const fix = reason === 'key' && !keyHere ? { label: t("Check the key in Settings"), to: '/settings#ai' }
+        : reason === 'no-key' && !keyHere ? { label: t("Add a Gemini key"), to: '/settings#ai' }
+            : reason === 'labs-off' && !switchHere ? { label: t("Turn it on in Settings"), to: '/settings#ai/labs-screen-teacher' }
                 : null;
     const starting = live.phase === 'starting';
     // Done leaves the way the header's arrow does.
@@ -98,6 +102,9 @@ function StartPanel({ live }: { live: Live }) {
     if (live.phase === 'unreached') {
         body = <p>{t("Terramentor could not be reached.")}</p>;
         actions = <Button variant="primary" onClick={() => void live.refresh()}>{t("Try again")}</Button>;
+    } else if ((live.phase === 'off' && switchHere) || (live.phase === 'no-key' && keyHere)) {
+        body = <p>{t("The screen teacher isn't available here.")}</p>;
+        actions = <Button variant="primary" onClick={leave}>{t("Done")}</Button>;
     } else if (live.phase === 'off') {
         body = <p>{t("The screen teacher is a Labs feature and is turned off. Turn it on in Settings, under AI & Models.")}</p>;
         actions = <Button variant="primary" icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/settings#ai/labs-screen-teacher')}>{t("Turn it on in Settings")}</Button>;
@@ -156,7 +163,7 @@ function StartPanel({ live }: { live: Live }) {
         const saidBye = s.why === 'teacher' && !s.error;
         actions = (
             <>
-                {s.error === 'key'
+                {s.error === 'key' && !keyHere
                     ? <Button variant="neutral" onClick={() => navigate('/settings#ai')}>{t("Check the key in Settings")}</Button>
                     : !saidBye && <Button variant="quiet" onClick={leave}>{t("Done")}</Button>}
                 <Button variant={saidBye ? 'quiet' : 'primary'} onClick={live.again}>{t("Start another")}</Button>

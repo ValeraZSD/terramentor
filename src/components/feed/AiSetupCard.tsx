@@ -9,6 +9,7 @@ import AIUnavailableNotice from '../AIUnavailableNotice';
 import ConnectAIActions from '../ConnectAIActions';
 import LineCard from './LineCard';
 import { arrivalOf } from './ArrivingCourses';
+import { modelSetHere } from '../../refusedSettings';
 import { useStore } from '../../store';
 import { useTranslation } from 'react-i18next';
 import { useSyncState } from '../../hooks/useSyncState';
@@ -78,6 +79,8 @@ export default function AiSetupCard() {
     const info = describeAIUnavailable(status);
     // Paused by the site or the account: nothing to set up here.
     if (info.paused) return <AIUnavailableNotice status={status} />;
+    // Nor where the server sets the model: it can only be asked again.
+    if (modelSetHere()) return <AIUnavailableNotice status={status} onRetry={() => void check()} />;
 
     const dismiss = async () => {
         setDismissed(true);

@@ -3,6 +3,7 @@ import { AlertCircle, EyeOff, FileSpreadsheet, FileText, ImageIcon, Presentation
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { api } from '../../api';
+import { modelSetHere } from '../../refusedSettings';
 import { Button, IconButton } from '../ui/Button';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import type { ComposerFile, Refusal } from '../../hooks/useComposerAttachments';
@@ -166,7 +167,7 @@ export default function AttachmentChips({ files, refusals, unseen, onRemove, onR
                     <EyeOff className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
                     <div className="min-w-0">
                         <p>{t("The AI model set up here cannot see pictures, so it will get only the photo's name. A model that can see is chosen in Settings → AI & Models.")}</p>
-                        <Button size="sm" variant="quiet" className="-ms-3" onClick={onOpenSettings}>{t("Open AI settings")}</Button>
+                        {!modelSetHere() && <Button size="sm" variant="quiet" className="-ms-3" onClick={onOpenSettings}>{t("Open AI settings")}</Button>}
                     </div>
                 </div>
             )}
