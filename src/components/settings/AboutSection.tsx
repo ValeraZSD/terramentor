@@ -233,7 +233,7 @@ export default function AboutSection() {
                                 label={tr("Share anonymous statistics")}
                                 checked={count.on}
                                 disabled={count.byEnvironment || !count.controls}
-                                onChange={next => void chooseCount(next)}
+                                onChange={next => { void chooseCount(next); }}
                             />
                         }
                         more={<CountedFields link />}

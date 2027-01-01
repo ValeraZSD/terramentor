@@ -324,6 +324,9 @@ console.log('\n--- the whole way: the page, the server, the wire ---');
         TERRAMENTOR_DOCKER: '1', TERRAMENTOR_RELEASE: '1', ALLOW_PRIVATE_FETCH: '1',
         TERRAMENTOR_COUNT_URL: `http://127.0.0.1:${receiver.address().port}/site/count`,
     });
+    // One day for the whole section, also when it runs over midnight UTC.
+    const openedOn = Date.now();
+    Date.now = () => openedOn;
     const { createApp } = await import('../server/app.js');
     const { installCount } = await import('../server/routes/installCount.js');
     const { setSettingValue } = await import('../server/settingsStore.js');

@@ -1155,7 +1155,7 @@ Docker and git installs are shown the command to run instead (see below).
   from that signed manifest, checks every staged file again (by its hash; an unchanged file that is still a hard link to
   the installed copy, hashed when it was staged, by size and file identity), swaps the folders,
   starts the new version, and puts the previous one back if it does not start within two
-  minutes. "Started" means the new server answered a fresh random challenge with a proof made
+  minutes, or within thirty while it is still preparing a large library. "Started" means the new server answered a fresh random challenge with a proof made
   from a key kept in the data folder (`instance.key`, see "In the desktop app, 'this computer'
   means the account that owns the library" for who can read it), the same
   check the launcher uses to decide that a copy is already running; another program answering
@@ -1999,8 +1999,8 @@ ended if the host passes a view's updates on to it.
 Do not trust this file. Trust a packet capture. The claim is designed to be falsifiable in
 about ten minutes:
 
-1. In Settings, turn **off** AI features (or point them at a local endpoint) and "Count this
-   installation" (Library & about → About). Leave "Check automatically" and sync off; both are
+1. In Settings, turn **off** AI features (or point them at a local endpoint) and "Share
+   anonymous statistics" (Library & about → About). Leave "Check automatically" and sync off; both are
    off unless you turned them on. Then stop the app.
 2. Start a capture: `tcpdump`/Wireshark, or your OS firewall's outbound logging.
 3. Start the app, use it hard: browse the feed, open courses, add notes, run a review. Upload a
