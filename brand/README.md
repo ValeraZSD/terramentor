@@ -84,7 +84,7 @@ Keep at least that much around it.
 
 ## The wordmark
 
-The lockup sets "Terra" at weight 600 and "mentor" at 400 in the same system
+The lockup sets the name in one weight, 600, in the same system
 stack the UI uses, as **live text**, so it renders in the app's own type wherever
 it is opened and stays editable. Where the font cannot be trusted — a README on
 someone else's machine, a printer — render it first and ship the raster.

@@ -5,7 +5,7 @@ import { FOCUS_RING } from './ui/vocabulary';
 
 /**
  * The logo: the mark and, with `word`, the name beside it. One size wherever it
- * stands, 24 / 18 / 8 (mark, name, gap), the proportions and weights of
+ * stands, 24 / 18 / 8 (mark, name, gap), the proportions and weight of
  * `brand/terramentor-wordmark.svg` (`wordmarkSvg` in tools/brand.mjs). Real
  * text, so it follows the interface size. The mark is the app icon's cut
  * (Detailed or Simple), as in the assistant's header.
@@ -15,7 +15,7 @@ export function BrandLockup({ word }: { word: boolean }) {
     return (
         <span dir="ltr" translate="no" className="flex items-center gap-2 whitespace-nowrap text-strong">
             <BrandMark grid={detailed} className="w-6 h-6 shrink-0" />
-            {word && <span className="text-lg tracking-[-0.02em]"><span className="font-semibold">Terra</span>mentor</span>}
+            {word && <span className="text-lg font-semibold tracking-[-0.02em]">Terramentor</span>}
         </span>
     );
 }

@@ -83,7 +83,7 @@ export const ARTWORK = {
  * renders as the app's own type wherever it is opened — and so it is editable.
  */
 export function wordmarkSvg({ ink = '#0F172A', height = 64 } = {}) {
-    const W = 262;
+    const W = 264;
     // A NAMED family first, and NOTHING QUOTED. A stack led by `ui-sans-serif`
     // renders in a browser and draws nothing at all in a rasteriser that
     // resolves families by name, and one quoted member ('Segoe UI') takes the
@@ -92,10 +92,9 @@ export function wordmarkSvg({ ink = '#0F172A', height = 64 } = {}) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} 64" width="${f(W * height / 64)}"`
         + ` height="${height}" role="img" aria-label="Terramentor">`
         + markArt({ d: 46, stroke: 2.2, ink, paper: 'none', grid: true })
-        + `<text x="71.5" y="44" font-family="${stack}" font-size="34.5" letter-spacing="-0.7" fill="${ink}">`
-        // 600/400, not 640/380: a weight with no face behind it silently falls
-        // back to regular, so the two halves of the name drew identically.
-        + `<tspan font-weight="600">Terra</tspan><tspan font-weight="400">mentor</tspan></text></svg>`;
+        + `<text x="71.5" y="44" font-family="${stack}" font-size="34.5" font-weight="600" letter-spacing="-0.7" fill="${ink}">`
+        // 600, not 640: a weight with no face behind it silently falls back to regular.
+        + `Terramentor</text></svg>`;
 }
 
 /** The rasteriser is `server/iconRaster.js` — the runtime renders the same
