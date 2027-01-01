@@ -32,7 +32,7 @@ A new library opens on two or three short steps, and then on **Courses**, where
 1. **Language and theme.** Later, Settings → General → *Background pattern or photo* puts a pattern
    behind the pages, a design of your own made from shapes (*Your design*), or a photo of your
    own (*Your photo*). In the desktop app this step also offers **Start when I sign in**, off
-   unless you tick it. On Windows the app then runs in the background from sign-in, so your phone
+   until you switch it on. On Windows the app then runs in the background from sign-in, so your phone
    can reach it; on macOS and Linux it opens its window, and stays reachable after you close it
    only with **Keep running in the background** on as well. It is the same switch as Settings →
    Library & about → *This computer*.

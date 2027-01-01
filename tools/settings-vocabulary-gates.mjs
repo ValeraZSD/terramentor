@@ -36,7 +36,7 @@ const blindComments = (src) => src
 // The rule: a handler that sets the state the switch SHOWS (`checked={x…}` →
 // `setX`) before its write sets that same state again on the failure path (a
 // `catch` or `finally` block, or a `.catch(` callback); `src/utils/switchSaver.ts`
-// does both for you. Every `<Switch>` in the interface is judged, and one
+// does both for you. Every `<Switch>` and `<SwitchLine>` is judged, and one
 // whose handler cannot be found is a finding, not a pass.
 /** The bracketed span that starts at `open` (an index of `{` or `(`), counted. */
 const spanAt = (src, open) => {
@@ -79,7 +79,7 @@ function handlerOf(src, el) {
 function switchRevertsOnFailure(raw, file) {
     const src = blindComments(raw);
     // One `<Switch … />` at a time: a handler is never looked for past its own element.
-    for (const el of src.matchAll(/<Switch\b(?:(?!\/>)[\s\S])*\/>/g)) {
+    for (const el of src.matchAll(/<Switch(?:Line)?\b(?:(?!\/>)[\s\S])*\/>/g)) {
         const shown = /\bchecked=\{\s*!*\s*(\w+)/.exec(el[0]);
         if (!shown) continue; // shows nothing it could leave wrong
         const setter = new RegExp(`\\bset${shown[1][0].toUpperCase()}${shown[1].slice(1)}\\(`);
@@ -108,7 +108,7 @@ function switchRevertsOnFailure(raw, file) {
 
 for (const file of globSync('src/**/*.tsx', { cwd: ROOT }).map((f) => f.replace(/\\/g, '/')).sort()) {
     const src = readFileSync(path.join(ROOT, file), 'utf8');
-    if (!/<Switch\b/.test(src)) continue;
+    if (!/<Switch(?:Line)?\b/.test(src) || file.endsWith('/SwitchLine.tsx')) continue; // that one is judged where it is used
     checked++;
     switchRevertsOnFailure(src, file);
 }
@@ -133,7 +133,7 @@ const PRE_FIX = [
     {
         why: 'an inline handler that moves the switch and never puts it back (shape)',
         file: 'src/components/settings/ThisComputerSection.tsx',
-        src: `<Switch checked={keepRunning} label="Keep the server running" onChange={async next => {
+        src: `<SwitchLine checked={keepRunning} label="Keep the server running" onChange={async next => {
             setKeepRunning(next);
             try { await desktopApi.keepRunning(next); }
             catch { addToast('error', tr("Could not change the setting")); }
