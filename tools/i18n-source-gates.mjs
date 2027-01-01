@@ -213,7 +213,6 @@ const ADJACENT_LABELS = new Set([
     'ProjectsGrid.tsx:Activity log',                 // a heading beside a status
     'AnkiImportModal.tsx:{{cards}} cards',           // "N cards" · "from M decks"
     'ProjectImportZone.tsx:{{count}} cards',         // a linked course: name · N cards · M questions
-    'AISettings.tsx:The model you connect here gets the text a lesson or a chat needs, including what you wrote in About you. A model on this computer keeps that text on it. Web searches send words from your topics and questions to search sites; you can turn them off. If you turn on sync, your library is also copied to the server you sync with.', // whole sentences in one paragraph
     'AtlasCard.tsx:{{count}} topics',                // a row of facts
     'GlobalFlashcardReview.tsx:{{min}} of {{length}} cards', // a row of facts: position · skipped · deleted
 ]);
@@ -225,7 +224,8 @@ for (const file of files) {
     const name = file.split(/[\\/]/).pop();
     for (const m of src.matchAll(GLUED)) {
         const keys = [...m[0].matchAll(/\btr?\(\s*"((?:[^"\\]|\\.)*)"/g)].map((x) => x[1]);
-        if (keys.length < 2) continue;
+        // A finished sentence before the next one is whole: a paragraph, not pieces.
+        if (keys.slice(0, -1).every((k) => /[.?!]$/.test(k))) continue;
         const id = `${name}:${keys[0]}`;
         if (ADJACENT_LABELS.has(id)) continue;
         split.push(`${at(file, src, m.index)}  ${keys.map((k) => JSON.stringify(k.slice(0, 40))).join(' + ')}`);

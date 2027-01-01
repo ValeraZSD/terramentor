@@ -10,9 +10,11 @@ import type { AIStatus } from '../../types';
 import { useStore } from '../../store';
 import { useStartAtLogin } from '../../hooks/useStartAtLogin';
 import { useSyncState } from '../../hooks/useSyncState';
+import { countOpening } from '../../hooks/useInstallCount';
 import { PROFILE_MAX, saveAboutYou } from '../../utils/aboutYou';
 import { BrandMark } from '../BrandMark';
 import Checkbox from '../Checkbox';
+import { CountQuestion, WelcomeCountLine } from '../InstallCount';
 import { Button } from '../ui/Button';
 import { ON_ITS_OWN } from '../ui/ActionLine';
 import { Field, TextArea } from '../ui/Field';
@@ -128,6 +130,8 @@ export default function WelcomeFlow() {
         if ((authEnabled && !authenticated) || !here.current) return;
         try { sessionStorage.removeItem(STEP_KEY); } catch { /* nothing to clear */ }
         await finishWelcome(fromAccount.current ? null : !!savedAbout.current);
+        // The welcome is over: this opening may be counted now.
+        countOpening();
         // The store mirrors the provider and model for the rest of the app.
         void useStore.getState().loadSettings();
     };
@@ -386,6 +390,8 @@ export default function WelcomeFlow() {
                         </div>
                     )}
                 </section>
+                {step === ABOUT_STEP && <WelcomeCountLine />}
+                {step !== 0 && <CountQuestion />}
             </main>
         </div>
     );

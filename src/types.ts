@@ -3212,6 +3212,19 @@ export interface ReleaseNotes {
     from?: string | null;
 }
 
+/** What `/api/install-count` answers (server/installCount.js). `counts` is false
+ *  for a copy that is not one to count: a checkout, a hosted site. */
+export type InstallCountStatus = { counts: false } | {
+    counts: true;
+    on: boolean;
+    /** Switched off where the app is started: the switch cannot turn it on. */
+    byEnvironment: boolean;
+    ask: 'question' | 'notice' | null;
+    details: { version: string; system: string; chip: string };
+    /** Whether this device may answer for the copy, as for updates. */
+    controls: boolean;
+};
+
 /** What `GET /api/updates` answers. `available` is false whenever the check
  *  could not tell — "I don't know" must never render as "you are behind".
  *  `ahead` means this install is newer than its channel's newest release (a

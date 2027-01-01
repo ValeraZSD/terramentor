@@ -15,6 +15,8 @@ import { phoneApp } from '../../phoneApp';
 import { uiLocale } from '../../utils/locale';
 import { Panel } from './SettingsParts';
 import { Select } from '../ui/Field';
+import { CountedFields } from '../InstallCount';
+import { chooseCount, useInstallCount } from '../../hooks/useInstallCount';
 import UpdateDialog from '../update/UpdateDialog';
 import UpdateButton from '../update/UpdateButton';
 import { DownloadLine } from '../update/DownloadMeter';
@@ -51,6 +53,7 @@ export default function AboutSection() {
     // (the store asks for both at once), the row waits instead of showing and
     // going away again; one that failed does not hide it.
     const showUpdates = !phoneApp() && !!(appVersion || updateStatus) && updateStatus?.offered !== false;
+    const count = useInstallCount();
     const [updateOpen, setUpdateOpen] = useState(false);
     const [checkingUpdate, setCheckingUpdate] = useState(false);
     const [copiedVersion, setCopiedVersion] = useState(false);
@@ -211,6 +214,26 @@ export default function AboutSection() {
                             }
                         />
                     )}
+
+                    {/* Not where nothing is ever counted: a checkout, a hosted site. */}
+                    {count?.counts && <SettingRow
+                        id={settingTargetId('install-count')}
+                        label={tr("Share anonymous statistics")}
+                        hint={count.byEnvironment
+                            ? tr("Turned off where this app is started (TERRAMENTOR_COUNT or DO_NOT_TRACK).")
+                            : tr("Such as whether the app is in use and on which system, to help us improve Terramentor.")}
+                        htmlFor="install-count"
+                        control={
+                            <Switch
+                                id="install-count"
+                                label={tr("Share anonymous statistics")}
+                                checked={count.on}
+                                disabled={count.byEnvironment || !count.controls}
+                                onChange={next => { void chooseCount(next); }}
+                            />
+                        }
+                        more={<CountedFields link />}
+                    />}
 
                     {/* REPORTING. The details a maintainer needs are exactly
                         the ones a non-programmer cannot look up, so the app

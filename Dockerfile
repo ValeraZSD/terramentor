@@ -75,8 +75,14 @@ ENV NODE_ENV=production \
 # that omits it degrades to no commit rather than a wrong one.
 ARG GIT_SHA=""
 ARG BUILD_TIME=""
+# "1" in the image the release workflow publishes: an image you build yourself is
+# not counted as an install (docs/SECURITY.md, "Anonymous statistics").
+ARG TERRAMENTOR_RELEASE=""
+# TERRAMENTOR_DOCKER: Podman and Kubernetes have no /.dockerenv to tell it by.
 ENV GIT_SHA=$GIT_SHA \
-    BUILD_TIME=$BUILD_TIME
+    BUILD_TIME=$BUILD_TIME \
+    TERRAMENTOR_DOCKER=1 \
+    TERRAMENTOR_RELEASE=$TERRAMENTOR_RELEASE
 
 COPY --chown=node:node --from=deps  /app/node_modules ./node_modules
 COPY --chown=node:node --from=build /app/dist ./dist
