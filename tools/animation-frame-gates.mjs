@@ -164,7 +164,7 @@ section('a drawing brings no frame of its own');
         + '<rect width="360" height="240" rx="10"><animate attributeName="rx" values="10;0" dur="1s"/></rect>');
     unframe(svg);
     check('a saved drawing loses its backdrop\'s corners and outline, and nothing in it: a tile, a box, a backdrop that moves',
-        [...svg.querySelectorAll('rect')].map(r => at(r, 'rx', 'stroke')).join(' | ') === '- - | 2 #123456 | - - | 6 #123456 | 10 -', svg.innerHTML);
+        [...svg.querySelectorAll('rect')].map(r => at(r, 'rx', 'stroke')).join(' | ') === '- none | 2 #123456 | - none | 6 #123456 | 10 -', svg.innerHTML);
 
     const palette = { bg: '#ffffff' };
     // Air over water, drawn short of a frame that then grew for a long label; a title's bar, a moved group.
@@ -173,9 +173,9 @@ section('a drawing brings no frame of its own');
     check('bands from edge to edge are a place, stretched to the frame; a bar and a moved group stay as drawn', fillWorld(svg, palette)
         && [...svg.querySelectorAll('rect')].map(size).join(' | ') === '-6 -4 372 104 | -6 100 372 144 | 15 12 330 24 | 0 0 360 20', svg.innerHTML);
     const world = (inner) => fillWorld(draw(inner), palette);
-    const wrong = ['<rect width="360" height="240" fill="#ffffff"/>', '<rect width="360" height="240" fill="#000000" opacity="0.3"/>', '<rect y="180" width="360" height="60" fill="#886633"/>',
-        '<rect width="360" height="60" fill="#dcebf5"/><rect y="180" width="360" height="60" fill="#886633"/>', '<circle r="20" fill="#ff8800"/>'].filter(world);
-    check('one backdrop is a place too; the page\'s own colour, a dim, a strip of ground or no backdrop is not', world('<rect width="100%" height="100%" fill="#0b1026"/>') && !wrong.length, wrong.join());
+    const wrong = ['<rect width="360" height="240" fill="#ffffff"/>', '<rect width="360" height="240" fill="#000000" opacity="0.3"/>', '<g opacity="0.3"><g opacity="1"><rect width="360" height="240" fill="#0b1026"/></g></g>', '<rect y="180" width="360" height="60" fill="#886633"/>',
+        '<rect width="360" height="60" fill="#dcebf5"/><rect y="180" width="360" height="60" fill="#886633"/>', '<circle r="20" fill="#ff8800"/>', '<g id="s"><rect width="720" height="240" fill="#0b1026"/></g><animateTransform href="#s" type="translate" to="-360"/>', '<g><animateMotion path="M0 0h-360"/><rect width="720" height="240" fill="#0b1026"/></g>'].filter(world);
+    check('one backdrop is a place too; the page\'s own colour, a dim, scenery that moves, a strip of ground or no backdrop is not', world('<rect width="100%" height="100%" fill="#0b1026"/>') && !wrong.length, wrong.join());
 
     document.body.innerHTML = '<div style="background-color: rgb(30, 41, 59)"><div style="background-color: rgba(255, 255, 255, 0.5)"><div class="visual-block-full" style="background-color: rgb(255, 0, 0)"><p id="in"></p></div></div></div><p id="out"></p>';
     check('the paper under a drawing is the surfaces it stands on, laid over each other, and never its own full screen', paperUnder(document.getElementById('in')) === '#8f949d' && paperUnder(document.getElementById('out')) === null, String(paperUnder(document.getElementById('in'))));

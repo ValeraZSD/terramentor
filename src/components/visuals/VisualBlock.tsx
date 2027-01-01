@@ -97,6 +97,9 @@ const FIGURE = 'rounded-xl border border-line';
 /** The strip's two ends: its outer icons stand as far in as the drawing does. */
 const ROW_ENDS = 'px-0.5 touch:px-0';
 
+/** The room one icon button takes, held open in the row's hidden measure. */
+const ICON_ROOM = 'w-8 touch:min-w-11 larger-ui:min-w-[var(--target-floor)] shrink-0';
+
 /** What opens under the strip (the code, the "Fix" form): more of the same figure. */
 const PANEL = 'border-t border-line';
 
@@ -1262,15 +1265,15 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         <div ref={ref} aria-hidden="true" className="absolute inset-x-0 top-0 text-xs overflow-hidden invisible pointer-events-none">
             <div data-word="" className={cx('flex whitespace-nowrap touch:ps-1', ROW_ENDS)}>
                 {/* An animation's pause and replay. */}
-                {kind === 'animation' && <span className="w-16 touch:min-w-[5.5rem] shrink-0" />}
+                {kind === 'animation' && <><span className={ICON_ROOM} /><span className={ICON_ROOM} /></>}
                 {hasValues && <span className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="shrink-0" style={{ width: 14 }} />{tr("Values")}</span>}
                 {ownGap}
                 {said && <span className="flex shrink-0 gap-1.5 px-2.5"><span className="shrink-0" style={{ width: 14 }} />{said}</span>}
                 {/* The least room between the row's two ends. */}
                 <span className="w-3 shrink-0" />
                 {toolWords.map(word => <span key={word} className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="shrink-0" style={{ width: 14 }} />{word}</span>)}
-                {showFull && <span className="w-8 touch:min-w-11 shrink-0" />}
-                <span className="w-8 touch:min-w-11 larger-ui:min-w-[var(--target-floor)] shrink-0" />
+                {showFull && <span className={ICON_ROOM} />}
+                <span className={ICON_ROOM} />
             </div>
         </div>
     );
@@ -1486,12 +1489,15 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             {/* The figure's foot: Fix and Save at its start, the same place under
                 every drawing, and at its end what this drawing has of its own
                 (pause and replay, a graph's Values) and the menu, so neither
-                half stands empty. One line at every text size: five icons too
-                wide for it narrow. */}
+                half stands empty. One line at every text size: icons too wide
+                for it narrow, or, with larger buttons on, wrap. In full screen it
+                stays in view under a widget taller than the screen: the way out
+                is in it. */}
             <div
                 role="group"
                 aria-label={label}
-                className={cx('flex items-center justify-between text-secondary text-xs', toolsFit ? 'gap-x-3 touch:ps-1' : 'visual-block-icons', ROW_ENDS, full ? 'visual-block-full-tools' : 'bg-inset')}
+                style={{ '--icons': toolWords.length + (kind === 'animation' ? 2 : 0) + Number(hasValues) + Number(showFull) + Number(!full) } as CSSProperties}
+                className={cx('flex items-center justify-between text-secondary text-xs', toolsFit ? 'gap-x-3 touch:ps-1' : 'visual-block-icons', ROW_ENDS, full ? 'sticky bottom-0 bg-inherit' : 'bg-inset')}
             >
                 <div className="flex items-center shrink-0">
                     {/* SAME BUTTON, FIRST IN THE ROW, EVERY VISUAL.
@@ -1528,7 +1534,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         </Button>
                     )}
                 </div>
-                <div className="flex items-center min-w-0">
+                <div className="flex items-center shrink-0 ms-auto">
                     {/* Copied from the menu, which has shut: said here for a moment, in the free middle, so no button moves. */}
                     {copied && toolsFit && <span className="flex items-center gap-1.5 px-2.5"><Check size={14} className="text-success" aria-hidden="true" /><span className={cx(!rowFits && 'sr-only')}>{tr("Copied!")}</span></span>}
                     <span ref={controlsRef} className={cx('contents', status !== 'ok' && '!hidden')} />

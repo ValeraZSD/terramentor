@@ -442,10 +442,28 @@ function rectBox(el: Element, [, , vw, vh]: [number, number, number, number]) {
     return { x: length('x', vw), y: length('y', vh), w: length('width', vw), h: length('height', vh) };
 }
 
-const isVeiled = (el: Element) => colorAlpha(el.getAttribute('fill')) < 1 || ['fill-opacity', 'opacity'].some((a) => {
-    const v = parseFloat(el.closest(`[${a}]`)?.getAttribute(a) ?? '');
-    return Number.isFinite(v) && v < 1;
-});
+const below1 = (el: Element | null, name: string) => parseFloat(el?.getAttribute(name) ?? '') < 1;
+/** See-through: by its own fill, by the nearest `fill-opacity`, or by any group's `opacity` (an inner 1 does not undo an outer 0.3). */
+function isVeiled(el: Element): boolean {
+    if (colorAlpha(el.getAttribute('fill')) < 1 || below1(el.closest('[fill-opacity]'), 'fill-opacity')) return true;
+    for (let at: Element | null = el; at; at = at.parentElement) if (below1(at, 'opacity')) return true;
+    return false;
+}
+
+/** Whether an animation moves an element or a group it is in; the animation may stand elsewhere and name it by `href`. */
+function movesIn(svg: SVGSVGElement): (el: Element) => boolean {
+    const moved = new Set<Element | null>();
+    const all = Array.from(svg.querySelectorAll('*'));
+    for (const a of all) {
+        if (!/^animate(Transform|Motion)$/i.test(a.tagName) && !(/^(animate|set)$/i.test(a.tagName) && /^(x|y|width|height)$/.test(a.getAttribute('attributeName') ?? ''))) continue;
+        const to = a.getAttribute('href') ?? a.getAttribute('xlink:href');
+        moved.add(to ? all.find(el => `#${el.id}` === to) ?? null : a.parentElement);
+    }
+    return (el) => {
+        for (let at: Element | null = el; at && at !== svg; at = at.parentElement) if (moved.has(at)) return true;
+        return false;
+    };
+}
 
 /**
  * Take a drawing's own frame off it: the rounded corners and the outline of a
@@ -455,12 +473,14 @@ const isVeiled = (el: Element) => colorAlpha(el.getAttribute('fill')) < 1 || ['f
 export function unframe(svg: SVGSVGElement): void {
     const vb = frameOf(svg);
     if (!vb) return;
+    const moves = movesIn(svg);
     for (const el of Array.from(svg.querySelectorAll('rect'))) {
         // A pattern's tile, a symbol, an arrowhead and a moved group measure in a frame of their own.
-        if (el.childElementCount || el.closest('pattern, symbol, marker, [transform]')) continue;
+        if (el.childElementCount || el.closest('pattern, symbol, marker, [transform]') || moves(el)) continue;
         const { x, y, w, h } = rectBox(el, vb);
         if (!(w >= vb[2] * 0.96 && h >= vb[3] * 0.96 && x <= vb[0] + vb[2] * 0.04 && y <= vb[1] + vb[3] * 0.04)) continue;
-        for (const name of ['rx', 'ry', 'stroke', 'stroke-width']) el.removeAttribute(name);
+        for (const name of ['rx', 'ry', 'stroke-width']) el.removeAttribute(name);
+        el.setAttribute('stroke', 'none'); // said, or it takes the root's
     }
 }
 
@@ -475,8 +495,9 @@ export function fillWorld(svg: SVGSVGElement, palette: VisualPalette): boolean {
     const vb = frameOf(svg);
     if (!vb) return false;
     const [vx, vy, vw, vh] = vb;
+    const moves = movesIn(svg);
     const bands = Array.from(svg.querySelectorAll('rect'))
-        .filter(el => !el.childElementCount && !el.closest('defs, clipPath, mask, pattern, symbol, marker, [transform]') && !isVeiled(el))
+        .filter(el => !el.childElementCount && !el.closest('defs, clipPath, mask, pattern, symbol, marker, [transform]') && !isVeiled(el) && !moves(el))
         .filter((el) => {
             const fill = (el.getAttribute('fill') || '').trim();
             const rgb = parseColor(fill);

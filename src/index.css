@@ -1728,29 +1728,21 @@ pre:has(> .visual-block) {
   z-index: 100; /* for a browser without the top layer */
   --widget-max: max(1000px, 100dvh);
 }
-/* The strip with no words left in it: no button takes more than a fifth of it,
-   so the five an animation can have stay on one line at any text size. */
+/* The strip with no words left in it: its buttons share its width, so the five
+   an animation can have stay on one line at any text size. With larger buttons
+   switched on each keeps its full size, and what does not fit takes a second line. */
 .visual-block-icons {
   container-type: inline-size;
+  flex-wrap: wrap;
 }
 .visual-block-icons [data-strip-word] {
   position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
   clip-path: inset(50%);
-  white-space: nowrap;
 }
 .visual-block-icons button {
-  width: min(2.75rem, 20cqi);
+  width: min(2.75rem, 99cqi / var(--icons));
   min-width: 0;
   padding-inline: 0;
-}
-/* Its tools stay on the screen under a widget taller than it: the way out is one of them. */
-.visual-block-full-tools {
-  position: sticky;
-  bottom: 0;
-  background: inherit;
 }
 .visual-block-full .visual-block-stage > * {
   width: min(100%, max(760px, (100dvh - 7.5rem) / var(--widget-ratio, 1))) !important;
@@ -1761,7 +1753,7 @@ pre:has(> .visual-block) {
    its own place (`data-edge`, renderAnimation): that one fills the figure, whose
    corners then cut it. */
 .visual-block-stage {
-  --stage-pad: 0.5rem;
+  --stage-pad: 0.625rem; /* level with the Fix icon under it */
   --stage-foot: 0.25rem;
   padding: var(--stage-pad) var(--stage-pad) var(--stage-foot);
 }

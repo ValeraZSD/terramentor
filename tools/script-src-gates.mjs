@@ -474,7 +474,7 @@ for (const [name, src] of [['renderP5.ts', p5Src], ['renderWidget.ts', widgetSrc
 // Measured in dev Edge: switching to dark while the widget was being verified
 // left 12 of 12 widgets white; switching only the tint left them untouched.
 check('renderWidget.ts: the visible widget is built in the theme read when it mounts, not ctx.palette',
-    /buildWidgetDoc\(html, token, \{ probe: false, palette: currentPalette\(\) \}\)/.test(widgetSrc)
+    /buildWidgetDoc\(html, token, \{ probe: false, palette: currentPalette\([^)]*\) \}\)/.test(widgetSrc)
     && !/probe:\s*false,\s*palette:\s*ctx\.palette/.test(widgetSrc));
 check('…with the key the store subscription compares, tint included',
     /const widgetThemeKey = [^\n]*themeKeyOf\(s\.theme, s\.pageTint\)[^\n]*s\.accentColor/.test(widgetSrc)

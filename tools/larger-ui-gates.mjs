@@ -848,7 +848,7 @@ for (const [state, m] of Object.entries(seen)) {
             !!next && Math.abs(words.left - next.left) <= 1
                 && Math.abs(thumbs.top >= words.bottom ? thumbs.left - next.left : thumbs.right - next.right) <= 1, JSON.stringify(m.end));
         check(`${state}: the chapter's icons end where its button does (${m.end.icons.length})`,
-            !!next && m.end.icons.length >= 3 && m.end.icons.every((right) => Math.abs(right - next.right) <= 1), JSON.stringify(m.end));
+            !!next && m.end.icons.length >= 2 && m.end.icons.every((right) => Math.abs(right - next.right) <= 1), JSON.stringify(m.end));
         check(`${state}: the words of the question stay clear of its thumbs`,
             words.right <= thumbs.left || words.bottom <= thumbs.top, JSON.stringify(m.end));
     }
