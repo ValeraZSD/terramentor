@@ -28,7 +28,7 @@
 import { createServer } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign as edSign } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -504,7 +504,7 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     appUpdate.startDownload({ latest: newer, appRoot: appA, current: '1.4.0', fetchImpl: async (url) => { asked.push(String(url)); throw new TypeError('fetch failed'); }, log: {} });
     for (let i = 0; i < 500 && appUpdate.installState({ appRoot: appA, current: '1.4.0' }).phase === 'downloading'; i++) await new Promise((r) => setTimeout(r, 10));
     const afterFail = appUpdate.installState({ appRoot: appA, current: '1.4.0', latest: newer });
-    check('…nor does one whose download just failed (at its manifest)', [afterFail.phase, afterFail.overtaken].join() === 'ready,' && asked.join() === newer.manifestUrl, `${afterFail.phase},${afterFail.overtaken} asked ${asked.join()}`);
+    check('…nor does one whose download just failed (at its manifest)', [afterFail.phase, afterFail.overtaken].join() === 'ready,' && asked.join() === [newer.manifestUrl, `${newer.manifestUrl}.sig`].join(), `${afterFail.phase},${afterFail.overtaken} asked ${asked.join()}`);
     check('…and the staged copy survived the failed attempt', existsSync(join(appA, '.update', 'ready.json')));
 
     // Restart pressed in two tabs at once: one updater, both told "restarting".
@@ -603,6 +603,59 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     await stage({ latest: B.latest });
     check('a damaged installed file is downloaded again, not reused', readFileSync(join(nextDir, 'node_modules', 'pkg7', 'index.js')).equals(good));
     writeFileSync(victim, good);
+}
+
+// What one look at the install learned, the next one knows (checkedFiles.js):
+// unchanged files are hashed once, not for every update. What was touched since
+// is read again, and a file that is not the release's is still never carried
+// forward. `hashed` is the count of installed files read.
+{
+    const upd = join(appA, '.update');
+    const record = join(upd, 'checked.json');
+    const again = (o) => { rmSync(join(upd, 'next'), { recursive: true, force: true }); rmSync(join(upd, 'next.version'), { force: true }); return stage({ latest: B.latest, ...o }); };
+    rmSync(upd, { recursive: true, force: true });
+    const old = Date.now() / 1000 - 3600;
+    const installed = JSON.parse(readFileSync(join(appA, 'files.json'), 'utf8')).files;
+    for (const f of installed) utimesSync(join(appA, ...f.path.split('/')), old, old);
+    const victim = join(appA, 'node_modules', 'pkg9', 'index.js');
+    const good = readFileSync(victim);
+
+    const steps = [];
+    const first = await stage({ latest: B.latest, onProgress: (p) => steps.push(p) });
+    check('the first update reads every installed file it keeps', first.hashed >= SHARED.length, `${first.hashed}`);
+    check('the progress of the whole job only goes up, and ends at 1', steps.length > 3 && steps.every((p, i) => p.progress >= (steps[i - 1]?.progress ?? 0)) && steps.at(-1).progress === 1, JSON.stringify(steps.at(-1)));
+    check('…and names the download by its own bytes', steps.at(-1).received === steps.at(-1).total && steps.at(-1).total > 0 && steps.at(-1).total < B.zip.length / 3, JSON.stringify(steps.at(-1)));
+    const second = await again();
+    check('the next one reads none of them again', second.hashed === 0 && second.mode === 'delta', `${second.hashed}`);
+    check('…and what it staged is the release', await core.verifyTree(nextDir, core.parseFileList(readFileSync(join(srcB, 'files.json'), 'utf8'))) === null);
+
+    const bad = Buffer.from(good);
+    bad[10] ^= 0x01;
+    writeFileSync(victim, bad);
+    const third = await again();
+    check('a file changed since is read again, found out and downloaded', third.hashed === 1 && readFileSync(join(nextDir, 'node_modules', 'pkg9', 'index.js')).equals(good), `${third.hashed}`);
+    rmSync(victim);                      // a link to it may stand in the staging area
+    writeFileSync(victim, good);
+    const fresh = await again();
+    const fresher = await again();
+    check('a file written a moment ago is never taken on its time alone', fresh.hashed === 1 && fresher.hashed === 1, `${fresh.hashed},${fresher.hashed}`);
+    utimesSync(victim, old, old);
+    await again();
+    writeFileSync(record, '{ not json');
+    check('a record that cannot be read costs a reading, not the update', (await again()).hashed >= SHARED.length);
+
+    // Read ahead, while the update is only offered: the press then finds
+    // nothing left to read. Nothing is asked of the network for it.
+    rmSync(upd, { recursive: true, force: true });
+    appUpdate.setUpdateInstaller(() => {});
+    served.requests.length = 0;
+    const ahead = await appUpdate.getReadyToUpdate({ appRoot: appA, deployment: 'desktop', rest: 1 });
+    check('an offered update has the installed files read ahead of the press', ahead === installed.length && served.requests.length === 0 && !existsSync(nextDir), `${ahead} of ${installed.length}, ${served.requests.length} requests`);
+    check('…and only once', await appUpdate.getReadyToUpdate({ appRoot: appA, deployment: 'desktop', rest: 1 }) === 0);
+    const pressed = await stage({ latest: B.latest });
+    check('…so the press reads none of them', pressed.hashed === 0, `${pressed.hashed}`);
+    appUpdate.resetForTests();
+    check('a copy that cannot update itself reads nothing ahead', await appUpdate.getReadyToUpdate({ appRoot: appA, deployment: 'docker' }) === 0);
 }
 
 // GitHub answers a release download with a 302 to its file host, another

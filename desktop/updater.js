@@ -193,7 +193,8 @@ async function waitHealthy({ version, run, restart = null }) {
         }
         // The few seconds are for a start that finishes between two looks.
         if (stillStarting()) until = Math.max(until, Math.min(last, Date.now() + 15_000));
-        await pause(500);
+        // A look costs a refused local connection, about a millisecond.
+        await pause(120);
         addSleep();
     }
     return { ok: false, why: 'timeout', seconds: Math.round((Date.now() - from) / 1000) };

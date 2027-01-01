@@ -3257,9 +3257,13 @@ export interface UpdateInstall {
     phase: 'idle' | 'downloading' | 'ready' | 'failed';
     /** The version downloading, or staged and ready. */
     version: string | null;
-    /** While downloading: `checking` the installed files it can keep (counts
-     *  files), then `downloading` the rest (counts bytes). */
-    step?: 'checking' | 'downloading' | null;
+    /** While downloading: `checking` the installed files it can keep,
+     *  `downloading` the rest at the same time, then `finishing`. `received`
+     *  and `total` are the download's bytes in every step. */
+    step?: 'checking' | 'downloading' | 'finishing' | null;
+    /** While downloading: how much of the whole job is done, 0 to 1, never
+     *  going down. Null until it is known; absent from an older server. */
+    progress?: number | null;
     received: number;
     total: number;
     /** `delta`: only changed files; `full`: the whole package. */
