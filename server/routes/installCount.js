@@ -54,7 +54,7 @@ export const installCount = createInstallCount({
     file: join(dataPaths().dataDir, 'install-count.json'),
     env: process.env,
     details: () => details,
-    mayCount: () => countable({ deployment, build, extended: Object.keys(extension()).length > 0, env: process.env, day: new Date().toISOString().slice(0, 10) }),
+    mayCount: () => countable({ deployment, build, extended: Object.keys(extension()).length > 0, env: process.env }),
     welcomed: () => getSetting('welcome_done', '') === 'true',
     post,
 });

@@ -17,8 +17,6 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { PRIVATE_FILE_MODE } from './privateFiles.js';
 
-/** Counting starts on this day; before it nothing is asked, shown or sent. */
-export const COUNT_FROM = '2027-02-05';
 /** The one address the message goes to. */
 export const COUNT_URL = 'https://learn.terramentor.com/site/count';
 /** "Opened again this many days after its first day": each is said once. */
@@ -69,12 +67,12 @@ export function asksFirst({ zone, languages = '' } = {}) {
  * Whether this copy is one to count: a released desktop app or the released
  * Docker image (the release workflow marks both). Not one `extended` by a site
  * that runs it for others (server/extension.js).
- * @param {{ deployment: string, build: { release?: unknown } | null, extended: boolean, env: Record<string, string | undefined>, day: string }} copy
+ * @param {{ deployment: string, build: { release?: unknown } | null, extended: boolean, env: Record<string, string | undefined> }} copy
  */
-export function countable({ deployment, build, extended, env, day }) {
+export function countable({ deployment, build, extended, env }) {
     const released = deployment === 'desktop' ? build?.release === true
         : deployment === 'docker' && env.TERRAMENTOR_RELEASE === '1';
-    return released && !extended && !env.CI && day >= (env.TERRAMENTOR_COUNT_FROM || COUNT_FROM);
+    return released && !extended && !env.CI;
 }
 
 /**
@@ -145,7 +143,7 @@ function messageFor(memory, day, details) {
  * @param {Record<string, string | undefined>} deps.env
  * @param {() => number} [deps.now]
  * @param {() => { version: string, system: string, chip: string }} deps.details
- * @param {() => boolean} deps.mayCount `countable`, for this copy today
+ * @param {() => boolean} deps.mayCount `countable`, for this copy
  * @param {() => boolean} deps.welcomed whether the first-run screens are over
  * @param {(message: object, stillOn: () => void) => Promise<number>} deps.post
  *   sends it and resolves to the HTTP status; calls `stillOn` just before the

@@ -206,7 +206,7 @@ flashcards, lessons and visuals, and the assistant, take a connected model.
 ## Your data
 
 Your library is one SQLite file on your own disk, with a folder beside it for documents and card
-media. Without sync, this project never receives it. From version 2.1.0 the app you install
+media. Without sync, this project never receives it. From version 2.0.1 the app you install
 shares [anonymous statistics](docs/SECURITY.md#anonymous-statistics), such as whether it is
 in use and on which system, to help us improve it. You can turn this off in Settings, and in most EU and EEA countries
 the app asks you first. If you turn sync on, the server you connect to keeps a copy of your

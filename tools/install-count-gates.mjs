@@ -27,7 +27,7 @@ const scratch = mkdtempSync(join(tmpdir(), 'install-count-gates-'));
 process.env.DB_PATH = join(scratch, 'gate.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.DATA_DIR = scratch;
-for (const k of ['CI', 'DO_NOT_TRACK', 'TERRAMENTOR_COUNT', 'TERRAMENTOR_COUNT_URL', 'TERRAMENTOR_COUNT_FROM', 'TERRAMENTOR_RELEASE', 'TERRAMENTOR_DESKTOP', 'TERRAMENTOR_DOCKER', 'TERRAMENTOR_EXTENSION']) delete process.env[k];
+for (const k of ['CI', 'DO_NOT_TRACK', 'TERRAMENTOR_COUNT', 'TERRAMENTOR_COUNT_URL', 'TERRAMENTOR_RELEASE', 'TERRAMENTOR_DESKTOP', 'TERRAMENTOR_DOCKER', 'TERRAMENTOR_EXTENSION']) delete process.env[k];
 
 let pass = 0, fail = 0;
 const check = (name, got, want) => {
@@ -36,7 +36,7 @@ const check = (name, got, want) => {
     console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `  (got ${JSON.stringify(got)}, want ${JSON.stringify(want)})`}`);
 };
 
-const { asksFirst, countable, createInstallCount, versionName, COUNT_FROM } = await import('../server/installCount.js');
+const { asksFirst, countable, createInstallCount, versionName } = await import('../server/installCount.js');
 
 const DETAILS = { version: '2.1.0', system: 'Windows 11', chip: 'x64' };
 const NL = { zone: 'Europe/Amsterdam', languages: 'nl-NL', language: 'nl' };
@@ -291,13 +291,13 @@ console.log('\n--- a receiver that does not answer ---');
 // ---------------------------------------------------------------------------
 console.log('\n--- which copies are counted ---');
 {
-    const yes = { deployment: 'desktop', build: { release: true }, extended: false, env: {}, day: COUNT_FROM };
+    const yes = { deployment: 'desktop', build: { release: true }, extended: false, env: {} };
     check('a released desktop app', countable(yes), true);
     check('the released Docker image', countable({ ...yes, deployment: 'docker', build: null, env: { TERRAMENTOR_RELEASE: '1' } }), true);
-    check('never a checkout, source, a desktop build or image somebody made, a hosted site, a CI machine, or a day before the start', [
+    check('never a checkout, source, a desktop build or image somebody made, a hosted site, or a CI machine', [
         { ...yes, deployment: 'git', build: null }, { ...yes, deployment: 'source', build: null }, { ...yes, build: null }, { ...yes, build: { commit: 'abc' } },
-        { ...yes, deployment: 'docker', build: null }, { ...yes, extended: true }, { ...yes, env: { CI: 'true' } }, { ...yes, day: '2027-01-31' },
-    ].map(countable), Array(8).fill(false));
+        { ...yes, deployment: 'docker', build: null }, { ...yes, extended: true }, { ...yes, env: { CI: 'true' } },
+    ].map(countable), Array(7).fill(false));
 }
 {
     const file = join(scratch, 'not-counted.json');
@@ -321,7 +321,7 @@ console.log('\n--- the whole way: the page, the server, the wire ---');
     });
     await new Promise(r => receiver.listen(0, '127.0.0.1', r));
     Object.assign(process.env, {
-        TERRAMENTOR_DOCKER: '1', TERRAMENTOR_RELEASE: '1', TERRAMENTOR_COUNT_FROM: '2027-01-01', ALLOW_PRIVATE_FETCH: '1',
+        TERRAMENTOR_DOCKER: '1', TERRAMENTOR_RELEASE: '1', ALLOW_PRIVATE_FETCH: '1',
         TERRAMENTOR_COUNT_URL: `http://127.0.0.1:${receiver.address().port}/site/count`,
     });
     const { createApp } = await import('../server/app.js');

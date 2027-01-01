@@ -989,8 +989,7 @@ An installed release, the desktop app or the Docker image, shares anonymous stat
 project: that it is in use, since when, and its version, system, processor type and language. They
 show how many installations there are and which versions and systems to support; downloads do not,
 because scripts download the app too. There is no ID in them, and the server keeps only totals.
-They are new in version 2.1.0 and start on 5 February 2027: an older version sends none, and
-nothing is sent before that day.
+They are new in version 2.0.1; an older version sends none.
 `server/installCount.js` decides, and `server/routes/installCount.js` sends.
 
 - **What it sends:** a `POST` to `https://learn.terramentor.com/site/count`. This is the whole
@@ -1000,7 +999,7 @@ nothing is sent before that day.
   {
     "first": true, "newThisWeek": true, "newThisMonth": true,
     "openedAfterDays": [], "since": "2027-02",
-    "version": "2.1.0", "system": "Windows 11", "chip": "x64", "language": "nl"
+    "version": "2.0.1", "system": "Windows 11", "chip": "x64", "language": "nl"
   }
   ```
 
@@ -2056,7 +2055,7 @@ about ten minutes:
    counted earlier that day (in UTC), and no other until the next day you open the app. To read the message itself, quit the app, rename
    `install-count.json` beside the library, and start the app with
    `TERRAMENTOR_COUNT_URL=http://127.0.0.1:9000` and `ALLOW_PRIVATE_FETCH=1` in its environment
-   (before 5 February 2027 also `TERRAMENTOR_COUNT_FROM=2027-01-01`) while `nc -l 9000` runs.
+   while `nc -l 9000` runs.
    Answer what the app says or asks about the statistics, and the message is printed there. Afterwards
    put the old `install-count.json` back.
 
