@@ -106,6 +106,9 @@ export function failureSentence(kind: string, t: TFunction): string {
 export const unbroken = (version: string): string =>
     version.includes('-') ? `\u200E${version.replace(/-/g, '‑')}` : version;
 
+/** The app's name and a version. A name, so no language has words for it. */
+export const named = (version: string): string => `Terramentor ${unbroken(version)}`;
+
 /** A release's headline and lines in the interface language: its own
  *  translation, else its English (reworded when the release carries that),
  *  else the lines as written. Each language is whole or not used, so a list

@@ -7,7 +7,7 @@ import { NOTE_TEXT, ROW_TILE } from '../ui/List';
 import { useStore } from '../../store';
 import UpdateButton from './UpdateButton';
 import UpdateDialog from './UpdateDialog';
-import { failedHere, failureSentence, megabytesOf, unbroken, updateView } from './updateView';
+import { failedHere, failureSentence, megabytesOf, named, updateView } from './updateView';
 
 /**
  * The update, first thing in Settings on a phone. The phone's bar marks the
@@ -24,7 +24,7 @@ export default function UpdateCard() {
     const dialog = <UpdateDialog key="dialog" isOpen={open} onClose={() => setOpen(false)} />;
     if (view.kind === 'none' || failedHere(status)) return dialog;
 
-    const name = t("Terramentor {{version}}", { version: unbroken(view.version) });
+    const name = named(view.version);
     const [icon, title, line]: [ReactNode, string, ReactNode] = view.kind === 'ready'
         ? [<PackageCheck key="i" />, t("The update is ready"), name]
         : view.kind === 'downloading'

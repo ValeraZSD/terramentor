@@ -11,7 +11,7 @@ import { api } from '../../api';
 import { copyText } from '../../utils/clipboard';
 import { canReloadNow } from '../../utils/freshness';
 import { loadUpdateMoment, putUpdateMomentAway, runUpdate } from '../../utils/updateMoment';
-import { failedUpdateText, failureSentence, megabytes, unbroken, updateView } from './updateView';
+import { failedUpdateText, failureSentence, megabytes, named, unbroken, updateView } from './updateView';
 import DownloadMeter, { OneLineOf } from './DownloadMeter';
 import ReleaseNotesList from './ReleaseNotes';
 
@@ -242,7 +242,7 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     }
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose} title={title} note={t("Terramentor {{version}}", { version: unbroken(view.version) })} maxWidth="max-w-lg" fill footer={<>
+        <Modal isOpen={isOpen} onClose={onClose} title={title} note={named(view.version)} maxWidth="max-w-lg" fill footer={<>
             {/* The buttons are one group pushed right, so on a phone they wrap
                 together under "What's new" instead of one by one. */}
             {left}
