@@ -341,6 +341,12 @@ console.log('\n--- the whole way: the page, the server, the wire ---');
     check('the page opens: the copy is asked about, and nothing leaves', [first.status, first.body.ask, first.body.controls, wire.length], [200, 'question', true, 0]);
     const far = await call('PUT', '/api/install-count', { on: true }, { 'X-Forwarded-For': '203.0.113.9' });
     check('somebody from outside who is not let in cannot answer for the owner', [far.status, wire.length], [401, 0]);
+    // Pressed off again while the message still looks up the address.
+    const berlin = { zone: 'Europe/Berlin', languages: 'de-DE', language: 'de' };
+    installCount.choose(true, berlin);
+    installCount.choose(false, berlin);
+    await installCount.settled();
+    check('switched off before the connection is made: the message never leaves', wire.length, 0);
     const yes = await call('PUT', '/api/install-count', { on: true });
     check('a yes sends one message', [yes.body.on, wire.length], [true, 1]);
     const said = JSON.parse(wire[0]?.body || '{}');
