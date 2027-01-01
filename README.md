@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/ValeraZSD/terramentor/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/ValeraZSD/terramentor?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/github/license/ValeraZSD/terramentor?style=flat-square"></a>
-  <a href="docs/SECURITY.md"><img alt="on your computer: no account needed, no telemetry" src="https://img.shields.io/badge/on_your_computer-no_account_needed%2C_no_telemetry-blueviolet?style=flat-square"></a>
+  <a href="docs/SECURITY.md"><img alt="on your computer: no account needed, no tracking" src="https://img.shields.io/badge/on_your_computer-no_account_needed%2C_no_tracking-blueviolet?style=flat-square"></a>
   <img alt="Windows, macOS and Linux" src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-informational?style=flat-square">
 </p>
 
@@ -206,9 +206,11 @@ flashcards, lessons and visuals, and the assistant, take a connected model.
 ## Your data
 
 Your library is one SQLite file on your own disk, with a folder beside it for documents and card
-media. Without sync, nothing reports back to this project. If you turn sync on, the server you
-connect to keeps a copy of your library and can read it: `learn.terramentor.com`, which this
-project runs, or another one you choose. Apart from that, what leaves the machine is what a lesson or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
+media. Without sync, this project never receives it. From version 2.1.0 the app you install
+tells us that it is in use, since when and on which system, with [no ID](docs/SECURITY.md#counting-installs).
+In most EU and EEA countries it asks you first; elsewhere it tells you, and it is on until you
+switch it off in Settings. If you turn sync on, the server you connect to keeps a copy of your
+library and can read it: `learn.terramentor.com`, which this project runs, or another one you choose. Apart from that, what leaves the machine is what a lesson or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
 course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
 looking, and a topic's links read when its lessons are written (all three on by default, three
 switches in Settings → AI & Models), and the search terms the assistant writes when an answer
