@@ -218,10 +218,10 @@ flashcards, lessons and visuals, and the assistant, take a connected model.
 
 In the browser version, your library is kept on a server in Germany. Nothing from it
 goes to the AI until you allow it. After that, the text and pictures an AI task needs go to Anthropic
-in the United States. To look things up, the server sends short searches to DuckDuckGo, Wikipedia or
-GitHub, and a search can hold words from your question, course or files. The
-[privacy policy](https://terramentor.com/privacy) has the details. The rest of this section is about
-the app on your own computer.
+in the United States. To look things up, the server sends short searches to DuckDuckGo, Wikipedia,
+GitHub or Wikimedia Commons, and a search can hold words from your question, course, files or About
+you. The [privacy policy](https://terramentor.com/privacy) has the details. The rest of this section
+is about the app on your own computer.
 
 Your library is one SQLite file on your own disk, with a folder beside it for documents and card
 media. Without sync, nothing reports back to this project. If you turn sync on, the server you
