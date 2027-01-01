@@ -233,7 +233,7 @@ export const SETTINGS_INDEX = [
         unlessRefused: ['labs_talk'] },
     { id: 'labs-talk-limit', page: 'ai', group: k("Labs"), label: k("Spending limit for one talk"), within: 'labs-talk',
         words: k("spending limit, voice cost, price of a talk"), keys: ['labs_talk_limit'], notIn: 'phone',
-        unlessRefused: ['labs_talk'] },
+        unlessRefused: ['labs_talk', 'labs_talk_limit'] },
 
     // ---- Account & sync -------------------------------------------------------
     { id: 'sync-account', page: 'sync', group: k("Sync"), label: k("Sync with my account"), only: 'desktop', needs: 'sync',

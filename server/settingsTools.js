@@ -20,7 +20,7 @@ import { readSettable } from './assistantSettings.js';
 import { getAISettings } from './ai.js';
 import { appIconFromSettings, ICON_SETTING_KEYS } from './iconArt.js';
 import { isTrayHosted, loginItemState } from './desktop.js';
-import { modelFixed, offeredHere } from './extension.js';
+import { modelFixed, offeredHere, settingRefused } from './extension.js';
 import { getFeedSettings } from './feed.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { listProviders } from './searchProviders.js';
@@ -196,7 +196,8 @@ function entryValue(entry, now) {
         const starts = !login.supported ? 'not possible here' : login.on ? 'on' : 'off';
         return `starts at sign-in: ${starts} · how it opens then: desktop_autostart_window = ${valueOf('desktop_autostart_window', now)}`;
     }
-    const keys = entry.keys ?? [];
+    // A row may hold a setting this server keeps to itself beside ones it takes: the page draws only those.
+    const keys = (entry.keys ?? []).filter(key => !settingRefused(key));
     if (!keys.length) return 'nothing to read: it is an action or a list on the page';
     return keys.map(key => `${key} = ${valueOf(key, now) ?? '(not readable)'}`).join(' · ');
 }

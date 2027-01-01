@@ -85,7 +85,9 @@ export default function App() {
     const authChecked = useStore(s => s.authChecked);
     const authEnabled = useStore(s => s.authEnabled);
     const authenticated = useStore(s => s.authenticated);
-    const welcome = useStore(s => s.welcome);
+    // Read for the redraw: a first status that came late may name settings kept back (src/refusedSettings.ts).
+    useStore(s => s.authExtra);
+    const welcome =useStore(s => s.welcome);
 
     // The page on view trails the address while the next one is drawn, so a
     // move swaps whole screens (hooks/useShownLocation.ts).

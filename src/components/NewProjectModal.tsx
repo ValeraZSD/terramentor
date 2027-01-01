@@ -168,9 +168,9 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         // course job's own list either (a job can have one of its own).
         api.getAIStatus().then(s => {
             if (!live) return;
-            const none = isAINotConnected(s) && s.coursesReady === false;
-            setNoModel(none && !modelSetHere());
-            setPaused(s.paused || (none && modelSetHere()) ? s : null);
+            const none = s.coursesReady === false;
+            setNoModel(none && isAINotConnected(s) && !modelSetHere());
+            setPaused(s.paused || (none && s.enabled && modelSetHere()) ? s : null);
         }).catch(() => { });
         return () => { live = false; };
     }, []);

@@ -2356,14 +2356,14 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, refused, ...extra } = status;
-            setRefusedSettings(refused);
+            const refusedNew = setRefusedSettings(refused);
             authUnknown = false;
             closeCourses(enabled && !authenticated);
             // As in loadAuth: a signed-out page may be taken elsewhere.
             if (enabled && !authenticated && takeSignedOut(status)) return true;
             const before = get();
             const wasLocked = before.authEnabled && !before.authenticated;
-            if (before.authEnabled === enabled && before.authenticated === authenticated
+            if (!refusedNew && before.authEnabled === enabled && before.authenticated === authenticated
                 && before.authSetupRequired === !!setupRequired && before.authLaunchRequired === !!launchRequired
                 && before.authTailscale === (tailscale ?? null)
                 && before.authExposed === !!exposed && before.authElsewhere === !!elsewhere

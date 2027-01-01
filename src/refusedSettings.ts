@@ -5,9 +5,12 @@
 
 let refused: ReadonlySet<string> = new Set();
 
-/** What the auth status said (src/store.ts). Anything but a list means none. */
-export const setRefusedSettings = (keys: unknown): void => {
+/** What the auth status said (src/store.ts). Anything but a list means none.
+ *  True when it says something new: the store then has the open screen drawn again. */
+export const setRefusedSettings = (keys: unknown): boolean => {
+    const before = [...refused].join();
     refused = new Set(Array.isArray(keys) ? keys.filter((key) => typeof key === 'string') : []);
+    return [...refused].join() !== before;
 };
 
 /** Does this server refuse a write to the settings row `key`? */

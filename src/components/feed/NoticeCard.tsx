@@ -46,6 +46,8 @@ export const NOTICE_MESSAGES = [
 export default function NoticeCard({ card }: { card: FeedNoticeCard }) {
     const { t } = useTranslation();
     const navigate = useAppNavigate();
+    // No model where the server sets it: the learner can only wait.
+    const down = card.message === NO_MODEL && modelSetHere();
     return (
         <section
             aria-label={t("Notice")}
@@ -53,9 +55,13 @@ export default function NoticeCard({ card }: { card: FeedNoticeCard }) {
         >
             <div className="flex min-w-0 flex-1 basis-60 items-start gap-3">
                 <Info className="w-4 h-4 text-muted shrink-0 mt-0.5" aria-hidden="true" />
-                <p className="text-sm text-secondary">{t(card.message)}</p>
+                <div className="text-sm text-secondary">
+                    {!down && <p>{t(card.message)}</p>}
+                    {down && <p>{t("The AI can't be reached right now")}</p>}
+                    {down && <p>{t('Nothing you did caused this. Try again in a few minutes.')}</p>}
+                </div>
             </div>
-            {NEEDS_AI.has(card.message) && !(card.message === NO_MODEL && modelSetHere()) && (
+            {NEEDS_AI.has(card.message) && !down && (
                 <Button size="sm" onClick={() => navigate('/settings#ai')}>{t("Set up AI")}</Button>
             )}
         </section>
