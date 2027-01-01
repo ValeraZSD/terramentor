@@ -185,7 +185,7 @@ function PasswordSecurity() {
 
     // A row at rest, or the form its button opened, and what the last press came to.
     const row = (at: Row, rest: ReactNode, opened?: ReactNode) => (
-        <div id={at === 'password' ? settingTargetId('password') : at === 'key' ? settingTargetId('api-key') : undefined} data-security-row={at} className="flow-root">
+        <div data-security-row={at} className="flow-root">
             {form === at && opened ? opened : rest}
             <RowResult msg={msg?.at === at ? msg : null} />
         </div>
@@ -199,6 +199,7 @@ function PasswordSecurity() {
             <div ref={card} className="divide-y divide-hairline">
                 {!authEnabled ? row('password',
                     <SettingRow
+                        id={settingTargetId('password')}
                         label={t("Password")}
                         hint={elsewhere
                             ? t("Set it on the computer Terramentor runs on. A server with no screen: enter the setup code printed in its log.")
@@ -206,6 +207,7 @@ function PasswordSecurity() {
                         control={opener('password', t("Set a password"))}
                     />,
                     <PasswordForm
+                        id={settingTargetId('password')}
                         title={t("Set a password")}
                         hint={elsewhere
                             ? t("Set it on the computer Terramentor runs on. A server with no screen: enter the setup code printed in its log.")
@@ -223,7 +225,6 @@ function PasswordSecurity() {
                                     autoComplete="one-time-code"
                                     autoCapitalize="characters"
                                     spellCheck={false}
-                                    autoFocus
                                     aria-label={t("Setup code")}
                                     placeholder={t("Setup code")}
                                     value={setupCode}
@@ -231,18 +232,20 @@ function PasswordSecurity() {
                                 />
                             </NameFloor>
                         )}
-                        <SecretField autoFocus={!elsewhere} autoComplete="new-password" label={t("New password")} value={newPass} onChange={setNewPass} />
+                        <SecretField autoComplete="new-password" label={t("New password")} value={newPass} onChange={setNewPass} />
                         <SecretField autoComplete="new-password" label={t("Confirm password")} value={confirmPass} onChange={setConfirmPass} />
                     </PasswordForm>,
                 ) : (
                     <>
                         {row('password',
                             <SettingRow
+                                id={settingTargetId('password')}
                                 label={t("Password")}
                                 hint={t("Changing it signs out every other device, connected ones included.")}
                                 control={opener('password', t("Change password"))}
                             />,
                             <PasswordForm
+                                id={settingTargetId('password')}
                                 title={t("Change password")}
                                 hint={t("Changing it signs out every other device, connected ones included.")}
                                 action={t("Update password")}
@@ -251,7 +254,7 @@ function PasswordSecurity() {
                                 onCancel={() => cancel('password')}
                                 onSubmit={doChange}
                             >
-                                <SecretField autoFocus autoComplete="current-password" label={t("Current password")} value={curPass} onChange={setCurPass} />
+                                <SecretField autoComplete="current-password" label={t("Current password")} value={curPass} onChange={setCurPass} />
                                 <SecretField autoComplete="new-password" label={t("New password")} value={changePass} onChange={setChangePass} />
                             </PasswordForm>,
                         )}
@@ -271,7 +274,7 @@ function PasswordSecurity() {
                                 onCancel={() => cancel('signout')}
                                 onSubmit={doSignOutEverywhere}
                             >
-                                <SecretField autoFocus autoComplete="current-password" label={t("Current password")} value={signOutPass} onChange={setSignOutPass} />
+                                <SecretField autoComplete="current-password" label={t("Current password")} value={signOutPass} onChange={setSignOutPass} />
                             </PasswordForm>,
                         )}
 
@@ -283,6 +286,7 @@ function PasswordSecurity() {
                             credential. */}
                         {row('key',
                             <SettingRow
+                                id={settingTargetId('api-key')}
                                 label={t("API key")}
                                 hint={<MarkedText as="code" className="px-1 rounded bg-fill" text={t("For scripts and bots. Send it as {{header}}.", { header: marked('Authorization: Bearer <key>') })} />}
                                 control={!apiKey && (
@@ -341,7 +345,7 @@ function PasswordSecurity() {
                                 onCancel={() => cancel('disable')}
                                 onSubmit={doDisable}
                             >
-                                <SecretField autoFocus autoComplete="current-password" label={t("Current password")} value={disablePass} onChange={setDisablePass} />
+                                <SecretField autoComplete="current-password" label={t("Current password")} value={disablePass} onChange={setDisablePass} />
                             </PasswordForm>,
                         )}
                     </>

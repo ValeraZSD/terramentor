@@ -3,7 +3,6 @@ import { useStore, MIN_UI_SCALE, MAX_UI_SCALE, DEFAULT_UI_SCALE, UI_SCALE_STEP }
 import { RotateCcw } from 'lucide-react';
 import { IconButton } from '../ui/Button';
 import { Select } from '../ui/Field';
-import { cx } from '../ui/vocabulary';
 import Stepper from '../ui/Stepper';
 import Slider from '../ui/Slider';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
@@ -156,18 +155,20 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         label={tr("Numbers")}
                         htmlFor="number-format"
                         control={
-                            <Select
-                                id="number-format"
-                                fit
-                                value={numberFormat}
-                                onChange={v => void setNumberFormat(v)}
-                                className={cx('tabular-nums', MENU_FLOOR)}
-                            >
-                                <option value={NUMBER_AUTO}>{tr("Same as the language")} ({formatNumber(1234.5, NUMBER_AUTO)})</option>
-                                {NUMBER_STYLES.map(style => (
-                                    <option key={style.id} value={style.id}>{style.id}</option>
-                                ))}
-                            </Select>
+                            <div className={MENU_FLOOR}>
+                                <Select
+                                    id="number-format"
+                                    fit
+                                    value={numberFormat}
+                                    onChange={v => void setNumberFormat(v)}
+                                    className="tabular-nums"
+                                >
+                                    <option value={NUMBER_AUTO}>{tr("Same as the language")} ({formatNumber(1234.5, NUMBER_AUTO)})</option>
+                                    {NUMBER_STYLES.map(style => (
+                                        <option key={style.id} value={style.id}>{style.id}</option>
+                                    ))}
+                                </Select>
+                            </div>
                         }
                     />
                 </SettingGroup>

@@ -211,21 +211,22 @@ export default function OtherDevices({ active }: { active: boolean }) {
                 {/* A setting row like every other: the name on the left, Show
                     code on the right of it (under it only when the card is too
                     narrow for both), and whatever the press opened underneath. */}
-                <div ref={phoneRow} id={settingTargetId('connect-phone')} className="flow-root">
+                <div ref={phoneRow} className="flow-root">
                 {asking && !offer ? (
                     <PasswordForm
+                        id={settingTargetId('connect-phone')}
                         title={t("Connect a phone")}
                         hint={t("Show a code here and scan it with the phone. It works once, for 10 minutes.")}
                         action={t("Show code")}
-                        icon={<QrIcon className="w-4 h-4" aria-hidden="true" />}
                         busy={busy}
                         disabled={busy || sharing || !password}
                         onCancel={closePhone}
                         onSubmit={showCode}
                     >
-                        <SecretField autoFocus autoComplete="current-password" label={t("Current password")} value={password} onChange={setPassword} />
+                        <SecretField autoComplete="current-password" label={t("Current password")} value={password} onChange={setPassword} />
                     </PasswordForm>
                 ) : <SettingRow
+                    id={settingTargetId('connect-phone')}
                     label={t("Connect a phone")}
                     hint={!offer?.url ? t("Show a code here and scan it with the phone. It works once, for 10 minutes.") : undefined}
                     control={!offer ? (

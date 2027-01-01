@@ -175,7 +175,7 @@ export default function AboutSection() {
                                 </Button>
                             </ActionLine>}
                     />}
-                    {!phoneApp() && (
+                    {showUpdates && (
                         <SettingRow
                             label={tr("Update channel")}
                             hint={tr("Stable gets tested releases; Nightly a new build most days. Switching never installs an older version.")}
@@ -199,7 +199,7 @@ export default function AboutSection() {
                         "the app's only unattended outbound call": background AI
                         jobs and resource hunting reach out too (SECURITY.md lists
                         them all). */}
-                    {!phoneApp() && (
+                    {showUpdates && (
                         <SettingRow
                             label={tr("Check for updates automatically")}
                             hint={tr("Asks GitHub every few hours, sending only the version. Nothing is downloaded until you ask.")}

@@ -9,11 +9,12 @@ import { cx, FIELD_SIZE } from '../ui/vocabulary';
 /** What a settings row's button opens in the row's place: what it does, the
  *  fields side by side, then Cancel and the press that does it. Enter in a
  *  field sends it, Escape closes it. */
-export default function PasswordForm({ title, hint, action, icon, danger = false, busy, disabled, onCancel, onSubmit, children }: {
+export default function PasswordForm({ id, title, hint, action, danger = false, busy, disabled, onCancel, onSubmit, children }: {
+    /** The row's own target, so a link to the setting finds it open or closed. */
+    id?: string;
     title: string;
     hint: string;
     action: string;
-    icon?: ReactNode;
     danger?: boolean;
     busy: boolean;
     disabled: boolean;
@@ -23,6 +24,19 @@ export default function PasswordForm({ title, hint, action, icon, danger = false
 }) {
     const { t } = useTranslation();
     const form = useRef<HTMLFormElement>(null);
+    // Opened by a press, so the caret goes to the first field. Escape is the
+    // keyboard's way to Cancel, from anywhere in the form.
+    useEffect(() => { form.current?.querySelector('input')?.focus(); }, []);
+    useEffect(() => {
+        const at = form.current;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || busy || e.isComposing) return;
+            e.stopPropagation();
+            onCancel();
+        };
+        at?.addEventListener('keydown', onKey);
+        return () => at?.removeEventListener('keydown', onKey);
+    }, [busy, onCancel]);
     // The pressed button is disabled while it works, which takes the focus from
     // it. Still open when the answer is in, the form was refused: back to its
     // first field, to type it again.
@@ -35,17 +49,17 @@ export default function PasswordForm({ title, hint, action, icon, danger = false
     return (
         <form
             ref={form}
+            id={id}
             noValidate
             className="px-gutter py-row"
             onSubmit={(e: FormEvent) => { e.preventDefault(); if (!disabled) onSubmit(); }}
-            onKeyDown={e => { if (e.key === 'Escape' && !busy && !e.nativeEvent.isComposing) { e.stopPropagation(); onCancel(); } }}
         >
             <p className="font-medium text-strong">{title}</p>
             <p className={cx('mt-0.5', NOTE_TEXT)}>{hint}</p>
             <div className="mt-3 flex flex-wrap items-center gap-3">{children}</div>
             <ActionLine end className="mt-3">
                 <Button variant="quiet" disabled={busy} onClick={onCancel}>{t("Cancel")}</Button>
-                <Button type="submit" variant={danger ? 'confirmDanger' : 'primary'} busy={busy} disabled={disabled} icon={icon}>{action}</Button>
+                <Button type="submit" variant={danger ? 'confirmDanger' : 'primary'} busy={busy} disabled={disabled}>{action}</Button>
             </ActionLine>
         </form>
     );
@@ -68,18 +82,16 @@ export function RowResult({ msg }: { msg?: { kind: 'ok' | 'err'; text: string } 
 /** A password field. The placeholder is the only visible name here, so it is
  *  also given as the accessible one — a placeholder is not a label and some
  *  screen readers skip it. */
-export function SecretField({ label, value, onChange, autoComplete, autoFocus }: {
+export function SecretField({ label, value, onChange, autoComplete }: {
     label: string;
     value: string;
     onChange: (v: string) => void;
     autoComplete: string;
-    autoFocus?: boolean;
 }) {
     return (
         <NameFloor name={label} eye>
             <PasswordInput
                 autoComplete={autoComplete}
-                autoFocus={autoFocus}
                 aria-label={label}
                 placeholder={label}
                 value={value}
