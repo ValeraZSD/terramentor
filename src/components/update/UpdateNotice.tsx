@@ -5,11 +5,12 @@ import type { UpdateResult, UpdateStatus } from '../../types';
 import { Info, RefreshCw, X } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { useStore } from '../../store';
+import { useCountAsk } from '../../hooks/useInstallCount';
 
 /**
  * The strip between the header and the page, in normal flow so it can never
  * cover the tab rail or a review session's buttons. It carries at most one of
- * three things, each shown until answered:
+ * two things, each shown until answered:
  *
  *   * after an update that did NOT go in: that the old version was put back
  *     (or nothing changed), and why. One that worked is a button in the header
@@ -27,6 +28,8 @@ export default function UpdateNotice() {
     const hasProjects = useStore(s => s.projects.length > 0);
     const setAuto = useStore(s => s.setAutoUpdateCheck);
     const dismissResult = useStore(s => s.dismissUpdateResult);
+    // One question at a time: the one about counting the copy goes first.
+    const countAsks = useCountAsk() !== null;
     const [details, setDetails] = useState(false);
     if (!status) return null;
     const result = status.install?.result;
@@ -46,7 +49,7 @@ export default function UpdateNotice() {
         );
     }
 
-    if (!status.asked && !status.enabled && hasProjects && status.controls !== false && !navigator.webdriver) {
+    if (!status.asked && !status.enabled && hasProjects && status.controls !== false && !countAsks && !navigator.webdriver) {
         return (
             <Strip>
                 <RefreshCw className="w-5 h-5 text-accent-fg shrink-0" aria-hidden="true" />

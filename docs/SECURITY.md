@@ -4,14 +4,17 @@
 
 A study app that runs as a single-user Express server on your own machine, stores everything in
 one SQLite file in a folder you can open from Settings, and talks to a language model at an
-endpoint **you** configure, usually a hosted one under your own key. It needs no account, and
-unless you turn on sync, or use the browser version at learn.terramentor.com, this project
-never receives your data. The model provider you choose
-receives what each request needs, under its own terms (see "What is NOT protected").
+endpoint **you** configure, usually a hosted one under your own key. The app you install on your
+computer needs no account, and unless you turn on sync, or use the browser version at
+learn.terramentor.com, this project never receives your library. What it does receive are
+anonymous statistics, such as whether an installed release is in use and on which system (see
+"Anonymous statistics"). The model
+provider you choose receives what each request needs, under its own terms (see "What is NOT
+protected").
 
 That shapes the whole threat model. With the app on your own machine and
 sync off, the security claim here is **architectural, not cryptographic**: it is not "we
-encrypt your data so we can't read it", it is "we never receive your data at all." Those are
+encrypt your library so we can't read it", it is "we never receive your library at all." Those are
 different claims and we only make the second one.
 
 **Sync is off until you connect it, and it changes that claim.** The server you connect to keeps
@@ -45,14 +48,15 @@ described in full further down, with the file that does it.
   password set, adding, changing or removing an address or key also takes the password typed
   again within the last five minutes. It may
   install an update only while no password is set, and only the newest signed release.
-- **What leaves the computer.** A short, closed list of connections, each named below, and no
-  telemetry. A request whose address came from content (a link in a course, a page the model
-  picked) goes through `server/netSafety.js`, and so do the hosted search engines, the update
-  download and the ChatGPT sign-in: private and loopback addresses are refused, the connection
-  is pinned to the address that was checked, every redirect is checked again, and a redirect to
-  another origin loses the request's keys. Addresses you typed yourself (a model server,
-  SearXNG) may be on your own network, as such servers are, and are never followed through a
-  redirect. The few fixed public hosts the code names itself (the built-in DuckDuckGo,
+- **What leaves the computer.** A short, closed list of connections, each named below. With
+  sync off, none of them tells this project who you are or what you do in the app; an installed
+  release shares anonymous statistics, and one switch turns that off. A request whose address came from
+  content (a link in a course, a page the model picked) goes through `server/netSafety.js`, and so
+  do the hosted search engines, the update download, the ChatGPT sign-in and the anonymous statistics:
+  private and loopback addresses are refused, the connection is pinned to the address that was
+  checked, every redirect is checked again, and a redirect to another origin loses the request's
+  keys. Addresses you typed yourself (a model server, SearXNG) may be on your own network, as such
+  servers are, and are never followed through a redirect. The few fixed public hosts the code names itself (the built-in DuckDuckGo,
   Wikipedia and GitHub searches, the update check, OpenRouter's key exchange) are called
   directly.
 - **Where credentials live.** Provider and search keys, sign-in tokens, the password hash and
@@ -182,8 +186,14 @@ other limits.
     reached at that moment, the key stays listed until it is removed on the server. Before a library is replaced by the other one, it is saved whole beside
     the library file (`before-sync-<time>.db`, without the credentials; the newest three are kept).
 
-  Nothing else. There is **no telemetry, no analytics and no crash reporting**;
-  "Verifying the no-telemetry claim" below shows how to check it yourself.
+  - **(i) The anonymous statistics**, from an installed release only, described under "Anonymous
+    statistics": at most one small message on a day somebody opens the app, to
+    `https://learn.terramentor.com/site/count`. It has no ID. In most EU and EEA countries the
+    app asks first and sends nothing without a yes; elsewhere it tells you first and is **on by
+    default**. Settings → Library & about → About → **Share anonymous statistics** turns it off.
+
+  Nothing else. There is **no crash reporting and no record of what you do in the app**;
+  "Checking what leaves your computer" below shows how to check it yourself.
 - **A fetch for content goes only where it was checked to go** (`server/netSafety.js`,
   `safeFetch`). A course you import, a model choosing pages from search results, or a link
   someone sent you could otherwise point the server at a service on your own computer or
@@ -938,10 +948,72 @@ These are the edges of what the app can promise, and what to do at each one.
   native canvas drawing the parsed picture, would run as the app's own user and reach what
   that user can.
 
+## Anonymous statistics
+
+An installed release, the desktop app or the Docker image, shares anonymous statistics with this
+project: that it is in use, since when, and its version, system, processor type and language. They
+show how many installations there are and which versions and systems to support; downloads do not,
+because scripts download the app too. There is no ID in them, and the server keeps only totals.
+They are new in version 2.0.1; an older version sends none.
+`server/installCount.js` decides, and `server/routes/installCount.js` sends.
+
+- **What it sends:** a `POST` to `https://learn.terramentor.com/site/count`. This is the whole
+  first message of a new installation:
+
+  ```json
+  {
+    "first": true, "newThisWeek": true, "newThisMonth": true,
+    "openedAfterDays": [], "since": "2027-02",
+    "version": "2.0.1", "system": "Windows 11", "chip": "x64", "language": "nl"
+  }
+  ```
+
+  | Field | Sent | What it says |
+  |---|---|---|
+  | `first` | every time | this installation is counted for the first time |
+  | `newThisWeek`, `newThisMonth` | every time | it is counted for the first time this week, this month |
+  | `openedAfterDays` | every time | which of 1, 7, 30, 90 and 365 days have passed since it was first counted; each is said once, on the first day the app is opened after it |
+  | `since` | with `first`, and when `openedAfterDays` says something | the month it was first counted, or `earlier` if the app was in use before counting began |
+  | `version`, `system`, `chip`, `language` | once a month | the release (a nightly is only `-nightly`, without its build), the system and its main version (`Docker` in a container), `x64`, `arm64` or `other`, and the language the app is read in |
+
+  On most days that leaves the first four fields, each `false` or empty. Days, weeks and months
+  are counted in UTC. The `User-Agent` is `Terramentor`, with no version, and
+  redirects are not followed.
+- **How it counts without an ID.** The app itself remembers when it was counted, in
+  `install-count.json` beside the library, so it can say "the first time this month" instead of
+  sending an ID. That file is never sent and is not part of the library, so a library you restore,
+  copy or sync brings no count with it.
+- **What the server does with it.** It adds one to the totals of the day, the week and the month,
+  and once a month one each to the totals for that version, system, chip and language, which are
+  kept apart: nothing says which of them came together. It writes down neither the message nor
+  the IP address it came from. The address is held in memory only, to limit how many messages
+  one connection can send in an hour. The [privacy policy](https://learn.terramentor.com/site/privacy#anonymous-statistics) says the same.
+- **You are told or asked before anything is sent.** In most of the EU and EEA the law asks for a
+  yes, so there the app asks, once, and counts only after a yes; closing the question is a no.
+  Until it is answered, a window opened in another country does not count either.
+  Elsewhere, and in the Netherlands, France and Italy, it tells you. In a new
+  installation the welcome says it, and nothing is sent before the welcome is over. An app
+  already in use shows a line at the top, and nothing is sent before you press OK or, if you
+  leave the line standing, before a day has passed. The app decides which by your time zone and
+  the regions of your browser's languages (`asksFirst` in `server/installCount.js` has the list), on
+  your computer; where you are is not sent. It can guess wrong: some computers in Brussels give
+  Paris as their time zone.
+- **Turning it off.** Settings → Library & about → About → **Share anonymous statistics**, at any time.
+  It works at once: a message that has not left yet is not sent. `TERRAMENTOR_COUNT=off` or
+  `DO_NOT_TRACK=1` in the environment the app starts in does the same, and then the app neither
+  asks nor tells.
+- **No timer.** The message goes out when a window of the app is opened or comes back into view,
+  at most once a day, so an app nobody has open makes no connection. If the server does not
+  answer, a later opening tries again, at most once an hour while the app runs. If only the
+  answer got lost, the server counts that message again.
+- **Which installations.** Only the desktop app and the Docker image that the release workflow builds;
+  they carry a mark it sets. A checkout, a build you make yourself, a hosted site
+  (`TERRAMENTOR_EXTENSION`) and a CI machine (`CI`) are never counted.
+
 ## The update check
 
-The app can tell you when a new version has been released. It is the only thing here that
-would reach the network without you asking for something, so it is built to be checkable:
+The app can tell you when a new version has been released. It asks only when you press a button,
+or on the schedule you turned on, and it is built to be checkable:
 
 - **"Check now"** (Settings → Library & about → About) is a **button**. A press is you asking, so it
   is allowed to make the request.
@@ -1765,13 +1837,14 @@ ended if the host passes a view's updates on to it.
   `TERRAMENTOR_URL` only. A free-text answer in the check is graded by the model connected in
   Settings, exactly as in the app's own check.
 
-## Verifying the no-telemetry claim
+## Checking what leaves your computer
 
 Do not trust this file. Trust a packet capture. The claim is designed to be falsifiable in
 about ten minutes:
 
-1. Stop the app. Turn **off** AI features in Settings (or point them at a local endpoint).
-   Leave "Check automatically" and sync off; both are off unless you turned them on.
+1. In Settings, turn **off** AI features (or point them at a local endpoint) and "Share
+   anonymous statistics" (Library & about → About). Leave "Check automatically" and sync off; both are
+   off unless you turned them on. Then stop the app.
 2. Start a capture: `tcpdump`/Wireshark, or your OS firewall's outbound logging.
 3. Start the app, use it hard: browse the feed, open courses, add notes, run a review. Upload a
    PDF whose equations came out as empty brackets and let recovery run in "OCR only"; that is
@@ -1816,6 +1889,14 @@ about ten minutes:
 6. Optional, to check the update-check paragraph rather than believe it: turn "Check automatically"
    on. You should see exactly one connection, to `api.github.com`, and no others. Turn it off
    again and the connection should not recur.
+7. Optional, the same for "Anonymous statistics", on an installed release: turn "Share anonymous
+   statistics" on. You should see one connection, to `learn.terramentor.com`, unless it was
+   counted earlier that day (in UTC), and no other until the next day you open the app. To read the message itself, quit the app, rename
+   `install-count.json` beside the library, and start the app with
+   `TERRAMENTOR_COUNT_URL=http://127.0.0.1:9000` and `ALLOW_PRIVATE_FETCH=1` in its environment
+   while `nc -l 9000` runs.
+   Answer what the app says or asks about the statistics, and the message is printed there. Afterwards
+   put the old `install-count.json` back.
 
 If you observe an outbound connection that is not explained above, that is a security bug;
 please report it as one.

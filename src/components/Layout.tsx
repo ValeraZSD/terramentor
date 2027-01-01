@@ -16,6 +16,7 @@ import WrapTopicDialog from './WrapTopicDialog';
 import TaskDock from './TaskDock';
 import UpdateControl from './update/UpdateControl';
 import UpdateNotice from './update/UpdateNotice';
+import { CountNotice, CountQuestion } from './InstallCount';
 import AppPlacementNotice from './update/AppPlacementNotice';
 import ExposedBanner from './ExposedBanner';
 import HomeScreenTip from './HomeScreenTip';
@@ -641,6 +642,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             {/* The full-screen map covers these too, buttons and all. */}
             <div className="contents" data-page-notices="" inert={mapFullscreen}>
                 <ExposedBanner />
+                {!examFocus && <CountNotice />}
                 {!examFocus && <UpdateNotice />}
                 {!examFocus && <AppPlacementNotice />}
                 {!examFocus && <HomeScreenTip />}
@@ -664,6 +666,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 floats at the foot of the page, wherever it is written. Kept
                 out of an exam; the tasks run on and show again after. */}
             {!examFocus && <TaskDock />}
+            {!examFocus && <CountQuestion />}
             {phoneNav && !examFocus && <PhoneNavBar />}
 
             {/* Over every screen and dialog, so nothing here gives it room. */}

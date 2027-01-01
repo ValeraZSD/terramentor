@@ -71,14 +71,13 @@ Things that will be declined regardless of quality:
 - **Gamification.** No streaks, no badges, no leaderboards, no "don't break your chain". This is
   a mastery engine for adults who chose to be here; the whole point is that the feedback is
   honest rather than motivating.
-- **Telemetry, analytics, crash reporting.** The no-telemetry claim in [docs/SECURITY.md](docs/SECURITY.md) is
-  verifiable and must stay that way, and that file lists every connection the app makes: a new
-  one is added there in the same pull request. The update check shows the shape a request to
-  this project has to take: it is a **button**, plus an **automatic check that ships off**,
-  it sends the version and nothing about you (the only other header is the ETag GitHub
-  returned last time, held in memory), and it is named in [docs/SECURITY.md](docs/SECURITY.md) with a procedure for
-  catching it lying. An unconditional ping, an install identifier, or anything counted per user
-  is still declined.
+- **Telemetry beyond the anonymous statistics, and crash reporting.** [docs/SECURITY.md](docs/SECURITY.md) lists every connection the
+  app makes, with a way to check it: a new one is added there in the same pull request. Two of
+  them are the app's own. The update check is a **button**, plus an **automatic check that ships
+  off**, and sends the version and nothing about you.
+  The [anonymous statistics](docs/SECURITY.md#anonymous-statistics) say that an installed release is
+  in use, with no ID, after telling or asking, and one switch turns them off. An install identifier, a field
+  about what somebody does in the app, or anything counted per user is declined.
 - **A required cloud service** for any core loop.
 - **Anything that makes the app lie about mastery**: inflating an estimate, hiding a failure,
   softening a wrong answer into a right one.

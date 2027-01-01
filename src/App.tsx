@@ -17,6 +17,7 @@ import FeedScreen from './components/feed/FeedScreen';
 import UpdatePrompt from './components/UpdatePrompt';
 import { useDesktop } from './hooks/useDesktop';
 import { useUpdateStatusRefresh } from './hooks/useUpdateStatusRefresh';
+import { useCountOpenings } from './hooks/useInstallCount';
 import { useSyncWatch } from './hooks/useSyncState';
 import { k } from './i18n';
 import { isOpenRouterReturn } from './utils/openRouterConnect';
@@ -132,6 +133,7 @@ export default function App() {
         && (welcome === 'done' || (welcome === 'needed' && arrivedByCourseLink()));
     // The welcome ends on Courses, so that one is fetched while it is read.
     const inWelcome = !inApp && authChecked && (!authEnabled || authenticated) && welcome === 'needed';
+    useCountOpenings(inApp || inWelcome);
     useEffect(() => {
         if (!inApp && !inWelcome) return;
         const preload = () => {

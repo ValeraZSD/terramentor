@@ -63,5 +63,5 @@ body:
       options:
         - label: >
             I have skimmed ROADMAP.md, including the "Not doing" section (no
-            gamification, no telemetry, no cloud-only version).
+            gamification, no tracking, no cloud-only version).
           required: true

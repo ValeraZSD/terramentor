@@ -213,6 +213,7 @@ const ADJACENT_LABELS = new Set([
     'ProjectsGrid.tsx:Activity log',                 // a heading beside a status
     'AnkiImportModal.tsx:{{cards}} cards',           // "N cards" · "from M decks"
     'ProjectImportZone.tsx:{{count}} cards',         // a linked course: name · N cards · M questions
+    'AtlasCard.tsx:{{count}} topics',                // a row of facts
     'GlobalFlashcardReview.tsx:{{min}} of {{length}} cards', // a row of facts: position · skipped · deleted
 ]);
 /**
@@ -232,8 +233,9 @@ for (const file of files) {
     const src = readFileSync(file, 'utf8');
     const name = file.split(/[\\/]/).pop();
     for (const m of src.matchAll(GLUED)) {
-        const keys = [...m[0].matchAll(/t\(\s*"((?:[^"\\]|\\.)*)"/g)].map((x) => x[1]);
-        if (keys.length < 2) continue;
+        const keys = [...m[0].matchAll(/\btr?\(\s*"((?:[^"\\]|\\.)*)"/g)].map((x) => x[1]);
+        // A finished sentence before the next one is whole: a paragraph, not pieces.
+        if (keys.slice(0, -1).every((k) => /[.?!]$/.test(k))) continue;
         const id = `${name}:${keys[0]}`;
         if (ADJACENT_LABELS.has(id) || KNOWN_SPLIT.has(id)) continue;
         split.push(`${at(file, src, m.index)}  ${keys.map((k) => JSON.stringify(k.slice(0, 40))).join(' + ')}`);
