@@ -5,7 +5,7 @@ import type { LucideIcon } from 'lucide-react';
 import { useStore } from '../store';
 import { FOCUS_RING } from './ui/vocabulary';
 import { useCanHover } from '../utils/platform';
-import { updateView } from './update/updateView';
+import { updateView, updateWaits } from './update/updateView';
 import { useWordsFit } from '../hooks/useWordsFit';
 
 type Place = 'today' | 'projects' | 'atlas' | 'settings';
@@ -125,9 +125,9 @@ export default function PhoneNavBar() {
     }, [typing]);
 
     // Something to do about an update: the Settings place carries the mark,
-    // and Settings → Library & about holds the button.
-    const update = updateView(status);
-    const updateWaits = status?.controls !== false && (update.kind === 'available' || update.kind === 'ready' || update.kind === 'failed');
+    // and Settings opens with the button (UpdateCard).
+    const marked = updateWaits(status);
+    const update = updateView(status).kind;
 
     const here: Place | null = view === 'workspace' ? 'projects'
         : view === 'today' || view === 'projects' || view === 'atlas' || view === 'settings' ? view : null;
@@ -180,7 +180,7 @@ export default function PhoneNavBar() {
             </div>
             {cells.map(({ key, label, icon: Icon }) => {
                 const on = here === key;
-                const mark = key === 'settings' && updateWaits;
+                const mark = key === 'settings' && marked;
                 return (
                     <button
                         key={key}
@@ -207,7 +207,7 @@ export default function PhoneNavBar() {
                             : 'sr-only'}>
                             {label}
                         </span>
-                        {mark && <span className="sr-only">, {t("Update available")}</span>}
+                        {mark && <span className="sr-only">, {update === 'ready' ? t("Restart to update") : update === 'failed' ? t("The update didn't finish") : t("Update available")}</span>}
                     </button>
                 );
             })}

@@ -11,6 +11,10 @@ interface Common {
     trailing?: ReactNode;
     /** Swaps the leading icon for a spinner and disables the button. */
     busy?: boolean;
+    /** For a button that IS its work in progress (a download): 0 to 100, how
+     *  much of it is done. The button fills from its start; its label says the
+     *  number, so nothing more is read out. */
+    progress?: number;
     /** Stretches to the container — a phone-width primary action. */
     block?: boolean;
     /** May take more than one line: a long label in a narrow place (or a long
@@ -55,7 +59,7 @@ const shape = ({ variant = 'neutral', size = 'md', block, wrap, icon, trailing }
  * is the only thing that says what is loading.
  */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-    { variant, size, icon, trailing, busy, block, wrap, edge, className, children, disabled, type = 'button', ...rest }, ref,
+    { variant, size, icon, trailing, busy, progress, block, wrap, edge, className, children, disabled, type = 'button', ...rest }, ref,
 ) {
     return (
         <button
@@ -63,9 +67,17 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
             type={type}
             disabled={disabled || busy}
             aria-busy={busy || undefined}
-            className={cx(shape({ variant, size, block, wrap, icon, trailing }), atEdge({ size, edge, icon }), className)}
+            className={cx(shape({ variant, size, block, wrap, icon, trailing }), atEdge({ size, edge, icon }), progress !== undefined && 'relative isolate overflow-hidden tabular-nums', className)}
             {...rest}
         >
+            {progress !== undefined && (
+                <span
+                    aria-hidden="true"
+                    data-button-progress
+                    className="absolute inset-y-0 start-0 -z-10 border-b-2 border-accent-fg bg-accent/25 transition-[width] duration-300 motion-off:transition-none"
+                    style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+                />
+            )}
             {busy ? <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" /> : icon}
             {children}
             {trailing}
@@ -75,9 +87,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
 /** Same shape, rendered as a link. `<a>` for navigation, `<button>` for actions. */
 export const ButtonLink = forwardRef<HTMLAnchorElement, LinkProps>(function ButtonLink(
-    // `busy` is a <button>'s state (it disables); a link has none, and an
+    // `busy` and `progress` are a <button>'s; a link has neither, and an
     // unread prop would reach the DOM as an attribute.
-    { variant, size, icon, trailing, block, wrap, edge, busy: _busy, className, children, ...rest }, ref,
+    { variant, size, icon, trailing, block, wrap, edge, busy: _busy, progress: _progress, className, children, ...rest }, ref,
 ) {
     return (
         <a ref={ref} className={cx(shape({ variant, size, block, wrap, icon, trailing }), 'no-underline', atEdge({ size, edge, icon }), className)} {...rest}>
@@ -86,7 +98,7 @@ export const ButtonLink = forwardRef<HTMLAnchorElement, LinkProps>(function Butt
     );
 });
 
-interface IconButtonProps extends Omit<ButtonProps, 'icon' | 'trailing' | 'block' | 'wrap' | 'edge' | 'children'> {
+interface IconButtonProps extends Omit<ButtonProps, 'icon' | 'trailing' | 'progress' | 'block' | 'wrap' | 'edge' | 'children'> {
     /** Required: an icon-only control is invisible to a screen reader without it. */
     label: string;
     icon: ReactNode;

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
-import { Code2, Check, Copy, ArrowDownCircle, RefreshCw, RotateCw, Bug } from 'lucide-react';
+import { Code2, Check, Copy, RefreshCw, Bug } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
 import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import Switch from '../ui/Switch';
@@ -16,7 +16,9 @@ import { uiLocale } from '../../utils/locale';
 import { Panel } from './SettingsParts';
 import { Select } from '../ui/Field';
 import UpdateDialog from '../update/UpdateDialog';
-import { isOfflineError, updateView } from '../update/updateView';
+import UpdateButton from '../update/UpdateButton';
+import { DownloadLine } from '../update/DownloadMeter';
+import { failureSentence, isOfflineError, updateView } from '../update/updateView';
 import type { UpdateChannel } from '../../types';
 
 // Where the Corresponding Source lives. Surfaced in Settings → About because
@@ -38,7 +40,6 @@ export default function AboutSection() {
     const checkForUpdates = useStore(st => st.checkForUpdates);
     const setAutoUpdateCheck = useStore(st => st.setAutoUpdateCheck);
     const setUpdateChannel = useStore(st => st.setUpdateChannel);
-    const downloadUpdate = useStore(st => st.downloadUpdate);
     const view = updateView(updateStatus);
     // A device in without the password reads this panel and presses nothing
     // on it: the server refuses every update press from it.
@@ -127,9 +128,9 @@ export default function AboutSection() {
                                     {view.kind === 'ready'
                                         ? tr("Version {{version}} is downloaded. Restart to install it.", { version: view.version })
                                         : view.kind === 'downloading'
-                                            ? tr("Downloading version {{version}}.", { version: view.version })
+                                            ? tr("Version {{version}}", { version: view.version })
                                             : view.kind === 'failed'
-                                                ? tr("The download of version {{version}} failed.", { version: view.version })
+                                                ? failureSentence(view.error.kind, tr)
                                                 : view.kind === 'available'
                                                     ? tr("Version {{version}} is available.", { version: view.version })
                                                     : updateStatus?.ahead
@@ -143,27 +144,17 @@ export default function AboutSection() {
                                             : tr("Couldn't check for updates just now. Try again later.")}</span>
                                     )}
                                 </span>
+                                <DownloadLine />
                                 {!canPress && (
                                     <span className="block">{tr("Updates are downloaded and set up on the computer Terramentor runs on, or from a device signed in with the password.")}</span>
                                 )}
                         </>}
                         control={canPress && <ActionLine>
-                                {/* The header button's twin: it downloads at once when
-                                    there is something to download, and otherwise opens
-                                    the same dialog, named for what it shows. */}
-                                {view.kind !== 'none' && (
-                                    <Button
-                                        variant={view.kind === 'ready' || (view.kind === 'available' && view.canInstall) ? 'primary' : 'neutral'}
-                                        icon={view.kind === 'ready' ? <RotateCw className="w-4 h-4" aria-hidden="true" /> : <ArrowDownCircle className="w-4 h-4" aria-hidden="true" />}
-                                        onClick={() => (view.kind === 'available' && view.canInstall ? downloadUpdate() : setUpdateOpen(true))}
-                                    >
-                                        {view.kind === 'ready' ? tr("Restart to update")
-                                            : view.kind === 'available' ? (view.canInstall ? tr("Download update") : tr("How to update"))
-                                                : view.kind === 'downloading' ? tr("Show progress")
-                                                    : tr("What went wrong")}
-                                    </Button>
-                                )}
-                                <Button
+                                {/* One button: the next step of the update, or the
+                                    check while there is none. A press on the update
+                                    asks GitHub for the newest version by itself. */}
+                                <UpdateButton onOpen={() => setUpdateOpen(true)} />
+                                {view.kind === 'none' && <Button
                                     onClick={async () => {
                                         setCheckingUpdate(true);
                                         try { await checkForUpdates(); } finally { setCheckingUpdate(false); }
@@ -172,7 +163,7 @@ export default function AboutSection() {
                                     icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
                                 >
                                     {tr("Check now")}
-                                </Button>
+                                </Button>}
                             </ActionLine>}
                         more={<>
                         <UpdateDialog isOpen={updateOpen} onClose={() => setUpdateOpen(false)} />

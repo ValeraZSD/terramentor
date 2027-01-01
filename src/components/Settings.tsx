@@ -21,6 +21,8 @@ import { revealSetting } from '../utils/settingTarget';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useAppBack } from '../utils/appBack';
+import { usePhoneNav } from '../hooks/usePhoneNav';
+import UpdateCard from './update/UpdateCard';
 import { phoneApp } from '../phoneApp';
 
 /**
@@ -60,6 +62,7 @@ export default function Settings() {
     // Width 0 is "not measured yet" (the first render, a test without layout):
     // the wide shape, which shows every section's name.
     const narrow = width > 0 && width < TWO_PANE_REM * rootPx;
+    const phone = usePhoneNav();
 
     const { tab, target, section: named, sub, address } = settingsPlaceOf(location.hash);
     // "Account & sync" is offered only where this copy can connect. A link to
@@ -198,6 +201,11 @@ export default function Settings() {
                         {onSectionPage ? subLabel ?? tr(current.label) : tr("Settings")}
                     </h1>
                 </div>
+
+                {/* What the mark on the phone's Settings place is about: on the
+                    list, or beside the rail everywhere but on Library & about,
+                    which has the same button in its Updates row. */}
+                {phone && (narrow ? !current : shown !== 'library') && <UpdateCard />}
 
                 <div className={narrow ? '' : 'flex items-start gap-8'}>
                     {narrow ? (
