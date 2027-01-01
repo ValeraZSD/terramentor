@@ -1048,8 +1048,12 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 }
                 if (lookupOnly) lookupOnlyRef.current = false;
                 // Read before the swap takes the old picture's controls away.
-                const focusInStage = el.contains(document.activeElement) || !!controlsRef.current?.contains(document.activeElement);
-                controlsRef.current?.replaceChildren(...Array.from(scratch.querySelectorAll('[data-visual-controls]')));
+                const strip = controlsRef.current;
+                const pressed = Array.from(strip?.querySelectorAll('button') ?? []).findIndex(b => b === document.activeElement);
+                const focusInStage = el.contains(document.activeElement) || pressed >= 0;
+                strip?.replaceChildren(...Array.from(scratch.querySelectorAll('[data-visual-controls]')));
+                // A redraw under a reader at pause or replay leaves them there.
+                if (pressed >= 0) strip?.querySelectorAll('button')[pressed]?.focus({ preventScroll: true });
                 el.replaceChildren(...Array.from(scratch.childNodes));
                 shownGenRef.current = gen === echoOfGenRef.current ? sourceGenRef.current : gen;
                 // Play goes on or off with the picture it holds, never
@@ -1480,12 +1484,12 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             <div
                 role="group"
                 aria-label={label}
-                className={cx('flex items-center justify-between text-secondary text-xs', toolsFit ? 'gap-x-3' : 'visual-block-icons', ROW_ENDS, full ? 'visual-block-full-tools' : 'bg-canvas')}
+                className={cx('flex items-center justify-between text-secondary text-xs', toolsFit ? 'gap-x-3' : 'visual-block-icons', ROW_ENDS, full ? 'visual-block-full-tools' : 'bg-inset')}
             >
                 <span className="flex items-center min-w-0">
                     <span ref={controlsRef} className={cx('contents', status !== 'ok' && '!hidden')} />
                     {/* Copied from the menu, which has shut: said here for a moment, so nothing moves. */}
-                    {copied && <span className="flex items-center gap-1.5 px-2.5"><Check size={14} className="text-success" aria-hidden="true" /><span className={cx(!rowFits && 'sr-only')}>{tr("Copied!")}</span></span>}
+                    {copied && toolsFit && <span className="flex items-center gap-1.5 px-2.5"><Check size={14} className="text-success" aria-hidden="true" /><span className={cx(!rowFits && 'sr-only')}>{tr("Copied!")}</span></span>}
                 </span>
                 <div className="flex items-center shrink-0">
                     {/* SAME BUTTON, FIRST IN THE ROW, EVERY VISUAL.
@@ -1540,7 +1544,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         aria-haspopup="menu"
                         aria-expanded={moreOpen}
                         label={tr("More")}
-                        icon={<MoreHorizontal size={14} aria-hidden="true" />}
+                        icon={copied && !toolsFit ? <Check size={14} className="text-success" aria-hidden="true" /> : <MoreHorizontal size={14} aria-hidden="true" />}
                         className="focus-visible:ring-inset"
                     />}
                 </div>

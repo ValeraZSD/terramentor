@@ -121,7 +121,7 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
         const next = edge
             ? { width: edgeWidth, type: units ? Math.min(1, MAX_LABEL_PX * frameWidth / (units * edgeWidth)) : 1 }
             : sceneStage(frameWidth, frameHeight, units, ctx.width);
-        stage.style.width = edge ? '100%' : `${next.width}px`;
+        stage.style.width = edge ? 'auto' : `${next.width}px`;
         stage.toggleAttribute('data-edge', edge && edgeWidth > ctx.width);
         stage.toggleAttribute('data-world', world);
         for (const svg of [pristine, current]) if (svg) scaleLabelSizes(svg, next.type / type);

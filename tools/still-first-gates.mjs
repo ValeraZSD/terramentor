@@ -312,7 +312,7 @@ console.log('\n--- a drawn animation in a lesson arrives still, under Play ---')
     release();
     const played = scene();
     await resize(560, played);
-    check('after Play, a new width redraws it playing, not covered again', !playButton() && scene()?.__paused === false && scene() !== played, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== played}`);
+    check('after Play, a new width redraws it playing, not covered again, focus still on pause', !playButton() && scene()?.__paused === false && scene() !== played && window.document.activeElement === pauseButton(), `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== played}`);
     m.render({ ...lessonProps, code: SPEC2 });
     // Twice: the source is debounced, and act flushes the debounced value only
     // when the first settle ends, so the render runs in the second.

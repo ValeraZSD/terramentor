@@ -409,6 +409,7 @@ const COLOR_ATTRS: Array<[string, 'fill' | 'stroke' | 'text']> = [
 /**
  * The colour behind an element: the surfaces it stands on, laid over each other
  * up to the first solid one. Null where none is, so the caller keeps its own.
+ * A block in full screen is passed over: its ground is the paper read here before.
  */
 export function paperUnder(el: Element | null): string | null {
     const veils: Array<{ rgb: Rgb; alpha: number }> = [];
@@ -416,7 +417,7 @@ export function paperUnder(el: Element | null): string | null {
         const raw = getComputedStyle(at).backgroundColor;
         const rgb = parseColor(raw);
         const alpha = colorAlpha(raw);
-        if (!rgb || alpha === 0) continue;
+        if (!rgb || alpha === 0 || at.classList.contains('visual-block-full')) continue;
         if (alpha < 1) { veils.unshift({ rgb, alpha }); continue; }
         return veils.reduce((under, veil) => mixColors(under, rgbToHex(veil.rgb), veil.alpha), rgbToHex(rgb));
     }
@@ -442,7 +443,7 @@ function rectBox(el: Element, [, , vw, vh]: [number, number, number, number]) {
 }
 
 const isVeiled = (el: Element) => colorAlpha(el.getAttribute('fill')) < 1 || ['fill-opacity', 'opacity'].some((a) => {
-    const v = parseFloat(el.getAttribute(a) ?? '');
+    const v = parseFloat(el.closest(`[${a}]`)?.getAttribute(a) ?? '');
     return Number.isFinite(v) && v < 1;
 });
 
@@ -455,8 +456,8 @@ export function unframe(svg: SVGSVGElement): void {
     const vb = frameOf(svg);
     if (!vb) return;
     for (const el of Array.from(svg.querySelectorAll('rect'))) {
-        // A pattern's tile, a symbol and an arrowhead measure in a frame of their own.
-        if (el.childElementCount || el.closest('pattern, symbol, marker')) continue;
+        // A pattern's tile, a symbol, an arrowhead and a moved group measure in a frame of their own.
+        if (el.childElementCount || el.closest('pattern, symbol, marker, [transform]')) continue;
         const { x, y, w, h } = rectBox(el, vb);
         if (!(w >= vb[2] * 0.96 && h >= vb[3] * 0.96 && x <= vb[0] + vb[2] * 0.04 && y <= vb[1] + vb[3] * 0.04)) continue;
         for (const name of ['rx', 'ry', 'stroke', 'stroke-width']) el.removeAttribute(name);
