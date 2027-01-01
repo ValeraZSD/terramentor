@@ -265,6 +265,9 @@ const build = {
     platform,
     arch,
     node: process.versions.node,
+    // Only the release workflow sets it: a package somebody builds for themselves
+    // is not counted as an install (server/installCount.js `countable`).
+    release: process.env.TERRAMENTOR_RELEASE === '1',
 };
 writeFileSync(join(appDir, 'build.json'), JSON.stringify(build, null, 2));
 

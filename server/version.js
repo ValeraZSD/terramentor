@@ -1,4 +1,4 @@
-// The app's own identity, and the one optional outbound call in the product.
+// The app's own identity, and the update check.
 //
 // IDENTITY: the version comes from package.json; the commit from `.git` (read
 // directly, no git binary) or the GIT_SHA build argument in a container.

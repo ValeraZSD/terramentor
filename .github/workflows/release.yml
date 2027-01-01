@@ -89,6 +89,9 @@ permissions:
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
+  # What marks a copy as one of this project's releases, for counting installs
+  # (server/installCount.js): not a dry run, and not a fork's own release.
+  RELEASE_MARK: ${{ github.repository == 'ValeraZSD/terramentor' && '1' || '' }}
 
 jobs:
   # What is being released: channel, version, commit, and whether anything is
@@ -301,6 +304,7 @@ jobs:
           build-args: |
             GIT_SHA=${{ needs.plan.outputs.ref }}
             BUILD_TIME=${{ needs.plan.outputs.built_at }}
+            TERRAMENTOR_RELEASE=${{ needs.plan.outputs.publish == 'true' && env.RELEASE_MARK || '' }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
 
@@ -441,6 +445,7 @@ jobs:
         run: node tools/build-desktop.mjs --skip-build
         env:
           GIT_SHA: ${{ needs.plan.outputs.ref }}
+          TERRAMENTOR_RELEASE: ${{ needs.plan.outputs.publish == 'true' && env.RELEASE_MARK || '' }}
       # The zip against its size budget (tools/perf-budgets.json): a download
       # that grew past it is raised on purpose, in that file, or not shipped.
       - name: Package within its size budget
