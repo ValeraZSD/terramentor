@@ -21,6 +21,7 @@ import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const scratch = mkdtempSync(join(tmpdir(), 'install-count-gates-'));
 process.env.DB_PATH = join(scratch, 'gate.db');
@@ -38,8 +39,8 @@ const check = (name, got, want) => {
 const { asksFirst, countable, createInstallCount, systemName, versionName, COUNT_FROM } = await import('../server/installCount.js');
 
 const DETAILS = { version: '2.1.0', system: 'Windows 11', chip: 'x64' };
-const NL = { zone: 'Europe/Amsterdam', locale: 'nl-NL', language: 'nl' };
-const DE = { zone: 'Europe/Berlin', locale: 'de-DE', language: 'de' };
+const NL = { zone: 'Europe/Amsterdam', languages: 'nl-NL', language: 'nl' };
+const DE = { zone: 'Europe/Berlin', languages: 'de-DE', language: 'de' };
 
 /** One copy on a scratch folder: its clock, its receiver, and what it sent. */
 let copies = 0;
@@ -170,15 +171,16 @@ console.log('\n--- told first, or asked first ---');
     check('…which can be given there', c.sent.length, 2);
 }
 {
-    check('Germany, Austria, Ireland, Finland, Sweden and Norway are asked',
-        ['Europe/Berlin', 'Europe/Busingen', 'Europe/Vienna', 'Europe/Dublin', 'Europe/Helsinki', 'Europe/Stockholm', 'Europe/Oslo', 'Atlantic/Azores', 'Asia/Nicosia']
-            .map(zone => asksFirst({ zone, locale: 'en-US' })), Array(9).fill(true));
-    check('the Netherlands, France, Italy, Spain, the UK, Switzerland and the rest of the world are told',
-        ['Europe/Amsterdam', 'Europe/Paris', 'Europe/Rome', 'Europe/Madrid', 'Atlantic/Canary', 'Europe/London', 'Europe/Zurich', 'Europe/Kyiv', 'America/New_York', 'Asia/Tokyo']
-            .map(zone => asksFirst({ zone, locale: 'en-US' })), Array(10).fill(false));
-    check('the region of the language counts too: a computer in Brussels or Copenhagen can say "Paris"',
-        [asksFirst({ zone: 'Europe/Paris', locale: 'nl-BE' }), asksFirst({ zone: 'Europe/Paris', locale: 'da-DK' })], [true, true]);
-    check('a zone that names no place is asked', [asksFirst({ zone: 'UTC', locale: 'en-US' }), asksFirst({ zone: 'Etc/GMT-1', locale: 'nl-NL' }), asksFirst({}), asksFirst({ zone: 7 })],
+    check('Germany, Austria, Ireland, Finland, Sweden, Norway and Spain are asked',
+        ['Europe/Berlin', 'Europe/Busingen', 'Europe/Vienna', 'Europe/Dublin', 'Europe/Helsinki', 'Europe/Stockholm', 'Europe/Oslo', 'Atlantic/Azores', 'Asia/Nicosia', 'Europe/Madrid', 'Atlantic/Canary', 'Africa/Ceuta']
+            .map(zone => asksFirst({ zone, languages: 'en-US' })), Array(12).fill(true));
+    check('the Netherlands, France, Italy, the UK, Switzerland and the rest of the world are told',
+        ['Europe/Amsterdam', 'Europe/Paris', 'Europe/Rome', 'Europe/London', 'Europe/Zurich', 'Europe/Kyiv', 'America/New_York', 'Asia/Tokyo']
+            .map(zone => asksFirst({ zone, languages: 'en-US' })), Array(8).fill(false));
+    check('the regions of the languages count too: a computer in Brussels or Copenhagen can say "Paris"',
+        ['nl-BE', 'da-DK,da;q=0.9', 'en,de-DE;q=0.8', 'en-US, nl-BE;q=0.5'].map(languages => asksFirst({ zone: 'Europe/Paris', languages })), Array(4).fill(true));
+    check('…a header that names no such region, or nothing at all, does not', ['fr-FR,fr;q=0.9,en-US;q=0.8', '*', '', undefined].map(languages => asksFirst({ zone: 'Europe/Paris', languages })), Array(4).fill(false));
+    check('a zone that names no place is asked', [asksFirst({ zone: 'UTC', languages: 'en-US' }), asksFirst({ zone: 'Etc/GMT-1', languages: 'nl-NL' }), asksFirst({}), asksFirst({ zone: 7 })],
         [true, true, true, true]);
 }
 
@@ -202,6 +204,8 @@ for (const env of [{ TERRAMENTOR_COUNT: 'off' }, { TERRAMENTOR_COUNT: 'False ' }
     c.count.choose(true, NL);
     await c.count.settled();
     check(`${Object.entries(env)[0].join('=')} in the environment wins over the switch, and nobody is asked`, [c.sent.length, s.ask, s.on, c.count.status(NL).byEnvironment], [0, null, false, true]);
+    const later = copy({ file: c.file });
+    check('…and a switch pressed meanwhile is not a yes for the day it is taken out', [(await later.open()).ask, later.sent.length], ['notice', 0]);
 }
 {
     // The switch pressed while the message waits for the name to resolve.
@@ -274,6 +278,23 @@ console.log('\n--- a receiver that does not answer ---');
     c.count.told('done', NL);
     await c.count.settled();
     check('a file that cannot be read may have held a no, so it is one', [s.ask, s.on, c.sent.length], [null, false, 0]);
+    const odd = [];
+    for (const text of ['null', '[]', '"off"', '7', '']) { writeFileSync(c.file, text); const at = await c.open(); odd.push([at.ask, at.on]); }
+    check('…and so is one that holds something else', [odd, c.sent.length], [Array(5).fill([null, false]), 0]);
+}
+{
+    // Two systems on one computer can leave its clock an hour or two apart.
+    const c = copy({ day: '2027-03-01' });
+    c.count.choose(true, NL);
+    await c.count.settled();
+    c.on('2027-02-28', 23);
+    await c.open();
+    c.on('2027-03-01', 12);
+    await c.open();
+    check('a clock set back over midnight does not count the day, week and month again', c.sent.length, 1);
+    c.on('2027-02-10');
+    await c.open();
+    check('…and one that was weeks ahead does not stop the counting', c.sent.length, 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -334,7 +355,7 @@ console.log('\n--- the whole way: the page, the server, the wire ---');
     const first = await call('POST', '/api/install-count/opened');
     check('the page opens: the copy is asked about, and nothing leaves', [first.status, first.body.ask, first.body.controls, wire.length], [200, 'question', true, 0]);
     const far = await call('PUT', '/api/install-count', { on: true }, { 'X-Forwarded-For': '203.0.113.9' });
-    check('a stranger on the network cannot answer for the owner', [far.status >= 400, wire.length], [true, 0]);
+    check('somebody from outside who is not let in cannot answer for the owner', [far.status, wire.length], [401, 0]);
     const yes = await call('PUT', '/api/install-count', { on: true });
     check('a yes sends one message', [yes.body.on, wire.length], [true, 1]);
     const said = JSON.parse(wire[0]?.body || '{}');
@@ -347,6 +368,74 @@ console.log('\n--- the whole way: the page, the server, the wire ---');
     check('the page opened again the same day sends nothing', wire.length, 1);
     await new Promise(r => server.close(r));
     await new Promise(r => receiver.close(r));
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- the page, when an answer is not kept ---');
+{
+    const { JSDOM } = await import('jsdom');
+    const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true });
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+    // React's act() opens one a call and leaves it open, which would keep this process alive.
+    const channels = [];
+    globalThis.MessageChannel = class extends MessageChannel { constructor() { super(); channels.push(this); } };
+    const answers = [], toasts = [];
+    globalThis.__count = {
+        api: { countOpened: () => answers.shift()(), setInstallCount: () => answers.shift()() },
+        addToast: (kind) => toasts.push(kind),
+    };
+    const standIns = { '../api': 'export const api = globalThis.__count.api;', '../i18n': 'export default { t: (s) => s };',
+        '../phoneApp': 'export const phoneApp = () => null;', '../store': 'export const useStore = { getState: () => globalThis.__count };' };
+    const probe = {
+        contents: `import { act, createElement } from 'react'; import { createRoot } from 'react-dom/client';
+            import * as hook from './src/hooks/useInstallCount';
+            function Probe() { hook.useCountOpenings(true); const s = hook.useInstallCount(); return String(hook.useCountAsk()) + ' ' + (s ? s.on : 'unknown'); }
+            export const { chooseCount, countOpening } = hook; export { act };
+            export const mount = () => createRoot(document.getElementById('root')).render(createElement(Probe));`,
+        resolveDir: process.cwd(), loader: 'tsx',
+    };
+    const { build } = await import('esbuild');
+    const page = async (name, ...first) => {
+        answers.length = toasts.length = 0;
+        answers.push(...first);
+        const outfile = join(scratch, `page-${name}.mjs`);
+        await build({ stdin: probe, bundle: true, format: 'esm', outfile, logLevel: 'silent', define: { 'process.env.NODE_ENV': '"development"' },
+            plugins: [{ name: 'stand-ins', setup(b) {
+                b.onResolve({ filter: /^\.\.\// }, a => (standIns[a.path] ? { path: a.path, namespace: 'stand-in' } : undefined));
+                b.onLoad({ filter: /.*/, namespace: 'stand-in' }, a => ({ contents: standIns[a.path], loader: 'js' }));
+            } }] });
+        const app = await import(pathToFileURL(outfile).href);
+        document.getElementById('root').replaceWith(Object.assign(document.createElement('div'), { id: 'root' }));
+        await app.act(async () => app.mount());
+        return { ...app, shows: () => document.getElementById('root').textContent, back: () => app.act(async () => { window.dispatchEvent(new window.Event('focus')); }) };
+    };
+    const ok = (ask, on) => async () => ({ counts: true, controls: true, ask, on, details: {} });
+    const fails = async () => { throw new Error('500'); };
+
+    const told = await page('notice', ok('notice', true), fails);
+    await told.act(() => told.chooseCount(false));
+    check('"Don\'t count" that could not be kept: the line stays, and says so', [told.shows(), toasts], ['notice true', ['error']]);
+    const asked = await page('question', ok('question', false), fails);
+    await asked.act(() => asked.chooseCount(false));
+    check('a question whose no could not be kept is not put up again on this page: nothing is sent without a yes', [asked.shows(), toasts], ['null false', ['error']]);
+
+    let refuse;
+    const late = await page('late', ok(null, true), () => new Promise((_, no) => { refuse = no; }), ok(null, false));
+    await late.act(async () => {
+        const answer = late.chooseCount(false);
+        late.countOpening();
+        await new Promise(r => setTimeout(r));
+        refuse(new Error('500'));
+        await answer;
+    });
+    check('what the server said since is not overwritten by a failed answer', [late.shows(), toasts], ['null false', ['error']]);
+
+    const away = await page('away', fails, ok('notice', true));
+    check('a server that did not answer: nothing is known yet', away.shows(), 'null unknown');
+    await away.back();
+    check('…and the next look at the page asks it again', away.shows(), 'notice true');
+    for (const c of channels) c.port1.close();
+    dom.window.close();
 }
 
 const { default: db } = await import('../server/database.js');

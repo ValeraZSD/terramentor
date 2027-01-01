@@ -14,7 +14,7 @@ const AGAIN_MS = 60 * 60 * 1000;
 
 interface Counting {
     status: InstallCountStatus | null;
-    /** Answered on this page, so not asked here again even if the answer could not be kept. */
+    /** Answered on this page, so not asked here again. */
     answered: boolean;
 }
 const useCounting = create<Counting>(() => ({ status: null, answered: false }));
@@ -31,7 +31,8 @@ async function take(call: Promise<InstallCountStatus>): Promise<void> {
 /** Tells this computer's server that the app was opened. */
 export function countOpening() {
     openedAt = Date.now();
-    take(api.countOpened()).catch(() => { /* said again at the next opening */ });
+    // Said again when somebody next looks at the page.
+    take(api.countOpened()).catch(() => { openedAt = -Infinity; });
 }
 
 export function useCountOpenings(active: boolean) {
@@ -65,12 +66,16 @@ export function toldOfCount(told: 'shown' | 'done') {
 
 /** The switch, and the answer to the question. */
 export async function chooseCount(on: boolean) {
-    const before = useCounting.getState().status;
+    const { status: before, answered } = useCounting.getState();
+    const question = before?.counts && before.ask === 'question';
     useCounting.setState({ answered: true, ...(before?.counts ? { status: { ...before, on } } : {}) });
+    const mine = newest + 1;
     try {
         await take(api.setInstallCount({ on }));
     } catch {
-        useCounting.setState({ status: before });
+        // The line stays for another try. The question does not come back over the
+        // page: without a yes nothing is sent.
+        useCounting.setState({ answered: answered || !!question, ...(mine === newest ? { status: before } : {}) });
         useStore.getState().addToast('error', i18n.t("Could not change the setting"));
     }
 }

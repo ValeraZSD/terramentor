@@ -1027,11 +1027,11 @@ sent before that day.
 - **You are told or asked before anything is sent.** In most of the EU and EEA the law asks for a
   yes, so there the app asks, once, and counts only after a yes; closing the question is a no.
   Until it is answered, a window opened in another country does not count either.
-  Elsewhere, and in the Netherlands, France, Italy and Spain, it tells you. In a new
+  Elsewhere, and in the Netherlands, France and Italy, it tells you. In a new
   installation the welcome says it, and nothing is sent before the welcome is over. An app
   already in use shows a line at the top, and nothing is sent before you press OK or, if you
   leave the line standing, before a day has passed. The app decides which by your time zone and
-  the region of your browser's language (`asksFirst` in `server/installCount.js` has the list), on
+  the regions of your browser's languages (`asksFirst` in `server/installCount.js` has the list), on
   your computer; where you are is not sent. It can guess wrong: some computers in Brussels give
   Paris as their time zone.
 - **Turning it off.** Settings → Library & about → About → **Count this installation**, at any time.

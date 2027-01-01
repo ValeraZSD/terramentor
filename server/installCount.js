@@ -37,29 +37,32 @@ const weekOf = (/** @type {string} */ day) => dayOf(Date.parse(day) - ((new Date
 /**
  * Where a count like this needs a yes first: the EU and EEA countries whose law
  * has no exception for statistics, or whose regulator reads it as needing
- * consent. In the Netherlands, France, Italy and Spain, and outside the EEA,
- * telling people and letting them switch it off is enough.
+ * consent (Spain's has an exception, for a closed list this count is not on). In
+ * the Netherlands, France and Italy, and outside the EEA, telling people and
+ * letting them switch it off is enough.
  */
-const ASK_COUNTRIES = new Set(['AT', 'AX', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'FI', 'GR', 'HR', 'HU', 'IE', 'IS', 'LI', 'LT', 'LU', 'LV', 'MT', 'NO', 'PL', 'PT', 'RO', 'SE', 'SI', 'SJ', 'SK']);
+const ASK_COUNTRIES = new Set(['AT', 'AX', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'GR', 'HR', 'HU', 'IE', 'IS', 'LI', 'LT', 'LU', 'LV', 'MT', 'NO', 'PL', 'PT', 'RO', 'SE', 'SI', 'SJ', 'SK']);
 const ASK_ZONES = new Set([
     ...['Athens', 'Berlin', 'Bratislava', 'Brussels', 'Bucharest', 'Budapest', 'Busingen', 'Copenhagen', 'Dublin', 'Helsinki', 'Lisbon', 'Ljubljana', 'Luxembourg',
-        'Malta', 'Mariehamn', 'Nicosia', 'Oslo', 'Prague', 'Riga', 'Sofia', 'Stockholm', 'Tallinn', 'Vaduz', 'Vienna', 'Vilnius', 'Warsaw', 'Zagreb'].map(city => `Europe/${city}`),
-    'Arctic/Longyearbyen', 'Asia/Famagusta', 'Asia/Nicosia', 'Atlantic/Azores', 'Atlantic/Jan_Mayen', 'Atlantic/Madeira', 'Atlantic/Reykjavik',
+        'Madrid', 'Malta', 'Mariehamn', 'Nicosia', 'Oslo', 'Prague', 'Riga', 'Sofia', 'Stockholm', 'Tallinn', 'Vaduz', 'Vienna', 'Vilnius', 'Warsaw', 'Zagreb'].map(city => `Europe/${city}`),
+    'Africa/Ceuta', 'Arctic/Longyearbyen', 'Asia/Famagusta', 'Asia/Nicosia', 'Atlantic/Azores', 'Atlantic/Canary', 'Atlantic/Jan_Mayen', 'Atlantic/Madeira', 'Atlantic/Reykjavik',
 ]);
 
 /**
  * Whether the app must ask before it counts, from what the page knows about the
- * place: its time zone, and the region of its language. Either one is enough (a
- * computer in Brussels or Copenhagen can report Paris), and a zone that names no
- * place (UTC) asks. Used here only; the place is never sent.
- * @param {{ zone?: unknown, locale?: unknown }} place
+ * place: its time zone, and the regions of its languages (`languages` is the
+ * Accept-Language header). Either one is enough (a computer in Brussels or
+ * Copenhagen can report Paris), and a zone that names no place (UTC) asks. Used
+ * here only; the place is never sent.
+ * @param {{ zone?: unknown, languages?: string }} place
  */
-export function asksFirst({ zone, locale } = {}) {
+export function asksFirst({ zone, languages = '' } = {}) {
     if (typeof zone !== 'string' || !zone.includes('/') || zone.startsWith('Etc/')) return true;
-    if (ASK_ZONES.has(zone)) return true;
-    try {
-        return ASK_COUNTRIES.has(new Intl.Locale(String(locale)).region ?? '');
-    } catch { return false; }
+    return ASK_ZONES.has(zone) || languages.split(',').some(tag => {
+        try {
+            return ASK_COUNTRIES.has(new Intl.Locale(tag.split(';')[0].trim()).region ?? '');
+        } catch { return false; }
+    });
 }
 
 /**
@@ -130,8 +133,9 @@ function messageFor(memory, day, details) {
 }
 
 /**
- * What the page says about itself: time zone, locale and interface language.
- * @typedef {{ zone?: string, locale?: string, language: string }} Place
+ * What the page says about itself: its time zone, its languages (the
+ * Accept-Language header) and the one the app is read in.
+ * @typedef {{ zone?: string, languages?: string, language: string }} Place
  */
 
 /**
@@ -156,11 +160,13 @@ export function createInstallCount({ file, env, now = Date.now, details, mayCoun
     /** @returns {CountMemory | null} null when there is no file yet */
     const read = () => {
         try {
-            return JSON.parse(readFileSync(file, 'utf8'));
+            const kept = JSON.parse(readFileSync(file, 'utf8'));
+            if (kept && typeof kept === 'object' && !Array.isArray(kept)) return kept;
         } catch (err) {
-            // A file that is there and cannot be read may have held a "no".
-            return /** @type {{ code?: string }} */ (err).code === 'ENOENT' ? null : { choice: 'off' };
+            if (/** @type {{ code?: string }} */ (err).code === 'ENOENT') return null;
         }
+        // A file that is there and cannot be read may have held a "no".
+        return { choice: 'off' };
     };
     /** @param {CountMemory} memory */
     const write = (memory) => {
@@ -201,9 +207,12 @@ export function createInstallCount({ file, env, now = Date.now, details, mayCoun
             const told = m?.told === 'done' || now() - Date.parse(m?.told ?? '') >= DAY_MS;
             return isOn(m, place) && (m?.choice === 'on' || told);
         };
+        // `last` is tomorrow when the clock was set back over midnight, as two
+        // systems on one computer can do.
+        const counted = memory?.last && [0, 1].includes(daysBetween(day, memory.last));
         // Written once before anything is sent: a copy that cannot remember
         // would count itself at every opening.
-        if (!memory || memory.last === day || !allowed() || !write(memory)) return;
+        if (!memory || counted || !allowed() || !write(memory)) return;
         const { message, next } = messageFor(memory, day, { ...details(), language: place.language });
         sending = post(message, () => { if (!allowed()) throw new Error('counting was switched off'); })
             .then(code => {
@@ -238,7 +247,7 @@ export function createInstallCount({ file, env, now = Date.now, details, mayCoun
          * @param {'shown' | 'done'} how @param {Place} place
          */
         told(how, place) {
-            if (mayCount() && !needsYes(read(), place)) {
+            if (mayCount() && !byEnvironment && !needsYes(read(), place)) {
                 remember(m => ({ ...m, told: how === 'done' ? how : m.told ?? new Date(now()).toISOString() }));
                 if (how === 'done') sendIfDue(place);
             }
@@ -246,7 +255,8 @@ export function createInstallCount({ file, env, now = Date.now, details, mayCoun
         },
         /** The switch, and the answer to the question. @param {boolean} on @param {Place} place */
         choose(on, place) {
-            if (mayCount()) {
+            // A yes the environment overrules is not kept for the day it is taken out.
+            if (mayCount() && !(on && byEnvironment)) {
                 if (!remember(m => ({ ...m, choice: on ? 'on' : 'off' }))) throw new Error('The answer about counting could not be saved');
                 if (on) { notBefore = 0; sendIfDue(place); }
             }

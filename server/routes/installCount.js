@@ -61,8 +61,8 @@ export const installCount = createInstallCount({
 
 /** @param {import('express').Request} req */
 const placeOf = (req) => {
-    const languages = String(req.headers['accept-language'] ?? '');
-    return { zone: req.get(TIME_ZONE_HEADER), locale: languages.split(/[,;]/)[0], language: uiLanguage(languages) };
+    const languages = req.get('accept-language') ?? '';
+    return { zone: req.get(TIME_ZONE_HEADER), languages, language: uiLanguage(languages) };
 };
 
 /**

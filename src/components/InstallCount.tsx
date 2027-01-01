@@ -10,11 +10,13 @@ import { Button } from './ui/Button';
 import { Explain } from './ui/Disclosure';
 import { Strip } from './update/UpdateNotice';
 
-const PRIVACY_URL = 'https://learn.terramentor.com/site/privacy#counting-installs';
+/** The policy is written in English and Dutch. */
+const privacyUrl = (language: string) =>
+    `https://learn.terramentor.com/site/privacy?${language === 'nl' ? 'lang=nl#installaties-tellen' : 'lang=en#counting-installs'}`;
 
 function PrivacyLink() {
-    const { t } = useTranslation();
-    return <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="text-accent-fg hover:underline">{t("Privacy policy")}</a>;
+    const { t, i18n } = useTranslation();
+    return <a href={privacyUrl(i18n.language)} target="_blank" rel="noopener noreferrer" className="text-accent-fg hover:underline">{t("Privacy policy")}</a>;
 }
 
 /**

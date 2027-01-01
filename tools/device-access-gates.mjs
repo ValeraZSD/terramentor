@@ -635,6 +635,10 @@ console.log('\n--- with a password set ---');
         keyPresses.every((p) => p.endsWith(' 403')), keyPresses.join(', '));
     ok('…and its update panel says it may not press',
         (await call('/api/updates', { from: PHONE, cookie: phoneCookie })).body?.controls === false);
+    const counting = async (cookie) => [(await call('/api/install-count', { method: 'PUT', from: PHONE, cookie, body: { on: false } })).status,
+        (await call('/api/install-count/opened', { method: 'POST', from: PHONE, cookie })).status].join();
+    ok('…nor may it answer whether this installation is counted, only say that the app was opened', await counting(phoneCookie) === '403,200', await counting(phoneCookie));
+    ok('…which a password session may', await counting(session) === '200,200', await counting(session));
     ok('…while a password session on the phone may',
         (await call('/api/updates', { from: PHONE, cookie: session })).body?.controls === true
         && (await pressUpdates(session)).join(', ') === PAST_THE_GUARD);
