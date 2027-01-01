@@ -406,7 +406,7 @@ console.log('\n4. search');
     check('the reminder is found in the phone app only, by the words people use',
         ['reminder', 'notifications', 'remind me'].every(q => inPhone(q, true) && !inPhone(q, false)));
     check('the update check is not found in the phone app, which leaves its row out', inPhone('updates', false) && !inPhone('updates', true)
-        && /!phoneApp\(\) && <SettingRow\s+id=\{settingTargetId\('updates'\)\}/.test(read('src/components/settings/AboutSection.tsx')));
+        && /showUpdates = !phoneApp\(\) && [\s\S]*\{showUpdates && <SettingRow\s+id=\{settingTargetId\('updates'\)\}/.test(read('src/components/settings/AboutSection.tsx')));
     check('nor are the Labs rows, whose panel it leaves out', searchSettings('share screen', { lang: 'en' }).some(r => r.id === 'labs-screen-teacher')
         && !searchSettings('share screen', { lang: 'en', phone: true }).some(r => r.id.startsWith('labs-'))
         && SETTINGS_INDEX.filter(e => e.id.startsWith('labs-')).every(e => e.notIn === 'phone')

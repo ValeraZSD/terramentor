@@ -5,7 +5,7 @@ import { setSettingValue } from '../settingsStore.js';
 import { currentChannel, freshUpdateState, heardLatest, readUpdateState, runUpdateCheck, setUpdateChannel, startUpdatePoll, stopUpdatePoll } from '../updatePoll.js';
 import { cancelDownload, channelChanged, dismissResult, installPending, installState, requestInstall, setChannelReader, startDownload } from '../appUpdate.js';
 import { mayPressUpdates, ownerWindowCookie } from '../auth.js';
-import { extension } from '../extension.js';
+import { serverControlsOffered } from '../extension.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { apiError, errorFields, keyed } from '../clientError.js';
@@ -39,9 +39,10 @@ app.get('/api/updates', (req, res) => {
  *  device asking may press anything on the panel (server/app.js): on every
  *  answer, because the page replaces its whole status with whichever came last. */
 function withInstall(req, state) {
-    // An extension may take the controls away (server/extension.js `serverControls`).
-    const offered = extension().serverControls !== false;
-    return { ...state, install: installState({ latest: state.latest }), controls: offered && mayPressUpdates(req) };
+    // An extension may take the controls away (server/extension.js `serverControls`):
+    // then no device may press them, and Settings leaves the Updates row out.
+    const offered = serverControlsOffered();
+    return { ...state, install: installState({ latest: state.latest }), offered, controls: offered && mayPressUpdates(req) };
 }
 
 /**

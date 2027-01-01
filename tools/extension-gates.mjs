@@ -21,7 +21,7 @@
 //   3. Every hook, through the app: the request guard runs first, the sign-in
 //      hook decides a request and adds its fields to the 401 and the status,
 //      a refused setting is not written (and a refused provider makes the
-//      model status say the model is fixed), the update controls go away, trust
+//      model status say the model is fixed), the update controls and their row go away, trust
 //      proxy follows it, a given setup code is checked and never printed, the
 //      model chain and the model fetch are wrapped, a sign-in hook's odd answer
 //      fails the request, and a final refusal keeps its own sentence, is sent
@@ -542,8 +542,8 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         ok('a chat turn the module refuses leaves the question with the model it was sent to before', /Paused/.test(paused.text) && left.length === 1 && left[0].id === question && left[0].asked_with === asked, `${paused.status} ${paused.text.slice(-200)} ${JSON.stringify(left)}`);
     }
 
-    const updates = await call('/api/updates');
-    ok('serverControls false: the update panel offers no controls, even on this machine', updates.status === 200 && updates.json?.controls === false, JSON.stringify(updates.json?.controls));
+    const [updates, { searchSettings }] = [await call('/api/updates'), await import('../server/settingsSearch.js')];
+    ok('serverControls false: no update controls, even on this machine, and no Updates row in Settings, its search or the assistant', updates.status === 200 && updates.json?.controls === false && updates.json.offered === false && readSettings('version').count === 1 && readSettings('updates').count === 0 && !searchSettings('updates', { lang: 'en' }).some((r) => r.id === 'updates'), JSON.stringify([updates.json?.controls, updates.json?.offered, readSettings('updates').context]));
 
     const logged = [];
     const log = console.log;

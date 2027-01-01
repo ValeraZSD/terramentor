@@ -43,6 +43,12 @@ export default function AboutSection() {
     // A device in without the password reads this panel and presses nothing
     // on it: the server refuses every update press from it.
     const canPress = updateStatus?.controls !== false;
+    // No Updates row in the phone app (the server is the site's, and the store
+    // updates the app), nor where whoever runs the server updates it: nobody
+    // reading this page could ever use it. Until one of the two answers is in
+    // (the store asks for both at once), the row waits instead of showing and
+    // going away again; one that failed does not hide it.
+    const showUpdates = !phoneApp() && !!(appVersion || updateStatus) && updateStatus?.offered !== false;
     const [updateOpen, setUpdateOpen] = useState(false);
     const [checkingUpdate, setCheckingUpdate] = useState(false);
     const [copiedVersion, setCopiedVersion] = useState(false);
@@ -112,9 +118,8 @@ export default function AboutSection() {
                         allowed to reach the network; the toggle below is the
                         only thing that makes the app do it unattended, and it
                         ships off so SECURITY.md's idle-and-capture procedure
-                        stays true on a default install. Not in the phone app:
-                        the server is the site's, and the store updates the app. */}
-                    {!phoneApp() && <SettingRow
+                        stays true on a default install. */}
+                    {showUpdates && <SettingRow
                         id={settingTargetId('updates')}
                         label={tr("Updates")}
                         detail={<>
