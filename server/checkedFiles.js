@@ -26,10 +26,15 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 const SCHEMA = 1;
 const SETTLED_MS = 2_000;
 
+/** @param {import('node:fs').BigIntStats} st */
 const idOf = (st) => (st.ino === 0n ? null : `${st.dev}:${st.ino}`);
 
-/** The records in `file`, or none. Every `st` here is a `stat` with `bigint: true`. */
+/**
+ * The records in `file`, or none. Every `st` here is a `stat` with `bigint: true`.
+ * @param {string} file
+ */
 export function openCheckedFiles(file, { now = Date.now } = {}) {
+    /** @type {Map<string, string[]>} */
     let known = new Map();
     const used = new Set();
     try {
@@ -38,7 +43,9 @@ export function openCheckedFiles(file, { now = Date.now } = {}) {
     } catch { /* none yet, or unreadable: everything is hashed once more */ }
 
     return {
-        /** Whether the file `st` describes is known to have this hash. */
+        /** Whether the file `st` describes is known to have this hash.
+         *  @param {import('node:fs').BigIntStats} st
+         *  @param {string} sha256 */
         has(st, sha256) {
             const id = idOf(st);
             const r = id && known.get(id);
@@ -47,7 +54,9 @@ export function openCheckedFiles(file, { now = Date.now } = {}) {
             return same;
         },
         /** `st` was taken BEFORE the file was read: a write during the read then
-         *  shows as a newer time. */
+         *  shows as a newer time.
+         *  @param {import('node:fs').BigIntStats} st
+         *  @param {string} sha256 */
         add(st, sha256) {
             const id = idOf(st);
             if (!id) return;
