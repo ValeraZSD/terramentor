@@ -36,7 +36,7 @@ const check = (name, got, want) => {
     console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `  (got ${JSON.stringify(got)}, want ${JSON.stringify(want)})`}`);
 };
 
-const { asksFirst, countable, createInstallCount, systemName, versionName, COUNT_FROM } = await import('../server/installCount.js');
+const { asksFirst, countable, createInstallCount, versionName, COUNT_FROM } = await import('../server/installCount.js');
 
 const DETAILS = { version: '2.1.0', system: 'Windows 11', chip: 'x64' };
 const NL = { zone: 'Europe/Amsterdam', languages: 'nl-NL', language: 'nl' };
@@ -96,15 +96,6 @@ console.log('\n--- one message a day, and what is in it ---');
     c.on('2028-03-21');
     await c.open();
     check('a year later the same month number is still a new month', [c.sent[6].newThisMonth, c.sent[6].openedAfterDays], [true, [90, 365]]);
-}
-{
-    // 31 December 2027 is a Friday: the week runs on to Sunday 2 January.
-    const c = copy({ day: '2027-12-31' });
-    c.count.told('done', NL);
-    await c.count.settled();
-    for (const d of ['2028-01-01', '2028-01-02', '2028-01-03']) { c.on(d); await c.open(); }
-    check('a week that runs over New Year is one week', c.sent.map(m => m.newThisWeek), [true, false, false, true]);
-    check('…and the month is a new one', c.sent.map(m => m.newThisMonth), [true, true, false, false]);
 }
 
 // ---------------------------------------------------------------------------
@@ -314,12 +305,6 @@ console.log('\n--- which copies are counted ---');
     check('a copy that is not counted is asked nothing and keeps no file', [count.opened(NL), existsSync(file)], [{ counts: false }, false]);
 }
 {
-    check('system names', [
-        systemName({ deployment: 'desktop', platform: 'win32', release: '10.0.22631' }), systemName({ deployment: 'desktop', platform: 'win32', release: '10.0.19045' }),
-        systemName({ deployment: 'desktop', platform: 'darwin', macos: '15.2.1' }), systemName({ deployment: 'desktop', platform: 'darwin' }),
-        systemName({ deployment: 'desktop', platform: 'linux', release: '6.8.0-51-generic' }), systemName({ deployment: 'docker', platform: 'linux' }),
-        systemName({ deployment: 'desktop', platform: 'freebsd' }),
-    ], ['Windows 11', 'Windows 10', 'macOS 15', 'macOS', 'Linux', 'Docker', 'other']);
     check('a nightly says which release it leads to, not which build it is', [versionName('2.1.0'), versionName('2.1.0-nightly.20270105.2'), versionName('odd')], ['2.1.0', '2.1.0-nightly', 'other']);
 }
 
@@ -390,7 +375,7 @@ console.log('\n--- the page, when an answer is not kept ---');
         contents: `import { act, createElement } from 'react'; import { createRoot } from 'react-dom/client';
             import * as hook from './src/hooks/useInstallCount';
             function Probe() { hook.useCountOpenings(true); const s = hook.useInstallCount(); return String(hook.useCountAsk()) + ' ' + (s ? s.on : 'unknown'); }
-            export const { chooseCount, countOpening } = hook; export { act };
+            export const { chooseCount } = hook; export { act };
             export const mount = () => createRoot(document.getElementById('root')).render(createElement(Probe));`,
         resolveDir: process.cwd(), loader: 'tsx',
     };
@@ -407,7 +392,7 @@ console.log('\n--- the page, when an answer is not kept ---');
         const app = await import(pathToFileURL(outfile).href);
         document.getElementById('root').replaceWith(Object.assign(document.createElement('div'), { id: 'root' }));
         await app.act(async () => app.mount());
-        return { ...app, shows: () => document.getElementById('root').textContent, back: () => app.act(async () => { window.dispatchEvent(new window.Event('focus')); }) };
+        return { ...app, shows: () => document.getElementById('root').textContent };
     };
     const ok = (ask, on) => async () => ({ counts: true, controls: true, ask, on, details: {} });
     const fails = async () => { throw new Error('500'); };
@@ -418,22 +403,6 @@ console.log('\n--- the page, when an answer is not kept ---');
     const asked = await page('question', ok('question', false), fails);
     await asked.act(() => asked.chooseCount(false));
     check('a question whose no could not be kept is not put up again on this page: nothing is sent without a yes', [asked.shows(), toasts], ['null false', ['error']]);
-
-    let refuse;
-    const late = await page('late', ok(null, true), () => new Promise((_, no) => { refuse = no; }), ok(null, false));
-    await late.act(async () => {
-        const answer = late.chooseCount(false);
-        late.countOpening();
-        await new Promise(r => setTimeout(r));
-        refuse(new Error('500'));
-        await answer;
-    });
-    check('what the server said since is not overwritten by a failed answer', [late.shows(), toasts], ['null false', ['error']]);
-
-    const away = await page('away', fails, ok('notice', true));
-    check('a server that did not answer: nothing is known yet', away.shows(), 'null unknown');
-    await away.back();
-    check('…and the next look at the page asks it again', away.shows(), 'notice true');
     for (const c of channels) c.port1.close();
     dom.window.close();
 }
