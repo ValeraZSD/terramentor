@@ -107,7 +107,7 @@ const ext = await import(B + 'extension.js');
     refused = '';
     try { await ext.loadExtension(badTrust); } catch (e) { refused = e.message; }
     ok('a trustProxy value Express refuses is refused at load, not at the first request', /trustProxy value Express refuses/.test(refused), refused);
-    ok('...and none of them left a hook behind, nor a setting this server keeps to itself', Object.keys(ext.extension()).length === 0 && ext.refusedSettings().length === 0 && !ext.offeredHere().accounts);
+    ok('...and none of them left a hook behind, nor a setting this server keeps to itself', Object.keys(ext.extension()).length === 0 && ext.refusedSettings().length === 0 && !ext.offeredHere().accounts && !ext.offeredHere().extended);
 
     // No module: the app trusts a forwarded address from loopback only, as always.
     const plainApp = (await import(B + 'app.js')).createApp();
@@ -491,7 +491,7 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('...and fixed when the module refuses the provider setting, as that write is, on the connections list too', [fixed, fixedList].every((r) => r.status === 200 && r.json?.modelFixed === true) && fixedWrite.status === 403, JSON.stringify([fixed.json?.modelFixed, fixedList.json?.modelFixed, fixedWrite.status]));
     ok('...and a refusal hook that throws leaves both answering, as not fixed', [refusalThrew, threwList].every((r) => r.status === 200 && r.json?.modelFixed === false), JSON.stringify([refusalThrew, threwList].map((r) => [r.status, r.json?.modelFixed])));
     ok('...the page is told which settings are refused, also before signing in, and the assistant offers no row for them and knows who sets the model',['ai_provider', 'embedding_enabled', 'theme_tint'].every((key) => fixedAuth.json?.refused?.includes(key)) && !fixedAuth.json.refused.includes('theme') && modelFree === 5 &&modelRefused[0] === 0 && modelRefused[1],JSON.stringify({ refused: fixedAuth.json?.refused, modelFree, modelRefused }));
-    ok('where the module signs people in, the app\'s own ways in are not offered; its password row still is', ['connect-phone', 'tailscale', 'api-key'].every((id) => readSettings(id).count === 0) && readSettings('password').count === 1);
+    ok('where the module signs people in, the app\'s own ways in and the statistics switch are not offered; its password row still is', ['connect-phone', 'tailscale', 'api-key', 'install-count'].every((id) => readSettings(id).count === 0) && readSettings('password').count === 1);
 
     ok('the Labs switch reads as refused only when the module refuses that row, not when it fixes the model',
         labsFree.json?.switchRefused === false && labsWithFixed.json?.switchRefused === false && labsRefused.json?.switchRefused === true && labsThrew.status === 200 && labsThrew.json?.switchRefused === false,

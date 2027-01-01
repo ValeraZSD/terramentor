@@ -219,11 +219,12 @@ export function refusedSettings() {
 
 /**
  * What decides here whether a Settings row is offered (settingsIndex.js
- * `offeredEntries`): the refused rows, and whether the module signs people in
- * itself, which leaves the app's own ways in (`ownSignIn`) without a use.
+ * `offeredEntries`): the refused rows, whether the module signs people in
+ * itself, which leaves the app's own ways in (`ownSignIn`) without a use, and
+ * whether there is a module at all: the copy is then run for others (`ownCopy`).
  */
 export function offeredHere() {
-    return { refused: settingRefused, accounts: typeof loaded.authenticate === 'function' };
+    return { refused: settingRefused, accounts: typeof loaded.authenticate === 'function', extended: Object.keys(loaded).length > 0 };
 }
 
 /**
