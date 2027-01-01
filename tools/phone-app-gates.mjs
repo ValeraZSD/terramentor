@@ -1115,7 +1115,7 @@ section('the version, in Settings');
         await (native ? p.g.useStore.getState().loadVersion() : p.g.useStore.getState().login('password'));
         await p.g.mount(p.g.createElement(p.g.AboutSection, { active: true, quitting: false, onStillRunning() { } }));
         await p.settle();
-        return [/1\.2\.3/.test(p.text()), !!p.button('Get the source code') || /Get the source code/.test(p.text()), /9\.9\.9|Check automatically|Channel/.test(p.text()),
+        return [/1\.2\.3/.test(p.text()), !!p.button('Get the source code') || /Get the source code/.test(p.text()), /9\.9\.9|Check for updates automatically|Update channel/.test(p.text()),
             p.g.useStore.getState().updateStatus !== null, p.fetched.some(([u]) => /\/api\/updates/.test(u))];
     };
     check('a browser just signed in shows the version, the source and, where the server offers them, the updates', [await about(null), await about(null, false)], [[true, true, true, true, true], [true, true, false, true, true]]);

@@ -137,6 +137,12 @@ export function ThemeCards() {
     );
 }
 
+/** The language and number menus stand one over the other in a card: at their own
+ *  widths their left edges missed each other by a few pixels. On a box round the menu:
+ *  "Larger text and buttons" sets a minimum of its own on every control. An empty
+ *  first line holds the width, so a narrower row still shrinks the menu. */
+export const MENU_FLOOR = "grid max-w-full grid-cols-[minmax(0,1fr)] before:w-[17rem] before:max-w-full before:content-['']";
+
 /** The interface-language select alone; the row supplies the label it points at. */
 export function LanguageRow({ id = 'ui-language' }: { id?: string }) {
     const { t: tr, i18n } = useTranslation();
@@ -144,15 +150,17 @@ export function LanguageRow({ id = 'ui-language' }: { id?: string }) {
     const setUiLanguage = useStore(s => s.setUiLanguage);
     const shown = i18n.language;
     return (
-        <Select
-            id={id}
-            fit
-            value={uiLanguage}
-            onChange={v => void setUiLanguage(v)}
-        >
-            <option value="auto">{autoLanguageLabel(tr)}</option>
-            {LANGUAGES.map(l => <option key={l.code} value={l.code}>{languageLabel(l.code, shown)}</option>)}
-        </Select>
+        <div className={MENU_FLOOR}>
+            <Select
+                id={id}
+                fit
+                value={uiLanguage}
+                onChange={v => void setUiLanguage(v)}
+            >
+                <option value="auto">{autoLanguageLabel(tr)}</option>
+                {LANGUAGES.map(l => <option key={l.code} value={l.code}>{languageLabel(l.code, shown)}</option>)}
+            </Select>
+        </div>
     );
 }
 

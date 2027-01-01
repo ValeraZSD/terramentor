@@ -9,6 +9,7 @@
  *   ListRow     a row that OPENS something (a page, a section: it ends in a
  *               chevron) or SHOWS something (a value on the right). The whole
  *               row is the target.
+ *   ChoiceRows  one of a few, a row each: the radio, the name, what it means.
  *   AddRow      the last row of a list the reader can add to.
  *   SettingRow  a row with a CONTROL on the right (`ui/SettingRow.tsx`), which
  *               measures whether the control still fits beside its name.
@@ -22,8 +23,9 @@
  * and the hint `text-muted` one step under it. A row is at least 44px tall: the
  * phone's touch target, whatever the text inside it.
  */
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useId } from 'react';
 import { ChevronRight, Plus } from 'lucide-react';
+import Radio from './Radio';
 import { cx } from './vocabulary';
 
 /**
@@ -205,6 +207,66 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
         <div id={id} className={cx(ROW_SHAPE, 'gap-3.5')} {...data}>{body}</div>
     );
     return inList ? <li>{row}</li> : row;
+}
+
+/** A choice's fill under the pointer follows the card's corners when the choices
+ *  are the card's first or last thing. */
+const CHOICE_CORNERS = '[:first-child>&:first-child]:rounded-t-xl [:last-child>&:last-child]:rounded-b-xl';
+/** The same fill for choices inside padding of their own: behind the row and a
+ *  little past its text, so the text keeps the padding's edge. */
+const CHOICE_FILL = "relative isolate before:absolute before:-inset-x-2 before:inset-y-0 before:-z-10 before:rounded-lg before:transition-colors can-hover:hover:before:bg-hover active:before:bg-fill";
+
+/**
+ * One of a few, where each needs a line to say what it means: a row each, the
+ * radio at the start, the names and the lines all at one edge.
+ *
+ * Never a frame round each choice: three framed cards side by side in a settings
+ * card were a box in a box, gave each text a third of the line, and put their
+ * texts at three heights as soon as one name wrapped. Choices that are a word
+ * each are a `SegmentedControl`; more than five are a `Select`.
+ */
+export function ChoiceRows<T extends string>({ label, name, value, options, onChange, flush = false }: {
+    /** What is being chosen, for a screen reader: the caption over the card says
+     *  it to the eye. */
+    label: string;
+    /** Groups the radios (`ui/Radio.tsx`). */
+    name: string;
+    value: T;
+    options: readonly { value: T; label: React.ReactNode; hint?: React.ReactNode; tag?: React.ReactNode }[];
+    onChange: (value: T) => void;
+    /** The choices stand inside something that has its own side padding. */
+    flush?: boolean;
+}) {
+    const id = useId();
+    return (
+        <div role="radiogroup" aria-label={label} className="divide-y divide-hairline">
+            {options.map(o => (
+                <label
+                    key={o.value}
+                    className={cx('group/row flex min-h-11 cursor-pointer items-start gap-3 py-row', flush ? CHOICE_FILL : cx('px-gutter transition-colors can-hover:hover:bg-hover active:bg-fill', CHOICE_CORNERS))}
+                >
+                    {/* The circle is level with the name's line: 18px in its 24. */}
+                    <Radio
+                        name={name}
+                        value={o.value}
+                        className="mt-[0.1875rem]"
+                        checked={value === o.value}
+                        // The name alone: the label holds the hint too, and it would be read twice.
+                        aria-labelledby={`${id}-${o.value}-name`}
+                        aria-describedby={o.hint ? `${id}-${o.value}` : undefined}
+                        onChange={() => onChange(o.value)}
+                    />
+                    <span className="min-w-0 flex-1">
+                        <span id={`${id}-${o.value}-name`} className="flex flex-wrap items-center gap-x-2 text-body font-medium text-strong">
+                            {o.label}
+                            {o.tag && <span className="rounded bg-accent/10 px-1.5 py-0.5 text-caption font-medium text-accent-fg">{o.tag}</span>}
+                        </span>
+                        {o.hint && <span id={`${id}-${o.value}`} className={cx('block', ROW_NOTE)}>{o.hint}</span>}
+                    </span>
+                </label>
+            ))}
+        </div>
+    );
 }
 
 /** The last row of a list the reader can add to: the whole row adds one, and

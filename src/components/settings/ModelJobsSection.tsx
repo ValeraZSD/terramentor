@@ -13,7 +13,7 @@ import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import SegmentedControl from '../ui/SegmentedControl';
 import ProgressBar from '../ui/ProgressBar';
 import Switch from '../ui/Switch';
-import Radio from '../ui/Radio';
+import { ChoiceRows } from '../ui/List';
 import { Explain, ExpandableSection } from '../ui/Disclosure';
 import ModelPicker from '../ModelPicker';
 import ImageDescriptionsDialog from './ImageDescriptionsDialog';
@@ -334,31 +334,19 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                     : tr("Off")}
                     >
                         <div className="space-y-2">
-                            {([
-                                { value: 'auto', label: tr("Auto (recommended)"), desc: tr("Use a vision model when the app can confirm the model supports images (Ollama); otherwise OCR.") },
-                                { value: 'vision', label: tr("Prefer vision model"), desc: tr("Always send pages to your model as images. Choose this only if your API endpoint serves a vision model — a text-only model will invent formulas.") },
-                                { value: 'ocr', label: tr("OCR only"), desc: tr("Never use the model; recover with local OCR. Fully offline; OCR misreads some notation.") },
-                                { value: 'off', label: tr("Off"), desc: tr("Don't recover — keep the raw text layer even when formulas are missing.") },
-                            ] as const).map(opt => (
-                                <label
-                                    key={opt.value}
-                                    className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition ${recoveryMode === opt.value
-                                        ? 'border-accent bg-accent/5'
-                                        : 'border-control can-hover:hover:bg-hover'}`}
-                                >
-                                    <Radio
-                                        name="recovery-mode"
-                                        value={opt.value}
-                                        checked={recoveryMode === opt.value}
-                                        onChange={() => saveRecoveryMode(opt.value)}
-                                        className="mt-0.5"
-                                    />
-                                    <span className="min-w-0">
-                                        <span className="block font-medium text-strong">{opt.label}</span>
-                                        <span className="block text-sm text-secondary">{opt.desc}</span>
-                                    </span>
-                                </label>
-                            ))}
+                            <ChoiceRows
+                                flush
+                                label={tr("PDF math recovery")}
+                                name="recovery-mode"
+                                value={recoveryMode}
+                                onChange={(mode) => void saveRecoveryMode(mode)}
+                                options={[
+                                    { value: 'auto', label: tr("Auto (recommended)"), hint: tr("Use a vision model when the app can confirm the model supports images (Ollama); otherwise OCR.") },
+                                    { value: 'vision', label: tr("Prefer vision model"), hint: tr("Always send pages to your model as images. Choose this only if your API endpoint serves a vision model — a text-only model will invent formulas.") },
+                                    { value: 'ocr', label: tr("OCR only"), hint: tr("Never use the model; recover with local OCR. Fully offline; OCR misreads some notation.") },
+                                    { value: 'off', label: tr("Off"), hint: tr("Don't recover — keep the raw text layer even when formulas are missing.") },
+                                ]}
+                            />
 
                             {/* Dedicated vision model — so chat can stay on a text-only
                                 model while pages are transcribed by a vision model on the

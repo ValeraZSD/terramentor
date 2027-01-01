@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Shield, KeyRound, Copy, Check, RefreshCw, Trash2 } from 'lucide-react';
+import { Copy, Check, RefreshCw, Trash2 } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
 import { clientExtension } from '../clientExtension';
 import { copyText } from '../utils/clipboard';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../utils/settingTarget';
+import ActionLine from './ui/ActionLine';
 import { Button, IconButton } from './ui/Button';
 import { PasswordInput, TextInput } from './ui/Field';
-import { cx, FIELD_SIZE } from './ui/vocabulary';
-import { GROUP_CAPTION, SettingNote } from './ui/SettingRow';
+import { SettingGroup, SettingRow } from './ui/SettingRow';
 import { DEVICES_CHANGED } from './OtherDevices';
+import PasswordForm, { NameFloor, RowResult, SecretField } from './settings/PasswordForm';
 import MarkedText, { marked } from './ui/MarkedText';
 import { failureText } from '../utils/failureText';
 
@@ -34,7 +35,11 @@ function PasswordSecurity() {
     const elsewhere = useStore(s => s.authElsewhere);
     const loadAuth = useStore(s => s.loadAuth);
 
-    const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+    // What a press came to, said in the row it was made in.
+    const [msg, setMsg] = useState<{ at: Row; kind: 'ok' | 'err'; text: string } | null>(null);
+    // The one row whose form is open. Each of these needs the password typed, so
+    // at rest it is a row with a button and the fields come when it is pressed.
+    const [form, setForm] = useState<Row | null>(null);
     // Which request is out, so only its own button spins; every button waits
     // while any of them runs.
     const [busy, setBusy] = useState<'setup' | 'change' | 'signout' | 'disable' | 'regenKey' | 'removeKey' | null>(null);
@@ -69,35 +74,56 @@ function PasswordSecurity() {
     // replaces it, or an error that arrived within 4 s would vanish with it.
     const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => () => { if (flashTimer.current) clearTimeout(flashTimer.current); }, []);
-    const flash = (kind: 'ok' | 'err', text: string) => {
+    const flash = (at: Row, kind: 'ok' | 'err', text: string) => {
         if (flashTimer.current) clearTimeout(flashTimer.current);
         flashTimer.current = null;
-        setMsg({ kind, text });
+        setMsg({ at, kind, text });
         if (kind === 'ok') flashTimer.current = setTimeout(() => setMsg(null), 4000);
     };
 
+    // The form takes the place of the button that opened it, so focus goes back to
+    // that button when it closes, unless it has moved on while the answer was awaited;
+    // the first field takes it when it opens.
+    const card = useRef<HTMLDivElement>(null);
+    const clear = () => {
+        setNewPass(''); setConfirmPass(''); setSetupCode('');
+        setCurPass(''); setChangePass(''); setSignOutPass(''); setDisablePass('');
+    };
+    // Set or removed meanwhile (another tab): the open form was for the other state.
+    useEffect(() => { setForm(null); clear(); }, [authEnabled]);
+    const open = (at: Row) => { setMsg(null); clear(); setForm(at); };
+    const close = (at: Row) => {
+        setForm(null);
+        clear();
+        requestAnimationFrame(() => {
+            const now = document.activeElement;
+            if (!now || now === document.body) card.current?.querySelector<HTMLElement>(`[data-security-row="${at}"] button`)?.focus();
+        });
+    };
+    const cancel = (at: Row) => { setMsg(null); close(at); };
+
     const doSetup = async () => {
-        if (newPass.length < 10) return flash('err', t("Password must be at least 10 characters."));
-        if (newPass !== confirmPass) return flash('err', t("Passwords do not match."));
-        if (elsewhere && !setupCode.trim()) return flash('err', t("Enter the setup code from the server log."));
+        if (newPass.length < 10) return flash('password', 'err', t("Password must be at least 10 characters."));
+        if (newPass !== confirmPass) return flash('password', 'err', t("Passwords do not match."));
+        if (elsewhere && !setupCode.trim()) return flash('password', 'err', t("Enter the setup code from the server log."));
         setBusy('setup');
         try {
             await api.setupPassword(newPass, elsewhere ? setupCode.trim() : undefined);
             await loadAuth();
-            setNewPass(''); setConfirmPass(''); setSetupCode('');
-            flash('ok', t("Password set. Other devices will need it to sign in."));
-        } catch (e: any) { flash('err', failureText(e, t("Your password wasn't saved. Try again."))); }
+            close('password');
+            flash('password', 'ok', t("Password set. Other devices will need it to sign in."));
+        } catch (e: any) { flash('password', 'err', failureText(e, t("Your password wasn't saved. Try again."))); }
         finally { setBusy(null); }
     };
 
     const doChange = async () => {
-        if (changePass.length < 10) return flash('err', t("New password must be at least 10 characters."));
+        if (changePass.length < 10) return flash('password', 'err', t("New password must be at least 10 characters."));
         setBusy('change');
         try {
             await api.changePassword(curPass, changePass);
-            setCurPass(''); setChangePass('');
-            flash('ok', t("Password changed. Other devices have been signed out."));
-        } catch (e: any) { flash('err', failureText(e, t("Your password wasn't changed. Try again."))); }
+            close('password');
+            flash('password', 'ok', t("Password changed. Other devices have been signed out."));
+        } catch (e: any) { flash('password', 'err', failureText(e, t("Your password wasn't changed. Try again."))); }
         finally { setBusy(null); }
     };
 
@@ -110,10 +136,10 @@ function PasswordSecurity() {
         setBusy('signout');
         try {
             await api.signOutEverywhere(signOutPass);
-            setSignOutPass('');
+            close('signout');
             window.dispatchEvent(new Event(DEVICES_CHANGED));
-            flash('ok', t("Every other device has been signed out, connected ones included."));
-        } catch (e: any) { flash('err', failureText(e, t("Could not sign out the other devices."))); }
+            flash('signout', 'ok', t("Every other device has been signed out, connected ones included."));
+        } catch (e: any) { flash('signout', 'err', failureText(e, t("Could not sign out the other devices."))); }
         finally { setBusy(null); }
     };
 
@@ -122,9 +148,10 @@ function PasswordSecurity() {
         try {
             await api.disableAuth(disablePass);
             await loadAuth();
-            setDisablePass('');
-            flash('ok', t("Password removed. The app is now open on this machine."));
-        } catch (e: any) { flash('err', failureText(e, t("Your password wasn't removed. Try again."))); }
+            // This form's row is gone with the password; "Password" is the one that stays.
+            close('password');
+            flash('password', 'ok', t("Password removed. The app is now open on this machine."));
+        } catch (e: any) { flash('disable', 'err', failureText(e, t("Your password wasn't removed. Try again."))); }
         finally { setBusy(null); }
     };
 
@@ -133,8 +160,8 @@ function PasswordSecurity() {
         try {
             const r = await api.regenerateApiKey();
             setApiKey(r.apiKey); setShowKey(true);
-            flash('ok', t("New API key generated. Update any scripts/bots that used the old one."));
-        } catch (e: any) { flash('err', failureText(e, t("The key wasn't changed. Try again."))); }
+            flash('key', 'ok', t("New API key generated. Update any scripts/bots that used the old one."));
+        } catch (e: any) { flash('key', 'err', failureText(e, t("The key wasn't changed. Try again."))); }
         finally { setBusy(null); }
     };
 
@@ -143,8 +170,8 @@ function PasswordSecurity() {
         try {
             await api.deleteApiKey();
             setApiKey(null); setShowKey(false);
-            flash('ok', t("API key deleted. Anything still sending it will be refused."));
-        } catch (e: any) { flash('err', failureText(e, t("The key wasn't removed"))); }
+            flash('key', 'ok', t("API key deleted. Anything still sending it will be refused."));
+        } catch (e: any) { flash('key', 'err', failureText(e, t("The key wasn't removed"))); }
         finally { setBusy(null); }
     };
 
@@ -157,203 +184,177 @@ function PasswordSecurity() {
         setCopied(true); setTimeout(() => setCopied(false), 1500);
     };
 
+    // A row at rest, or the form its button opened, and what the last press came to.
+    const row = (at: Row, rest: ReactNode, opened?: ReactNode) => (
+        <div data-security-row={at} className="flow-root">
+            {form === at && opened ? opened : rest}
+            <RowResult msg={msg?.at === at ? msg : null} />
+        </div>
+    );
+    const opener = (at: Row, label: string, variant: 'neutral' | 'danger' = 'neutral', name?: string) => (
+        <Button variant={variant} aria-label={name} disabled={busy !== null} onClick={() => open(at)}>{label}</Button>
+    );
+
     return (
-        <section className="mb-section">
-            {/* The same caption every other section on the page draws. This one
-                was `text-lg` in near-black, the only section heading on the Data
-                tab that announced itself as loudly as the page title. */}
-            <h2 className={GROUP_CAPTION}>{t("Security")}</h2>
-            <div className="mb-2">
-                <SettingNote>
-                    {t("Optional: a phone connected above needs none. While a password is set, Tailscale alone lets no device in.")}
-                </SettingNote>
-            </div>
-
-            {msg && (
-                <div
-                    role="status"
-                    className={`mb-3 text-sm rounded-lg px-4 py-2.5 ${msg.kind === 'ok'
-                        ? 'bg-success-soft text-success'
-                        : 'bg-danger-soft text-danger'}`}
-                >
-                    {msg.text}
-                </div>
-            )}
-
-            <div id={settingTargetId('password')} className="bg-surface rounded-xl shadow-sm divide-y divide-hairline">
-                {!authEnabled ? (
-                    <Block
+        <SettingGroup title={t("Security")}>
+            <div ref={card} className="divide-y divide-hairline">
+                {!authEnabled ? row('password',
+                    <SettingRow
+                        id={settingTargetId('password')}
+                        label={t("Password")}
+                        hint={elsewhere
+                            ? t("Set it on the computer Terramentor runs on. A server with no screen: enter the setup code printed in its log.")
+                            : t("Optional: a phone connected above needs none. While a password is set, Tailscale alone lets no device in.")}
+                        control={opener('password', t("Set a password"))}
+                    />,
+                    <PasswordForm
+                        id={settingTargetId('password')}
                         title={t("Set a password")}
                         hint={elsewhere
                             ? t("Set it on the computer Terramentor runs on. A server with no screen: enter the setup code printed in its log.")
                             : t("At least 10 characters. You'll stay signed in on this device; connected devices are signed out and sign in with it or a new code.")}
+                        action={t("Enable password")}
+                        busy={busy === 'setup'}
+                        disabled={busy !== null}
+                        onCancel={() => cancel('password')}
+                        onSubmit={doSetup}
                     >
-                        <FieldRow>
-                            {elsewhere && (
-                                <NameFloor name={t("Setup code")}>
-                                    <TextInput
-                                        className="font-mono placeholder:font-sans"
-                                        autoComplete="one-time-code"
-                                        autoCapitalize="characters"
-                                        spellCheck={false}
-                                        aria-label={t("Setup code")}
-                                        placeholder={t("Setup code")}
-                                        value={setupCode}
-                                        onChange={e => setSetupCode(e.target.value)}
-                                    />
-                                </NameFloor>
-                            )}
-                            <SecretField autoComplete="new-password" label={t("New password")} value={newPass} onChange={setNewPass} />
-                            <SecretField autoComplete="new-password" label={t("Confirm password")} value={confirmPass} onChange={setConfirmPass} />
-                            <Button variant="primary" busy={busy === 'setup'} disabled={busy !== null} onClick={doSetup} icon={<Shield className="w-4 h-4" aria-hidden="true" />}>
-                                {t("Enable password")}
-                            </Button>
-                        </FieldRow>
-                    </Block>
+                        {elsewhere && (
+                            <NameFloor name={t("Setup code")}>
+                                <TextInput
+                                    className="font-mono placeholder:font-sans"
+                                    autoComplete="one-time-code"
+                                    autoCapitalize="characters"
+                                    spellCheck={false}
+                                    aria-label={t("Setup code")}
+                                    placeholder={t("Setup code")}
+                                    value={setupCode}
+                                    onChange={e => setSetupCode(e.target.value)}
+                                />
+                            </NameFloor>
+                        )}
+                        <SecretField autoComplete="new-password" label={t("New password")} value={newPass} onChange={setNewPass} />
+                        <SecretField autoComplete="new-password" label={t("Confirm password")} value={confirmPass} onChange={setConfirmPass} />
+                    </PasswordForm>,
                 ) : (
                     <>
-                        <Block title={t("Change password")} hint={t("Changing it signs out every other device, connected ones included.")}>
-                            <FieldRow>
+                        {row('password',
+                            <SettingRow
+                                id={settingTargetId('password')}
+                                label={t("Password")}
+                                hint={t("Changing it signs out every other device, connected ones included.")}
+                                control={opener('password', t("Change password"))}
+                            />,
+                            <PasswordForm
+                                id={settingTargetId('password')}
+                                title={t("Change password")}
+                                hint={t("Changing it signs out every other device, connected ones included.")}
+                                action={t("Update password")}
+                                busy={busy === 'change'}
+                                disabled={busy !== null}
+                                onCancel={() => cancel('password')}
+                                onSubmit={doChange}
+                            >
                                 <SecretField autoComplete="current-password" label={t("Current password")} value={curPass} onChange={setCurPass} />
                                 <SecretField autoComplete="new-password" label={t("New password")} value={changePass} onChange={setChangePass} />
-                                <Button variant="primary" busy={busy === 'change'} disabled={busy !== null} onClick={doChange} icon={<KeyRound className="w-4 h-4" aria-hidden="true" />}>
-                                    {t("Update password")}
-                                </Button>
-                            </FieldRow>
-                        </Block>
+                            </PasswordForm>,
+                        )}
 
-                        <Block title={t("Sign out everywhere")} hint={t("Signs out every other device and removes the connected ones, without changing the password.")}>
-                            <FieldRow>
+                        {row('signout',
+                            <SettingRow
+                                label={t("Sign out everywhere")}
+                                hint={t("Signs out every other device and removes the connected ones, without changing the password.")}
+                                control={opener('signout', t("Sign out"))}
+                            />,
+                            <PasswordForm
+                                title={t("Sign out everywhere")}
+                                hint={t("Signs out every other device and removes the connected ones, without changing the password.")}
+                                action={t("Sign out everywhere")}
+                                busy={busy === 'signout'}
+                                disabled={busy !== null || !signOutPass}
+                                onCancel={() => cancel('signout')}
+                                onSubmit={doSignOutEverywhere}
+                            >
                                 <SecretField autoComplete="current-password" label={t("Current password")} value={signOutPass} onChange={setSignOutPass} />
-                                <Button variant="danger" busy={busy === 'signout'} disabled={busy !== null || !signOutPass} onClick={doSignOutEverywhere}>
-                                    {t("Sign out everywhere")}
-                                </Button>
-                            </FieldRow>
-                        </Block>
+                            </PasswordForm>,
+                        )}
 
-                        <Block
-                            id={settingTargetId('api-key')}
-                            title={<span className="flex items-center gap-2"><KeyRound className="w-4 h-4" aria-hidden="true" /> {t("API key")}</span>}
-                            hint={<MarkedText as="code" className="px-1 rounded bg-fill" text={t("For scripts and bots. Send it as {{header}}.", { header: marked('Authorization: Bearer <key>') })} />}
-                        >
-                            {apiKey ? (
-                                <div className="flex items-center gap-2">
-                                    <PasswordInput
-                                        kind="key"
-                                        readOnly
-                                        aria-label={t("API key")}
-                                        className="flex-1 font-mono"
-                                        autoComplete="off"
-                                        // Hidden, the field holds a fixed mask, not the key: its
-                                        // length would show in the dots, and its text in the DOM.
-                                        value={showKey ? apiKey : '•'.repeat(24)}
-                                        shown={showKey}
-                                        onShownChange={setShowKey}
-                                        onFocus={e => e.target.select()}
-                                    />
-                                    <IconButton
-                                        variant="neutral"
-                                        onClick={copyKey}
-                                        label={t("Copy key")}
-                                        icon={copied ? <Check className="w-4 h-4 text-success" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
-                                    />
-                                </div>
-                            ) : (
-                                <p className="text-sm text-muted">{t("No API key yet.")}</p>
-                            )}
-                            {/* Two different questions, so two controls.
-                                Regenerate answers "this leaked"; Delete answers
-                                "nothing uses one any more" — which had no answer
-                                at all short of taking the password off the whole
-                                app, i.e. removing more security to remove a
-                                credential. */}
-                            <div className="mt-3 flex flex-wrap items-center gap-2">
-                                <Button busy={busy === 'regenKey'} disabled={busy !== null} onClick={regenKey} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
-                                    {apiKey ? t("Regenerate key") : t("Generate key")}
-                                </Button>
-                                {apiKey && (
-                                    <Button variant="danger" busy={busy === 'removeKey'} disabled={busy !== null} onClick={removeKey} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}>
-                                        {t("Delete key")}
-                                    </Button>
+                        {/* Two different questions, so two controls.
+                            Regenerate answers "this leaked"; Delete answers
+                            "nothing uses one any more", which had no answer
+                            at all short of taking the password off the whole
+                            app, i.e. removing more security to remove a
+                            credential. */}
+                        {row('key',
+                            <SettingRow
+                                id={settingTargetId('api-key')}
+                                label={t("API key")}
+                                hint={<MarkedText as="code" className="px-1 rounded bg-fill" text={t("For scripts and bots. Send it as {{header}}.", { header: marked('Authorization: Bearer <key>') })} />}
+                                control={!apiKey && (
+                                    <Button busy={busy === 'regenKey'} disabled={busy !== null} onClick={regenKey}>{t("Generate key")}</Button>
                                 )}
-                            </div>
-                        </Block>
+                                more={apiKey && (
+                                    <>
+                                        <div className="flex items-center gap-2">
+                                            <PasswordInput
+                                                kind="key"
+                                                readOnly
+                                                aria-label={t("API key")}
+                                                className="flex-1 font-mono"
+                                                autoComplete="off"
+                                                // Hidden, the field holds a fixed mask, not the key: its
+                                                // length would show in the dots, and its text in the DOM.
+                                                value={showKey ? apiKey : '•'.repeat(24)}
+                                                shown={showKey}
+                                                onShownChange={setShowKey}
+                                                onFocus={e => e.target.select()}
+                                            />
+                                            <IconButton
+                                                variant="neutral"
+                                                onClick={copyKey}
+                                                label={t("Copy key")}
+                                                icon={copied ? <Check className="w-4 h-4 text-success" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
+                                            />
+                                        </div>
+                                        <ActionLine end className="mt-3">
+                                            <Button busy={busy === 'regenKey'} disabled={busy !== null} onClick={regenKey} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
+                                                {t("Regenerate key")}
+                                            </Button>
+                                            <Button variant="danger" busy={busy === 'removeKey'} disabled={busy !== null} onClick={removeKey} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}>
+                                                {t("Delete key")}
+                                            </Button>
+                                        </ActionLine>
+                                    </>
+                                )}
+                            />,
+                        )}
 
-                        <Block title={t("Remove password")} hint={t("Other devices then open the app only if they are connected above.")}>
-                            <FieldRow>
+                        {row('disable',
+                            <SettingRow
+                                label={t("Remove password")}
+                                hint={t("Other devices then open the app only if they are connected above.")}
+                                // Every connected device above has a Remove too.
+                                control={opener('disable', t("Remove"), 'danger', t("Remove password"))}
+                            />,
+                            <PasswordForm
+                                title={t("Remove password")}
+                                hint={t("Other devices then open the app only if they are connected above.")}
+                                action={t("Remove password")}
+                                danger
+                                busy={busy === 'disable'}
+                                disabled={busy !== null || !disablePass}
+                                onCancel={() => cancel('disable')}
+                                onSubmit={doDisable}
+                            >
                                 <SecretField autoComplete="current-password" label={t("Current password")} value={disablePass} onChange={setDisablePass} />
-                                <Button variant="danger" busy={busy === 'disable'} disabled={busy !== null || !disablePass} onClick={doDisable}>
-                                    {t("Remove password")}
-                                </Button>
-                            </FieldRow>
-                        </Block>
+                            </PasswordForm>,
+                        )}
                     </>
                 )}
             </div>
-        </section>
+        </SettingGroup>
     );
 }
 
-/** One job on the card: its name, one line on what it does, then the controls. */
-function Block({ id, title, hint, children }: { id?: string; title: ReactNode; hint: ReactNode; children: ReactNode }) {
-    return (
-        <div id={id} className="p-4">
-            <p className="font-medium text-strong">{title}</p>
-            <p className="mt-0.5 text-sm text-muted">{hint}</p>
-            <div className="mt-3">{children}</div>
-        </div>
-    );
-}
-
-/**
- * The fields and the button that submits them, on ONE line wherever the card
- * holds them. Stacked, "Set a password" was three full-width 40px rows for two
- * short secrets and a button — the page's tallest card for its smallest job.
- * Each field keeps the floor its own name can be read at (`NameFloor`), so the
- * row breaks by the CARD's width, never a viewport breakpoint: a phone gets the
- * fields one under the other and the button under both, Settings' desktop
- * column gets all of it on one line where the names allow.
- */
-/** Fields and the button that sends them. Beside them the button is as wide as
- *  its words (they take 999 of every 1000 spare pixels); under them it is as
- *  wide as they are. */
-function FieldRow({ children }: { children: ReactNode }) {
-    return <div className="flex flex-wrap items-center gap-3 [&>button]:min-w-fit [&>button]:grow">{children}</div>;
-}
-
-/** A password field. The placeholder is the only visible name here, so it is
- *  also given as the accessible one — a placeholder is not a label and some
- *  screen readers skip it. */
-function SecretField({ label, value, onChange, autoComplete }: {
-    label: string;
-    value: string;
-    onChange: (v: string) => void;
-    autoComplete: string;
-}) {
-    return (
-        <NameFloor name={label} eye>
-            <PasswordInput
-                autoComplete={autoComplete}
-                aria-label={label}
-                placeholder={label}
-                value={value}
-                onChange={e => onChange(e.target.value)}
-            />
-        </NameFloor>
-    );
-}
-
-/** How narrow a field in a `FieldRow` may get: an invisible copy of its name,
- *  in the field's own box, holds the space and the field sits over it. The row
- *  then breaks exactly where a placeholder would otherwise be cut, in every
- *  language. A fixed floor could not: 12rem cut the French "Confirmer le mot
- *  de passe", and 14rem pushed the English button under its two fields. The
- *  field over it never changes the floor, so typing never reflows the row. */
-function NameFloor({ name, eye = false, children }: { name: string; eye?: boolean; children: ReactNode }) {
-    return (
-        <div className="relative flex-[999_1_0%]">
-            <span aria-hidden="true" className={cx('invisible block whitespace-nowrap border', FIELD_SIZE.md, eye && 'pe-10 touch:pe-12')}>{name}</span>
-            <div className="absolute inset-0">{children}</div>
-        </div>
-    );
-}
+/** The rows of the card. */
+type Row = 'password' | 'signout' | 'key' | 'disable';

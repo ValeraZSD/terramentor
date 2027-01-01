@@ -361,7 +361,7 @@ for (const [lang, width] of [['en', 390], ['de', 360]]) for (const tab of PAGES)
         await page.setting('theme', theme);
         await page.go(`/settings#${tab}`, null);
         await page.waitFor(`document.querySelector('main [data-setting-row]')`, 'the settings rows');
-        for (let i = 0; i < 2; i++) { await page.evaluate(OPEN_ALL); await sleep(400); }
+        for (let i = 0; i < 2; i++) { await page.evaluate(OPEN_ALL + (tab === 'devices' ? ", document.querySelector('[data-security-row=\"password\"] [data-setting-row] button')?.click(), 1" : '')); await sleep(400); }
         if (shots) writeFileSync(join(shots, `${label.replace(/[^\w]+/g, '-')}.png`), await page.png());
         const { lines, short } = await page.evaluate(SHORT_LINES);
         check(`${label}: a line of controls ends at the card's edge (${lines} read)`, lines > 0 && !short.length, short.map((x) => `        ${x}`).join('\n'));
