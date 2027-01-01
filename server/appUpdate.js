@@ -507,7 +507,7 @@ export async function stageUpdate({
         // What was written is read back from the disk, and known from then on.
         const files = staged.list.files.length;
         const problem = await core.verifyTree(nextDir, staged.list, {
-            linkedFrom: appRoot, onChecked: () => staged.meter({ finished: 1 / files }), onHashed: (st, hash) => checked.add(st, hash),
+            linkedFrom: appRoot, onChecked: () => staged.meter({ finished: 1 / files }), onHashed: checked.add,
         });
         if (problem) throw new UpdateError('hash', `The staged update failed its check: ${problem}.`);
     } finally {
@@ -625,7 +625,7 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
      *  (thousands of files, nearly all of it seeking), so its bytes count in
      *  the progress: bytes, not files, as one file is the ~80 MB runtime. */
     async function keep(files) {
-        const unknown = [], known = [];
+        const unknown = [], known = [], looked = Date.now();
         // A failure ends every lane before this does (see `orHalt`).
         let broken = null;
         const each = (work) => async (item) => {
@@ -644,7 +644,7 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
             inLanes(unknown, DISK_LANES, each(async ({ f, st }) => {
                 const same = await core.sha256File(join(appRoot, ...f.path.split('/'))) === f.sha256;
                 hashed++;
-                if (same) { checked.add(st, f.sha256); await reuse(appRoot, nextDir, f.path, st, folders); } else damaged.push(f);
+                if (same) { checked.add(st, f.sha256, looked); await reuse(appRoot, nextDir, f.path, st, folders); } else damaged.push(f);
                 meter({ disk: f.size });
             })),
         ]);
@@ -911,9 +911,10 @@ export async function getReadyToUpdate({ appRoot = APP_ROOT, deployment, rest = 
         for (const f of files) {
             if (controller.signal.aborted) break;
             const file = join(appRoot, ...f.path.split('/'));
+            const looked = Date.now();
             const st = await stat(file, { bigint: true }).catch(() => null);
             if (st?.isFile() && st.size === BigInt(f.size) && !checked.has(st, f.sha256)) {
-                if (await core.sha256File(file).catch(() => null) === f.sha256) { checked.add(st, f.sha256); read++; }
+                if (await core.sha256File(file).catch(() => null) === f.sha256) { checked.add(st, f.sha256, looked); read++; }
             }
             if (Date.now() - since < rest) continue;
             if (Date.now() - saved > 30_000) { save(); saved = Date.now(); }

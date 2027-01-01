@@ -499,13 +499,14 @@ const VERIFY_LANES = 8;
 /** Check a staged tree against its file list: every file present, the right
  *  size and hash, nothing extra but `allow` (the list itself, which cannot name
  *  its own hash). Returns the first problem met or null. `onChecked` hears each
- *  file that passed, `onHashed` the stat and hash of each one that was read. */
+ *  file that passed, `onHashed` the stat and hash of each one that was read, and when that stat was taken. */
 export async function verifyTree(dir, list, { allow = ['files.json'], linkedFrom = null, onChecked = () => {}, onHashed = () => {} } = {}) {
     const want = new Map(list.files.map((f) => [f.path, f]));
     for (const a of allow) want.set(a, null);
     const problemWith = async (f) => {
         const p = join(dir, ...f.path.split('/'));
         let st;
+        const looked = Date.now();
         try { st = await stat(p, { bigint: true }); } catch { return `${f.path} is missing`; }
         if (!st.isFile() || st.size !== BigInt(f.size)) return `${f.path} has the wrong size`;
         // A staged file still hard-linked to the installed copy was hashed
@@ -516,7 +517,7 @@ export async function verifyTree(dir, list, { allow = ['files.json'], linkedFrom
         if (linkedFrom && await sameFile(st, join(linkedFrom, ...f.path.split('/')))) return null;
         const hash = await sha256File(p);
         if (hash !== f.sha256) return `${f.path} does not match the release`;
-        onHashed(st, hash);
+        onHashed(st, hash, looked);
         return null;
     };
     const files = list.files.filter((f) => !allow.includes(f.path));

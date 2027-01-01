@@ -637,6 +637,11 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     writeFileSync(victim, good);
     const fresh = [(await again()).hashed, (await again()).hashed];
     check('a file written a moment ago is never taken on its time alone', fresh.join() === '1,1', fresh.join());
+    // Counted from the look at it, not from the end of a long read.
+    const { openCheckedFiles } = await import('../server/checkedFiles.js');
+    const slow = openCheckedFiles(record), at = statSync(victim, { bigint: true }), then = Number(at.mtimeMs);
+    const knows = [1_000, 3_000].map((after) => { slow.add(at, 'x', then + after); return slow.has(at, 'x'); });
+    check('…however long the reading of it took', Date.now() > then && knows.join() === 'false,true', knows.join());
     utimesSync(victim, old, old);
     await again();
     writeFileSync(record, '{ not json');

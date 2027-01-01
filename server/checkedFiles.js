@@ -33,7 +33,7 @@ const idOf = (st) => (st.ino === 0n ? null : `${st.dev}:${st.ino}`);
  * The records in `file`, or none. Every `st` here is a `stat` with `bigint: true`.
  * @param {string} file
  */
-export function openCheckedFiles(file, { now = Date.now } = {}) {
+export function openCheckedFiles(file) {
     /** @type {Map<string, string[]>} */
     let known = new Map();
     const used = new Set();
@@ -54,13 +54,15 @@ export function openCheckedFiles(file, { now = Date.now } = {}) {
             return same;
         },
         /** `st` was taken BEFORE the file was read: a write during the read then
-         *  shows as a newer time.
+         *  shows as a newer time. `looked` is when it was taken, or earlier: reading
+         *  may take longer than SETTLED_MS, and a write in that time counts too.
          *  @param {import('node:fs').BigIntStats} st
-         *  @param {string} sha256 */
-        add(st, sha256) {
+         *  @param {string} sha256
+         *  @param {number} looked */
+        add(st, sha256, looked) {
             const id = idOf(st);
             if (!id) return;
-            if (st.mtimeNs > BigInt(Math.floor(now() - SETTLED_MS)) * 1_000_000n) { known.delete(id); return; }
+            if (st.mtimeNs > BigInt(looked - SETTLED_MS) * 1_000_000n) { known.delete(id); return; }
             known.set(id, [String(st.size), String(st.mtimeNs), sha256]);
             used.add(id);
         },
