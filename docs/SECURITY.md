@@ -997,7 +997,8 @@ sent before that day.
 
   ```json
   {
-    "first": true, "newThisWeek": true, "newThisMonth": true, "openedAfterDays": [], "since": "2027-02",
+    "first": true, "newThisWeek": true, "newThisMonth": true,
+    "openedAfterDays": [], "since": "2027-02",
     "version": "2.1.0", "system": "Windows 11", "chip": "x64", "language": "nl"
   }
   ```
