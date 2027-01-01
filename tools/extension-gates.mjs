@@ -456,11 +456,9 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         return LABS_ROWS.filter((id) => ids.includes(id)).length;
     };
     const labsRead = () => LABS_ROWS.filter((id) => readSettings(id).count === 1).length;
-    let labsFree, labsWithFixed, labsRefused, labsThrew, foundFree, foundRefused, readFree, readRefused, recordRefused, foundNoRecord, readNoRecord, fixed, fixedList, fixedWrite, fixedAuth, refusalThrew, threwList;
-    const MODEL_ROWS = ['ai-model', 'job-models', 'atlas-names', 'embeddings'];
-    const modelRead = () => MODEL_ROWS.filter((id) => readSettings(id).count === 1).length;
+    let labsFree, labsWithFixed, labsRefused, labsThrew, foundFree, foundRefused, readFree, readRefused, recordRefused, foundNoRecord, readNoRecord, fixed, fixedList, fixedWrite, fixedAuth, modelRefused, refusalThrew, threwList;
+    const modelRead = () => ['ai-model', 'job-models', 'atlas-names', 'embeddings'].filter((id) => readSettings(id).count === 1).length;
     const modelFree = modelRead();
-    let modelRefused;
     try {
         labsFree = await call('/api/live/history');
         foundFree = await labsFound();
@@ -492,7 +490,7 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     }
     ok('...and fixed when the module refuses the provider setting, as that write is, on the connections list too', [fixed, fixedList].every((r) => r.status === 200 && r.json?.modelFixed === true) && fixedWrite.status === 403, JSON.stringify([fixed.json?.modelFixed, fixedList.json?.modelFixed, fixedWrite.status]));
     ok('...and a refusal hook that throws leaves both answering, as not fixed', [refusalThrew, threwList].every((r) => r.status === 200 && r.json?.modelFixed === false), JSON.stringify([refusalThrew, threwList].map((r) => [r.status, r.json?.modelFixed])));
-    ok('...the page is told which settings are refused, also before signing in, and the assistant offers no row for them', ['ai_provider', 'theme_tint'].every((key) => fixedAuth.json?.refused?.includes(key)) && !fixedAuth.json.refused.includes('theme') && modelFree === 4 && modelRefused === 0, JSON.stringify({ refused: fixedAuth.json?.refused, modelFree, modelRefused }));
+    ok('...the page is told which settings are refused, also before signing in, and the assistant offers no row for them', ['ai_provider', 'embedding_enabled', 'theme_tint'].every((key) => fixedAuth.json?.refused?.includes(key)) && !fixedAuth.json.refused.includes('theme') && modelFree === 4 && modelRefused === 0, JSON.stringify({ refused: fixedAuth.json?.refused, modelFree, modelRefused }));
     ok('where the module signs people in, the app\'s own ways in are not offered; its password row still is', ['connect-phone', 'tailscale', 'api-key'].every((id) => readSettings(id).count === 0) && readSettings('password').count === 1);
 
     ok('the Labs switch reads as refused only when the module refuses that row, not when it fixes the model',

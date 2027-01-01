@@ -358,7 +358,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                         desc={tr("Your own search engine, or a key for a paid one. Optional.")}
                         // Folded, the row still says whether something in it
                         // is set, so a key saved here last month is not hidden.
-                        aside={(ownEngine && searxngUrl.trim()) ||SEARCH_PROVIDERS.some(({ id }) => searchKeySaved[id]) ? tr("In use") : undefined}
+                        aside={(ownEngine && searxngUrl.trim()) || SEARCH_PROVIDERS.some(({ id }) => searchKeySaved[id]) ? tr("In use") : undefined}
                         flushBody
                     >
                         <div className="divide-y divide-hairline">

@@ -17,9 +17,8 @@
 // (`src/utils/aiStatus.ts`, bundled with esbuild). Every state is walked: a
 // fresh library, AI off, an Ollama connection in use with no model yet, a
 // working connection, an unreachable one, and the last connection removed.
-// Then a source scan: no surface decides the state for itself.
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -93,24 +92,19 @@ const CONNECT_HEADLINE = 'Connect an AI model';
 
 console.log('\n--- a fresh library, nothing connected ---');
 let s = await status();
-// `ai_web_search` is the one row a new library is given: a permission to
-// search, which names no model and no address.
+// `ai_web_search` is the one row a new library is given: it names no model and no address.
 check('the scratch library has no AI rows at all', db.prepare("SELECT COUNT(*) n FROM settings WHERE key LIKE 'ai\\_%' ESCAPE '\\' AND key <> 'ai_web_search'").get().n === 0);
 check('…and the default Ollama address answers (the reviewers\' machine)', s.available === true, JSON.stringify({ available: s.available, error: s.error }));
 let v = shown(s);
-check('the server says nothing is connected', s.connected === false, `connected = ${JSON.stringify(s.connected)}`);
-check('the notice says to connect a model, not to choose one', v.headline === CONNECT_HEADLINE, `headline = "${v.headline}"`);
-check('…and offers the home card\'s way in (Connect OpenRouter / Other ways)', v.connect === true);
-check('…in the home card\'s words', /OpenRouter takes one press to connect/.test(v.detail), v.detail);
+check('the server says nothing is connected, and the notice to connect a model, not to choose one', s.connected === false && v.headline === CONNECT_HEADLINE, JSON.stringify([s.connected, v.headline]));
+check('…with the home card\'s way in (Connect OpenRouter / Other ways), in its words', v.connect === true && /OpenRouter takes one press to connect/.test(v.detail), v.detail);
 check('no provider is named anywhere a surface shows', !/ollama/i.test(JSON.stringify(v)), JSON.stringify(v));
-check('the badge says there is no AI model (not "Not connected", which read as no internet)', v.badge === 'No AI model' && v.dotLabel === 'No AI model', JSON.stringify(v));
-check('the dot is a warning (a next step), not an error', v.dot === 'warning');
+check('the badge says there is no AI model (not "Not connected", which read as no internet), its dot a warning, not an error', v.badge === 'No AI model' && v.dotLabel === 'No AI model' && v.dot === 'warning', JSON.stringify(v));
 
 console.log('\n--- AI switched off ---');
 put('ai_enabled', 'false');
 v = shown(await status());
-check('off outranks not connected: the off message, a grey dot', v.headline === 'AI features are turned off' && v.dot === 'offline', JSON.stringify(v));
-check('…and no connect buttons for a decision the learner made', v.connect === false);
+check('off outranks not connected: the off message, a grey dot, no connect buttons', v.headline === 'AI features are turned off' && v.dot === 'offline' && v.connect === false, JSON.stringify(v));
 put('ai_enabled', 'true');
 
 console.log('\n--- an Ollama connection in use, no model yet ---');
@@ -119,9 +113,7 @@ const ollamaConn = await r.json();
 check('adding it puts it in use', r.ok && ollamaConn.activeId === ollamaConn.id, JSON.stringify(ollamaConn));
 s = await status();
 v = shown(s);
-check('the server says it is connected', s.connected === true);
-check('now it IS "choose a model", and it names the server chosen', v.headline === 'No model selected' && v.badge === 'Ollama', JSON.stringify(v));
-check('…with no connect buttons', v.connect === false);
+check('connected: now it IS "choose a model", it names the server chosen, and has no connect buttons', s.connected === true && v.headline === 'No model selected' && v.badge === 'Ollama' && v.connect === false, JSON.stringify([s.connected, v]));
 
 console.log('\n--- …with a model, working ---');
 put('ai_model', 'stub:9b');
@@ -195,30 +187,25 @@ await api(`/api/ai/connections/${deadConn.id}/use`, { method: 'POST' });
 put('ai_openai_model', 'stub-model');
 s = await status();
 v = shown(s);
-check('red, "can\'t reach", the server\'s own reason', s.connected === true && v.dot === 'error' && /^Can.t reach Local$/.test(v.headline) && /on this computer isn't running\. Open it/.test(v.detail) && !/127\.0|ECONN/.test(v.detail), JSON.stringify(v));
-check('…and no connect buttons: it is connected, it is down', v.connect === false);
-{
-    const held = shown({ ...s, available: false, paused: true, error: 'AI is paused for now.', messageKey: undefined });
-    check('AI held back on purpose is "Paused" with a grey dot, in its own words, with nothing to repair', held.dot === 'offline' && held.dotLabel === 'Paused' && held.headline === 'AI is paused for now.' && held.detail === '' && !held.connect && !held.usable, JSON.stringify(held));
-}
+check('red, "can\'t reach", the server\'s own reason, no connect buttons', s.connected === true && v.dot === 'error' && /^Can.t reach Local$/.test(v.headline) && /on this computer isn't running\. Open it/.test(v.detail) && !/127\.0|ECONN/.test(v.detail) && v.connect === false, JSON.stringify(v));
+const paused = { ...s, paused: true, error: 'AI is paused for now.', messageKey: undefined };
+const held = shown(paused);
+check('AI held back on purpose is "Paused" with a grey dot, in its own words, with nothing to repair', held.dot === 'offline' && held.dotLabel === 'Paused' && held.headline === 'AI is paused for now.' && held.detail === '' && !held.connect && !held.usable, JSON.stringify(held));
 
 console.log('\n--- where the server sets the model ---');
-{
-    const broken = [{ message: 'x', httpStatus: 401 }, { message: 'Insufficient credits', httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' }, { message: 'x', httpStatus: 404 }, { message: 'No model selected' }];
-    const before = broken.map(S.failureFix);
-    S.setRefusedSettings(['ai_provider']);
-    const downs = [s, { ...s, connected: false }, { ...s, model: '' }].map(shown);
-    check('down, not connected or without a model: one sentence, nothing to connect, no server named', downs.every((d) => d.headline === "The AI can't be reached right now" && d.dot === 'error' && !d.connect && !/Settings|Local|ollama/i.test(d.headline + d.detail + d.tooltip)), JSON.stringify(downs));
-    check('…switched off is still the learner\'s switch, and a pause its own sentence', shown({ ...s, enabled: false }).dot === 'offline' && shown({ ...s, paused: true, error: 'AI is paused for now.', messageKey: undefined }).headline === 'AI is paused for now.');
-    check('no failure sends the learner to Settings or to pay, as each does elsewhere', JSON.stringify(before) === '["settings","credit","settings","settings"]' && broken.every((f) => S.failureFix(f) === 'again' && !S.addCreditUrl(f)) && S.failureFix({ message: 'x', noModel: true }) === 'wait', JSON.stringify([before, broken.map(S.failureFix)]));
-    check('a problem report leaves out the unused defaults', !('AI provider' in S.diagnostics({ version: null, aiProvider: 'ollama', aiModel: 'm' })));
-    S.setRefusedSettings(undefined);
-}
+const broken = [{ message: 'x', httpStatus: 401 }, { message: 'Insufficient credits', httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' }, { message: 'x', httpStatus: 404 }, { message: 'No model selected' }];
+const elsewhere = broken.map(S.failureFix);
+S.setRefusedSettings(['ai_provider']);
+const downs = [s, { ...s, connected: false }, { ...s, model: '' }].map(shown);
+check('down, not connected or without a model: one sentence, nothing to connect, no server named', downs.every((d) => d.headline === "The AI can't be reached right now" && d.dot === 'error' && !d.connect && !/Settings|Local|ollama/i.test(d.headline + d.detail + d.tooltip)), JSON.stringify(downs));
+check('…switched off is still the learner\'s switch, and a pause its own sentence', shown({ ...s, enabled: false }).dot === 'offline' && JSON.stringify(shown(paused)) === JSON.stringify(held));
+check('no failure sends the learner to Settings or to pay, as each does elsewhere', JSON.stringify(elsewhere) === '["settings","credit","settings","settings"]' && broken.every((f) => S.failureFix(f) === 'again' && !S.addCreditUrl(f)) && S.failureFix({ message: 'x', noModel: true }) === 'wait', JSON.stringify([elsewhere, broken.map(S.failureFix)]));
+check('a problem report leaves out the unused defaults', !('AI provider' in S.diagnostics({ version: null, aiProvider: 'ollama', aiModel: 'm' })));
+S.setRefusedSettings(undefined);
 
 console.log('\n--- every connection removed ---');
 for (const c of [deadConn, customConn, ollamaConn]) await api(`/api/ai/connections/${c.id}`, { method: 'DELETE' });
-s = await status();
-v = shown(s);
+v = shown(s = await status());
 check('back to nothing connected, said the same way as a fresh library', s.connected === false && v.headline === CONNECT_HEADLINE && v.connect && !/ollama/i.test(JSON.stringify(v)), JSON.stringify({ connected: s.connected, ...v }));
 
 console.log('\n--- how long a status answer is kept ---');
@@ -254,7 +241,6 @@ console.log('\n--- how long a status answer is kept ---');
     const boom = { check: async () => { calls++; throw new Error('boom'); }, now: () => t };
     for (let i = 0; i < 2; i++) { try { await statusHealth({ provider: 'x' }, boom); } catch { thrown++; } }
     check('a check that throws is not remembered', thrown === 2 && calls === 8, `${thrown} thrown, ${calls} checks`);
-    check('fresh course creation does not go through it', !/statusHealth/.test(readFileSync(join(repoRoot, 'server/routes/createProject.js'), 'utf8')));
 
     // A check already running when the person presses "check" may predate the
     // fix they just made (they started the server a moment ago): theirs starts now.

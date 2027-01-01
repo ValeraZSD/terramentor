@@ -144,7 +144,7 @@
 import path from 'node:path';
 import express from 'express';
 import { pathToFileURL } from 'node:url';
-import { CLIENT_SETTING_KEYS, SETTING_SCOPES, settingScope, settingSpec } from './settingsSchema.js';
+import { SETTINGS, SETTING_SCOPES, settingScope, settingSpec } from './settingsSchema.js';
 
 /** Every hook and the type its value must have. */
 const HOOK_TYPES = Object.freeze({
@@ -208,12 +208,13 @@ export function settingRefused(key) {
 }
 
 /**
- * Every settings row the page could write that this deployment refuses, for
- * GET /api/auth/status: the page draws no control for them
- * (src/refusedSettings.ts). Empty without a module.
+ * Every settings row this deployment refuses, for GET /api/auth/status: the
+ * page draws no control for them (src/refusedSettings.ts). The rows a route of
+ * their own writes count too (semantic search), the app's own notes to itself
+ * do not. Empty without a module.
  */
 export function refusedSettings() {
-    return CLIENT_SETTING_KEYS.filter(settingRefused);
+    return Object.keys(SETTINGS).filter(key => SETTINGS[key].sensitivity !== 'internal' && settingRefused(key));
 }
 
 /**
