@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { Check, Copy, Download, ExternalLink } from 'lucide-react';
 import Modal from '../Modal';
 import { Button, ButtonLink } from '../ui/Button';
-import ProgressBar from '../ui/ProgressBar';
 import ScrollShade from '../ui/ScrollShade';
 import { DIALOG_BODY } from '../ui/Dialog';
 import { useStore } from '../../store';
@@ -12,9 +11,9 @@ import { api } from '../../api';
 import { copyText } from '../../utils/clipboard';
 import { canReloadNow } from '../../utils/freshness';
 import { loadUpdateMoment, putUpdateMomentAway, runUpdate } from '../../utils/updateMoment';
-import { megabytes, unbroken, updateView } from './updateView';
+import { failedUpdateText, failureSentence, megabytes, named, unbroken, updateView } from './updateView';
+import DownloadMeter, { OneLineOf } from './DownloadMeter';
 import ReleaseNotesList from './ReleaseNotes';
-import { failedUpdateText } from './UpdateNotice';
 
 /**
  * The one place an update is explained and acted on. Opened from the header
@@ -146,6 +145,13 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
         }
     };
 
+    // The download ends in front of whoever watches it: both sentences share
+    // one room, so the dialog does not move at that moment.
+    const afterMeter = {
+        downloading: t("You can keep studying. Stopping keeps what has arrived, and nothing restarts without asking you."),
+        ready: t("Restarting installs it: the app closes and opens again in a few seconds. Your library and your progress stay as they are."),
+    };
+
     let title = '';
     let body: ReactNode = null;
     let left: ReactNode = null;
@@ -155,7 +161,8 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
         title = t("Restart to update?");
         body = (
             <>
-                <p>{t("Terramentor {{version}} is downloaded and checked. Restarting installs it: the app closes and opens again in a few seconds. Your library and your progress stay as they are.", { version: unbroken(view.version) })}</p>
+                <DownloadMeter />
+                <p><OneLineOf show="ready" lines={afterMeter} /></p>
                 {runningTasks > 0 && (
                     <p className="text-amber-700 dark:text-amber-300">{t("{{count}} AI task is running and will stop. You can start it again afterwards.", { count: runningTasks })}</p>
                 )}
@@ -176,26 +183,14 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
             </>
         );
     } else if (view.kind === 'downloading') {
-        const install = status.install!;
-        // The same word as the header button: "Preparing" while it checks what
-        // is already here, "Downloading" once bytes come in.
-        title = view.checking || install.total <= 0
-            ? t("Preparing Terramentor {{version}}", { version: unbroken(view.version) })
-            : t("Downloading Terramentor {{version}}", { version: unbroken(view.version) });
+        title = t("Downloading update");
         body = (
             <>
                 {overtaken?.to === view.version && (
                     <p role="status">{t("A newer version came out after {{version}} was downloaded, so Terramentor is getting that one instead. Nothing was installed yet.", { version: unbroken(overtaken.from) })}</p>
                 )}
-                <ProgressBar value={view.percent ?? 2} unknown={view.percent == null} label={t("Download progress")} />
-                <p className="text-slate-600 dark:text-slate-300">
-                    {install.total <= 0 || view.checking
-                        ? t("Checking what you already have, so that only the changes are downloaded.")
-                        : install.mode === 'full'
-                            ? t("{{received}} of {{total}} MB. This time the whole package is downloaded.", { received: megabytes(install.received), total: megabytes(install.total) })
-                            : t("{{received}} of {{total}} MB", { received: megabytes(install.received), total: megabytes(install.total) })}
-                </p>
-                <p>{t("You can keep studying. Stopping keeps what has arrived, and nothing restarts without asking you.")}</p>
+                <DownloadMeter />
+                <p><OneLineOf show="downloading" lines={afterMeter} /></p>
             </>
         );
         buttons = (
@@ -221,13 +216,14 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
             ? <><Button variant="quiet" onClick={onClose}>{t("Close")}</Button><ButtonLink href={releaseUrl} target="_blank" rel="noopener noreferrer" variant="primary">{t("Open the download page")}</ButtonLink></>
             : <><Button variant="quiet" onClick={onClose}>{t("Close")}</Button><Button variant="primary" onClick={downloadUpdate}>{t("Try again")}</Button></>;
     } else if (view.canInstall) {
-        title = t("Terramentor {{version}} is available", { version: unbroken(view.version) });
+        title = t("Update available");
         body = (
             <>
                 <p>{t("You have {{current}}. Download it now and restart when it suits you.", { current: status.current })}</p>
+                <p>{t("Your library and your progress stay as they are.")}</p>
                 {restartError && <p role="alert" className="text-danger">{restartError}</p>}
                 {status.latest?.packageSize ? (
-                    <p className="text-slate-600 dark:text-slate-300">{t("Download: at most {{size}} MB, usually a few MB, because only what changed is fetched.", { size: megabytes(status.latest.packageSize) })}</p>
+                    <p className="text-slate-600 dark:text-slate-300 text-pretty">{t("Only what changed is downloaded, at most {{size}} MB.", { size: megabytes(status.latest.packageSize) })}</p>
                 ) : null}
             </>
         );
@@ -239,14 +235,14 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
             </>
         );
     } else {
-        title = t("Terramentor {{version}} is available", { version: unbroken(view.version) });
+        title = t("Update available");
         body = <HowToUpdate />;
         left = whatsNew;
         buttons = <Button variant="neutral" onClick={onClose}>{t("Close")}</Button>;
     }
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="max-w-lg" fill footer={<>
+        <Modal isOpen={isOpen} onClose={onClose} title={title} note={named(view.version)} maxWidth="max-w-lg" fill footer={<>
             {/* The buttons are one group pushed right, so on a phone they wrap
                 together under "What's new" instead of one by one. */}
             {left}
@@ -272,19 +268,6 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
 }
 
 const STEP_LINES = 'space-y-3 px-6 py-4 text-sm text-slate-700 dark:text-slate-200';
-
-/** The plain-words reason a download failed; the raw message sits under it. */
-function failureSentence(kind: string, t: (k: string) => string): string {
-    switch (kind) {
-        case 'network': return t("Terramentor could not reach GitHub. Check the internet connection and try again.");
-        case 'hash': return t("The download did not match the release, so it was thrown away. Nothing was installed.");
-        case 'origin': return t("The release information did not look right, so nothing was downloaded.");
-        case 'space': return t("There is not enough free space on this disk for the update.");
-        case 'disk': return t("Terramentor could not write into its own folder.");
-        case 'manual': return t("This version cannot be installed with one click. Download it from the release page instead.");
-        default: return t("Nothing was installed. Press Try again.");
-    }
-}
 
 /**
  * Docker, a git checkout, or a desktop copy that cannot replace itself: say

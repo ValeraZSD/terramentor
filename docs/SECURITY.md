@@ -1103,6 +1103,14 @@ Docker and git installs are shown the command to run instead (see below).
   (GitHub redirects the bytes to its file host). Between two releases that is typically a few
   megabytes of a ~160 MB zip. A server that refuses ranges gets the whole zip instead, resumed
   after a cut. The `User-Agent` names the app and its version, as for the check.
+- **What is read on this computer, and when.** An update keeps every installed file that did
+  not change, after checking its SHA-256 against the release. The app remembers the files it has
+  checked in `.update/checked.json`, inside its own folder: for each one the file system's
+  identity of it, its size, its modification time and its hash. A file for which all of that
+  still holds is not read again for the next update; any other is. Once a check has found a newer release, a
+  copy that can update itself reads its own installed files ahead of the press, slowly and only
+  inside the app's folder. That reading sends nothing and downloads nothing. The record saves
+  reading and proves nothing by itself: whoever can change it can already change the app.
 - **Each press asks again first.** "Download" and "Restart to update" each repeat the check
   above once (the same single GET, at most one a minute however often it is pressed), so the
   press acts on the newest release rather than on an answer from hours ago. A copy staged
@@ -1153,7 +1161,7 @@ Docker and git installs are shown the command to run instead (see below).
   exited. The updater takes nothing that was staged on the server's word: it checks the
   release's signature again with the keys of the version installed, takes the file list's hash
   from that signed manifest, checks every staged file again (by its hash; an unchanged file that is still a hard link to
-  the installed copy, hashed when it was staged, by size and file identity), swaps the folders,
+  the installed copy, by size and file identity: it was hashed for this update or an earlier one), swaps the folders,
   starts the new version, and puts the previous one back if it does not start within two
   minutes, or within thirty while it is still preparing a large library. "Started" means the new server answered a fresh random challenge with a proof made
   from a key kept in the data folder (`instance.key`, see "In the desktop app, 'this computer'

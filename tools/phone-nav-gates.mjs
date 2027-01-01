@@ -62,7 +62,7 @@ check('the phone edge is one query, the same as Tailwind sm (a phone on its side
 check('Layout draws the bar on a phone only, and not during an exam',
     /\{phoneNav && !examFocus && <PhoneNavBar \/>\}/.test(layout));
 check('the phone header keeps the update\'s watcher without its button (progress, spoken note, after-update note)',
-    /<UpdateControl noButton \/>/.test(layout) && /noButton\)/.test(read('src/components/update/UpdateControl.tsx')));
+    /<UpdateControl noButton /.test(layout) && /noButton\)/.test(read('src/components/update/UpdateControl.tsx')));
 check('the top bar keeps its tabs off a phone only (no places twice)',
     layout.split('shownTabs.map').length === 2 && layout.indexOf(') : (<>') > layout.indexOf('{phoneNav ? (')
     && layout.indexOf('shownTabs.map') > layout.indexOf(') : (<>'));
@@ -123,11 +123,13 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store';
             import PhoneNavBar from './src/components/PhoneNavBar';
             import { useTalk } from './src/components/talk/talk';
+            import UpdateNotice from './src/components/update/UpdateNotice';
             ${BASE ? 'const PhoneSearch = () => null;' : "import PhoneSearch from './src/components/PhoneSearch';"}
             import { touchBottomKeep } from './src/components/ui/Popover';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client'; import { MemoryRouter } from 'react-router-dom';
             const mount = (el, search) => { const r = createRoot(el); act(() => r.render(search ? createElement(MemoryRouter, null, createElement(PhoneSearch)) : createElement(PhoneNavBar))); return r; };
-            window.__gate = { useStore, useTalk, mount, act, touchBottomKeep };`,
+            const notice = (el) => act(() => createRoot(el).render(createElement(UpdateNotice)));
+            window.__gate = { useStore, useTalk, mount, notice, act, touchBottomKeep };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -179,7 +181,7 @@ function page({ view = 'today', hover = false, updateStatus = null, keyboard = n
     const assistant = () => nav()?.querySelector('button[data-place="assistant"]');
     const navH = () => w.document.documentElement.style.getPropertyValue('--phone-nav-h');
     const setKeyboard = (up) => { vv.height = up ? w.innerHeight - 300 : w.innerHeight; vv.dispatchEvent(new w.Event('resize')); };
-    return { w, act, useStore, useTalk: w.__gate.useTalk, went, nav, places, assistant, navH, setKeyboard, touchBottomKeep: w.__gate.touchBottomKeep };
+    return { w, act, useStore, useTalk: w.__gate.useTalk, went, nav, places, assistant, navH, setKeyboard, touchBottomKeep: w.__gate.touchBottomKeep, notice: w.__gate.notice };
 }
 
 section('The places');
@@ -448,6 +450,34 @@ section('An update waiting');
     const settings = p.places().find(b => b.dataset.place === 'settings');
     check('Settings carries the mark', !!settings?.querySelector('[data-update-dot]'));
     check('...and says it in words to a screen reader', /,\s*\S/.test(settings?.querySelector('.sr-only:last-child')?.textContent ?? ''));
+    const words = (b) => b?.querySelector('.sr-only:last-child')?.textContent ?? '';
+    const with_ = (install, more = {}) => {
+        const s = page({ updateStatus: { available: true, current: '9.9.8', latest: { version: '9.9.9' }, install: { supported: true, phase: 'idle', ...install }, ...more } })
+            .places().find(b => b.dataset.place === 'settings');
+        return { mark: !!s?.querySelector('[data-update-dot]'), says: words(s) };
+    };
+    const ready = with_({ phase: 'ready', version: '9.9.9' });
+    const failed = with_({ phase: 'failed', version: '9.9.9', error: { kind: 'network', message: 'x' } });
+    check('...a downloaded one and a failed one too, each in its own words',
+        ready.mark && failed.mark && new Set([words(settings), ready.says, failed.says]).size === 3, [words(settings), ready.says, failed.says].join('|'));
+    // A mark has to lead to something to press: none while it downloads, none
+    // where Settings has no update button, and none beside the strip that
+    // already offers the version which did not go in.
+    check('no mark while it downloads', !with_({ phase: 'downloading', version: '9.9.9', received: 1, total: 2 }).mark);
+    check('no mark on a device that may not press it, nor where updates are not offered',
+        !with_({}, { controls: false }).mark && !with_({}, { offered: false }).mark);
+    const undone = { result: { ok: false, step: 'start', failed: '9.9.9', to: '9.9.8', at: 'now' } };
+    check('no mark for the version that just did not go in (its strip has the button)',
+        !with_(undone).mark && !with_({ ...undone, phase: 'ready', version: '9.9.9' }).mark);
+    const strip = (install) => {
+        const p = page({ updateStatus: { available: true, current: '9.9.8', latest: { version: '9.9.9' }, install: { supported: true, phase: 'idle', ...undone, ...install } } });
+        const el = p.w.document.body.appendChild(p.w.document.createElement('div'));
+        p.notice(el);
+        return [...el.querySelectorAll('button')].map(b => b.textContent.trim());
+    };
+    check('...which it does: to fetch it again, or to restart into the one still here',
+        strip({}).includes('Try again') && strip({ phase: 'ready', version: '9.9.9' }).includes('Restart to update'), `${strip({})} | ${strip({ phase: 'ready', version: '9.9.9' })}`);
+    check('...and a mark again once a newer one is out', with_(undone, { latest: { version: '9.9.10' } }).mark);
     const q = page();
     check('no mark with no update', !q.nav()?.querySelector('[data-update-dot]'));
 }

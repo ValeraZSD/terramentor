@@ -149,7 +149,7 @@ check('an unknown channel reads as stable', st('1.0.0', '1.0.0', 'beta').channel
 check('same version: neither behind nor ahead', [st('1.2.0', '1.2.0').available, st('1.2.0', '1.2.0').ahead], [false, false]);
 
 console.log('\n--- switching channels: what is stored, what is asked ---');
-const { readUpdateState, runUpdateCheck, setUpdateChannel, stopUpdatePoll } = await import('../server/updatePoll.js');
+const { readUpdateState, runUpdateCheck, setUpdateChannel, stopUpdatePoll, whenOffered } = await import('../server/updatePoll.js');
 const { setSettingValue } = await import('../server/settingsStore.js');
 const realFetch = globalThis.fetch;
 const fetchCalls = [];
@@ -162,6 +162,21 @@ try {
     check('a new install is on stable with the check off', [readUpdateState().channel, readUpdateState().enabled], ['stable', false]);
     let state = await runUpdateCheck();
     check('Check now on stable finds the stable release', state.latest?.version, '99.0.0');
+
+    // What starts the reading ahead (appUpdate.js getReadyToUpdate): told when
+    // there is a newer release, and only then.
+    let offers = 0;
+    const heard = [], withNewer = globalThis.fetch;
+    whenOffered(() => { offers++; });
+    for (const answer of [withNewer, async () => ({ status: 200, ok: true, json: async () => rel('v0.0.1') }), async () => ({ status: 503, ok: false, json: async () => ({}) })]) {
+        globalThis.fetch = answer;
+        await runUpdateCheck();
+        heard.push(offers);
+    }
+    globalThis.fetch = withNewer;
+    check('a check announces a newer release, and not an older one or a failure', heard, [1, 1, 1]);
+    whenOffered(null);
+    await runUpdateCheck();
 
     fetchCalls.length = 0;
     state = await setUpdateChannel('nightly');

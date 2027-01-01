@@ -118,7 +118,7 @@ try {
         stdin: {
             contents: `
                 import * as React from 'react';
-                import { createRoot } from 'react-dom/client';
+                import { createRoot } from 'react-dom/client'; import { MemoryRouter } from 'react-router-dom';
                 import { i18nReady } from './src/i18n';
                 import { useStore } from './src/store';
                 import CheckpointCard from './src/components/feed/CheckpointCard';
@@ -149,7 +149,7 @@ try {
                 const h = React.createElement;
                 function mount(el, node) {
                     const r = createRoot(el);
-                    React.act(() => r.render(node));
+                    React.act(() => r.render(h(MemoryRouter, null, node)));
                     return () => React.act(() => r.unmount());
                 }
                 // The feed holds 'done' and sets it from onDone; so does this.

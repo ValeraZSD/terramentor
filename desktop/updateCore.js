@@ -19,8 +19,8 @@
 // carries no trust.
 
 import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 
@@ -493,25 +493,47 @@ export async function undoSwap({ journal, journalFile, rename }) {
     if (journalFile) rmSync(journalFile, { force: true });
 }
 
+/** Files looked at together when a tree is checked. */
+const VERIFY_LANES = 8;
+
 /** Check a staged tree against its file list: every file present, the right
  *  size and hash, nothing extra but `allow` (the list itself, which cannot name
- *  its own hash). Returns the first problem or null. */
-export async function verifyTree(dir, list, { allow = ['files.json'], linkedFrom = null } = {}) {
+ *  its own hash). Returns the first problem met or null. `onChecked` hears each
+ *  file that passed, `onHashed` the stat and hash of each one that was read, and when that stat was taken. */
+export async function verifyTree(dir, list, { allow = ['files.json'], linkedFrom = null, onChecked = () => {}, onHashed = () => {} } = {}) {
     const want = new Map(list.files.map((f) => [f.path, f]));
     for (const a of allow) want.set(a, null);
-    for (const f of list.files) {
+    const problemWith = async (f) => {
         const p = join(dir, ...f.path.split('/'));
-        if (allow.includes(f.path)) continue;
         let st;
-        try { st = statSync(p, { bigint: true }); } catch { return `${f.path} is missing`; }
+        const looked = Date.now();
+        try { st = await stat(p, { bigint: true }); } catch { return `${f.path} is missing`; }
         if (!st.isFile() || st.size !== BigInt(f.size)) return `${f.path} has the wrong size`;
         // A staged file still hard-linked to the installed copy was hashed
-        // against this list when it was staged and is the same file on disk:
-        // reading it again only costs time, and the person is waiting during the
+        // against this list (when it was staged, or before, and untouched
+        // since: server/checkedFiles.js) and is the same file on disk: reading
+        // it again only costs time, and the person is waiting during the
         // restart.
-        if (linkedFrom && sameFile(st, join(linkedFrom, ...f.path.split('/')))) continue;
-        if (await sha256File(p) !== f.sha256) return `${f.path} does not match the release`;
-    }
+        if (linkedFrom && await sameFile(st, join(linkedFrom, ...f.path.split('/')))) return null;
+        const hash = await sha256File(p);
+        if (hash !== f.sha256) return `${f.path} does not match the release`;
+        onHashed(st, hash, looked);
+        return null;
+    };
+    const files = list.files.filter((f) => !allow.includes(f.path));
+    let next = 0, problem = null, broken = null;
+    await Promise.all(Array.from({ length: VERIFY_LANES }, async () => {
+        while (!problem && !broken && next < files.length) {
+            // A read that fails ends every lane before this rejects: nothing
+            // is still reading, or calling back, once the caller has the error.
+            try {
+                const found = await problemWith(files[next++]);
+                if (found) problem ??= found; else onChecked();
+            } catch (error) { broken ??= { error }; }
+        }
+    }));
+    if (broken) throw broken.error;
+    if (problem) return problem;
     const walk = (rel) => {
         for (const d of readdirSync(join(dir, ...rel.split('/').filter(Boolean)), { withFileTypes: true })) {
             const r = rel ? `${rel}/${d.name}` : d.name;
@@ -524,9 +546,9 @@ export async function verifyTree(dir, list, { allow = ['files.json'], linkedFrom
 }
 
 /** Whether `other` is the very file `st` describes: same volume, same file id. */
-function sameFile(st, other) {
+async function sameFile(st, other) {
     try {
-        const o = statSync(other, { bigint: true });
+        const o = await stat(other, { bigint: true });
         return o.ino !== 0n && o.ino === st.ino && o.dev === st.dev;
     } catch {
         return false;

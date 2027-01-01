@@ -10,18 +10,19 @@
 // starts after the app exits; it checks the staged files again first.
 //
 // DELTA DOWNLOAD. The zip's table of contents at its end says where each file's
-// bytes are, so changed files are fetched with HTTP Range requests and the rest
-// are taken from the running install, after hashing them. A server that will
+// bytes are, so changed files are fetched with HTTP Range requests while the
+// rest are taken from the running install: those hashed before and untouched
+// since as they are (checkedFiles.js), any other after hashing it. A server that will
 // not answer a range gets the whole zip, resumed where a cut left it. GitHub
 // sends downloads on to another origin, so the Range header must survive that
 // hop (netSafety.js CROSS_ORIGIN_HEADERS), or every update is a full download.
 // The `.gz`/`.br` twins of changed files are made here, not downloaded
 // (staticTwins.js).
 
-import { copyFileSync, chmodSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readSync, closeSync, rmSync, statSync, statfsSync, writeFileSync, createWriteStream } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, readSync, closeSync, rmSync, statSync, statfsSync, writeFileSync, createWriteStream } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { rm } from 'node:fs/promises';
+import { copyFile, link, mkdir, rm, stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Readable, Transform } from 'node:stream';
@@ -31,6 +32,7 @@ import { appVersion, compareVersions, downloadPrefix, readBuildInfo, updateChann
 // own fetch for the stand-in GitHub on loopback.
 import { safeFetch } from './netSafety.js';
 import { TWIN_SUFFIXES, twinOf } from './staticTwins.js';
+import { openCheckedFiles } from './checkedFiles.js';
 import { appPlacement, macBundleOf } from './appPlacement.js';
 import { keyed } from './clientError.js';
 
@@ -79,6 +81,14 @@ const RANGE_TRIES = 3;
  * none alive), so serial reads spend most of their time opening connections.
  */
 const RANGE_LANES = 4;
+/** Installed files looked at, hashed or linked at once: on a fresh install every
+ *  first read waits for the antivirus as well as the disk. */
+const DISK_LANES = 8;
+/** Twins made at once. Two of the thread pool's four, as the other half links
+ *  and hashes files meanwhile. */
+const TWIN_LANES = 2;
+/** Which installed files have been hashed (checkedFiles.js), under `.update/`. */
+const CHECKED_FILE = 'checked.json';
 /**
  * Unchanged bytes between two changed files that are read through rather than
  * skipped with a request of their own. Kept small because a larger gap reads the
@@ -90,7 +100,7 @@ const IDLE_MS = 60_000;
 
 /** In-memory progress of the one download that may run at a time. Everything
  *  that must survive a restart is a file under `.update/`. */
-let job = null;   // { version, channel, phase, received, total, mode, error, controller }
+let job = null;   // { version, channel, phase, step, received, total, progress, mode, error, controller }
 
 /** When Restart last handed over to the updater (requestInstall). */
 let installRequestedAt = -Infinity;
@@ -172,6 +182,8 @@ export function installState({ appRoot = APP_ROOT, current = appVersion().versio
         step: job?.step || null,
         received: job?.received || 0,
         total: job?.total || 0,
+        // The whole job, 0 to 1 (workMeter); null until its size is known.
+        progress: phase === 'downloading' ? job.progress : null,
         mode: job?.mode || ready?.mode || null,
         downloadBytes: ready?.bytes ?? null,
         error: phase === 'failed' ? job.error : null,
@@ -324,14 +336,88 @@ function put(root, rel, buf, exec) {
     if (exec && process.platform !== 'win32') chmodSync(file, 0o755);
 }
 
-/** An unchanged file is a hard link to the running install's copy when the
- *  file system allows it (same volume, NTFS/ext4/APFS), else a copy. */
-function reuse(fromRoot, toRoot, rel) {
+/**
+ * Put the installed copy of `rel` into the staging area: a hard link when the
+ * file system allows it (same volume, NTFS/ext4/APFS), else a copy. `folders`
+ * remembers the folders already made, or every file would ask for its own again.
+ * `st` is the installed file's stat: one already linked there, from a download
+ * that was stopped, stays.
+ */
+async function reuse(fromRoot, toRoot, rel, st, folders) {
     const from = join(fromRoot, ...rel.split('/'));
     const to = join(toRoot, ...rel.split('/'));
-    mkdirSync(dirname(to), { recursive: true });
-    rmSync(to, { force: true });
-    try { linkSync(from, to); } catch { copyFileSync(from, to); }
+    const dir = dirname(to);
+    if (!folders.has(dir)) { await mkdir(dir, { recursive: true }); folders.add(dir); }
+    try { await link(from, to); return; } catch (e) {
+        if (e.code === 'EEXIST') {
+            const there = await stat(to, { bigint: true });
+            if (there.ino !== 0n && there.ino === st.ino && there.dev === st.dev) return;
+            await rm(to, { force: true });
+            try { await link(from, to); return; } catch { /* copied below */ }
+        }
+    }
+    // Never onto what stands there: it can be a link to the installed file.
+    await rm(to, { force: true });
+    await copyFile(from, to);
+}
+
+/** Run `each` over `items`, `lanes` at a time. Resolves when every lane has
+ *  ended, never while one is still at work: `each` answers false to end them
+ *  all (the caller's own failure, which it has kept). */
+async function inLanes(items, lanes, each) {
+    let next = 0, go = true;
+    await Promise.all(Array.from({ length: Math.min(lanes, items.length) }, async () => {
+        while (go && next < items.length) if (await each(items[next++]) === false) go = false;
+    }));
+}
+
+/** Runs what it is handed, `lanes` at a time. Each piece of work keeps its own
+ *  failure; `idle` resolves once all of it has ended. */
+function workQueue(lanes) {
+    const waiting = [];
+    let active = 0, settle = null;
+    const next = () => {
+        while (active < lanes && waiting.length) {
+            active++;
+            void waiting.shift()().finally(() => { active--; next(); });
+        }
+        if (active === 0) settle?.();
+    };
+    return {
+        add(work) { waiting.push(work); next(); },
+        idle: () => new Promise((r) => { settle = r; next(); }),
+    };
+}
+
+/** What the last check, after everything is staged, takes of the bar. */
+const FINISH_SHARE = 0.05;
+/** A byte hashed or unpacked on this disk counts as this much of a byte
+ *  downloaded. */
+const DISK_WEIGHT = 0.05;
+
+/**
+ * One measure of the whole job, so the bar fills once. `progress` is 0 to 1
+ * and never goes back, though more work can turn up on the way (a damaged file
+ * that has to be downloaded after all); `received` and `total` are the download
+ * alone, for the line that says megabytes. `jobs` is how many pieces of work
+ * each say how much they have to do (`planned`): until all have, the first one
+ * done would look like the whole, so there is no progress yet.
+ */
+function workMeter(onProgress, mode, jobs = 0) {
+    const m = { planned: 0, received: 0, total: 0, disk: 0, diskTotal: 0, finished: 0 };
+    let progress = 0;
+    return (more = {}) => {
+        for (const k of Object.keys(more)) m[k] += more[k];
+        if (m.planned < jobs) {
+            onProgress({ step: m.received < m.total ? 'downloading' : 'checking', received: m.received, total: m.total, progress: null, mode });
+            return;
+        }
+        const all = m.total + m.diskTotal * DISK_WEIGHT;
+        const done = all > 0 ? (m.received + m.disk * DISK_WEIGHT) / all : 1;
+        progress = Math.max(progress, Math.min(1, done * (1 - FINISH_SHARE) + m.finished * FINISH_SHARE));
+        const step = m.received < m.total ? 'downloading' : m.disk < m.diskTotal ? 'checking' : 'finishing';
+        onProgress({ step, received: m.received, total: m.total, progress, mode });
+    };
 }
 
 /**
@@ -349,6 +435,8 @@ export async function stageUpdate({
     // clock. Neither is reachable from a request.
     releaseKeys = null, now = Date.now(),
 }) {
+    // The record of checked files has one writer at a time.
+    stopGettingReady();
     const core = await loadCore();
     if (!latest || compareVersions(latest.version, current) <= 0) throw new UpdateError('origin', 'There is no newer version to download.');
     const prefix = downloadPrefix();
@@ -358,9 +446,16 @@ export async function stageUpdate({
     // The signature sits beside the manifest, under the same rule for its URL.
     const sigUrl = core.releaseAssetUrl(`${latest.manifestUrl}.sig`, { downloadPrefix: prefix, tag: latest.tag, name: core.SIGNATURE_NAME });
     if (!sigUrl) throw new UpdateError('manual', 'This release has no manifest, so it can only be installed by downloading it.');
-    const manifestBytes = await getSmall(fetchImpl, latest.manifestUrl, signal, 'manifest');
+    // Asked for together; the manifest's own failure is the one reported.
+    const [manifestRead, sigRead] = await Promise.allSettled([
+        getSmall(fetchImpl, latest.manifestUrl, signal, 'manifest'),
+        getSmall(fetchImpl, sigUrl, signal, 'signature'),
+    ]);
+    if (manifestRead.status === 'rejected') throw manifestRead.reason;
+    const manifestBytes = manifestRead.value;
     if (!manifestBytes) throw new UpdateError('manual', 'This release has no manifest, so it can only be installed by downloading it.');
-    const sig = await getSmall(fetchImpl, sigUrl, signal, 'signature');
+    if (sigRead.status === 'rejected') throw sigRead.reason;
+    const sig = sigRead.value;
     let manifest, asset;
     try {
         // A stable install takes stable releases only; a nightly one, which is
@@ -400,22 +495,33 @@ export async function stageUpdate({
         writeFileSync(marker, latest.version);
     }
 
-    let staged;
+    const checked = openCheckedFiles(join(upd, CHECKED_FILE));
+    let staged, reached = 0;
     try {
-        staged = await stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, signal, onProgress, freeBytes, version: latest.version, chunkBytes });
-    } catch (e) {
-        if (!(e instanceof UpdateError) || e.kind !== 'no-range') throw e;
-        staged = await stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl, signal, onProgress, freeBytes, version: latest.version, idleMs });
+        try {
+            staged = await stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, signal, onProgress: (p) => { reached = p.progress ?? reached; onProgress(p); }, freeBytes, version: latest.version, chunkBytes, checked });
+        } catch (e) {
+            if (!(e instanceof UpdateError) || e.kind !== 'no-range') throw e;
+            // The bar goes on from where it stood: the whole package is what is left of it.
+            const from = reached, goOn = (p) => onProgress({ ...p, progress: from + (1 - from) * p.progress });
+            staged = await stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl, signal, onProgress: goOn, freeBytes, version: latest.version, idleMs });
+        }
+        // What was written is read back from the disk, and known from then on.
+        const files = staged.list.files.length;
+        const problem = await core.verifyTree(nextDir, staged.list, {
+            linkedFrom: appRoot, onChecked: () => staged.meter({ finished: 1 / files }), onHashed: checked.add,
+        });
+        if (problem) throw new UpdateError('hash', `The staged update failed its check: ${problem}.`);
+    } finally {
+        // Also after a stop or a failure: what was hashed need not be again.
+        checked.save({ expected: staged?.list.files.length });
     }
-
-    const problem = await core.verifyTree(nextDir, staged.list, { linkedFrom: appRoot });
-    if (problem) throw new UpdateError('hash', `The staged update failed its check: ${problem}.`);
     const ready = {
         // The release's channel from the signed manifest, not the one this
         // copy followed while it downloaded: on Nightly that can be a stable
         // release, which a later switch to Stable still takes.
         schema: 1, version: latest.version, tag: latest.tag, channel: manifest.channel, platform, from: current,
-        files: ref.files, mode: staged.mode, bytes: staged.bytes, twinsDownloaded: staged.twinsDownloaded || 0, stagedAt: new Date().toISOString(),
+        files: ref.files, mode: staged.mode, bytes: staged.bytes, twinsDownloaded: staged.twinsDownloaded || 0, hashed: staged.hashed || 0, stagedAt: new Date().toISOString(),
     };
     // The signed manifest as it arrived, for the updater: it checks the
     // signature again and takes the file list's hash from these bytes, never
@@ -447,7 +553,7 @@ function needSpace(freeBytes, dir, bytes) {
  *  files that changed. Only the app's own entries count (`ref.root` below the
  *  top folder); a macOS package's bundle files and README around the app are
  *  never installed by an update. */
-async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, signal, onProgress, freeBytes, version, chunkBytes }) {
+async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, signal, onProgress, freeBytes, version, chunkBytes, checked }) {
     // Every byte this path takes off the network, for the "downloaded N MB" line.
     let fetched = 0;
     // The file host's address, once the first read has been sent on to it (rangeRead).
@@ -494,115 +600,143 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
     try { installed = core.parseFileList(readFileSync(join(appRoot, 'files.json'), 'utf8')); } catch { /* fetch everything */ }
     const plan = core.planFiles(list, installed);
 
-    // Reuse: hash the running install's copy first. On a hard disk with a cold
-    // cache this is the slow step (thousands of files, nearly all of it
-    // seeking), so it reports progress of its own.
-    // Eight files at a time: on a fresh install every first read waits for the
-    // antivirus as well as the disk.
-    // Progress in BYTES checked, not files: one large file (the runtime is
-    // ~80 MB) otherwise holds a file count still long enough to look stuck.
-    const toFetch = [...plan.fetch];
-    const reuseBytes = plan.reuse.reduce((n, f) => n + f.size, 0);
-    let checked = 0, next = 0, since = 0;
-    onProgress({ step: 'checking', received: 0, total: reuseBytes, mode: 'delta' });
-    // One worker failing stops the rest, and the step ends only when all eight
-    // have: `Promise.all` would reject at once and leave seven still linking
-    // files into the staging folder, where a second try then races them.
-    let failure = null;
-    const worker = async () => {
-        try {
-            while (next < plan.reuse.length && !failure) {
-                if (signal.aborted) throw signal.reason;
-                const f = plan.reuse[next++];
-                const local = join(appRoot, ...f.path.split('/'));
-                const ok = existsSync(local) && statSync(local).size === f.size && await core.sha256File(local) === f.sha256;
-                if (ok) reuse(appRoot, nextDir, f.path); else toFetch.push(f);
-                checked += f.size;
-                if (++since >= 50) { since = 0; onProgress({ step: 'checking', received: checked, total: reuseBytes, mode: 'delta' }); }
-            }
-        } catch (e) { failure ??= { error: e }; }
-    };
-    await Promise.all(Array.from({ length: 8 }, worker));
-    if (failure) throw failure.error;
-    // Resume: a file already staged with the right hash stays.
-    const todo = [];
-    for (const f of toFetch) {
-        const p = join(nextDir, ...f.path.split('/'));
-        if (existsSync(p) && statSync(p).size === f.size && await core.sha256File(p) === f.sha256) continue;
-        const entry = byPath.get(f.path);
-        if (!entry || entry.usize !== f.size) throw new UpdateError('hash', `The package and its file list disagree about ${f.path}.`);
-        todo.push({ ...entry, file: f });
-    }
-    needSpace(freeBytes, appRoot, todo.reduce((n, e) => n + e.usize, 0));
-    // A `.gz` or `.br` beside a listed file is that file compressed
-    // (server/staticTwins.js): it is made here once the file is staged, and
-    // downloaded only if what is made here is not the release's.
-    const twinOfListed = (path) => TWIN_SUFFIXES.some((s) => path.endsWith(s)) && listed.has(path.slice(0, -3));
-    const twins = todo.filter((e) => twinOfListed(e.file.path));
-    let total = 0, received = 0;
-    await fetchEntries(todo.filter((e) => !twinOfListed(e.file.path)));
-    const missed = [];
-    let at = 0, makeFailure = null;
-    // A write that fails (a full disk) ends all four before this step does,
-    // as with the reuse workers. A stop is not checked here: like the whole
-    // zip's unpack, work that needs no network is finished and staged.
-    const maker = async () => {
-        try {
-            while (at < twins.length && !makeFailure) {
-                const e = twins[at++];
-                const f = e.file;
-                let made = null;
-                try { made = await twinOf(readFileSync(join(nextDir, ...f.path.slice(0, -3).split('/'))), f.path.slice(-3)); } catch { /* downloaded instead */ }
-                if (makeFailure) break;   // another one's write failed meanwhile: write nothing more
-                if (made && made.length === f.size && core.sha256(made) === f.sha256) put(nextDir, f.path, made, f.exec);
-                else missed.push(e);
-            }
-        } catch (e) { makeFailure ??= { error: e }; }
-    };
-    // As many at once as the thread pool runs (four by default).
-    await Promise.all(Array.from({ length: 4 }, maker));
-    if (makeFailure) throw makeFailure.error;
-    await fetchEntries(missed);
+    const meter = workMeter(onProgress, 'delta', 2);
+    // Two jobs side by side: keeping what the install has (the disk) and
+    // downloading what it has not (the network). Either one failing ends the
+    // other, and this step ends only when both have: a file still being linked
+    // or written into the staging folder after it would race a second try. What
+    // failed first is the reason it is halted with, so the job that is cut off
+    // reports that too, whichever of the two ends first.
+    const halt = new AbortController();
+    const running = AbortSignal.any([signal, halt.signal]);
+    const orHalt = (work) => work.catch((e) => halt.abort(e));
+    const folders = new Set();
+    const damaged = [];
+    let hashed = 0, missed = 0;
+    await Promise.all([orHalt(keep(plan.reuse)), orHalt(bring(plan.fetch))]);
+    halt.signal.throwIfAborted();
+    // An installed file that is not what its list says is not carried into the
+    // next version: it is downloaded like a changed one.
+    await bring(damaged);
     // Counted for the log: a runtime whose compression differs from the
     // build's makes every twin a download, and that should show.
-    return { list, mode: 'delta', bytes: fetched, twinsDownloaded: missed.length };
+    return { list, mode: 'delta', bytes: fetched, twinsDownloaded: missed, hashed, meter };
+
+    /** Link the unchanged files into the staging area. One that was hashed
+     *  before and has not been touched since is taken as it is; any other is
+     *  hashed first. On a hard disk with a cold cache that is the slow part
+     *  (thousands of files, nearly all of it seeking), so its bytes count in
+     *  the progress: bytes, not files, as one file is the ~80 MB runtime. */
+    async function keep(files) {
+        const unknown = [], known = [], looked = Date.now();
+        // A failure ends every lane before this does (see `orHalt`).
+        let broken = null;
+        const each = (work) => async (item) => {
+            if (broken) return false;
+            try { running.throwIfAborted(); await work(item); } catch (e) { broken ??= { error: e }; return false; }
+        };
+        await inLanes(files, DISK_LANES, each(async (f) => {
+            const st = await stat(join(appRoot, ...f.path.split('/')), { bigint: true }).catch(() => null);
+            if (!st?.isFile() || st.size !== BigInt(f.size)) damaged.push(f);
+            else (checked.has(st, f.sha256) ? known : unknown).push({ f, st });
+        }));
+        if (broken) throw broken.error;
+        meter({ planned: 1, diskTotal: unknown.reduce((n, { f }) => n + f.size, 0) });
+        await Promise.all([
+            inLanes(known, DISK_LANES / 2, each(({ f, st }) => reuse(appRoot, nextDir, f.path, st, folders))),
+            inLanes(unknown, DISK_LANES, each(async ({ f, st }) => {
+                const same = await core.sha256File(join(appRoot, ...f.path.split('/'))) === f.sha256;
+                hashed++;
+                if (same) { checked.add(st, f.sha256, looked); await reuse(appRoot, nextDir, f.path, st, folders); } else damaged.push(f);
+                meter({ disk: f.size });
+            })),
+        ]);
+        if (broken) throw broken.error;
+    }
+
+    /** Download these files and write them into the staging area. */
+    async function bring(files) {
+        // Resume: a file already staged with the right hash stays.
+        const todo = [];
+        for (const f of files) {
+            running.throwIfAborted();
+            const p = join(nextDir, ...f.path.split('/'));
+            const st = await stat(p, { bigint: true }).catch(() => null);
+            if (st?.isFile() && st.size === BigInt(f.size) && (checked.has(st, f.sha256) || await core.sha256File(p) === f.sha256)) continue;
+            const entry = byPath.get(f.path);
+            if (!entry || entry.usize !== f.size) throw new UpdateError('hash', `The package and its file list disagree about ${f.path}.`);
+            todo.push({ ...entry, file: f });
+        }
+        needSpace(freeBytes, appRoot, todo.reduce((n, e) => n + e.usize, 0));
+        // A `.gz` or `.br` beside a listed file is that file compressed
+        // (server/staticTwins.js): it is made here once the file is staged, and
+        // downloaded only if what is made here is not the release's.
+        const twinOfListed = (path) => TWIN_SUFFIXES.some((s) => path.endsWith(s)) && listed.has(path.slice(0, -3));
+        const plain = todo.filter((e) => !twinOfListed(e.file.path));
+        const waiting = new Map(plain.map((e) => [e.file.path, []]));
+        const toDownload = [];
+        // Compressing starts with the first file that has landed rather than
+        // after the last. A write that fails (a full disk) ends the lanes
+        // before this step does. A stop is not looked at here: like the whole
+        // zip's unpack, work that needs no network is finished and staged.
+        let broken = null;
+        const making = workQueue(TWIN_LANES);
+        const make = (e) => making.add(async () => {
+            if (broken) return;
+            const f = e.file;
+            const base = f.path.slice(0, -3).split('/');
+            let made = null;
+            // An unchanged file may not be staged yet, and then it is the
+            // installed one. What is made is checked either way.
+            for (const root of [nextDir, appRoot]) {
+                try { made = await twinOf(readFileSync(join(root, ...base)), f.path.slice(-3)); break; } catch { /* downloaded instead */ }
+            }
+            if (broken) return;   // another one's write failed meanwhile: write nothing more
+            if (made && made.length === f.size && core.sha256(made) === f.sha256) {
+                try { put(nextDir, f.path, made, f.exec); } catch (error) { broken ??= { error }; halt.abort(error); }
+            } else toDownload.push(e);
+        });
+        for (const e of todo) {
+            if (!twinOfListed(e.file.path)) continue;
+            const base = waiting.get(e.file.path.slice(0, -3));
+            if (base) base.push(e); else make(e);
+        }
+        // Its size is in the meter as soon as it is called.
+        const fetching = fetchEntries(plain, (path) => waiting.get(path).forEach(make)).catch((error) => { broken ??= { error }; });
+        meter({ planned: 1 });
+        await fetching;
+        await making.idle();
+        if (broken) throw broken.error;
+        missed += toDownload.length;
+        await fetchEntries(toDownload);
+    }
 
     /** Download these entries: coalesced into reads, RANGE_LANES at a time,
      *  each file checked against the list as its read arrives. One read
      *  failing cuts the others' reads off (`halt`), and this ends only when
      *  every lane has, as the reuse workers above do. */
-    async function fetchEntries(entries) {
+    async function fetchEntries(entries, landed = () => {}) {
         if (!entries.length) return;
         const groups = core.coalesce(entries, { gap: RANGE_GAP });
-        total += groups.reduce((n, g) => n + (g.end - g.start), 0);
-        onProgress({ step: 'downloading', received, total, mode: 'delta' });
-        let nextGroup = 0;
+        meter({ total: groups.reduce((n, g) => n + (g.end - g.start), 0) });
         let stop = null;
-        const halt = new AbortController();
-        const laneSignal = AbortSignal.any([signal, halt.signal]);
-        const lane = async () => {
+        await inLanes(groups, RANGE_LANES, async (g) => {
             try {
-                while (nextGroup < groups.length && !stop) {
-                    if (signal.aborted) throw signal.reason;
-                    const g = groups[nextGroup++];
-                    const { buf } = await read(g.start, g.end - 1, (n) => {
-                        received += n;
-                        onProgress({ step: 'downloading', received, total, mode: 'delta' });
-                    }, laneSignal);
-                    for (const e of g.entries) {
-                        let bytes;
-                        try {
-                            bytes = core.entryBytes(e, buf.subarray(e.start - g.start, e.end - g.start));
-                        } catch {
-                            throw new UpdateError('hash', `${e.file.path} is damaged in the package.`);
-                        }
-                        if (core.sha256(bytes) !== e.file.sha256) throw new UpdateError('hash', `${e.file.path} does not match the release.`);
-                        put(nextDir, e.file.path, bytes, e.file.exec);
+                running.throwIfAborted();
+                const { buf } = await read(g.start, g.end - 1, (n) => meter({ received: n }), running);
+                for (const e of g.entries) {
+                    let bytes;
+                    try {
+                        bytes = core.entryBytes(e, buf.subarray(e.start - g.start, e.end - g.start));
+                    } catch {
+                        throw new UpdateError('hash', `${e.file.path} is damaged in the package.`);
                     }
+                    if (core.sha256(bytes) !== e.file.sha256) throw new UpdateError('hash', `${e.file.path} does not match the release.`);
+                    put(nextDir, e.file.path, bytes, e.file.exec);
+                    landed(e.file.path);
                 }
-            } catch (e) { stop ??= { error: e }; halt.abort(); }
-        };
-        await Promise.all(Array.from({ length: Math.min(RANGE_LANES, groups.length) }, lane));
+            } catch (e) { stop ??= { error: e }; halt.abort(e); return false; }
+        });
         if (stop) throw stop.error;
     }
 }
@@ -617,7 +751,11 @@ async function stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl
     let have = existsSync(part) ? statSync(part).size : 0;
     if (have > asset.size) { rmSync(part, { force: true }); have = 0; }
     needSpace(freeBytes, appRoot, asset.size * 4);
-    onProgress({ step: 'downloading', received: have, total: asset.size, mode: 'full' });
+    const meter = workMeter(onProgress, 'full');
+    // The unpacking is counted from the start, as twice the zip until the zip
+    // itself says how much it holds.
+    const unpacked = asset.size * 2;
+    meter({ received: have, total: asset.size, diskTotal: unpacked });
     if (have < asset.size) {
         // An idle limit that is part of the request itself: armed before the
         // headers, re-armed by every chunk, and aborting the fetch when it
@@ -634,12 +772,12 @@ async function stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl
                 signal: AbortSignal.any([signal, ctrlIdle.signal]),
             });
             if (!res.ok) throw new UpdateError('network', `GitHub answered ${res.status} for the package.`);
-            if (have && res.status !== 206) have = 0;      // the server restarted it from the top
+            if (have && res.status !== 206) { meter({ received: -have }); have = 0; }      // the server restarted it from the top
             const count = new Transform({
                 transform(chunk, enc, done) {
                     arm();
                     have += chunk.length;
-                    onProgress({ step: 'downloading', received: have, total: asset.size, mode: 'full' });
+                    meter({ received: chunk.length });
                     done(null, chunk);
                 },
             });
@@ -681,6 +819,7 @@ async function stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl
         // still, so every open page stops answering. Let other work in every 50
         // ms.
         let since = Date.now();
+        meter({ diskTotal: files.reduce((n, e) => n + e.usize, 0) - unpacked });
         for (const e of files) {
             if (Date.now() - since > 50) {
                 await new Promise((r) => setImmediate(r));
@@ -691,8 +830,9 @@ async function stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl
             const f = want.get(rel);
             if (!f && rel !== ref.files.path) throw new UpdateError('hash', `${rel} is in the package but not in its file list.`);
             put(nextDir, rel, core.entryBytes(e, read(e.start, e.end - e.start)), f?.exec);
+            meter({ disk: e.usize });
         }
-        return { list, mode: 'full', bytes: asset.size };
+        return { list, mode: 'full', bytes: asset.size, meter };
     } finally {
         closeSync(fd);
         // Unpacked or not, the zip is not kept: it is the size of the app.
@@ -707,13 +847,14 @@ async function stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl
  */
 export function startDownload({ latest, appRoot = APP_ROOT, current, fetchImpl, log = console, releaseKeys, now } = {}) {
     if (job?.phase === 'downloading') return false;
+    const startedAt = Date.now();
     const controller = new AbortController();
-    job = { version: latest?.version || null, channel: offeredChannel(latest), phase: 'downloading', received: 0, total: 0, mode: null, error: null, controller };
+    job = { version: latest?.version || null, channel: offeredChannel(latest), phase: 'downloading', received: 0, total: 0, progress: null, mode: null, error: null, controller };
     const mine = job;
     stageUpdate({
         // `current`, `releaseKeys` and `now` are the gates' (see stageUpdate); the routes pass none.
         latest, appRoot, current, fetchImpl, signal: controller.signal, releaseKeys, now,
-        onProgress: ({ step, received, total, mode }) => { Object.assign(mine, { step, received, total, mode }); },
+        onProgress: (p) => { Object.assign(mine, p); },
     }).then((ready) => {
         // Stopped after its last network read (Stop download, or a switch to a
         // channel that does not take it): the files are staged and ready.json
@@ -727,7 +868,7 @@ export function startDownload({ latest, appRoot = APP_ROOT, current, fetchImpl, 
         }
         mine.phase = 'ready';
         const twins = ready.twinsDownloaded ? `; ${ready.twinsDownloaded} compressed copies made here differed from the release's and were downloaded` : '';
-        log.log?.(`[update] ${ready.version} is ready (${ready.mode}, ${(ready.bytes / 1e6).toFixed(1)} MB downloaded${twins})`);
+        log.log?.(`[update] ${ready.version} is ready in ${((Date.now() - startedAt) / 1000).toFixed(1)} s (${ready.mode}, ${(ready.bytes / 1e6).toFixed(1)} MB downloaded, ${ready.hashed} installed files read${twins})`);
     }, (e) => {
         // Stopped by the person: back to "available", and what arrived stays
         // (staged files, a .part) so the next press continues from there.
@@ -741,6 +882,57 @@ export function startDownload({ latest, appRoot = APP_ROOT, current, fetchImpl, 
         log.warn?.(`[update] download of ${mine.version} failed: ${mine.error.kind}: ${e?.message || e}`);
     });
     return true;
+}
+
+/** The hashing under way before anybody pressed (getReadyToUpdate). Stopping
+ *  it writes what it learned at once and nothing after: the download that
+ *  follows reads the record, and writes its own. */
+let gettingReady = null;
+const stopGettingReady = () => { gettingReady?.stop(); gettingReady = null; };
+
+/**
+ * Read the installed files before a download needs to know them, once an update
+ * is offered: each is hashed and remembered (checkedFiles.js), so the press
+ * that follows has only what changed to fetch. Without it the first update of a
+ * copy reads the whole app between the press and "Restart to update".
+ *
+ * It reads this app's own folder and asks the network nothing. Gently: one file
+ * at a time, at rest half of the time, and it ends when a download starts.
+ * After the first time there is next to nothing left to read.
+ */
+export async function getReadyToUpdate({ appRoot = APP_ROOT, deployment, rest = 100, log = console } = {}) {
+    if (gettingReady || job?.phase === 'downloading' || !installSupport({ appRoot, deployment }).supported) return 0;
+    const controller = new AbortController();
+    const checked = openCheckedFiles(join(updateDir(appRoot), CHECKED_FILE));
+    let read = 0;
+    const save = () => { if (read && !controller.signal.aborted) checked.save(); };
+    const mine = gettingReady = { stop() { save(); controller.abort(); } };
+    try {
+        // Nothing has made it yet in a macOS bundle, and a record that cannot be kept is not worth the reading.
+        mkdirSync(updateDir(appRoot), { recursive: true });
+        const core = await loadCore();
+        const { files } = core.parseFileList(readFileSync(join(appRoot, 'files.json'), 'utf8'));
+        let since = Date.now(), saved = Date.now();
+        for (const f of files) {
+            if (controller.signal.aborted) break;
+            const file = join(appRoot, ...f.path.split('/'));
+            const looked = Date.now();
+            const st = await stat(file, { bigint: true }).catch(() => null);
+            if (st?.isFile() && st.size === BigInt(f.size) && !checked.has(st, f.sha256)) {
+                if (await core.sha256File(file).catch(() => null) === f.sha256) { checked.add(st, f.sha256, looked); read++; }
+            }
+            if (Date.now() - since < rest) continue;
+            if (Date.now() - saved > 30_000) { save(); saved = Date.now(); }
+            await sleep(rest, undefined, { signal: controller.signal, ref: false }).catch(() => {});
+            since = Date.now();
+        }
+    } catch (e) {
+        log.warn?.(`[update] could not read the installed files ahead of an update: ${e?.message || e}`);
+    } finally {
+        save();
+        if (gettingReady === mine) gettingReady = null;
+    }
+    return read;
 }
 
 /** "Stop download". Nothing staged so far is thrown away. */
@@ -813,4 +1005,4 @@ export function installPending(now = Date.now()) { return now - installRequested
 
 /** For the gates: forget the in-memory job. The channel reader stays: the
  *  gate that registers one also takes it away. */
-export function resetForTests() { job = null; installer = null; installRequestedAt = -Infinity; retriedFailureAt = null; }
+export function resetForTests() { stopGettingReady(); job = null; installer = null; installRequestedAt = -Infinity; retriedFailureAt = null; }

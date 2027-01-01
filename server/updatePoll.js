@@ -74,6 +74,10 @@ function heardLatest() {
     try { return JSON.parse(raw); } catch { return null; }
 }
 
+/** Told each time a check finds a newer release, pressed for or scheduled. */
+let offered = null;
+function whenOffered(listener) { offered = listener; }
+
 /**
  * Perform a check and persist the result. A failure must not erase the last good
  * answer: the error is recorded beside it so the panel shows both.
@@ -106,7 +110,9 @@ async function runUpdateCheck() {
         }
         setSettingValue('update_last_error', String(result.error).slice(0, 200));
     }
-    return readUpdateState();
+    const state = readUpdateState();
+    if (result.ok && state.available) offered?.();
+    return state;
 }
 
 /**
@@ -245,5 +251,5 @@ const updateScheduleForTest = {
 
 export {
     checkIsDue, currentChannel, freshUpdateState, heardLatest, readUpdateState, runUpdateCheck, setUpdateChannel, startUpdatePoll, stopUpdatePoll,
-    updateScheduleForTest,
+    updateScheduleForTest, whenOffered,
 };

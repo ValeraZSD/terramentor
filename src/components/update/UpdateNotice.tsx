@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
-import type { UpdateResult, UpdateStatus } from '../../types';
 import { Info, RefreshCw, X } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { useStore } from '../../store';
+import UpdateDialog from './UpdateDialog';
+import { failedUpdateText, updateView } from './updateView';
 import { useCountAsk } from '../../hooks/useInstallCount';
 
 /**
@@ -13,7 +13,8 @@ import { useCountAsk } from '../../hooks/useInstallCount';
  * two things, each shown until answered:
  *
  *   * after an update that did NOT go in: that the old version was put back
- *     (or nothing changed), and why. One that worked is a button in the header
+ *     (or nothing changed), why, and the press that tries it again. One that
+ *     worked is a button in the header
  *     (`UpdatedNote` in UpdateControl.tsx), not a strip across the page;
  *   * once, the question whether to check for updates at all. Checking is off
  *     until someone says yes (SECURITY.md: an idle default install makes no
@@ -31,20 +32,32 @@ export default function UpdateNotice() {
     // One question at a time: the one about counting the copy goes first.
     const countAsks = useCountAsk() !== null;
     const [details, setDetails] = useState(false);
+    const [open, setOpen] = useState(false);
     if (!status) return null;
     const result = status.install?.result;
 
     if (result && !result.ok) {
+        // Still on this computer: one press from in. Thrown away: fetched again.
+        const view = updateView(status);
+        const again = status.controls === false ? null
+            : view.kind === 'ready' ? t("Restart to update")
+                : view.kind === 'available' ? (view.canInstall ? t("Try again") : t("How to update")) : null;
         return (
             <Strip onClose={status.controls === false ? undefined : dismissResult} closeLabel={t("Dismiss")}>
-                <Info className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
-                <div className="min-w-0 flex-1 basis-56">
+                <div className="flex min-w-0 flex-1 basis-64 items-start gap-2 sm:gap-3">
+                  <Info className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
                     <p>{failedUpdateText(t, result, status)}</p>
                     {/* What the failed version said about itself when it said
                         anything, else the updater's reason; the log named once. */}
                     {details && <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 break-words">{result.said || result.reason} {t("The full record is updater.log in the logs folder beside your library.")}</p>}
+                  </div>
                 </div>
-                <Button size="sm" variant="quiet" onClick={() => setDetails(d => !d)} aria-expanded={details}>{details ? t("Hide details") : t("Details")}</Button>
+                <div className="flex gap-2 shrink-0 ms-auto">
+                    <Button size="sm" variant="quiet" onClick={() => setDetails(d => !d)} aria-expanded={details}>{details ? t("Hide details") : t("Details")}</Button>
+                    {again && <Button size="sm" variant="primary" onClick={() => setOpen(true)}>{again}</Button>}
+                </div>
+                <UpdateDialog isOpen={open} onClose={() => setOpen(false)} />
             </Strip>
         );
     }
@@ -65,23 +78,6 @@ export default function UpdateNotice() {
         );
     }
     return null;
-}
-
-/**
- * What an update that did not go in says, in the strip and in the dialog that
- * was waiting for the restart. A result written before the updater could even
- * start names no version on older copies, so the staged one stands in. A full
- * disk is said plainly with what to do, never as its system code.
- */
-export function failedUpdateText(t: TFunction, result: UpdateResult, status: UpdateStatus): string {
-    const version = result.failed || result.to || status.install?.version || '';
-    if (result.step === 'start') {
-        return t("The update to {{version}} did not start, so Terramentor went back to {{current}}. Nothing in your library was lost.", { version, current: status.current });
-    }
-    if (result.code === 'ENOSPC') {
-        return t("The update to {{version}} could not be installed because the disk is full. Nothing was changed. Free some space, then press Restart to update again.", { version });
-    }
-    return t("The update to {{version}} could not be installed. Nothing was changed.", { version });
 }
 
 /** The strip's shape, shared with AppPlacementNotice.tsx. */

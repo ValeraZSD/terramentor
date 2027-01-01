@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
+import AiSettingsLink from '../AiSettingsLink';
+import { modelSetHere } from '../../refusedSettings';
 import { Explain } from '../ui/Disclosure';
 import ReportItem, { ReportLink, ReportScope } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
@@ -483,7 +485,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
 
                 {visionAvailable === false && phase === 'brief' && (
                     <p className="mt-2 text-2xs text-slate-500 dark:text-slate-400">
-                        {t("No vision model is configured, so photos can't be marked automatically. Set one under Settings → AI & Models to turn this on.")}
+                        {t("No vision model is configured, so photos can't be marked automatically. Set one under Settings → AI & Models to turn this on.")}{' '}
+                        {!modelSetHere() && <AiSettingsLink>{t("Open AI settings")}</AiSettingsLink>}
                     </p>
                 )}
 

@@ -118,6 +118,7 @@ console.log('\n--- every module that writes gets its root from paths.js ---');
         ['blobStore.js', 'it chooses no path: a store writes only inside the root its caller passes, and the app\'s two stores get theirs from paths.js through vaultStorage.js. It must not import either, so a master or a test can open stores on folders of its own without the app\'s data directory being resolved'],
         ['syncLibrary.js', 'it chooses no path: a backup goes to the file its caller names, and both callers (routes/sync.js, syncDriver.js through its `backupDir`) put it beside `DB_PATH`, which database.js takes from paths.js'],
         ['syncNews.js', 'it chooses no path: the news file goes where its caller names, and routes/sync.js puts it beside `DB_PATH`, which database.js takes from paths.js'],
+        ['checkedFiles.js', 'it chooses no path: the record goes to the file its caller names, and appUpdate.js names one in `.update/` inside the APP folder, never the library'],
         ['installCount.js', 'it chooses no path: what a copy remembers about being counted goes in the file its caller names, and routes/installCount.js takes the folder from paths.js (`dataPaths().dataDir`)'],
         ['appUpdate.js', 'a desktop update is staged in `.update/` inside the APP folder, beside the files it replaces, never the library: the swap must be renames on one volume, and the library may live on another drive. Only a packaged desktop copy started by the launcher writes there (installSupport), so a Docker or source-run process never does'],
     ]);

@@ -502,17 +502,11 @@ export default function Layout({ children }: { children: ReactNode }) {
                             ) : null}
                         </div>
                         <div className={`flex items-center gap-1 ${phoneField ? 'contents' : 'shrink-0'}`}>
-                            {view === 'workspace' && isGenerating && currentProjectId != null && (
-                                <Chip
-                                    tone="accent"
-                                    onClick={() => openGenerationModal(currentProjectId)}
-                                    aria-label={t("AI generation in progress")}
-                                    icon={<Loader2 className="w-3.5 h-3.5 shrink-0 motion-on:animate-spin" aria-hidden="true" />}
-                                />
-                            )}
                             {/* No update button here (a mark on Settings), but
-                                its progress, spoken note and after-update note. */}
-                            <UpdateControl noButton />
+                                its progress, spoken note and after-update note.
+                                Nor a mark for a course being written: the task
+                                bar at the foot says it in words. */}
+                            <UpdateControl noButton words={phoneField && headerWidth >= 21 * rootPx} />
                             {phoneField ? <PhoneSearch /> : <SearchBar iconOnly bare />}
                         </div>
                     </>

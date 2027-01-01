@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import ActionLine from '../ui/ActionLine';
+import AiSettingsLink from '../AiSettingsLink';
 import { useServerDown } from '../../hooks/useServerDown';
 import type { FeedRevisitCard } from '../../types';
 import { failureReason, lessonFailureFacts } from '../../utils/failureCause';
@@ -78,7 +79,7 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
                 </p>
             ) : !card.canWrite && (
                 <p className="text-sm text-slate-600 dark:text-slate-300">
-                    {t("Connect an AI model in Settings to write a lesson.")}
+                    <AiSettingsLink>{t("Connect an AI model in Settings to write a lesson.")}</AiSettingsLink>
                 </p>
             )}
         </div>

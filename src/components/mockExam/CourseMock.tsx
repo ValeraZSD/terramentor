@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { api, newAttemptId } from '../../api';
 import { useStore } from '../../store';
 import ActionLine from '../ui/ActionLine';
+import NoClockLink from './NoClockLink';
 import { Button, IconButton } from '../ui/Button';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import Stepper from '../ui/Stepper';
@@ -121,7 +122,7 @@ export function CourseStartPanel({ projectId, course, onStarted, onChanged }: {
                 </Row>
                 <Row label={t("Exam clock")}>
                     {/* The minutes are the exam's own; Time limits (Settings) stretches them or takes the clock away. */}
-                    {timeScale === 'off' ? <span className="text-sm text-slate-700 dark:text-slate-200">{t("No clock: Time limits is Off in Settings")}</span> : (
+                    {timeScale === 'off' ? <NoClockLink /> : (
                         <div className="flex flex-col items-end gap-1">
                             <div className="flex items-center gap-3">
                                 {clock && <><Stepper value={minutes} min={1} max={600} step={5} onChange={setMinutes} label={t("Minutes")} className="w-36" /><span className="text-sm text-slate-600 dark:text-slate-300">{t("min")}</span></>}

@@ -73,8 +73,8 @@ export default function UpdatePrompt() {
             <div className="pointer-events-auto flex items-center gap-3 max-w-md w-full sm:w-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg px-4 py-3">
                 <RefreshCw className="w-5 h-5 text-accent-fg shrink-0" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-slate-900 dark:text-white">{t("Update available")}</p>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">{t("Reload to get the latest version.")}</p>
+                    <p className="text-sm font-medium text-slate-900 dark:text-white">{t("Terramentor has been updated")}</p>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">{t("Reload to use the new version.")}</p>
                 </div>
                 <Button variant="primary" onClick={(e) => reloadThroughWater(e.currentTarget)} className="shrink-0">
                     {t("Reload")}

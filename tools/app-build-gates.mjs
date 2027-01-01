@@ -123,7 +123,7 @@ for (const [what, hold] of [
     await p.g.mount(p.g.UpdatePrompt);
     hold(p);
     await p.ready();
-    check(`${what}: no reload, the banner instead`, [p.reloads, /Update available/.test(p.banner()?.textContent ?? '')], [0, true]);
+    check(`${what}: no reload, the banner instead`, [p.reloads, /has been updated/.test(p.banner()?.textContent ?? '')], [0, true]);
     await p.g.act(async () => { [...(p.banner()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Reload')?.click(); await wait(20); });
     check('…and its button reloads', p.reloads, 1);
 }

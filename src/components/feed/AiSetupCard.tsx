@@ -113,8 +113,8 @@ export default function AiSetupCard() {
                         like the Getting started card below it. Four buttons of
                         mixed styles wrapping over two rows read as a toolbar
                         with no order. */}
-                    <div className="flex items-start gap-2">
-                        <h2 className="flex-1 min-w-0 pt-1 text-sm font-semibold text-slate-900 dark:text-white">
+                    <div className="flex flex-wrap items-start justify-end gap-2">
+                        <h2 className="min-w-0 grow basis-24 pt-1 text-sm font-semibold text-slate-900 dark:text-white">
                             {info.headline}
                         </h2>
                         <IconButton

@@ -8,8 +8,9 @@ import UpdateDialog from './UpdateDialog';
 import WhatsNewDialog from './WhatsNewDialog';
 import ReleaseNotesList from './ReleaseNotes';
 import { useUpdateHoverCard } from './UpdateHoverCard';
-import { megabytes, releasePage, unbroken, updateView } from './updateView';
+import { failedHere, megabytes, releasePage, unbroken, updateView } from './updateView';
 import { canHover } from '../../utils/platform';
+import { useSteadyPercent } from '../../hooks/useSteadyPercent';
 
 /**
  * The header's update button: absent until there is something to say, then
@@ -19,19 +20,22 @@ import { canHover } from '../../utils/platform';
  * rail one icon's width on a phone. With nothing to offer, it can still say
  * that an update just went in (`UpdatedNote`).
  *
- * While a download runs it re-reads the stored status once a second. That is a
+ * While a download runs it re-reads the stored status twice a second. That is a
  * local GET of a few hundred bytes, never the network.
  */
-export default function UpdateControl({ noButton = false, iconOnly = false }: {
+export default function UpdateControl({ noButton = false, iconOnly = false, words = false }: {
     /** A phone: the update is a mark on the Settings place and its button is
-     *  in Settings → Library & about. Everything but the button stays: the
-     *  once-a-second read while a download runs (the progress and "Restart to
+     *  the first thing in Settings (UpdateCard). Everything but the button
+     *  stays: the read while a download runs (the progress and "Restart to
      *  update" there come from it), the spoken note, and the note that an
      *  update just went in. */
     noButton?: boolean;
     /** The icon alone at any window width: the assistant beside the page has
      *  left the bar too narrow for the words. */
     iconOnly?: boolean;
+    /** Its words at any window width: the phone's bar on a main page, where the
+     *  search gives up the room. */
+    words?: boolean;
 } = {}) {
     const { t } = useTranslation();
     const status = useStore(s => s.updateStatus);
@@ -39,6 +43,7 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
     const downloadUpdate = useStore(s => s.downloadUpdate);
     const [open, setOpen] = useState(false);
     const view = updateView(status);
+    const percent = useSteadyPercent(view.kind === 'downloading' ? view.percent : null);
     // "Update available" on a copy that installs itself IS the download button —
     // one press, as in most apps, where the hover card has already said what
     // it brings. A touch screen has no hover, so there the press opens the
@@ -60,13 +65,10 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
     const trial = status?.install?.trial === true;
     useEffect(() => {
         if (view.kind !== 'downloading' && !trial) return;
-        const id = setInterval(refresh, 1000);
+        const id = setInterval(refresh, trial ? 1000 : 500);
         return () => clearInterval(id);
     }, [view.kind, trial, refresh]);
 
-    // While the note says this version just failed to start here, the header
-    // does not offer it again beside that note; Settings → About still can.
-    const failedHere = view.kind === 'available' && status?.install?.result?.ok === false && status.install.result.failed === view.version;
     // Only while nothing newer is offered: beside "Update available" it is old
     // news, and two icons side by side on a phone.
     const updated = view.kind === 'none' && status?.install?.result?.ok;
@@ -75,7 +77,10 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
     // reader. So a status region stays mounted in every state and says it.
     const announce = (
         <span role="status" className="sr-only">
-            {updated ? t("Terramentor has been updated to {{version}}.", { version: status?.install?.result?.to || '' }) : ''}
+            {updated ? t("Terramentor has been updated to {{version}}.", { version: status?.install?.result?.to || '' })
+                // The end of a download, which a button's new words alone do not say.
+                : status?.controls === false ? ''
+                    : view.kind === 'ready' ? t("The update is ready") : view.kind === 'failed' ? t("The update did not download") : ''}
         </span>
     );
     // A device in without the password may press nothing about updates
@@ -84,19 +89,16 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
     // Keyed, so it stays the same dialog when the button beside it comes or
     // goes: one waiting for a restart has to be there to say why it failed.
     const dialog = <UpdateDialog key="dialog" isOpen={open} onClose={() => setOpen(false)} />;
-    if (view.kind === 'none' || failedHere || noButton) {
-        return <>{announce}{updated && <UpdatedNote iconOnly={iconOnly} />}{dialog}</>;
+    if (view.kind === 'none' || failedHere(status) || noButton) {
+        return <>{announce}{updated && <UpdatedNote iconOnly={iconOnly} words={words} />}{dialog}</>;
     }
 
-    const preparing = view.kind === 'downloading' && (view.checking || view.percent == null);
     const { icon, label, variant } = view.kind === 'ready'
         ? { icon: <RotateCw className="w-4 h-4" aria-hidden="true" />, label: t("Restart to update"), variant: 'primary' as const }
         : view.kind === 'downloading'
             ? {
-                icon: <ProgressRing percent={view.percent} />,
-                label: view.percent == null ? t("Preparing update")
-                    : view.checking ? t("Preparing {{percent}}%", { percent: view.percent })
-                        : t("Downloading {{percent}}%", { percent: view.percent }),
+                icon: <ProgressRing percent={percent} />,
+                label: percent === null ? t("Preparing update") : t("Downloading {{percent}}%", { percent }),
                 variant: 'subtle' as const,
             }
             : view.kind === 'failed'
@@ -108,9 +110,7 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
     // On screen while it counts, the number sits in a fixed slot (the label
     // above stays the button's name for a screen reader).
     const text = view.kind === 'downloading'
-        ? (view.percent == null
-            ? <Counting text={t("Preparing…")} />
-            : <Counting text={preparing ? t("Preparing {{percent}}%", { percent: view.percent }) : t("Downloading {{percent}}%", { percent: view.percent })} />)
+        ? <Counting text={percent === null ? t("Preparing…") : t("Downloading {{percent}}%", { percent })} />
         : label;
 
     // On a phone the button is the icon alone, which readers passed over: a
@@ -150,7 +150,7 @@ function HoverBody() {
     const [heading, hint] = view.kind === 'ready'
         ? [t("Terramentor {{version}} is ready to install", { version }), t("Press to restart into it. Your library stays as it is.")]
         : view.kind === 'downloading'
-            ? [install && install.total > 0 && !view.checking
+            ? [install && install.total > 0
                 ? t("Downloading Terramentor {{version}}: {{received}} of {{total}} MB", { version, received: megabytes(install.received), total: megabytes(install.total) })
                 : t("Preparing Terramentor {{version}}", { version }),
             t("Press to see the download or stop it.")]
@@ -183,7 +183,7 @@ function HoverBody() {
  * a press. The update has happened, so the last item acknowledges it;
  * "Dismiss" and an X read as waving something away.
  */
-function UpdatedNote({ iconOnly }: { iconOnly: boolean }) {
+function UpdatedNote({ iconOnly, words }: { iconOnly: boolean; words: boolean }) {
     const { t } = useTranslation();
     const status = useStore(s => s.updateStatus);
     const dismiss = useStore(s => s.dismissUpdateResult);
@@ -226,8 +226,8 @@ function UpdatedNote({ iconOnly }: { iconOnly: boolean }) {
     };
     return (
         <>
-            <IconButton ref={narrow} className={iconOnly ? '' : 'md:hidden'} variant="quiet" label={sentence} icon={icon} {...menu} />
-            <Button ref={wide} className={`hidden ${iconOnly ? '' : 'md:inline-flex'} whitespace-nowrap`} variant="quiet" icon={icon} aria-label={sentence} title={sentence} {...menu}>{t("Updated")}</Button>
+            {!words && <IconButton ref={narrow} className={iconOnly ? '' : 'md:hidden'} variant="quiet" label={sentence} icon={icon} {...menu} />}
+            <Button ref={wide} className={`${words ? 'shrink-0' : iconOnly ? 'hidden' : 'hidden md:inline-flex'} whitespace-nowrap`} variant="quiet" icon={icon} aria-label={sentence} title={sentence} {...menu}>{t("Updated")}</Button>
             <MenuPopover open={open} onClose={() => setOpen(false)} anchorRef={anchor} label={t("Updated")} align="end">
                 {/* The button already says this to a screen reader, and a menu
                     holds items only. */}
@@ -259,8 +259,8 @@ function UpdatedNote({ iconOnly }: { iconOnly: boolean }) {
  * on an element already turned −90° every turn ran −90° → 360° and then
  * snapped back a quarter, a visible jerk once a second.
  *
- * The fill eases over the second between two status reads, so it grows
- * steadily instead of in a step per read.
+ * Its number is counted up between two status reads (useSteadyPercent), so it
+ * grows steadily instead of in a step per read.
  */
 function ProgressRing({ percent }: { percent: number | null }) {
     const r = 6.5, c = 2 * Math.PI * r;
@@ -270,7 +270,7 @@ function ProgressRing({ percent }: { percent: number | null }) {
                 <circle cx="8" cy="8" r={r} fill="none" strokeWidth="2.5" className="stroke-slate-300 dark:stroke-slate-600" />
                 <circle
                     cx="8" cy="8" r={r} fill="none" strokeWidth="2.5" strokeLinecap="round"
-                    className="stroke-accent motion-on:transition-[stroke-dashoffset] motion-on:duration-1000 motion-on:ease-linear"
+                    className="stroke-accent motion-on:transition-[stroke-dashoffset] motion-on:duration-300"
                     strokeDasharray={c}
                     strokeDashoffset={c * (1 - (percent ?? 25) / 100)}
                 />
@@ -279,7 +279,7 @@ function ProgressRing({ percent }: { percent: number | null }) {
     );
 }
 
-/** "Preparing 7%", or "Preparing…" before there is a number. ONE span: the
+/** "Downloading 7%", or "Preparing…" before there is a number. ONE span: the
  *  button is a flex row with a gap, so a word and a number handed to it as
  *  siblings are two flex items with the icon's gap between them. The digits
  *  are even-width, so the button grows only when the count gains a digit

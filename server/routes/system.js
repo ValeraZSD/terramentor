@@ -2,8 +2,8 @@
 import db from '../database.js';
 import { appVersion, UPDATE_CHANNELS } from '../version.js';
 import { setSettingValue } from '../settingsStore.js';
-import { currentChannel, freshUpdateState, heardLatest, readUpdateState, runUpdateCheck, setUpdateChannel, startUpdatePoll, stopUpdatePoll } from '../updatePoll.js';
-import { cancelDownload, channelChanged, dismissResult, installPending, installState, requestInstall, setChannelReader, startDownload } from '../appUpdate.js';
+import { currentChannel, freshUpdateState, heardLatest, readUpdateState, runUpdateCheck, setUpdateChannel, startUpdatePoll, stopUpdatePoll, whenOffered } from '../updatePoll.js';
+import { cancelDownload, channelChanged, dismissResult, getReadyToUpdate, installPending, installState, requestInstall, setChannelReader, startDownload } from '../appUpdate.js';
 import { mayPressUpdates, ownerWindowCookie } from '../auth.js';
 import { serverControlsOffered } from '../extension.js';
 import { wrap } from './request.js';
@@ -15,6 +15,10 @@ const app = routeTable('system');
 // What is staged is installed only on a channel that takes it (a nightly,
 // then a switch to Stable: not ready). appUpdate.js asks the setting itself.
 setChannelReader(currentChannel);
+
+// While the offer waits for a press, the installed files are read through, so
+// the press goes straight to downloading. Local reading only; nothing is fetched.
+whenOffered(() => { void getReadyToUpdate(); });
 
 // Identity is free and always on; the network call is a button; the automatic check
 // is opt-in, so SECURITY.md's "start it, sit idle, capture nothing" procedure stays
