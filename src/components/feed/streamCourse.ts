@@ -14,6 +14,9 @@ export function useCourseLine(projectName: string | null | undefined): string | 
     return projectName && projectName !== shown ? projectName : null;
 }
 
+/** The topic a topic's own Study page heads with, or null on every other stream: its cards do not title it again. */
+export const StreamTopic = createContext<number | null>(null);
+
 /**
  * How many levels the stream's headings sit below their own: 1 inside a course
  * block on Today, whose header is the heading that names the course, so a

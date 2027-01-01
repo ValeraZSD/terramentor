@@ -1,9 +1,9 @@
-import { CSSProperties, ReactNode } from 'react';
+import { CSSProperties, ReactNode, useContext } from 'react';
 import { useAccentVars } from '../../hooks/useAccentVars';
 import { ArrowUpRight } from 'lucide-react';
 import ExternalSearchButton from '../ExternalSearchButton';
 import HeadStartBanner from './HeadStartBanner';
-import { STREAM_SCROLL_MARGIN, useCourseLine, useStreamHeading } from './streamCourse';
+import { STREAM_SCROLL_MARGIN, StreamHeadingShift, StreamTopic, useCourseLine, useStreamHeading } from './streamCourse';
 import { FeedCard, PlacementHeadStart, TransferInfo } from '../../types';
 import { useTranslation } from 'react-i18next';
 import { IconButton } from '../ui/Button';
@@ -120,6 +120,11 @@ export default function ChapterGroup({
     // Not on a course's own page, whose header already names it.
     const courseLine = useCourseLine(projectName);
     const Heading = useStreamHeading(2);
+    // Nor its title, its search and its way to the topic on the topic's own
+    // Study page, whose header has all three. The parts' headings then come
+    // straight under that one.
+    const named = useContext(StreamTopic) === nodeId && nodeId != null;
+    const shift = useContext(StreamHeadingShift);
 
     // The project rail is ONE device in the feed and has to be drawn one way:
     // the card's own LEFT BORDER, 4px against the other three at 1px. A border
@@ -142,6 +147,9 @@ export default function ChapterGroup({
             aria-label={nodeTitle}
             className="relative overflow-hidden rounded-2xl border border-s-4 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm"
         >
+            {named ? parts && (
+                <div className="px-4 sm:px-6 pb-3 pt-1.5 border-b border-hairline"><PartsProgress {...parts} /></div>
+            ) : (
             <header className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 rounded-t-2xl border-b border-slate-100 dark:border-slate-700/70">
                 {/* `truncate` on a card's own title assumes one line is always
                     enough. At a large UI scale it is not: the column can get
@@ -181,6 +189,7 @@ export default function ChapterGroup({
                     )}
                 </div>
             </header>
+            )}
             {/* Only on the chapter that opens the topic — a "continued" chapter
                 is the same head start a scroll further down, and repeating the
                 offer there would read as a second, different one. */}
@@ -195,7 +204,10 @@ export default function ChapterGroup({
                     gateMode={gateMode}
                 />
             )}
-            <div className="px-4 sm:px-6">{children}</div>
+            {/* `--card-pad`: its side margin by name, for a drawing that fills the card (LessonCard). */}
+            <div className="px-[--card-pad] [--card-pad:1rem] sm:[--card-pad:1.5rem]">
+                <StreamHeadingShift.Provider value={named ? shift - 1 : shift}>{children}</StreamHeadingShift.Provider>
+            </div>
         </article>
     );
 }
