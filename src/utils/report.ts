@@ -1,5 +1,6 @@
 import type { AppVersion } from '../types';
 import { k } from '../i18n';
+import { modelSetHere } from '../refusedSettings';
 
 /**
  * The bug-report builder — the half of a good issue a non-programmer cannot
@@ -68,8 +69,9 @@ export function diagnostics(ctx: ReportContext): Record<string, string> {
         out.Platform = v.platform;
         if (v.builtAt) out.Built = v.builtAt;
     }
-    if (ctx.aiProvider) out['AI provider'] = ctx.aiProvider;
-    if (ctx.aiModel) out['AI model'] = ctx.aiModel;
+    // Where the server sets the model, the stored rows are defaults nobody uses.
+    if (ctx.aiProvider && !modelSetHere()) out['AI provider'] = ctx.aiProvider;
+    if (ctx.aiModel && !modelSetHere()) out['AI model'] = ctx.aiModel;
     if (typeof navigator !== 'undefined' && navigator.userAgent) {
         out.Browser = navigator.userAgent;
     }

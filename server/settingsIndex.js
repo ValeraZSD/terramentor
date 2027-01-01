@@ -48,6 +48,8 @@
 //   unlessRefused  settings rows: where the server refuses a write to any of them,
 //           this row is not offered. Settings leaves it out too, except the record
 //           row of a teacher that was on before (LabsPanel.tsx)
+//   ownSignIn  true: one of the app's own ways in (a connected device, Tailscale, the
+//           API key). Not offered where an extension signs people in itself
 //
 // `k()` marks a translation key for the extraction tools (tools/lib/i18nKeys.mjs);
 // it is the identity at run time. This file imports nothing, so the page bundles it.
@@ -61,7 +63,7 @@ const k = (key) => key;
  *   id: string, page: SettingsPage, sub?: keyof typeof SETTINGS_SUBPAGES, group: string, label: string, help?: string,
  *   words?: string, terms?: string[], keys?: string[], reader?: 'connections' | 'model' | 'autostart' | 'sync',
  *   secret?: boolean, within?: string, only?: 'desktop' | 'phone', notIn?: 'phone', needs?: 'keyboard' | 'bottom-bar' | 'sync',
- *   unlessRefused?: string[],
+ *   unlessRefused?: string[], ownSignIn?: true,
  * }} SettingsIndexEntry
  */
 
@@ -194,9 +196,10 @@ export const SETTINGS_INDEX = [
         reader: 'connections' },
     { id: 'ai-model', page: 'ai', group: k("Connections"), label: k("Model"), within: 'ai-connections',
         words: k("which model, choose a model, reasoning level, thinking"),
-        keys: ['ai_model', 'ai_openai_model', 'ai_reasoning_effort', 'ai_provider_sort'], reader: 'model' },
+        keys: ['ai_model', 'ai_openai_model', 'ai_reasoning_effort', 'ai_provider_sort'], reader: 'model',
+        unlessRefused: ['ai_provider'] },
     { id: 'job-models', page: 'ai', group: k("Which model does each job"), label: k("Which model does each job"), within: 'ai-connections',
-        words: k("fallback model, backup model, model per task") },
+        words: k("fallback model, backup model, model per task"), unlessRefused: ['ai_provider'] },
     { id: 'visuals', page: 'ai', sub: 'visuals', group: k("Visuals"), label: k("Visuals"),
         words: k("diagrams, charts, function graphs, molecules, animations, simulations, interactive widgets, drills"),
         keys: ['visual_kinds_off', 'visual_tier'] },
@@ -207,13 +210,15 @@ export const SETTINGS_INDEX = [
     { id: 'pdf-math', page: 'ai', sub: 'jobs', group: k("Model jobs"), label: k("PDF math recovery"),
         words: k("formulas, equations, scanned PDF, vision model"), keys: ['pdf_math_recovery', 'pdf_recovery_vision', 'pdf_recovery_vision_model'] },
     { id: 'atlas-names', page: 'ai', sub: 'jobs', group: k("Model jobs"), label: k("Atlas region names"),
-        words: k("map, region names, naming model"), keys: ['atlas_naming_model'] },
+        words: k("map, region names, naming model"), keys: ['atlas_naming_model'],
+        unlessRefused: ['atlas_naming_model'] },
     { id: 'card-pictures', page: 'ai', sub: 'jobs', group: k("Model jobs"), label: k("Describe card pictures"),
         help: k("Describes photo questions, so the AI and screen readers can read them."),
         words: k("image descriptions, alt text, screen reader"), keys: ['paper_vision', 'paper_vision_model'] },
     { id: 'embeddings', page: 'ai', sub: 'jobs', group: k("Model jobs"), label: k("Vault semantic search"),
         help: k("Draws the atlas and searches your files by meaning. Keyword search works without it."),
-        words: k("embeddings, embedding model, meaning search, vector search"), keys: ['embedding_enabled', 'embedding_provider', 'embedding_model'] },
+        words: k("embeddings, embedding model, meaning search, vector search"), keys: ['embedding_enabled', 'embedding_provider', 'embedding_model'],
+        unlessRefused: ['embedding_enabled'] },
     { id: 'labs-screen-teacher', page: 'ai', group: k("Labs"), label: k("Screen teacher"),
         words: k("share screen, microphone, live tutor, talk to the tutor"), terms: ['Gemini Live'], keys: ['labs_screen_teacher'], notIn: 'phone',
         unlessRefused: ['labs_screen_teacher'] },
@@ -228,7 +233,7 @@ export const SETTINGS_INDEX = [
         unlessRefused: ['labs_talk'] },
     { id: 'labs-talk-limit', page: 'ai', group: k("Labs"), label: k("Spending limit for one talk"), within: 'labs-talk',
         words: k("spending limit, voice cost, price of a talk"), keys: ['labs_talk_limit'], notIn: 'phone',
-        unlessRefused: ['labs_talk'] },
+        unlessRefused: ['labs_talk', 'labs_talk_limit'] },
 
     // ---- Account & sync -------------------------------------------------------
     { id: 'sync-account', page: 'sync', group: k("Sync"), label: k("Sync with my account"), only: 'desktop', needs: 'sync',
@@ -244,13 +249,13 @@ export const SETTINGS_INDEX = [
 
     // ---- Devices & security ---------------------------------------------------
     { id: 'connect-phone', page: 'devices', group: k("Other devices"), label: k("Connect a phone"),
-        words: k("QR code, mobile, tablet, pair, second device, scan code"), secret: true },
+        words: k("QR code, mobile, tablet, pair, second device, scan code"), secret: true, ownSignIn: true },
     { id: 'tailscale', page: 'devices', group: k("Other devices"), label: k("Tailscale"), within: 'connect-phone',
-        words: k("remote access, from anywhere, VPN"), terms: ['Tailscale'], secret: true },
+        words: k("remote access, from anywhere, VPN"), terms: ['Tailscale'], secret: true, ownSignIn: true },
     { id: 'password', page: 'devices', group: k("Security"), label: k("Password"),
         words: k("password, lock, lock the app, keep others out, sign in, log in, protect, security"), secret: true },
     { id: 'api-key', page: 'devices', group: k("Security"), label: k("API key"),
-        words: k("scripts, bots, token, automation"), within: 'password', secret: true },
+        words: k("scripts, bots, token, automation"), within: 'password', secret: true, ownSignIn: true },
 
     // ---- Library & about ------------------------------------------------------
     { id: 'import-export', page: 'library', group: k("Backup and import"), label: k("Course files"),
@@ -397,9 +402,11 @@ export function settingHref(entry) {
 
 /**
  * The entries a build offers: the desktop app's and the phone app's own rows only where they are drawn, and a row
- * Settings leaves out where the server refuses it (`unlessRefused`) only where it is taken.
- * @param {{ desktop?: boolean, phone?: boolean, refused?: (key: string) => boolean }} [opts]  `refused`: server/extension.js `settingRefused`
+ * Settings leaves out where the server refuses it (`unlessRefused`) only where it is taken. The app's own ways in
+ * (`ownSignIn`) go where the deployment has accounts of its own.
+ * @param {{ desktop?: boolean, phone?: boolean, refused?: (key: string) => boolean, accounts?: boolean }} [opts]  `refused`, `accounts`: server/extension.js `offeredHere`
  */
-export function offeredEntries({ desktop = false, phone = false, refused = () => false } = {}) {
-    return SETTINGS_INDEX.filter(e => (!e.only || (e.only === 'desktop' ? desktop : phone)) && !(phone && e.notIn === 'phone') && !e.unlessRefused?.some(refused));
+export function offeredEntries({ desktop = false, phone = false, refused = () => false, accounts = false } = {}) {
+    return SETTINGS_INDEX.filter(e => (!e.only || (e.only === 'desktop' ? desktop : phone)) && !(phone && e.notIn === 'phone')
+        && !e.unlessRefused?.some(refused) && !(accounts && e.ownSignIn));
 }

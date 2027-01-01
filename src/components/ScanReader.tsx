@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import { useAppNavigate } from '../hooks/useAppNavigate';
+import { modelSetHere } from '../refusedSettings';
 import { useStore } from '../store';
 import type { FileScan } from '../types';
 import { serverText } from '../utils/serverText';
@@ -108,6 +109,8 @@ export default function ScanReader({ scan: given, onScan, onDone, mayLeave, head
     const stuck = reader && serverText(reader);
     // Another try with the same reader ends the same way: only a model helps.
     const needsModel = reader?.kind === 'none' || (reader?.kind === 'ocr' && waiting === 0);
+    // Where the server sets the model, only the way PDFs are read is the learner's.
+    const settable = reader?.appOnly || !modelSetHere();
     const toSettings = async () => {
         if (!mayLeave || await mayLeave()) navigate(reader?.appOnly ? '/settings#jobs/pdf-math' : '/settings#ai/job-models');
     };
@@ -123,7 +126,7 @@ export default function ScanReader({ scan: given, onScan, onDone, mayLeave, head
                         : reader?.kind === 'ocr' && (!ending || !!ending.params?.model) && <p>{t("Without a model that reads pictures, only clear English pages can be read.")}</p>}
             </div>
             <ActionLine>
-                {needsModel ? <Button size="sm" variant="neutral" onClick={() => void toSettings()}>{t("Open Settings")}</Button>
+                {needsModel ? settable && <Button size="sm" variant="neutral" onClick={() => void toSettings()}>{t("Open Settings")}</Button>
                     : <Button size="sm" variant="neutral" busy={sending} disabled={!reader}
                         onClick={() => void send(() => api.readScan(hash, waiting === 0))}>
                         {waiting === 0 ? t("Try again") : scan.read + scan.blank + failed > 0 || ending ? t("Continue") : t("Start reading")}

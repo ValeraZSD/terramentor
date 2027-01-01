@@ -47,6 +47,7 @@ import AssistantHeader from './AssistantHeader';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
 import { canStartWordList, isAIUsable, isAINotConnected } from '../utils/aiStatus';
+import { modelSetHere } from '../refusedSettings';
 import ConnectAIActions from './ConnectAIActions';
 import CopyButton from './CopyButton';
 import ChatTurnError from './ChatTurnError';
@@ -3102,7 +3103,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         /* With no model connected the card carries the connect
                             buttons below, so it says the fact alone, not the
                             way to Settings beside a button that goes there. */
-                        message={noModelCard ? tr("No AI model is connected.") : turnError.message}
+                        message={noModelCard ? (modelSetHere() ? tr("The AI can't be reached right now") : tr("No AI model is connected.")) : turnError.message}
                         failure={noModelCard ? null : turnError.failure}
                         unreached={!noModelCard && !!turnError.unreached}
                         /* A followed turn whose question text did not survive in the
@@ -3130,8 +3131,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         onDismiss={() => setTurnError(null)}
                         /* With no model connected a retry meets the same
                             refusal: the card offers the way to connect one,
-                            the same buttons as the notice it stands in for. */
-                        action={noModelCard
+                            the same buttons as the notice it stands in for.
+                            Where the server sets the model, trying again is all there is. */
+                        action={noModelCard && !modelSetHere()
                             ? <ConnectAIActions returnTo={window.location.pathname} onLeave={() => { if (!docked) onClose(); }} />
                             : undefined}
                         onSetUpAI={() => { navigate('/settings#ai'); if (!docked) onClose(); }}

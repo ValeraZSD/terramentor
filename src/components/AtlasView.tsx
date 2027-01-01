@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, newAttemptId } from '../api';
+import { refusedHere } from '../refusedSettings';
 import { useStore, isDarkTheme } from '../store';
 import { AtlasColorMode, AtlasData, AtlasRegion, AtlasSurface, AtlasTopic } from '../types';
 import GlobeMap from './atlas/GlobeMap';
@@ -819,15 +820,17 @@ export default function AtlasView() {
                     {tr("To draw it, the app needs a model that groups your topics by meaning. Settings calls it an “embedding model”. Everything else works without it.")}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                    <Button
-                        variant="primary"
-                        // Straight to the field, opened and flashed — not to
-                        // whichever Settings tab was last open.
-                        onClick={() => navigate('/settings#jobs/embeddings')}
-                        icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />}
-                    >
-                        {tr("Set it up in Settings")}
-                    </Button>
+                    {!refusedHere('embedding_enabled') && (
+                        <Button
+                            variant="primary"
+                            // Straight to the field, opened and flashed — not to
+                            // whichever Settings tab was last open.
+                            onClick={() => navigate('/settings#jobs/embeddings')}
+                            icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />}
+                        >
+                            {tr("Set it up in Settings")}
+                        </Button>
+                    )}
                     <Button onClick={() => load(true)} busy={loading} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
                         {tr("Check again")}
                     </Button>

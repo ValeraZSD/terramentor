@@ -1,6 +1,7 @@
 import type { AIStatus } from '../types';
 import i18n from '../i18n';
 import { hostName, providerName, sameModel, type ModelIdentity } from './modelNames';
+import { modelSetHere } from '../refusedSettings';
 import { serverText } from './serverText';
 
 // Copy in a utility module cannot use the hook, so it reads `i18n.t` at call
@@ -104,6 +105,10 @@ export const AI_HEALTH_DOT: Record<AIHealth, string> = {
     unknown: 'bg-slate-300 dark:bg-slate-600',
 };
 
+/** No usable model where the server sets it (and has not paused it): whatever is
+ *  missing, the learner can only wait, so every cause is the one sentence. */
+const downWhereSet = (status: AIStatus): boolean => modelSetHere() && !status.paused && !isAIUsable(status);
+
 /** Classify an AI status into the dot's state. Shares `describeAIUnavailable`'s rules. */
 export function aiHealth(status: AIStatus | null): AIHealthInfo {
     if (!status) {
@@ -112,6 +117,7 @@ export function aiHealth(status: AIStatus | null): AIHealthInfo {
     if (!status.enabled) {
         return { level: 'offline', label: t('Off'), detail: t('AI features are turned off in Settings → AI & Models.') };
     }
+    if (downWhereSet(status)) return { level: 'error', label: t('Unreachable'), detail: t("The AI can't be reached right now") };
     if (isAINotConnected(status)) {
         return { level: 'warning', label: t('No AI model'), detail: t('Connect an AI model') };
     }
@@ -157,6 +163,12 @@ export function describeAIUnavailable(status: AIStatus | null): AIUnavailableInf
         return {
             headline: t('AI features are turned off'),
             detail: t('Enable them in Settings → AI & Models.'),
+        };
+    }
+    if (downWhereSet(status)) {
+        return {
+            headline: t("The AI can't be reached right now"),
+            detail: t('Nothing you did caused this. Try again in a few minutes.'),
         };
     }
     if (isAINotConnected(status)) {

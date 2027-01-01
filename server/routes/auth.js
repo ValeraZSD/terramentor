@@ -10,6 +10,7 @@ import {
 import {
     addDevice, claimPairingOffer, connectionOwnerReadable, deviceName, removeDevicesExcept, tailscaleLoginOf, tailscaleOwner, tailscaleTrustOn,
 } from '../devices.js';
+import { refusedSettings } from '../extension.js';
 import { confirmFor, confirmationGeneration, forgetConfirmationOf, forgetConfirmations } from '../reauth.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
@@ -25,7 +26,11 @@ const app = routeTable('auth');
 app.get('/api/auth/status', async (req, res) => {
     // An extension that signs people in itself answers for them (server/extension.js `authenticate`).
     const ext = extensionAuth(req);
-    if (ext) return res.json({ ...ext.fields, enabled: true, authenticated: ext.signedIn });
+    // `refused`: the settings this deployment keeps to itself, so the page draws
+    // no control for them. Absent when there are none.
+    const kept = refusedSettings();
+    const refused = kept.length ? { refused: kept } : {};
+    if (ext) return res.json({ ...ext.fields, ...refused, enabled: true, authenticated: ext.signedIn });
     const enabled = isAuthEnabled();
     // No password but another machine: it meets a gate whose screen says how to
     // connect (server/devices.js).
@@ -55,6 +60,7 @@ app.get('/api/auth/status', async (req, res) => {
         enabled, authenticated,
         ...(exposedWithoutPassword() ? { exposed: true } : {}),
         ...(elsewhere ? { elsewhere: true } : {}),
+        ...refused,
     });
 });
 
