@@ -542,14 +542,8 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         ok('a chat turn the module refuses leaves the question with the model it was sent to before', /Paused/.test(paused.text) && left.length === 1 && left[0].id === question && left[0].asked_with === asked, `${paused.status} ${paused.text.slice(-200)} ${JSON.stringify(left)}`);
     }
 
-    const updates = await call('/api/updates');
-    ok('serverControls false: the update panel offers no controls, even on this machine', updates.status === 200 && updates.json?.controls === false, JSON.stringify(updates.json?.controls));
-    ok('...and says they are not offered, so Settings leaves the row out', updates.json?.offered === false, JSON.stringify(updates.json?.offered));
-    const { searchSettings } = await import('../server/settingsSearch.js');
-    const foundUpdates = searchSettings('updates', { lang: 'en' }).map((r) => r.id);
-    const readLibrary = readSettings('library').context;
-    ok('...and neither the settings search nor the assistant offers it, while the version stays', !foundUpdates.includes('updates')
-        && !/update_channel|settings:updates/.test(readLibrary) && /version/i.test(readLibrary), JSON.stringify({ foundUpdates, readLibrary: readLibrary.slice(0, 400) }));
+    const [updates, { searchSettings }] = [await call('/api/updates'), await import('../server/settingsSearch.js')];
+    ok('serverControls false: no update controls, even on this machine, and no Updates row in Settings, its search or the assistant', updates.status === 200 && updates.json?.controls === false && updates.json.offered === false && readSettings('version').count === 1 && readSettings('updates').count === 0 && !searchSettings('updates', { lang: 'en' }).some((r) => r.id === 'updates'), JSON.stringify([updates.json?.controls, updates.json?.offered, readSettings('updates').context]));
 
     const logged = [];
     const log = console.log;

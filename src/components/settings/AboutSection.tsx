@@ -45,10 +45,10 @@ export default function AboutSection() {
     const canPress = updateStatus?.controls !== false;
     // No Updates row in the phone app (the server is the site's, and the store
     // updates the app), nor where whoever runs the server updates it: nobody
-    // reading this page could ever use it. The version and the update status
-    // arrive together, so until then the row waits instead of showing and
-    // going away again.
-    const showUpdates = !phoneApp() && !!appVersion && updateStatus?.offered !== false;
+    // reading this page could ever use it. Until one of the two answers is in
+    // (the store asks for both at once), the row waits instead of showing and
+    // going away again; one that failed does not hide it.
+    const showUpdates = !phoneApp() && !!(appVersion || updateStatus) && updateStatus?.offered !== false;
     const [updateOpen, setUpdateOpen] = useState(false);
     const [checkingUpdate, setCheckingUpdate] = useState(false);
     const [copiedVersion, setCopiedVersion] = useState(false);

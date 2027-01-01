@@ -2385,6 +2385,7 @@ export const useStore = create<AppState>((set, get) => ({
         set({ authenticated: true, authEnabled: true });
         // Pull the data that was blocked while locked.
         await Promise.all([get().loadSettings(), get().loadProjects(), get().loadSearchProviders()]);
+        get().loadVersion();
     },
 
     setupFromRemote: async (password, setupCode) => {

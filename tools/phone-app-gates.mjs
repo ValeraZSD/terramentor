@@ -1106,20 +1106,19 @@ section('this phone, in Settings');
 section('the version, in Settings');
 {
     // A site with a newer release out: whoever runs it sees that, the app never does.
-    const answer = (url) => ({ body: /\/api\/updates/.test(url)
-        ? { available: true, latest: { version: '9.9.9' }, enabled: true, channel: 'stable', repoUrl: 'https://example.org' }
+    const answer = (offered) => (url) => ({ body: /\/api\/updates/.test(url)
+        ? { offered, available: true, latest: { version: '9.9.9' }, enabled: true, channel: 'stable', repoUrl: 'https://example.org' }
         : /\/api\/version/.test(url) ? { version: '1.2.3', commitShort: 'abc1234', deployment: 'source', node: '24.0.0', repoUrl: 'https://example.org' } : {} });
     const about = async (native, offered) => {
-        const p = page({ native, answer: (url) => { const a = answer(url); return /\/api\/updates/.test(url) ? { body: { ...a.body, offered, controls: offered } } : a; } });
+        const p = page({ native, answer: answer(offered) });
         await p.g.session.askPhoneSession();
-        await p.g.useStore.getState().loadVersion();
+        await (native ? p.g.useStore.getState().loadVersion() : p.g.useStore.getState().login('password'));
         await p.g.mount(p.g.createElement(p.g.AboutSection, { active: true, quitting: false, onStillRunning() { } }));
         await p.settle();
         return [/1\.2\.3/.test(p.text()), !!p.button('Get the source code') || /Get the source code/.test(p.text()), /9\.9\.9|Check automatically|Channel/.test(p.text()),
             p.g.useStore.getState().updateStatus !== null, p.fetched.some(([u]) => /\/api\/updates/.test(u))];
     };
-    check('a browser shows the version, the source and the updates', await about(null), [true, true, true, true, true]);
-    check('a browser on a server whose updates are not offered shows the version and the source alone', await about(null, false), [true, true, false, true, true]);
+    check('a browser just signed in shows the version, the source and, where the server offers them, the updates', [await about(null), await about(null, false)], [[true, true, true, true, true], [true, true, false, true, true]]);
     check('the app shows the version and the source, and never asks for the updates', await about({}), [true, true, false, false, false]);
 
     // The licences of what the app is built from: a build that has no list says so and asks again.
