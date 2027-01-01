@@ -6,6 +6,7 @@
 <p align="center"><b>Learn anything, from scratch to proven mastery. AI gets better, so do you.</b></p>
 
 <p align="center">
+  <a href="https://learn.terramentor.com/site/sign-up"><b>Start in your browser</b></a> ·
   <a href="https://github.com/ValeraZSD/terramentor/releases/latest">Download</a> ·
   <a href="#install">Install</a> ·
   <a href="docs/GETTING_STARTED.md">First steps</a> ·
@@ -19,13 +20,20 @@
   <img alt="Windows, macOS and Linux" src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-informational?style=flat-square">
 </p>
 
-Tell Terramentor what you want to learn and by when. The model you connect drafts the course
-and writes every lesson, diagram and question. Terramentor plans the course against your
-deadline, asks you to prove each topic rather than tick it off, and makes sure you remember what
-you learn. The app on your computer is free and needs no account. The model is paid per use under your
-own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your own computer.
-Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
-[pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty languages
+Tell Terramentor what you want to learn and by when. AI drafts the course and writes every
+lesson, diagram and question. Terramentor plans the course against your deadline, asks you to
+prove each topic rather than tick it off, and makes sure you remember what you learn.
+
+There are two ways to use it:
+
+- **In your browser**, on a computer or a phone, with the AI included:
+  [make an account](https://learn.terramentor.com/site/sign-up), from age 18. No bank card needed.
+- **On your own computer or server**, with an AI model you choose. The app is free and needs no account.
+  The model is paid per use under your own key, covered by a ChatGPT Plus or Pro plan you already have,
+  or run on the computer itself.
+
+The app on your own computer runs on Windows, macOS and Linux, and opens in your phone's browser once
+you [pair the phone](docs/INSTALL.md#from-your-phone). The interface comes in twenty languages
 (twenty-five in the nightly builds).
 
 ![From an empty library to a marked answer: a short course on standing waves is drafted, its first lesson opens, the lesson's standing-wave animation plays, and a question is answered and marked.](docs/screenshots/hero.webp)
@@ -174,6 +182,9 @@ The studies behind each step, and what the AI companies' own study modes offer, 
 
 ## The model is the teacher
 
+In the browser version the AI is included. This section is about the app on your own computer, where
+you choose the model.
+
 Lessons and questions are written by the model you connect, pitched at what you told it about
 yourself. Switch to a newer model and the next lessons are better, with no app update.
 
@@ -204,6 +215,13 @@ links to read, and a second prompt per phase writes a reading for each topic. Wr
 flashcards, lessons and visuals, and the assistant, take a connected model.
 
 ## Your data
+
+In the browser version, your library is kept on a server in Germany. Nothing from it
+goes to the AI until you allow it. After that, the text and pictures an AI task needs go to Anthropic
+in the United States. To look things up, the server sends short searches to DuckDuckGo, Wikipedia,
+GitHub or Wikimedia Commons, and a search can hold words from your question, course, files or About
+you. The [privacy policy](https://terramentor.com/privacy) has the details. The rest of this section
+is about the app on your own computer.
 
 Your library is one SQLite file on your own disk, with a folder beside it for documents and card
 media. Without sync, nothing reports back to this project. If you turn sync on, the server you

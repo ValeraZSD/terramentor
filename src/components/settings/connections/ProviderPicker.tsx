@@ -23,7 +23,7 @@ const WIDE: Record<ProviderGroup['id'], { place: string; list?: string; head?: s
     local: { place: 'col-start-1 row-start-3 row-span-2', head: 'mt-4' },
 };
 
-function Group({ group, providers, wide, onChoose }: { group: ProviderGroup; providers: ProviderInfo[]; wide: boolean; onChoose: (kind: ConnectionKind) => void }) {
+function Group({ group, providers, wide, framed, onChoose }: { group: ProviderGroup; providers: ProviderInfo[]; wide: boolean; framed: boolean; onChoose: (kind: ConnectionKind) => void }) {
     const { t } = useTranslation();
     const titleId = useId();
     const place = wide ? WIDE[group.id] : undefined;
@@ -34,7 +34,7 @@ function Group({ group, providers, wide, onChoose }: { group: ProviderGroup; pro
                 {group.hint && <p className="text-sm text-muted">{t(group.hint)}</p>}
             </div>
             {/* role="list": Safari drops a styled list's semantics without it. */}
-            <ul role="list" aria-labelledby={titleId} className={cx('flex flex-col divide-y divide-hairline overflow-hidden rounded-xl border border-line bg-surface', place?.list)}>
+            <ul role="list" aria-labelledby={titleId} className={cx('flex flex-col divide-y divide-hairline overflow-hidden rounded-xl bg-surface', framed ? 'border border-line' : 'shadow-sm', place?.list)}>
                 {providers.filter(p => p.group === group.id).map(p => (
                     <li key={p.kind} className="flex flex-1"><ProviderTile provider={p} onClick={() => onChoose(p.kind)} /></li>
                 ))}
@@ -54,7 +54,12 @@ function Group({ group, providers, wide, onChoose }: { group: ProviderGroup; pro
  * only by classes, so crossing the line moves the rows without remounting
  * them and a focused row keeps its focus.
  */
-export default function ProviderPicker({ onChoose }: { onChoose: (kind: ConnectionKind) => void }) {
+export default function ProviderPicker({ framed = false, onChoose }: {
+    /** In a dialog the lists stand on their own colour and need a line round them;
+     *  on the page they are the cards every other list is. */
+    framed?: boolean;
+    onChoose: (kind: ConnectionKind) => void;
+}) {
     const ref = useRef<HTMLDivElement>(null);
     const width = useElementWidth(ref);
     const rem = useRootFontSize();
@@ -65,7 +70,7 @@ export default function ProviderPicker({ onChoose }: { onChoose: (kind: Connecti
         // extra height goes to the local list and not between the groups.
         <div ref={ref} className={cx('grid', wide ? 'grid-cols-2 grid-rows-[auto_auto_auto_1fr] gap-x-4' : 'gap-4')}>
             {groups.map(g => (
-                <Group key={g.id} group={g} providers={providers} wide={wide} onChoose={onChoose} />
+                <Group key={g.id} group={g} providers={providers} wide={wide} framed={framed} onChoose={onChoose} />
             ))}
         </div>
     );

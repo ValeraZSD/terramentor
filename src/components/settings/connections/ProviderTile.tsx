@@ -32,7 +32,7 @@ export default function ProviderTile({ provider, onClick }: { provider: Provider
             data-tile="provider"
             onClick={onClick}
             className={cx(
-                'group flex w-full flex-1 items-center gap-3 px-3 text-start transition-colors',
+                'group flex w-full flex-1 items-center gap-3 px-gutter text-start transition-colors',
                 blurb ? 'py-2.5' : 'py-2',
                 'can-hover:hover:bg-hover active:bg-fill',
                 'touch:min-h-11', FOCUS_RING, 'focus-visible:ring-inset',
@@ -48,7 +48,7 @@ export default function ProviderTile({ provider, onClick }: { provider: Provider
                 </span>
                 {blurb && <span className="mt-0.5 block text-pretty text-sm text-muted">{t(blurb)}</span>}
             </span>
-            <ChevronRight className="w-4 h-4 shrink-0 text-faint can-hover:group-hover:text-accent-fg" aria-hidden="true" />
+            <ChevronRight className="w-5 h-5 shrink-0 text-faint can-hover:group-hover:text-accent-fg" aria-hidden="true" />
         </button>
     );
 }

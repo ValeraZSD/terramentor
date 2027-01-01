@@ -8,7 +8,7 @@ import Slider from '../ui/Slider';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import { Explain } from '../ui/Disclosure';
 import { MainPage } from './SubPage';
-import { ThemeCards, LanguageRow } from './AppearanceControls';
+import { MENU_FLOOR, ThemeCards, LanguageRow } from './AppearanceControls';
 import { ColourChooser } from './ColourFields';
 import { PageBackground } from './PageBackground';
 import { NUMBER_STYLES, AUTO as NUMBER_AUTO, formatNumber } from '../../utils/numberFormat';
@@ -155,18 +155,20 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         label={tr("Numbers")}
                         htmlFor="number-format"
                         control={
-                            <Select
-                                id="number-format"
-                                fit
-                                value={numberFormat}
-                                onChange={v => void setNumberFormat(v)}
-                                className="tabular-nums"
-                            >
-                                <option value={NUMBER_AUTO}>{tr("Same as the language")} ({formatNumber(1234.5, NUMBER_AUTO)})</option>
-                                {NUMBER_STYLES.map(style => (
-                                    <option key={style.id} value={style.id}>{style.id}</option>
-                                ))}
-                            </Select>
+                            <div className={MENU_FLOOR}>
+                                <Select
+                                    id="number-format"
+                                    fit
+                                    value={numberFormat}
+                                    onChange={v => void setNumberFormat(v)}
+                                    className="tabular-nums"
+                                >
+                                    <option value={NUMBER_AUTO}>{tr("Same as the language")} ({formatNumber(1234.5, NUMBER_AUTO)})</option>
+                                    {NUMBER_STYLES.map(style => (
+                                        <option key={style.id} value={style.id}>{style.id}</option>
+                                    ))}
+                                </Select>
+                            </div>
                         }
                     />
                 </SettingGroup>

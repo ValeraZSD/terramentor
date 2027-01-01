@@ -249,7 +249,10 @@ export default function Settings() {
                         </nav>
                     )}
 
-                    <div className="flex-1 min-w-0">
+                    {/* A section's first caption stands on the line of the rail's
+                        first item (20px of text in its 36px), and a section that
+                        opens on a card has its top edge at the item's. */}
+                    <div className={`flex-1 min-w-0 ${narrow || sub ? '' : '[&>div>section:first-child>h2:first-child]:pt-2 [&>div>div:first-child>section:first-child>h2:first-child]:pt-2'}`}>
                         {/* Beside the rail an inner page says where it is and
                             the way up; narrow, the title and the header's
                             arrow already do. */}
