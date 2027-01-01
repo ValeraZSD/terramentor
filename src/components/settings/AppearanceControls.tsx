@@ -1,4 +1,4 @@
-import { Check, Moon, Sun } from 'lucide-react';
+import { Check, Globe, Moon, Sun } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useStore, type Theme } from '../../store';
@@ -6,7 +6,6 @@ import { LANGUAGES, k, languageLabel, resolveLanguagePreference } from '../../i1
 import { themeRamp } from '../../utils/themeRamp';
 import { Select } from '../ui/Field';
 import Switch from '../ui/Switch';
-import SwitchLine from '../ui/SwitchLine';
 
 // Shared by Settings → General and the welcome screen (components/welcome/),
 // which asks the same two questions of a new learner.
@@ -60,9 +59,10 @@ function themePreview(mode: Theme, tint: string) {
  *  "Match your system" is a switch under the pair, not a third card (iOS draws
  *  it the same way): a card is a picture of a mode, and "whichever the system
  *  says" has no picture. With it on, the card lit is the mode in use now;
- *  pressing a card picks that mode and turns the switch off. `switchFirst`
- *  puts it beside its name, on the welcome's card (`SwitchLine` says why). */
-export function ThemeCards({ switchFirst = false }: { switchFirst?: boolean }) {
+ *  pressing a card picks that mode and turns the switch off. The welcome leaves
+ *  the switch to Settings (`cardsOnly`): a new library follows the system
+ *  already, and a card is the one answer to ask for there. */
+export function ThemeCards({ cardsOnly = false }: { cardsOnly?: boolean }) {
     const { t: tr } = useTranslation();
     const theme = useStore(s => s.theme);
     const themeChoice = useStore(s => s.themeChoice);
@@ -71,7 +71,7 @@ export function ThemeCards({ switchFirst = false }: { switchFirst?: boolean }) {
     const following = themeChoice === 'system';
     const follow = (on: boolean) => void setTheme(on ? 'system' : theme);
     return (
-        <div className={switchFirst ? 'space-y-5' : 'space-y-4'}>
+        <div className="space-y-3">
             {/* Side by side while each picture has room for its words; with
                 large text on a phone, one above the other. */}
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-3">
@@ -128,14 +128,12 @@ export function ThemeCards({ switchFirst = false }: { switchFirst?: boolean }) {
                     );
                 })}
             </div>
-            {switchFirst
-                ? <SwitchLine checked={following} onChange={follow} label={tr("Match your system")} />
-                : (
-                    <div className="flex items-center justify-between gap-3">
-                        <span aria-hidden="true" className="text-body font-medium text-strong">{tr("Match your system")}</span>
-                        <Switch checked={following} onChange={follow} label={tr("Match your system")} />
-                    </div>
-                )}
+            {!cardsOnly && (
+                <div className="flex items-center justify-between gap-3">
+                    <span aria-hidden="true" className="text-body font-medium text-strong">{tr("Match your system")}</span>
+                    <Switch checked={following} onChange={follow} label={tr("Match your system")} />
+                </div>
+            )}
         </div>
     );
 }
@@ -146,18 +144,17 @@ export function ThemeCards({ switchFirst = false }: { switchFirst?: boolean }) {
  *  first line holds the width, so a narrower row still shrinks the menu. */
 export const MENU_FLOOR = "grid max-w-full grid-cols-[minmax(0,1fr)] before:w-[17rem] before:max-w-full before:content-['']";
 
-/** The interface-language select alone; the row supplies the label it points at.
- *  `fill`: as wide as what holds it, in a form with one field under another. */
-export function LanguageRow({ id = 'ui-language', fill = false }: { id?: string; fill?: boolean }) {
+/** The interface-language select alone; the row supplies the label it points at. */
+export function LanguageRow({ id = 'ui-language' }: { id?: string }) {
     const { t: tr, i18n } = useTranslation();
     const uiLanguage = useStore(s => s.uiLanguage);
     const setUiLanguage = useStore(s => s.setUiLanguage);
     const shown = i18n.language;
     return (
-        <div className={fill ? undefined : MENU_FLOOR}>
+        <div className={MENU_FLOOR}>
             <Select
                 id={id}
-                fit={!fill}
+                fit
                 value={uiLanguage}
                 onChange={v => void setUiLanguage(v)}
             >
@@ -165,6 +162,27 @@ export function LanguageRow({ id = 'ui-language', fill = false }: { id?: string;
                 {LANGUAGES.map(l => <option key={l.code} value={l.code}>{languageLabel(l.code, shown)}</option>)}
             </Select>
         </div>
+    );
+}
+
+/** The same choice in the corner of the welcome: a globe and the language on
+ *  screen. It opens in the computer's own language, so most readers never need
+ *  it, and "Automatic" is left to Settings. */
+export function LanguageCorner() {
+    const { t: tr, i18n } = useTranslation();
+    const chosen = useStore(s => s.uiLanguage);
+    const setUiLanguage = useStore(s => s.setUiLanguage);
+    return (
+        <Select
+            quiet
+            size="sm"
+            icon={<Globe className="w-4 h-4 shrink-0" aria-hidden="true" />}
+            value={resolveLanguagePreference(chosen)}
+            onChange={v => void setUiLanguage(v)}
+            aria-label={tr("Language")}
+        >
+            {LANGUAGES.map(l => <option key={l.code} value={l.code}>{languageLabel(l.code, i18n.language)}</option>)}
+        </Select>
     );
 }
 

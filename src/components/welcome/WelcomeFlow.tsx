@@ -18,7 +18,7 @@ import { CountQuestion, WelcomeCountLine } from '../InstallCount';
 import { Button } from '../ui/Button';
 import { ON_ITS_OWN } from '../ui/ActionLine';
 import { Field, TextArea } from '../ui/Field';
-import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
+import { LanguageCorner, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
 import StepBar, { BACK_CORNER, useSaidInView } from './StepBar';
 import SignInStep from './SignInStep';
@@ -256,7 +256,7 @@ export default function WelcomeFlow() {
                     {/* min-h: the later steps have no "Set up later" (their own
                         "Skip for now" is that), and the row must not shrink
                         and pull the card up when it goes. */}
-                    <span className="ms-auto flex items-center gap-3 min-h-8 touch:min-h-11 larger-ui:min-h-11">
+                    <span className="ms-auto flex flex-wrap items-center justify-end gap-x-1 sm:gap-x-3 min-h-8 touch:min-h-11 larger-ui:min-h-11">
                         {/* Two numerals and a slash: how far through, with
                             nothing for a translator to get wrong. Not drawn
                             before the server says whether there is a model step. */}
@@ -265,6 +265,7 @@ export default function WelcomeFlow() {
                                 <span dir="ltr">{step + 1} / {fixed ? 2 : 3}</span>
                             </span>
                         )}
+                        {step === 0 && <LanguageCorner />}
                         {step === 0 && (
                             <Button size="sm" variant="quiet" className="-me-2.5" onClick={() => void setUpLater()} busy={waiting}>
                                 {t("Set up later")}
@@ -283,13 +284,9 @@ export default function WelcomeFlow() {
                                     {t("Tell it what you want to learn. An AI model drafts the course and writes every lesson, diagram and question; the app plans it against your deadline, checks what you have really learned, and makes sure you remember it.")}
                                 </p>
                             </div>
-                            <Field label={t("Language")}>
-                                {/* As wide as the theme cards under it. */}
-                                {id => <LanguageRow id={id} fill />}
-                            </Field>
                             <div>
                                 <p className="text-sm font-medium text-slate-900 dark:text-white mb-2">{t("Theme")}</p>
-                                <ThemeCards switchFirst />
+                                <ThemeCards cardsOnly />
                             </div>
                             {/* Desktop only, and off until switched on: an app that
                                 starts with the computer is a choice the learner
@@ -299,8 +296,7 @@ export default function WelcomeFlow() {
                                 running before they ever think to look. Written
                                 when switched, as everything on these steps is. */}
                             {login.available && (
-                                // As far from "Match your system" as that is from the cards.
-                                <div className="!mt-5 larger-ui:!mt-8">
+                                <div>
                                     <SwitchLine
                                         checked={login.on}
                                         disabled={login.busy}
