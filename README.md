@@ -207,9 +207,9 @@ flashcards, lessons and visuals, and the assistant, take a connected model.
 
 Your library is one SQLite file on your own disk, with a folder beside it for documents and card
 media. Without sync, this project never receives it. From version 2.1.0 the app you install
-tells us that it is in use, since when and on which system, with [no ID](docs/SECURITY.md#counting-installs).
-In most EU and EEA countries it asks you first; elsewhere it tells you, and it is on until you
-switch it off in Settings. If you turn sync on, the server you connect to keeps a copy of your
+shares [anonymous statistics](docs/SECURITY.md#anonymous-statistics), such as whether it is
+in use and on which system, to help us improve it. You can turn this off in Settings, and in most EU and EEA countries
+the app asks you first. If you turn sync on, the server you connect to keeps a copy of your
 library and can read it: `learn.terramentor.com`, which this project runs, or another one you choose. Apart from that, what leaves the machine is what a lesson or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
 course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
 looking, and a topic's links read when its lessons are written (all three on by default, three

@@ -1,8 +1,9 @@
 # Security
 
 Terramentor runs on your own computer: the library is one SQLite file there, no account is
-needed, and nothing tracks what you do. An installed release is
-[counted, without an ID](../docs/SECURITY.md#counting-installs).
+needed, and nothing tracks what you do. An installed release shares
+[anonymous statistics](../docs/SECURITY.md#anonymous-statistics), such as whether it is in use and on
+which system.
 
 ## Reporting a vulnerability
 

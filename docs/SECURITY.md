@@ -6,8 +6,9 @@ A study app that runs as a single-user Express server on your own machine, store
 one SQLite file in a folder you can open from Settings, and talks to a language model at an
 endpoint **you** configure, usually a hosted one under your own key. The app you install on your
 computer needs no account, and unless you turn on sync, or use the browser version at
-learn.terramentor.com, this project never receives your library. What it does receive is a
-count: an installed release says that it is in use, with no ID (see "Counting installs"). The model
+learn.terramentor.com, this project never receives your library. What it does receive are
+anonymous statistics, such as whether an installed release is in use and on which system (see
+"Anonymous statistics"). The model
 provider you choose receives what each request needs, under its own terms (see "What is NOT
 protected").
 
@@ -53,9 +54,9 @@ described in full further down, with the file that does it.
   install an update only while no password is set, and only the newest signed release.
 - **What leaves the computer.** A short, closed list of connections, each named below. With
   sync off, none of them tells this project who you are or what you do in the app; an installed
-  release is counted, without an ID, and one switch turns that off. A request whose address came from
+  release shares anonymous statistics, and one switch turns that off. A request whose address came from
   content (a link in a course, a page the model picked) goes through `server/netSafety.js`, and so
-  do the hosted search engines, the update download, the ChatGPT sign-in and the count of installs:
+  do the hosted search engines, the update download, the ChatGPT sign-in and the anonymous statistics:
   private and loopback addresses are refused, the connection is pinned to the address that was
   checked, every redirect is checked again, and a redirect to another origin loses the request's
   keys. Addresses you typed yourself (a model server, SearXNG) may be on your own network, as such
@@ -201,11 +202,11 @@ other limits.
     reached at that moment, the key stays listed until it is removed on the server. Before a library is replaced by the other one, it is saved whole beside
     the library file (`before-sync-<time>.db`, without the credentials; the newest three are kept).
 
-  - **(i) The count of installs**, from an installed release only, described under "Counting
-    installs": at most one small message on a day somebody opens the app, to
+  - **(i) The anonymous statistics**, from an installed release only, described under "Anonymous
+    statistics": at most one small message on a day somebody opens the app, to
     `https://learn.terramentor.com/site/count`. It has no ID. In most EU and EEA countries the
     app asks first and sends nothing without a yes; elsewhere it tells you first and is **on by
-    default**. Settings → Library & about → About → **Count this installation** turns it off.
+    default**. Settings → Library & about → About → **Share anonymous statistics** turns it off.
 
   Nothing else. There is **no crash reporting and no record of what you do in the app**;
   "Checking what leaves your computer" below shows how to check it yourself.
@@ -982,14 +983,14 @@ These are the edges of what the app can promise, and what to do at each one.
   native canvas drawing the parsed picture, would run as the app's own user and reach what
   that user can.
 
-## Counting installs
+## Anonymous statistics
 
-Downloads do not say how many people use Terramentor, because scripts download it too. So from
-version 2.1.0 on, an installed release, the desktop app or the Docker image, tells this project's
-server on a day somebody opens it that it is in use. The message has no ID. The server adds it to
-its totals and does not keep it. Up to version 2.0.0 the app sent nothing of the kind, and this
-page said "no telemetry"; that has changed. Counting starts on 5 February 2027, and nothing is
-sent before that day.
+An installed release, the desktop app or the Docker image, shares anonymous statistics with this
+project: that it is in use, since when, and its version, system, processor type and language. They
+show how many installations there are and which versions and systems to support; downloads do not,
+because scripts download the app too. There is no ID in them, and the server keeps only totals.
+They are new in version 2.1.0 and start on 5 February 2027: an older version sends none, and
+nothing is sent before that day.
 `server/installCount.js` decides, and `server/routes/installCount.js` sends.
 
 - **What it sends:** a `POST` to `https://learn.terramentor.com/site/count`. This is the whole
@@ -1022,7 +1023,7 @@ sent before that day.
   and once a month one each to the totals for that version, system, chip and language, which are
   kept apart: nothing says which of them came together. It writes down neither the message nor
   the IP address it came from. The address is held in memory only, to limit how many messages
-  one connection can send in an hour. The [privacy policy](https://learn.terramentor.com/site/privacy#counting-installs) says the same.
+  one connection can send in an hour. The [privacy policy](https://learn.terramentor.com/site/privacy#anonymous-statistics) says the same.
 - **You are told or asked before anything is sent.** In most of the EU and EEA the law asks for a
   yes, so there the app asks, once, and counts only after a yes; closing the question is a no.
   Until it is answered, a window opened in another country does not count either.
@@ -1033,7 +1034,7 @@ sent before that day.
   the regions of your browser's languages (`asksFirst` in `server/installCount.js` has the list), on
   your computer; where you are is not sent. It can guess wrong: some computers in Brussels give
   Paris as their time zone.
-- **Turning it off.** Settings → Library & about → About → **Count this installation**, at any time.
+- **Turning it off.** Settings → Library & about → About → **Share anonymous statistics**, at any time.
   It works at once: a message that has not left yet is not sent. `TERRAMENTOR_COUNT=off` or
   `DO_NOT_TRACK=1` in the environment the app starts in does the same, and then the app neither
   asks nor tells.
@@ -2050,13 +2051,13 @@ about ten minutes:
 6. Optional, to check the update-check paragraph rather than believe it: turn "Check automatically"
    on. You should see exactly one connection, to `api.github.com`, and no others. Turn it off
    again and the connection should not recur.
-7. Optional, the same for "Counting installs", on an installed release: turn "Count this
-   installation" on. You should see one connection, to `learn.terramentor.com`, unless it was
+7. Optional, the same for "Anonymous statistics", on an installed release: turn "Share anonymous
+   statistics" on. You should see one connection, to `learn.terramentor.com`, unless it was
    counted earlier that day (in UTC), and no other until the next day you open the app. To read the message itself, quit the app, rename
    `install-count.json` beside the library, and start the app with
    `TERRAMENTOR_COUNT_URL=http://127.0.0.1:9000` and `ALLOW_PRIVATE_FETCH=1` in its environment
    (before 5 February 2027 also `TERRAMENTOR_COUNT_FROM=2027-01-01`) while `nc -l 9000` runs.
-   Answer what the app says or asks about counting, and the message is printed there. Afterwards
+   Answer what the app says or asks about the statistics, and the message is printed there. Afterwards
    put the old `install-count.json` back.
 
 If you observe an outbound connection that is not explained above, that is a security bug;

@@ -76,7 +76,7 @@ ENV NODE_ENV=production \
 ARG GIT_SHA=""
 ARG BUILD_TIME=""
 # "1" in the image the release workflow publishes: an image you build yourself is
-# not counted as an install (docs/SECURITY.md, "Counting installs").
+# not counted as an install (docs/SECURITY.md, "Anonymous statistics").
 ARG TERRAMENTOR_RELEASE=""
 # TERRAMENTOR_DOCKER: Podman and Kubernetes have no /.dockerenv to tell it by.
 ENV GIT_SHA=$GIT_SHA \

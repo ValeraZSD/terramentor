@@ -12,7 +12,7 @@ import { Strip } from './update/UpdateNotice';
 
 /** The policy is written in English and Dutch. */
 const privacyUrl = (language: string) =>
-    `https://learn.terramentor.com/site/privacy?${language === 'nl' ? 'lang=nl#installaties-tellen' : 'lang=en#counting-installs'}`;
+    `https://learn.terramentor.com/site/privacy?${language === 'nl' ? 'lang=nl#anonieme-statistieken' : 'lang=en#anonymous-statistics'}`;
 
 function PrivacyLink() {
     const { t, i18n } = useTranslation();
@@ -38,27 +38,26 @@ export function WelcomeCountLine() {
     }, [shown]);
     if (!shown) return null;
     return <p ref={line} className="mt-4 px-5 sm:px-8 text-sm text-muted">
-        {t("Terramentor counts how many installations are in use, since when and on which systems.")}{' '}
-        {t("It sends no name, no ID and nothing from your courses.")}{' '}
+        {t("Terramentor shares anonymous statistics, such as whether it is in use and on which system, to help us improve it.")}{' '}
         {t("You can turn this off in Settings → Library & about.")} <PrivacyLink />
     </p>;
 }
 
-/** Everything the message holds (docs/SECURITY.md, "Counting installs"), with this installation's own values. */
+/** Everything the message holds (docs/SECURITY.md, "Anonymous statistics"), with this installation's own values. */
 export function CountedFields({ link }: { link?: boolean }) {
     const { t, i18n } = useTranslation();
     const status = useInstallCount();
     if (!status?.counts) return null;
     const { version, system, chip } = status.details;
     return (
-        <Explain summary={t("What is sent")}>
+        <Explain summary={t("What is shared")}>
             <ul className="list-disc space-y-1.5 ps-4">
-                <li>{t("On a day you open the app: that it was opened, and whether that is the first time, or the first time this week or this month.")}</li>
-                <li>{t("Once a month: its version, your system, the processor type and the app's language. Here: {{details}}.", { details: [version, system, chip, languageLabel(i18n.language, i18n.language)].join(', ') })}</li>
-                <li>{t("In which month it was first counted, or that it was in use before counting began. This goes with the first message, and when it is still in use after 1, 7, 30, 90 and 365 days.")}</li>
+                <li>{t("At most once a day: that the app is in use, and whether it is the first time ever, this week or this month.")}</li>
+                <li>{t("Once a month: version, system, processor type and language. Here: {{details}}.", { details: [version, system, chip, languageLabel(i18n.language, i18n.language)].join(', ') })}</li>
+                <li>{t("The month sharing started, or that the app was in use before that, and whether it is still in use after 1, 7, 30, 90 and 365 days.")}</li>
             </ul>
             <p className="mt-2">
-                {t("The app itself remembers when it was counted, so it needs no ID. Our own server in Germany adds the message to its totals, does not keep it, and never writes your IP address down.")}{' '}
+                {t("There is no name or ID in it, and nothing from your courses. Our own server in Germany adds it up and keeps only the totals.")}{' '}
                 {link && <PrivacyLink />}
             </p>
         </Explain>
@@ -77,19 +76,16 @@ export function CountQuestion() {
             isOpen={ask === 'question'}
             onClose={() => void chooseCount(false)}
             closeButton={false}
-            title={t("May we count this installation?")}
+            title={t("Share anonymous statistics?")}
             maxWidth="max-w-md"
             footer={<>
-                <Button className="flex-1" onClick={() => void chooseCount(false)}>{t("Don't count")}</Button>
-                <Button className="flex-1" onClick={() => void chooseCount(true)}>{t("Count it")}</Button>
+                <Button className="flex-1" onClick={() => void chooseCount(false)}>{t("No thanks")}</Button>
+                <Button className="flex-1" onClick={() => void chooseCount(true)}>{t("Share")}</Button>
             </>}
         >
             <div className="space-y-3 text-secondary">
-                <p>
-                    {t("Downloads do not tell us how many people use Terramentor. If you say yes, the app tells us on the days you open it that it is in use, since when and on which system.")}{' '}
-                    {t("It sends no name, no ID and nothing from your courses.")}
-                </p>
-                <p>{t("If you say no, nothing is sent, and the app works just the same. You can change your answer in Settings → Library & about.")} <PrivacyLink /></p>
+                <p>{t("This shows us how many installations are in use, and which versions and systems to support. Nothing from your courses is included.")}</p>
+                <p>{t("Terramentor works the same either way, and you can change this in Settings → Library & about.")} <PrivacyLink /></p>
                 <CountedFields />
             </div>
         </Modal>
@@ -112,12 +108,11 @@ export function CountNotice() {
         <Strip>
             <Info className="w-5 h-5 text-accent-fg shrink-0 self-start sm:self-center" aria-hidden="true" />
             <p className="min-w-0 flex-1 basis-64">
-                {t("Terramentor now counts how many installations are in use, since when and on which systems.")}{' '}
-                {t("It sends no name, no ID and nothing from your courses.")}{' '}
-                <button type="button" onClick={() => navigate('/settings#library/install-count')} className="text-accent-fg hover:underline">{t("What is sent")}</button>
+                {t("Terramentor shares anonymous statistics, such as whether it is in use and on which system, to help us improve it.")}{' '}
+                <button type="button" onClick={() => navigate('/settings#library/install-count')} className="text-accent-fg hover:underline">{t("What is shared")}</button>
             </p>
             <div className="flex gap-2 shrink-0 ms-auto">
-                <Button size="sm" onClick={() => void chooseCount(false)}>{t("Don't count")}</Button>
+                <Button size="sm" onClick={() => void chooseCount(false)}>{t("Turn off")}</Button>
                 <Button size="sm" onClick={() => toldOfCount('done')}>{t("OK")}</Button>
             </div>
         </Strip>

@@ -222,15 +222,15 @@ export default function AboutSection() {
                     {/* Not where nothing is ever counted: a checkout, a hosted site. */}
                     {count?.counts && <SettingRow
                         id={settingTargetId('install-count')}
-                        label={tr("Count this installation")}
+                        label={tr("Share anonymous statistics")}
                         hint={count.byEnvironment
                             ? tr("Turned off where this app is started (TERRAMENTOR_COUNT or DO_NOT_TRACK).")
-                            : `${tr("Tells us that Terramentor is in use here, since when and on which system.")} ${tr("It sends no name, no ID and nothing from your courses.")}`}
+                            : tr("Such as whether the app is in use and on which system, to help us improve Terramentor.")}
                         htmlFor="install-count"
                         control={
                             <Switch
                                 id="install-count"
-                                label={tr("Count this installation")}
+                                label={tr("Share anonymous statistics")}
                                 checked={count.on}
                                 disabled={count.byEnvironment || !count.controls}
                                 onChange={next => void chooseCount(next)}

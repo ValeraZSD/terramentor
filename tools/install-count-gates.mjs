@@ -1,5 +1,5 @@
 // tools/install-count-gates.mjs — counting the copies in use
-// (server/installCount.js, docs/SECURITY.md "Counting installs").
+// (server/installCount.js, docs/SECURITY.md "Anonymous statistics").
 //
 // Run:  node tools/install-count-gates.mjs
 //

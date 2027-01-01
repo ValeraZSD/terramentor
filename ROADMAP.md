@@ -42,7 +42,7 @@ corrections and new editions when you ask it to.
   file on your disk. The phone app opens a Terramentor site, which has accounts. Syncing between
   devices will be optional.
 - **Tracking how you use it.** In the app on your computer: no ID, no record of what you do, no
-  crash reporting. Installations are [counted](docs/SECURITY.md#counting-installs), and a switch turns that off.
+  crash reporting. An installed app shares [anonymous statistics](docs/SECURITY.md#anonymous-statistics), and a switch turns that off.
   [SECURITY.md](docs/SECURITY.md#checking-what-leaves-your-computer) shows how to check this yourself
   with a packet capture.
 - **Gamification.** No streaks, points or leaderboards. The measure is whether you can prove you

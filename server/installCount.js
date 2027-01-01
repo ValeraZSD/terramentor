@@ -1,4 +1,4 @@
-// Counting the copies in use (docs/SECURITY.md, "Counting installs").
+// Counting the copies in use (docs/SECURITY.md, "Anonymous statistics").
 //
 // On a day somebody opens the app, this copy may send one small message to our
 // own server, which adds it to its totals and drops it. The message has no ID:

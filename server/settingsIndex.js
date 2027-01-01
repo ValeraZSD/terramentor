@@ -289,7 +289,7 @@ export const SETTINGS_INDEX = [
     { id: 'updates', page: 'library', group: k("About"), label: k("Updates"),
         words: k("update, upgrade, new version, beta, release channel"), keys: ['update_check', 'update_channel'], notIn: 'phone',
         unlessRefused: ['update_check', 'update_channel'] },
-    { id: 'install-count', page: 'library', group: k("About"), label: k("Count this installation"),
+    { id: 'install-count', page: 'library', group: k("About"), label: k("Share anonymous statistics"),
         words: k("statistics, telemetry, analytics, tracking, privacy, usage data, opt out"), notIn: 'phone', within: 'version' },
     { id: 'report-problem', page: 'library', group: k("About"), label: k("Found a problem?"),
         words: k("bug, report a problem, feedback, issue, help"), },
