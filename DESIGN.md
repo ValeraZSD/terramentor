@@ -138,8 +138,20 @@ caption and its card), `row` 0.75rem (a row's top and bottom padding),
 screen's (`useElementWidth`). Sides are `start`/`end`
 (`ms-`, `pe-`, `text-start`), never left/right (`rtl-gates.mjs`).
 
-A settings section is about one and a half phone screens at most; the rest waits
-behind a row on its own page (`settings/SubPage.tsx`), never in a longer page.
+**A settings page** is a column of cards, and every card is built the same way:
+
+- One topic per card, its caption above it on the page. What belongs together
+  stays on one page, even when that page scrolls; a list or a tool that is read
+  by itself opens from a row (`settings/SubPage.tsx`).
+- A row is the name and one help line at the start, the control at the end. All
+  cards share one text edge and one control edge.
+- A choice of a few that need a sentence each is `ChoiceRows`: rows, never
+  framed cards side by side.
+- A form stays closed behind its button ("Change password") and opens in that
+  row's place; its result is said there too. So at rest no field asks for a
+  password, and no `primary` stands on the page for something done once a year.
+- A row that leaves for another page ends in a chevron; a web page opens from a
+  link with the outside arrow.
 
 Places: Today `/`, Projects `/projects`, Atlas `/atlas`, Teacher `/teacher`,
 Settings `/settings` (`src/App.tsx`).
@@ -168,6 +180,7 @@ the welcome's arrow strip (a taller one hides more text; a swipe does the same).
 |---|---|---|
 | `Button`, `IconButton`, `ButtonLink`, `IconLink` | every action: `primary` (once a screen), `neutral`, `subtle`, `quiet` (a dismissal), `danger` | a link inside text |
 | `ListSection` + `ListRow` (`ui/List.tsx`) | a grouped list of rows that open a page (chevron) or show a value | a row holding a control |
+| `ChoiceRows` (`ui/List.tsx`) | one of a few that each need a sentence: the radio, the name, what it means | short words that fit one line (`SegmentedControl`), a long list (`Select`) |
 | `ListSection tiles` + `TILE` (`ui/List.tsx`) | items that ARE a picture (the Visuals samples), two across where the section has room; under that width the same items are rows with a small picture | items made of words |
 | `SettingGroup apart` + `SettingRow icon` + `body` | items that are each a thing with its own text and presses (the versions kept by sync): a card each, the text at the card's full width | settings, which share one card |
 | `AddRow` (`ui/List.tsx`) | the last row of a list the reader can add to; it names what it adds ("Add a search link") and the form opens in its place | a separate button under the list, or "Add one" |

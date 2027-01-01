@@ -286,7 +286,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                     <p className="text-sm text-secondary">
                         {t("Choose where the model comes from. You can connect several and switch between them; one is used at a time.")}
                     </p>
-                    <ProviderPicker onChoose={choose} />
+                    <ProviderPicker framed onChoose={choose} />
                 </div>
             )}
 

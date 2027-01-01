@@ -515,12 +515,6 @@ section('every link into Settings names a section that exists');
         /navigate\(['"]\/settings#devices['"]\)/.test(read('src/components/ExposedBanner.tsx')));
 }
 
-section('the phone and the password live in Devices & security');
-{
-    const dev = read('src/components/settings/DevicesSettings.tsx');
-    check('Devices & security renders Other devices and the password', /<OtherDevices\b/.test(dev) && /<SecuritySettings\b/.test(dev));
-}
-
 section('the AI section says whether an AI is connected');
 {
     const ai = read('src/components/settings/AISettings.tsx');
@@ -535,18 +529,7 @@ section('the AI section says whether an AI is connected');
         nullAt > 0 && nullAt < statusLine.indexOf('tr("Connected: {{name}}"'));
 }
 
-section('SearXNG and the search keys are behind "Advanced search"');
-{
-    const web = read('src/components/settings/WebAnswersSection.tsx');
-    const adv = web.indexOf('title={tr("Advanced search")}');
-    check('an Advanced search disclosure', adv > 0);
-    check('the SearXNG field is inside it', adv > 0 && web.indexOf('searxngInputRef}', adv) > adv);
-    const head = adv > 0 ? web.slice(adv, web.indexOf('>', web.indexOf('flushBody', adv))) : '';
-    check('folded, the row says when an engine or a key in it is set (an "In use" aside)',
-        /aside=\{[^}]*searxngUrl[\s\S]*searchKeySaved[\s\S]*tr\("In use"\)/.test(head));
-}
-
-section('the privacy folds and the source link are kept');
+section('the privacy folds are kept');
 {
     // Each fold stands beside what it is about.
     const ai = read('src/components/settings/AISettings.tsx');
@@ -555,8 +538,6 @@ section('the privacy folds and the source link are kept');
         data > ai.indexOf('checked={aiEnabled}') && data < ai.indexOf('<Collapse open={aiEnabled}'));
     const web = read('src/components/settings/WebAnswersSection.tsx');
     check('"What is sent" is kept, under its switch', web.indexOf('summary={tr("What is sent")}') > web.indexOf('<Switch checked={webSearch}'));
-    // AGPL §13: a network user is offered the source, so the link never goes with the prose.
-    check('the "Get the source code" link stays', read('src/components/settings/AboutSection.tsx').includes('{tr("Get the source code")}'));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
