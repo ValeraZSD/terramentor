@@ -201,6 +201,10 @@ check('down, not connected or without a model: one sentence, nothing to connect,
 check('…switched off is still the learner\'s switch, and a pause its own sentence', shown({ ...s, enabled: false }).dot === 'offline' && JSON.stringify(shown(paused)) === JSON.stringify(held));
 check('no failure sends the learner to Settings or to pay, as each does elsewhere', JSON.stringify(elsewhere) === '["settings","credit","settings","settings"]' && broken.every((f) => S.failureFix(f) === 'again' && !S.addCreditUrl(f)) && S.failureFix({ message: 'x', noModel: true }) === 'again' && S.failureFix({ message: 'maximum context length is 8192 tokens', httpStatus: 400 }) === 'wait', JSON.stringify([elsewhere, broken.map(S.failureFix)]));
 check('a problem report leaves out the unused defaults', !('AI provider' in S.diagnostics({ version: null, aiProvider: 'ollama', aiModel: 'm' })));
+const src = (f) => readFileSync(join(repoRoot, 'src/components', f), 'utf8');
+check('no way to the AI settings is drawn there: the link, its button, the word list and its toast, the photo line',
+    (src('AiSettingsLink.tsx').match(/if \(modelSetHere\(\)\) return/g) ?? []).length === 2 && /connect = !status\.modelReady && !modelSetHere\(\)/.test(src('deck/WordListWaiting.tsx'))
+    && /noModel && !modelSetHere\(\) \? \{ label/.test(src('WordListModal.tsx')) && /!modelSetHere\(\) && <AiSettingsLink>/.test(src('feed/PracticeCard.tsx')));
 S.setRefusedSettings(undefined);
 
 console.log('\n--- every connection removed ---');

@@ -13,6 +13,7 @@ import { languageName, useLanguages } from './ProjectFormFields';
 import { api } from '../api';
 import { useStore } from '../store';
 import { useAppNavigate } from '../hooks/useAppNavigate';
+import { modelSetHere } from '../refusedSettings';
 import { isAIUsable } from '../utils/aiStatus';
 import { failureText } from '../utils/failureText';
 import { holdReload } from '../utils/freshness';
@@ -199,7 +200,7 @@ export default function WordListModal() {
             // Every card may still be on its way (a list of words alone): the
             // title then says the deck exists, the line under it what follows.
             addToast('success', made.cards ? t("Deck made with {{count}} cards", { count: made.cards }) : t("Deck made"),
-                after.join(' ') || undefined, noModel ? { label: t("Set up AI"), run: openAiSettings } : undefined);
+                after.join(' ') || undefined, noModel && !modelSetHere() ? { label: t("Set up AI"), run: openAiSettings } : undefined);
         } catch (err) {
             setBusy(false);
             setError(failureText(err, t("The deck could not be made. Your list is still here; try again.")));
