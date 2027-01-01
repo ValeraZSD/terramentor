@@ -134,8 +134,15 @@ export default function OtherDevices({ active }: { active: boolean }) {
     const turnOnServe = async () => {
         setBusy(true);
         setRefused(null);
-        try { const o = await api.serveOnTailnet(authEnabled ? password : undefined); setOffer(o); if (o.url) { setPassword(''); load().catch(() => { }); } }
-        catch (e: any) { setRefused(failureText(e, t("Could not change the setting."))); }
+        const at = closes.current;
+        try {
+            const o = await api.serveOnTailnet(authEnabled ? password : undefined);
+            if (o.url) load().catch(() => { });
+            if (at !== closes.current) return;
+            setOffer(o);
+            if (o.url) setPassword('');
+        }
+        catch (e: any) { if (at === closes.current) setRefused(failureText(e, t("Could not change the setting."))); }
         finally { setBusy(false); }
     };
 

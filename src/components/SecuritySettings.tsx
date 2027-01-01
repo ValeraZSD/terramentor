@@ -148,6 +148,7 @@ function PasswordSecurity() {
         try {
             await api.disableAuth(disablePass);
             await loadAuth();
+            // This form's row is gone with the password; "Password" is the one that stays.
             close('password');
             flash('password', 'ok', t("Password removed. The app is now open on this machine."));
         } catch (e: any) { flash('disable', 'err', failureText(e, t("Your password wasn't removed. Try again."))); }
