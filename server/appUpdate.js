@@ -435,6 +435,8 @@ export async function stageUpdate({
     // clock. Neither is reachable from a request.
     releaseKeys = null, now = Date.now(),
 }) {
+    // The record of checked files has one writer at a time.
+    stopGettingReady();
     const core = await loadCore();
     if (!latest || compareVersions(latest.version, current) <= 0) throw new UpdateError('origin', 'There is no newer version to download.');
     const prefix = downloadPrefix();
@@ -842,7 +844,6 @@ async function stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl
  */
 export function startDownload({ latest, appRoot = APP_ROOT, current, fetchImpl, log = console, releaseKeys, now } = {}) {
     if (job?.phase === 'downloading') return false;
-    stopGettingReady();
     const startedAt = Date.now();
     const controller = new AbortController();
     job = { version: latest?.version || null, channel: offeredChannel(latest), phase: 'downloading', received: 0, total: 0, progress: null, mode: null, error: null, controller };
