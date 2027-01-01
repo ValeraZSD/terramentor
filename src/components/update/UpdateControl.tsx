@@ -77,7 +77,10 @@ export default function UpdateControl({ noButton = false, iconOnly = false, word
     // reader. So a status region stays mounted in every state and says it.
     const announce = (
         <span role="status" className="sr-only">
-            {updated ? t("Terramentor has been updated to {{version}}.", { version: status?.install?.result?.to || '' }) : ''}
+            {updated ? t("Terramentor has been updated to {{version}}.", { version: status?.install?.result?.to || '' })
+                // The end of a download, which a button's new words alone do not say.
+                : status?.controls === false ? ''
+                    : view.kind === 'ready' ? t("The update is ready") : view.kind === 'failed' ? t("The update did not download") : ''}
         </span>
     );
     // A device in without the password may press nothing about updates

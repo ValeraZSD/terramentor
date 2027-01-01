@@ -77,7 +77,7 @@ export function openCheckedFiles(file) {
             try {
                 writeFileSync(part, JSON.stringify({ schema: SCHEMA, files: Object.fromEntries(files) }));
                 renameSync(part, file);
-            } catch { rmSync(part, { force: true }); }
+            } catch { try { rmSync(part, { force: true }); } catch { /* not a file of ours */ } }
         },
     };
 }

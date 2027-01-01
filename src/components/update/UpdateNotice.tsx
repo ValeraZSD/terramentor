@@ -41,12 +41,14 @@ export default function UpdateNotice() {
                 : view.kind === 'available' ? (view.canInstall ? t("Try again") : t("How to update")) : null;
         return (
             <Strip onClose={status.controls === false ? undefined : dismissResult} closeLabel={t("Dismiss")}>
-                <Info className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 max-sm:self-start" aria-hidden="true" />
-                <div className="min-w-0 flex-1 basis-56">
+                <div className="flex min-w-0 flex-1 basis-64 items-start gap-2 sm:gap-3">
+                  <Info className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
                     <p>{failedUpdateText(t, result, status)}</p>
                     {/* What the failed version said about itself when it said
                         anything, else the updater's reason; the log named once. */}
                     {details && <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 break-words">{result.said || result.reason} {t("The full record is updater.log in the logs folder beside your library.")}</p>}
+                  </div>
                 </div>
                 <div className="flex gap-2 shrink-0 ms-auto">
                     <Button size="sm" variant="quiet" onClick={() => setDetails(d => !d)} aria-expanded={details}>{details ? t("Hide details") : t("Details")}</Button>

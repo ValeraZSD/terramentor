@@ -233,7 +233,7 @@ function SidebarRow({ item, projectColor, shape, isActive, projectedDepth, isDro
 
                     {showOverdue && isRoot && (
                         // The mark a topic's row has for it, with its word: a bare red dot named nothing.
-                        <AlertTriangle className="w-4 h-4 shrink-0 ms-1 text-red-500" role="img" aria-label={t("Overdue")} />
+                        <span className="shrink-0 ms-1" title={t("Overdue")}><AlertTriangle className="w-4 h-4 text-red-500" role="img" aria-label={t("Overdue")} /></span>
                     )}
                 </button>
                 {/* What a row with rows under it has done, at the row's end, the

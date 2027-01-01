@@ -635,15 +635,28 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     check('a file changed since is read again, found out and downloaded', third.hashed === 1 && readFileSync(join(nextDir, 'node_modules', 'pkg9', 'index.js')).equals(good), `${third.hashed}`);
     rmSync(victim);                      // a link to it may stand in the staging area
     writeFileSync(victim, good);
+    const ahead60 = Date.now() / 1000 + 60;   // still "a moment ago" on the slowest machine
+    utimesSync(victim, ahead60, ahead60);
     const fresh = [(await again()).hashed, (await again()).hashed];
     check('a file written a moment ago is never taken on its time alone', fresh.join() === '1,1', fresh.join());
     // Counted from the look at it, not from the end of a long read.
     const { openCheckedFiles } = await import('../server/checkedFiles.js');
     const slow = openCheckedFiles(record), at = statSync(victim, { bigint: true }), then = Number(at.mtimeMs);
     const knows = [1_000, 3_000].map((after) => { slow.add(at, 'x', then + after); return slow.has(at, 'x'); });
-    check('…however long the reading of it took', Date.now() > then && knows.join() === 'false,true', knows.join());
+    check('…however long the reading of it took', knows.join() === 'false,true', knows.join());
     utimesSync(victim, old, old);
     await again();
+    // Nothing calls back once a failure has been handed over, and a record that
+    // cannot be written costs the record, not the update.
+    let calls = 0;
+    const staged = core.parseFileList(readFileSync(join(srcB, 'files.json'), 'utf8'));
+    const told = await throwsWith(() => core.verifyTree(nextDir, staged, { onHashed: () => { calls++; throw new Error('unreadable'); } }), /unreadable/);
+    const then8 = calls;
+    await new Promise((r) => setTimeout(r, 200));
+    check('a check that fails ends whole before it says so', told === true && calls === then8 && calls <= 8, `${told}, ${then8} then ${calls}`);
+    mkdirSync(`${record}.part`);
+    check('…and a record that cannot be written is let go', (await again()).hashed === 0);
+    rmSync(`${record}.part`, { recursive: true });
     writeFileSync(record, '{ not json');
     check('a record that cannot be read costs a reading, not the update', (await again()).hashed >= SHARED.length);
 
@@ -899,6 +912,18 @@ const probeRefusing = (url, init) => (init?.headers?.Range === 'bytes=0-0'
 const resumed = await stage({ latest: B.latest, fetchImpl: probeRefusing });
 const resumeReq = served.requests.find((r) => r.range && r.range !== 'bytes=0-0');
 check('cut midway: the retry resumes where it stopped', resumed.mode === 'full' && resumeReq?.range === `bytes=${kept}-`, JSON.stringify(resumeReq));
+
+// Ranges refused halfway: the bar goes on from where it stood.
+{
+    rmSync(join(appA, '.update'), { recursive: true, force: true });
+    const seen = [];
+    let reads = 0;
+    const thenRefusing = (url, init) => (init?.headers?.Range && seen.some((p) => p.progress > 0) && ++reads
+        ? Promise.resolve(new Response('', { status: 416 })) : fetch(url, init));
+    const half = await stage({ latest: B.latest, chunkBytes: 1024, fetchImpl: thenRefusing, onProgress: (p) => seen.push(p) });
+    const at = seen.findIndex((p) => p.mode === 'full'), stood = seen[at - 1]?.progress;
+    check('ranges refused halfway: the whole zip carries the bar on, never back', half.mode === 'full' && reads > 0 && stood > 0 && seen.slice(at).every((p, i) => p.progress >= (seen[at + i - 1]?.progress ?? 0)) && seen.at(-1).progress > 0.999, JSON.stringify([half.mode, reads, stood, seen[at], seen.at(-1)]));
+}
 
 // Large reads go in pieces, each its own request (a changed runtime is ~80 MB
 // in one entry, and one request for it could not finish on a slow line).

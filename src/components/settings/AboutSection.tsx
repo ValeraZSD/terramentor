@@ -155,6 +155,7 @@ export default function AboutSection() {
                                     check while there is none. A press on the update
                                     asks GitHub for the newest version by itself;
                                     a copy updated by hand has no such press. */}
+                                {view.kind === 'failed' && <Button onClick={() => setUpdateOpen(true)}>{tr("Details")}</Button>}
                                 <UpdateButton onOpen={() => setUpdateOpen(true)} />
                                 {(view.kind === 'none' || byHand) && <Button
                                     onClick={async () => {

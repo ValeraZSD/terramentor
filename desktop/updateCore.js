@@ -521,13 +521,18 @@ export async function verifyTree(dir, list, { allow = ['files.json'], linkedFrom
         return null;
     };
     const files = list.files.filter((f) => !allow.includes(f.path));
-    let next = 0, problem = null;
+    let next = 0, problem = null, broken = null;
     await Promise.all(Array.from({ length: VERIFY_LANES }, async () => {
-        while (!problem && next < files.length) {
-            const found = await problemWith(files[next++]);
-            if (found) problem ??= found; else onChecked();
+        while (!problem && !broken && next < files.length) {
+            // A read that fails ends every lane before this rejects: nothing
+            // is still reading, or calling back, once the caller has the error.
+            try {
+                const found = await problemWith(files[next++]);
+                if (found) problem ??= found; else onChecked();
+            } catch (error) { broken ??= { error }; }
         }
     }));
+    if (broken) throw broken.error;
     if (problem) return problem;
     const walk = (rel) => {
         for (const d of readdirSync(join(dir, ...rel.split('/').filter(Boolean)), { withFileTypes: true })) {

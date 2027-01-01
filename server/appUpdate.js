@@ -496,13 +496,15 @@ export async function stageUpdate({
     }
 
     const checked = openCheckedFiles(join(upd, CHECKED_FILE));
-    let staged;
+    let staged, reached = 0;
     try {
         try {
-            staged = await stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, signal, onProgress, freeBytes, version: latest.version, chunkBytes, checked });
+            staged = await stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, signal, onProgress: (p) => { reached = p.progress ?? reached; onProgress(p); }, freeBytes, version: latest.version, chunkBytes, checked });
         } catch (e) {
             if (!(e instanceof UpdateError) || e.kind !== 'no-range') throw e;
-            staged = await stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl, signal, onProgress, freeBytes, version: latest.version, idleMs });
+            // The bar goes on from where it stood: the whole package is what is left of it.
+            const from = reached, goOn = (p) => onProgress({ ...p, progress: from + (1 - from) * p.progress });
+            staged = await stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl, signal, onProgress: goOn, freeBytes, version: latest.version, idleMs });
         }
         // What was written is read back from the disk, and known from then on.
         const files = staged.list.files.length;
@@ -905,6 +907,8 @@ export async function getReadyToUpdate({ appRoot = APP_ROOT, deployment, rest = 
     const save = () => { if (read && !controller.signal.aborted) checked.save(); };
     const mine = gettingReady = { stop() { save(); controller.abort(); } };
     try {
+        // Nothing has made it yet in a macOS bundle, and a record that cannot be kept is not worth the reading.
+        mkdirSync(updateDir(appRoot), { recursive: true });
         const core = await loadCore();
         const { files } = core.parseFileList(readFileSync(join(appRoot, 'files.json'), 'utf8'));
         let since = Date.now(), saved = Date.now();

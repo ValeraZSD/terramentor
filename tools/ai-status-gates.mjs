@@ -201,10 +201,22 @@ check('down, not connected or without a model: one sentence, nothing to connect,
 check('…switched off is still the learner\'s switch, and a pause its own sentence', shown({ ...s, enabled: false }).dot === 'offline' && JSON.stringify(shown(paused)) === JSON.stringify(held));
 check('no failure sends the learner to Settings or to pay, as each does elsewhere', JSON.stringify(elsewhere) === '["settings","credit","settings","settings"]' && broken.every((f) => S.failureFix(f) === 'again' && !S.addCreditUrl(f)) && S.failureFix({ message: 'x', noModel: true }) === 'again' && S.failureFix({ message: 'maximum context length is 8192 tokens', httpStatus: 400 }) === 'wait', JSON.stringify([elsewhere, broken.map(S.failureFix)]));
 check('a problem report leaves out the unused defaults', !('AI provider' in S.diagnostics({ version: null, aiProvider: 'ollama', aiModel: 'm' })));
-const src = (f) => readFileSync(join(repoRoot, 'src/components', f), 'utf8');
-check('no way to the AI settings is drawn there: the link, its button, the word list and its toast, the photo line',
-    (src('AiSettingsLink.tsx').match(/if \(modelSetHere\(\)\) return/g) ?? []).length === 2 && /connect = !status\.modelReady && !modelSetHere\(\)/.test(src('deck/WordListWaiting.tsx'))
-    && /noModel && !modelSetHere\(\) \? \{ label/.test(src('WordListModal.tsx')) && /!modelSetHere\(\) && <AiSettingsLink>/.test(src('feed/PracticeCard.tsx')));
+// Drawn for real: what leads to the AI settings elsewhere leads nowhere here.
+const ways = join(scratch, 'ways.cjs');
+const fake = { 'i18n$': 'export const k = (s) => s, currentLocale = () => "en"; export default { t: (s) => s, language: "en" };', 'react-i18next$': 'export const useTranslation = () => ({ t: (s) => s });', 'hooks/useAppNavigate$': 'export const useAppNavigate = () => () => {};', '/api$': 'export const api = {};', '/store$': 'export const useStore = () => () => {};' };
+await esbuild.build({
+    stdin: { contents: `import { createElement as h } from 'react'; import { renderToStaticMarkup as draw } from 'react-dom/server';
+        import Link, { AiSettingsButton } from './src/components/AiSettingsLink'; import Waiting from './src/components/deck/WordListWaiting'; export { setRefusedSettings } from './src/refusedSettings';
+        export const shown = () => [draw(h(Link, null, 'Set it')), draw(h(AiSettingsButton, { onLeave() {} }, 'Set it')), draw(h(Waiting, { projectId: 1, place: 'alone', onStarted() {}, status: { words: 2, sentences: 0, chosen: true, modelReady: false, running: false } }))];`, resolveDir: repoRoot, loader: 'tsx' },
+    bundle: true, format: 'cjs', platform: 'node', jsx: 'automatic', outfile: ways, logLevel: 'silent',
+    plugins: [{ name: 'fakes', setup(build) { for (const [end, contents] of Object.entries(fake)) { build.onResolve({ filter: new RegExp(end) }, () => ({ path: end, namespace: 'fake' })); } build.onLoad({ filter: /.*/, namespace: 'fake' }, ({ path }) => ({ contents: fake[path] })); } }],
+});
+const W = createRequire(import.meta.url)(ways);
+const open = W.shown();
+W.setRefusedSettings(['ai_provider']);
+const shut = W.shown();
+check('a link, a button and a waiting word list lead to the AI settings elsewhere, and not here', open.every((h) => /<button/.test(h)) && open[2].includes('Set up AI')
+    && shut[0] === 'Set it' && shut[1] === '' && !shut[2].includes('Set up AI') && /<button[^>]*disabled=""/.test(shut[2]), JSON.stringify([open, shut]));
 S.setRefusedSettings(undefined);
 
 console.log('\n--- every connection removed ---');
