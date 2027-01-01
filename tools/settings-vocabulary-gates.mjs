@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
- * settings-vocabulary-gates.mjs — a switch never says ON over a save that failed.
+ * settings-vocabulary-gates.mjs — a switch never says ON over a save that failed,
+ * and a choice in Settings is a list of rows, not a set of framed cards.
  *
  * What a setting LOOKS like (nothing shouts, one disclosure shape, a named
  * disclosure, its own width, a switch and not a tick) is reported, and fails
  * nothing, by `node tools/style-lint.mjs` (`--only caps`, `stump` or `setting`).
  *
- * The rule is re-run against the shapes it was written for (PRE_FIX at the
+ * Each rule is re-run against the shapes it was written for (PRE_FIX at the
  * bottom): one that no longer fires on the code that caused it is a comment.
  *
  *   node tools/settings-vocabulary-gates.mjs
@@ -106,16 +107,49 @@ function switchRevertsOnFailure(raw, file) {
     }
 }
 
+// "How topics get proven" was three framed cards inside a card: three narrow
+// columns of text on a computer, and the only setting of that shape. A choice
+// that needs a sentence each is `ChoiceRows`, whose rows own the radio.
+const SETTINGS_FILES = globSync(['src/components/settings/**/*.tsx', 'src/components/{Settings,SecuritySettings,OtherDevices,SearchProvidersPanel}.tsx'], { cwd: ROOT }).map((f) => f.replace(/\\/g, '/')).sort();
+function choicesAreRows(raw, file) {
+    const src = blindComments(raw);
+    for (const el of src.matchAll(/<Radio\b|<input\b[^>]*\btype=["'{\s]*radio\b/g)) {
+        fail('choice', file, lineOf(src, el.index), 'a settings page draws its own radio choices', 'use `ChoiceRows` (src/components/ui/List.tsx)');
+    }
+}
+
+for (const file of SETTINGS_FILES) {
+    checked++;
+    choicesAreRows(readFileSync(path.join(ROOT, file), 'utf8'), file);
+}
+// A glob that stopped matching would pass a rule on nothing.
+if (SETTINGS_FILES.length < 20 || !SETTINGS_FILES.includes('src/components/OtherDevices.tsx')) fail('choice', 'src', 1, `only ${SETTINGS_FILES.length} settings files found`, 'fix the glob');
+let switches = 0;
+
 for (const file of globSync('src/**/*.tsx', { cwd: ROOT }).map((f) => f.replace(/\\/g, '/')).sort()) {
     const src = readFileSync(path.join(ROOT, file), 'utf8');
     if (!/<Switch\b/.test(src)) continue;
     checked++;
+    switches++;
     switchRevertsOnFailure(src, file);
 }
-// A glob that stopped matching would pass this rule on nothing.
-if (checked < 5) fail('revert', 'src', 1, `only ${checked} files with a <Switch> found`, 'fix the glob');
+if (switches < 5) fail('revert', 'src', 1, `only ${switches} files with a <Switch> found`, 'fix the glob');
 
 const PRE_FIX = [
+    {
+        why: 'the three framed cards of "How topics get proven"',
+        rule: choicesAreRows,
+        file: 'src/components/settings/ProvingModeCards.tsx',
+        src: `<label className={\`flex items-start gap-3 p-3 rounded-lg border \${on ? 'border-accent bg-accent/10' : 'border-line'}\`}>
+    <Radio name="gate_mode" value={String(opt.value)} checked={on} onChange={() => onChange(opt.value)} />
+</label>`,
+    },
+    {
+        why: 'a radio of the browser\'s own',
+        rule: choicesAreRows,
+        file: 'src/components/SecuritySettings.tsx',
+        src: `<input name="x" type="radio" checked={on} onChange={pick} />`,
+    },
     {
         why: 'a failed save that clears some OTHER state and leaves the switch moved (shape)',
         file: 'src/components/settings/FeedSettingsPanel.tsx',
@@ -174,7 +208,7 @@ const PRE_FIX = [
 
 const blind = PRE_FIX.filter((c) => {
     const before = findings.length;
-    switchRevertsOnFailure(c.src, c.file);
+    (c.rule ?? switchRevertsOnFailure)(c.src, c.file);
     return !findings.splice(before).length;
 });
 

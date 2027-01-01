@@ -3,12 +3,13 @@ import { useStore, MIN_UI_SCALE, MAX_UI_SCALE, DEFAULT_UI_SCALE, UI_SCALE_STEP }
 import { RotateCcw } from 'lucide-react';
 import { IconButton } from '../ui/Button';
 import { Select } from '../ui/Field';
+import { cx } from '../ui/vocabulary';
 import Stepper from '../ui/Stepper';
 import Slider from '../ui/Slider';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import { Explain } from '../ui/Disclosure';
 import { MainPage } from './SubPage';
-import { ThemeCards, LanguageRow } from './AppearanceControls';
+import { MENU_FLOOR, ThemeCards, LanguageRow } from './AppearanceControls';
 import { ColourChooser } from './ColourFields';
 import { PageBackground } from './PageBackground';
 import { NUMBER_STYLES, AUTO as NUMBER_AUTO, formatNumber } from '../../utils/numberFormat';
@@ -160,7 +161,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                                 fit
                                 value={numberFormat}
                                 onChange={v => void setNumberFormat(v)}
-                                className="tabular-nums"
+                                className={cx('tabular-nums', MENU_FLOOR)}
                             >
                                 <option value={NUMBER_AUTO}>{tr("Same as the language")} ({formatNumber(1234.5, NUMBER_AUTO)})</option>
                                 {NUMBER_STYLES.map(style => (

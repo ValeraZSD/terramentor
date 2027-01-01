@@ -185,6 +185,17 @@ async function mounted(label, render, body) {
     }
 }
 
+// --- helpers for the cases below -------------------------------------------
+const setInput = async (input, value) => {
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+};
+const buttonNamed = (el, re) => [...el.querySelectorAll('button')].find((b) => re.test(b.textContent.trim()));
+const press = async (node) => { await act(async () => { node.click(); }); await flush(); };
+const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+
 // ---------------------------------------------------------------------------
 section('a row whose control gives way to what it opened forgets that it was stacked');
 await mounted('SettingRow', () => h(SettingRow, { label: 'Connect a phone', control: h('button', null, 'Show code') }), async (el, rerender) => {
@@ -412,6 +423,26 @@ section('the device list offers Remove only where the server would take it');
         await flush();
         check('control: the list shows', el.textContent.includes('Tablet'));
         check('…with Remove on every row it says nothing about removing', !el.textContent.includes(HOW_TO_REMOVE));
+    });
+    // With a password set the code costs it again: asked when the button is pressed, never at rest.
+    const asked = [];
+    globalThis.__api = { getDevices: async () => all, pairDevice: async (p) => { asked.push(p); throw new Error('Current password is incorrect'); } };
+    await mounted('OtherDevices, Show code with a password set', () => h(OtherDevices, { active: true }), async (el) => {
+        await flush();
+        check('at rest no field asks for the password', el.querySelectorAll('input').length === 0);
+        await press(buttonNamed(el, /^Show code$/));
+        const field = el.querySelector('form input');
+        check('Show code opens one field in the row, with the focus in it', !!field && el.querySelectorAll('input').length === 1 && doc.activeElement === field);
+        if (!field) return;
+        await setInput(field, 'not-the-password');
+        await act(async () => { field.form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+        await flush();
+        check('a refused password is said in the row, the form still open', asked.join() === 'not-the-password' && /incorrect/.test(el.querySelector('[role="status"]')?.textContent ?? '') && !!el.querySelector('form'));
+        await act(async () => { field.blur(); });
+        await press(buttonNamed(el, /^Cancel$/));
+        check('Cancel gives the focus back to Show code', !el.querySelector('form') && doc.activeElement === buttonNamed(el, /^Show code$/), doc.activeElement?.outerHTML.slice(0, 80));
+        await press(buttonNamed(el, /^Show code$/));
+        check('…and keeps nothing that was typed', el.querySelector('input')?.value === '');
     });
     // Removed, this device is signed out: that also takes the courses kept on it away (src/store.ts logout).
     const did = [];
@@ -744,6 +775,10 @@ section('a mastery number that was clamped or left empty goes back into its fiel
     };
     await mounted('LearningSettings', () => h(LearningSettings, { active: true, snapshot: { ok: true, values: {} } }), async (el, rerender) => {
         await flush();
+        const said = (radio, by) => doc.getElementById(radio.getAttribute(by) ?? '')?.textContent ?? '';
+        const ways = [...el.querySelectorAll('input[type="radio"]')];
+        check('each way to prove a topic is named by its name, its line the description', ways.length === 3 && ways.every((r) => said(r, 'aria-labelledby') && said(r, 'aria-describedby') && !said(r, 'aria-labelledby').includes(said(r, 'aria-describedby'))),
+            ways.map((r) => `${said(r, 'aria-labelledby')} | ${said(r, 'aria-describedby')}`).join(' / '));
         const byLabel = (re) => [...el.querySelectorAll('label')].find((l) => re.test(l.textContent))?.control;
         const threshold = byLabel(/Mastery estimate to pass/);
         const pass = byLabel(/Mastery check score to pass/);
@@ -811,16 +846,6 @@ section('a mastery number that was clamped or left empty goes back into its fiel
     });
 }
 
-// --- helpers for the cases below -------------------------------------------
-const setInput = async (input, value) => {
-    await act(async () => {
-        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
-        input.dispatchEvent(new window.Event('input', { bubbles: true }));
-    });
-};
-const buttonNamed = (el, re) => [...el.querySelectorAll('button')].find((b) => re.test(b.textContent.trim()));
-const press = async (node) => { await act(async () => { node.click(); }); await flush(); };
-const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 
 // ---------------------------------------------------------------------------
 section('Model jobs: a refused save puts the control back and says so');
@@ -902,11 +927,12 @@ section('Model jobs: a refused save puts the control back and says so');
 }
 
 // ---------------------------------------------------------------------------
-section('Security: only the pressed button spins, and an error is not cleared by an older success');
+section('Security: closed until asked, only the pressed button spins, and an error is not cleared by an older success');
 {
-    const signOut = deferred();
+    const signOut = deferred(), disable = deferred();
     globalThis.__api = {
         getApiKey: async () => ({ apiKey: null }),
+        disableAuth: () => disable.promise,
         signOutEverywhere: () => signOut.promise,
     };
     globalThis.__setState({ authSite: false, authEnabled: true, loadAuth: async () => { }, addToast() { } });
@@ -928,27 +954,62 @@ section('Security: only the pressed button spins, and an error is not cleared by
     try {
         await mounted('SecuritySettings', () => h(SecuritySettings), async (el) => {
             await flush();
+            // A password is asked for when its job is chosen, so the rare jobs are
+            // rows with a button and no field or filled button stands at rest.
+            check('no password field is open at rest', el.querySelectorAll('input').length === 0, `${el.querySelectorAll('input').length} open`);
+            check('…and no button is the main one', !el.querySelector('.bg-accent'));
+            const changeBtn = buttonNamed(el, /^Change password$/);
+            const openSignOut = buttonNamed(el, /^Sign out$/);
+            const openRemove = () => buttonNamed(el, /^Remove$/);
+            const removeBtn = openRemove();
+            if (!changeBtn || !openSignOut || !removeBtn) { check('the three password rows are found', false); return; }
+            await press(openSignOut);
             const signOutBtn = buttonNamed(el, /^Sign out everywhere$/);
-            const updateBtn = buttonNamed(el, /^Update password$/);
-            const removeBtn = buttonNamed(el, /^Remove password$/);
-            if (!signOutBtn || !updateBtn || !removeBtn) { check('the three password buttons are found', false); return; }
-            await setInput(signOutBtn.parentElement.querySelector('input'), 'a-long-password');
-            await setInput(removeBtn.parentElement.querySelector('input'), 'a-long-password');
+            if (!signOutBtn) { check('the sign-out form opens in its row', false); return; }
+            check('opening a row leaves one form open', el.querySelectorAll('form').length === 1 && el.querySelectorAll('input').length === 1);
+            await setInput(signOutBtn.closest('form').querySelector('input'), 'a-long-password');
             await press(signOutBtn);
             check('control: the pressed button reports busy', signOutBtn.getAttribute('aria-busy') === 'true');
-            check('"Update password" does not spin while signing out', updateBtn.getAttribute('aria-busy') !== 'true');
-            check('"Remove password" does not spin while signing out', removeBtn.getAttribute('aria-busy') !== 'true');
-            check('…but both wait until it answers', updateBtn.disabled && removeBtn.disabled);
+            check('"Change password" does not spin while signing out', changeBtn.getAttribute('aria-busy') !== 'true');
+            check('"Remove" does not spin while signing out', removeBtn.getAttribute('aria-busy') !== 'true');
+            check('…but both wait until it answers', changeBtn.disabled && removeBtn.disabled);
 
+            // Gone on to something else while it is pending: the answer does not pull the focus back.
+            const elsewhere = doc.body.appendChild(doc.createElement('input'));
+            elsewhere.focus();
             await act(async () => { signOut.resolve({}); });
             await flush();
-            const status = () => el.querySelector('[role="status"]')?.textContent ?? '';
+            check('an answer that comes late leaves the focus where the reader has gone', doc.activeElement === elsewhere, doc.activeElement?.outerHTML.slice(0, 80));
+            elsewhere.remove();
+            const status = () => [...el.querySelectorAll('[role="status"]')].map((s) => s.textContent).join('');
             check('control: the success line is shown', /signed out/i.test(status()), status());
-            // An error within the 4 s: "Update password" with a too-short password.
-            await press(updateBtn);
+            check('…in the row it was made in, whose form has closed', /signed out/i.test(el.querySelector('[data-security-row="signout"] [role="status"]')?.textContent ?? '') && !el.querySelector('form'));
+            // An error within the 4 s: a new password that is too short.
+            await press(buttonNamed(el, /^Change password$/));
+            await press(buttonNamed(el, /^Update password$/));
             check('control: the error is shown', /at least 10 characters/.test(status()), status());
             await act(async () => { for (const fn of [...held.values()]) fn(); held.clear(); });
             check('the earlier success\'s timer does not clear the newer error', /at least 10 characters/.test(status()), status() || 'nothing shown');
+
+            const inputs = () => [...el.querySelectorAll('input')];
+            check('an open form has the focus in its first field', doc.activeElement === inputs()[0]);
+            await setInput(inputs()[0], 'typed-before');
+            await press(openRemove());
+            check('another row\'s form takes the place of the open one, empty and with the focus', el.querySelectorAll('form').length === 1 && inputs().length === 1 && inputs()[0].value === '' && doc.activeElement === inputs()[0]);
+            // A browser takes the focus from a button that is disabled while it works; jsdom does not.
+            await setInput(inputs()[0], 'not-the-password');
+            await press(buttonNamed(el, /^Remove password$/));
+            await act(async () => { doc.activeElement.blur(); disable.reject(new Error('Current password is incorrect')); });
+            await flush();
+            check('a refused password is said in its row, and the focus is back in the form', /incorrect/.test(el.querySelector('[data-security-row="disable"] [role="status"]')?.textContent ?? '') && doc.activeElement === inputs()[0]);
+            await act(async () => { inputs()[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+            await flush();
+            check('Escape closes the form, the focus on the button that opened it', !el.querySelector('form') && doc.activeElement === openRemove(), doc.activeElement?.outerHTML.slice(0, 80));
+            check('that Remove has a name of its own, beside each device\'s Remove', openRemove().getAttribute('aria-label') === 'Remove password');
+            await press(openRemove());
+            await act(async () => { globalThis.__setState({ authEnabled: false }); });
+            await act(async () => { globalThis.__setState({ authEnabled: true }); });
+            check('a password removed elsewhere closes the open form', !el.querySelector('form'));
         });
     } finally {
         globalThis.setTimeout = realSet;

@@ -26,6 +26,8 @@ export interface RadioProps {
     autoFocus?: boolean;
     /** Needed when the circle has no adjacent <label> text of its own. */
     'aria-label'?: string;
+    /** Names it by one part of its <label>, when the rest is its description. */
+    'aria-labelledby'?: string;
     'aria-describedby'?: string;
     /** Extra classes on the WRAPPER — alignment (`mt-0.5`) belongs to the caller. */
     className?: string;
@@ -33,7 +35,7 @@ export interface RadioProps {
 
 export default function Radio({
     checked, onChange, name, value, disabled = false, id, autoFocus, className = '',
-    'aria-label': ariaLabel, 'aria-describedby': ariaDescribedBy,
+    'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy, 'aria-describedby': ariaDescribedBy,
 }: RadioProps) {
     return (
         <span className={`relative inline-grid shrink-0 place-items-center ${className}`}>
@@ -46,6 +48,7 @@ export default function Radio({
                 disabled={disabled}
                 autoFocus={autoFocus}
                 aria-label={ariaLabel}
+                aria-labelledby={ariaLabelledBy}
                 aria-describedby={ariaDescribedBy}
                 onChange={() => onChange()}
                 className="peer sr-only"

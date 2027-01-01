@@ -137,6 +137,10 @@ export function ThemeCards() {
     );
 }
 
+/** The language and number menus stand one over the other in a card: at their own
+ *  widths their left edges missed each other by a few pixels. */
+export const MENU_FLOOR = 'min-w-[min(17rem,75vw)]';
+
 /** The interface-language select alone; the row supplies the label it points at. */
 export function LanguageRow({ id = 'ui-language' }: { id?: string }) {
     const { t: tr, i18n } = useTranslation();
@@ -147,6 +151,7 @@ export function LanguageRow({ id = 'ui-language' }: { id?: string }) {
         <Select
             id={id}
             fit
+            className={MENU_FLOOR}
             value={uiLanguage}
             onChange={v => void setUiLanguage(v)}
         >

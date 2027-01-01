@@ -113,12 +113,15 @@ const BODY_RULE = 'border-t border-control';
  * Not a tinted panel: that was a grey surface inside whatever card it opened
  * in, three deep around a settings form, and a text box inside it sat on a
  * third surface. The outline is `OPEN_EDGE`, the same edge an opened card
- * section draws. The body is indented to the summary's text (the 16px
- * chevron plus its 6px gap, in rem so the interface scale moves both). Text
+ * section draws. The arrow is drawn 5px inside its 16px box closed and 3px
+ * open, so the box is moved 4px to the start: the arrow, not its empty strip,
+ * then stands on the edge the text above it starts at. The body is indented to
+ * the summary's text (16px less those 4, plus the 6px gap, in rem so the
+ * interface scale moves both). Text
  * stays `text-secondary`, above 4.5:1 on every surface it opens on.
  */
 const EXPLAIN_BOX = cx('group rounded-xl open:px-3 open:pt-1 open:pb-3', OPEN_EDGE);
-const EXPLAIN_BODY = 'details-reveal mt-1 ps-[1.375rem] text-help text-secondary';
+const EXPLAIN_BODY = 'details-reveal mt-1 ps-[1.125rem] text-help text-secondary';
 
 /**
  * Prose behind a name.
@@ -166,7 +169,7 @@ export function Explain({ id, summary, children, className = '', onToggle, defau
                     SUMMARY_BASE,
                 )}
             >
-                <ChevronRight className={cx('w-4 h-4 shrink-0 text-muted', CHEVRON_TURN)} aria-hidden="true" />
+                <ChevronRight className={cx('-ms-1 w-4 h-4 shrink-0 text-muted', CHEVRON_TURN)} aria-hidden="true" />
                 <span className="min-w-0">{summary}</span>
             </summary>
             <div className={EXPLAIN_BODY}>

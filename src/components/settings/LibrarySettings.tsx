@@ -107,18 +107,18 @@ export default function LibrarySettings({ active }: { active: boolean }) {
 
     return (
         <>
+            <input
+                ref={fileInputRef}
+                type="file"
+                accept={IMPORT_ACCEPT}
+                onChange={handleFileSelect}
+                className="hidden"
+            />
             <MainPage active={active}>
                 {/* Picking a file IS the import, as on the Projects page. Which
                     course, the format and what to add are the Export dialog's,
                     one course at a time. Anki is beside it: it is what gives
                     someone arriving with a collection something to study. */}
-                <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept={IMPORT_ACCEPT}
-                    onChange={handleFileSelect}
-                    className="hidden"
-                />
                 <SettingGroup title={tr("Backup and import")}>
                     <SettingRow
                         id={settingTargetId('import-export')}

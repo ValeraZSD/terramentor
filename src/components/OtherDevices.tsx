@@ -1,5 +1,5 @@
 import { createElement, useCallback, useEffect, useRef, useState } from 'react';
-import { Monitor, Smartphone, QrCode as QrIcon, Trash2 } from 'lucide-react';
+import { Monitor, Smartphone, QrCode as QrIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../utils/settingTarget';
 import { api } from '../api';
@@ -11,8 +11,10 @@ import { Button, ButtonLink } from './ui/Button';
 import ActionLine from './ui/ActionLine';
 import Switch from './ui/Switch';
 import { PasswordInput } from './ui/Field';
+import { ListSection } from './ui/List';
 import { GROUP_CAPTION, SettingRow } from './ui/SettingRow';
 import QrCode from './QrCode';
+import PasswordForm, { RowResult, SecretField } from './settings/PasswordForm';
 import { Explain } from './ui/Disclosure';
 import { failureText } from '../utils/failureText';
 
@@ -47,6 +49,23 @@ export default function OtherDevices({ active }: { active: boolean }) {
     const shareFailed = shared && 'command' in shared ? shared : null;
     const authEnabled = useStore(s => s.authEnabled);
     const [password, setPassword] = useState('');
+    // With a password set, "Show code" opens the field that asks for it; the
+    // answer to a refused one is said in the row.
+    const [asking, setAsking] = useState(false);
+    const [refused, setRefused] = useState<string | null>(null);
+    const phoneRow = useRef<HTMLDivElement>(null);
+    const closePhone = () => { setAsking(false); setOffer(null); setPassword(''); setRefused(null); };
+    // Set or removed meanwhile (the card below, another tab): what was typed was for the other state.
+    useEffect(() => { setAsking(false); setPassword(''); setRefused(null); }, [authEnabled]);
+    // What the press opened took the button's place: closed again, focus goes
+    // back to the button, unless it has moved on meanwhile.
+    const phoneOpen = asking || !!offer;
+    const phoneWasOpen = useRef(false);
+    useEffect(() => {
+        const at = document.activeElement;
+        if (phoneWasOpen.current && !phoneOpen && (!at || at === document.body)) phoneRow.current?.querySelector('button')?.focus({ preventScroll: true });
+        phoneWasOpen.current = phoneOpen;
+    }, [phoneOpen]);
     // The devices there were before the code showed; null until a list has
     // loaded, so a slow or failed first load never reads old devices as new.
     const known = useRef<Set<number> | null>(null);
@@ -103,15 +122,17 @@ export default function OtherDevices({ active }: { active: boolean }) {
     // again (server/routes/devices.js), so a borrowed session cannot mint one.
     const showCode = async () => {
         setBusy(true);
-        try { const o = await api.pairDevice(authEnabled ? password : undefined); setOffer(o); if (o.url) setPassword(''); }
-        catch (e: any) { addToast('error', failureText(e, t("Could not make a code."))); }
+        setRefused(null);
+        try { const o = await api.pairDevice(authEnabled ? password : undefined); setOffer(o); setAsking(false); if (o.url) setPassword(''); }
+        catch (e: any) { setRefused(failureText(e, t("Could not make a code."))); }
         finally { setBusy(false); }
     };
 
     const turnOnServe = async () => {
         setBusy(true);
+        setRefused(null);
         try { const o = await api.serveOnTailnet(authEnabled ? password : undefined); setOffer(o); if (o.url) { setPassword(''); load().catch(() => { }); } }
-        catch (e: any) { addToast('error', failureText(e, t("Could not change the setting."))); }
+        catch (e: any) { setRefused(failureText(e, t("Could not change the setting."))); }
         finally { setBusy(false); }
     };
 
@@ -165,7 +186,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
         catch (e: any) { addToast('error', failureText(e, t("Could not change the setting."))); }
     };
 
-    // With a password set, showing a code asks for it again.
+    // Sharing on Tailscale asks for it too; it holds what was typed for the code.
     const passwordField = authEnabled && (
         <PasswordInput
             autoComplete="current-password"
@@ -182,6 +203,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
         : '';
 
     return (
+        <>
         <section className="mb-section">
             <h2 className={GROUP_CAPTION}>{t("Other devices")}</h2>
 
@@ -189,17 +211,27 @@ export default function OtherDevices({ active }: { active: boolean }) {
                 {/* A setting row like every other: the name on the left, Show
                     code on the right of it (under it only when the card is too
                     narrow for both), and whatever the press opened underneath. */}
-                <SettingRow
-                    id={settingTargetId('connect-phone')}
+                <div ref={phoneRow} id={settingTargetId('connect-phone')} className="flow-root">
+                {asking && !offer ? (
+                    <PasswordForm
+                        title={t("Connect a phone")}
+                        hint={t("Show a code here and scan it with the phone. It works once, for 10 minutes.")}
+                        action={t("Show code")}
+                        icon={<QrIcon className="w-4 h-4" aria-hidden="true" />}
+                        busy={busy}
+                        disabled={busy || sharing || !password}
+                        onCancel={closePhone}
+                        onSubmit={showCode}
+                    >
+                        <SecretField autoFocus autoComplete="current-password" label={t("Current password")} value={password} onChange={setPassword} />
+                    </PasswordForm>
+                ) : <SettingRow
                     label={t("Connect a phone")}
                     hint={!offer?.url ? t("Show a code here and scan it with the phone. It works once, for 10 minutes.") : undefined}
                     control={!offer ? (
-                        <ActionLine>
-                            {passwordField}
-                            <Button variant="primary" busy={busy} disabled={sharing || (authEnabled && !password)} onClick={showCode} icon={<QrIcon className="w-4 h-4" aria-hidden="true" />}>
-                                {t("Show code")}
-                            </Button>
-                        </ActionLine>
+                        <Button variant={authEnabled ? 'neutral' : 'primary'} busy={busy} disabled={sharing} onClick={authEnabled ? () => setAsking(true) : showCode} icon={<QrIcon className="w-4 h-4" aria-hidden="true" />}>
+                            {t("Show code")}
+                        </Button>
                     ) : undefined}
                     more={offer ? (offer.url ? (
                         // The code on a white tile of its own (a scanner wants a
@@ -228,7 +260,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                                 <Explain summary={t("Can't scan? Open this address on the phone")}>
                                     <p className="font-mono text-sm break-all text-normal select-all">{offer.url}</p>
                                 </Explain>
-                                <Button variant="quiet" onClick={() => setOffer(null)}>{t("Hide code")}</Button>
+                                <Button variant="quiet" onClick={closePhone}>{t("Hide code")}</Button>
                             </div>
                         </div>
                     ) : offer.tailscale ? (
@@ -243,7 +275,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                                 <Button variant="primary" busy={busy} disabled={authEnabled && !password} onClick={turnOnServe}>
                                     {offer.failed ? t("Try again") : t("Share it on Tailscale")}
                                 </Button>
-                                <Button variant="quiet" onClick={() => setOffer(null)}>{t("Not now")}</Button>
+                                <Button variant="quiet" onClick={closePhone}>{t("Not now")}</Button>
                             </ActionLine>
                         </div>
                     ) : (
@@ -257,7 +289,9 @@ export default function OtherDevices({ active }: { active: boolean }) {
                             </ActionLine>
                         </div>
                     )) : undefined}
-                />
+                />}
+                <RowResult msg={refused ? { kind: 'err', text: refused } : null} />
+                </div>
 
                 {/* With a password set, Tailscale lets nobody in (server/devices.js),
                     so the switch goes and one line says why. */}
@@ -307,43 +341,39 @@ export default function OtherDevices({ active }: { active: boolean }) {
                     />
                 )}
 
-                {devices && devices.length > 0 && (
-                    <div>
-                    <p className="px-4 pt-4 text-sm font-medium text-muted">{t("Connected devices")}</p>
-                    {/* Said once, where Remove is missing from a row: how to get it. */}
-                    {devices.some(d => !d.removable) && (
-                        <p className="px-4 pt-1 text-sm text-muted">
-                            {t("Remove another device on the computer itself, or after signing in with the password.")}
-                        </p>
-                    )}
-                    <ul className="divide-y divide-hairline" aria-label={t("Connected devices")}>
-                        {devices.map(d => (
-                            <li key={d.id} className="p-4 flex items-center gap-3">
-                                {createElement(d.via === 'sync' ? Monitor : Smartphone, { className: 'w-5 h-5 shrink-0 text-faint', 'aria-hidden': true })}
-                                <div className="min-w-0 flex-1">
-                                    <p className="font-medium text-strong truncate">
-                                        {d.name}
-                                        {d.current && <span className="ms-2 text-sm font-normal text-muted">{t("(this device)")}</span>}
-                                    </p>
-                                    <p className="text-sm text-muted">
-                                        {t("Connected {{date}}", { date: date(d.createdAt) })}
-                                        {d.lastSeenAt && date(d.lastSeenAt) !== date(d.createdAt) && <> · {t("last used {{date}}", { date: date(d.lastSeenAt) })}</>}
-                                    </p>
-                                </div>
-                                {/* A device in by its key alone, with a password set,
-                                    may remove only itself (server/routes/devices.js). */}
-                                {d.removable && (
-                                    <Button variant="danger" onClick={() => remove(d)} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}>
-                                        {t("Remove")}
-                                    </Button>
-                                )}
-                            </li>
-                        ))}
-                    </ul>
-                    </div>
-                )}
             </div>
         </section>
+        {devices && devices.length > 0 && (
+            <ListSection
+                heading={t("Connected devices")}
+                // Said once, where Remove is missing from a row: how to get it.
+                intro={devices.some(d => !d.removable) ? t("Remove another device on the computer itself, or after signing in with the password.") : undefined}
+            >
+                <ul className="divide-y divide-hairline" aria-label={t("Connected devices")}>
+                    {devices.map(d => (
+                        <li key={d.id} className="px-gutter py-row flex items-center gap-3">
+                            {createElement(d.via === 'sync' ? Monitor : Smartphone, { className: 'w-5 h-5 shrink-0 text-faint', 'aria-hidden': true })}
+                            <div className="min-w-0 flex-1">
+                                <p className="font-medium text-strong truncate">
+                                    {d.name}
+                                    {d.current && <span className="ms-2 text-sm font-normal text-muted">{t("(this device)")}</span>}
+                                </p>
+                                <p className="text-sm text-muted">
+                                    {t("Connected {{date}}", { date: date(d.createdAt) })}
+                                    {d.lastSeenAt && date(d.lastSeenAt) !== date(d.createdAt) && <> · {t("last used {{date}}", { date: date(d.lastSeenAt) })}</>}
+                                </p>
+                            </div>
+                            {/* A device in by its key alone, with a password set,
+                                may remove only itself (server/routes/devices.js). */}
+                            {d.removable && (
+                                <Button onClick={() => remove(d)}>{t("Remove")}</Button>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            </ListSection>
+        )}
+        </>
     );
 }
 
