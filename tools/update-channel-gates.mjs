@@ -166,17 +166,13 @@ try {
     // What starts the reading ahead (appUpdate.js getReadyToUpdate): told when
     // there is a newer release, and only then.
     let offers = 0;
-    const heard = [];
+    const heard = [], withNewer = globalThis.fetch;
     whenOffered(() => { offers++; });
-    await runUpdateCheck();
-    heard.push(offers);
-    const withNewer = globalThis.fetch;
-    globalThis.fetch = async () => ({ status: 200, ok: true, json: async () => rel('v0.0.1') });
-    await runUpdateCheck();
-    heard.push(offers);
-    globalThis.fetch = async () => ({ status: 503, ok: false, json: async () => ({}) });
-    await runUpdateCheck();
-    heard.push(offers);
+    for (const answer of [withNewer, async () => ({ status: 200, ok: true, json: async () => rel('v0.0.1') }), async () => ({ status: 503, ok: false, json: async () => ({}) })]) {
+        globalThis.fetch = answer;
+        await runUpdateCheck();
+        heard.push(offers);
+    }
     globalThis.fetch = withNewer;
     check('a check announces a newer release, and not an older one or a failure', heard, [1, 1, 1]);
     whenOffered(null);

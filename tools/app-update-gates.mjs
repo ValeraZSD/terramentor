@@ -590,23 +590,9 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     check('…which the version before it does not', appUpdate.installState({ appRoot: appA, current: '1.4.0' }).notes === null);
 }
 
-// A damaged installed file (same size, other bytes) is fetched, not carried
-// forward: the reuse step hashes the running copy before linking it.
-{
-    rmSync(join(appA, '.update'), { recursive: true, force: true });
-    const victim = join(appA, 'node_modules', 'pkg7', 'index.js');
-    const good = readFileSync(victim);
-    const bad = Buffer.from(good);
-    bad[10] ^= 0x01;
-    writeFileSync(victim, bad);
-    served.requests.length = 0;
-    await stage({ latest: B.latest });
-    check('a damaged installed file is downloaded again, not reused', readFileSync(join(nextDir, 'node_modules', 'pkg7', 'index.js')).equals(good));
-    writeFileSync(victim, good);
-}
-
 // Unchanged files are hashed once, not for every update (checkedFiles.js); one
-// touched since is read again. `hashed` counts the installed files read.
+// touched since is read again, and a damaged one (same size, other bytes) is
+// fetched, not carried forward. `hashed` counts the installed files read.
 {
     const upd = join(appA, '.update');
     const record = join(upd, 'checked.json');
