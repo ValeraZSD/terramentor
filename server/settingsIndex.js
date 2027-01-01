@@ -347,6 +347,10 @@ export const NOT_INDEXED_KEYS = {
  * @type {{ page: SettingsPage, label: string, why: string }[]}
  */
 export const NOT_INDEXED_ROWS = [
+    { page: 'devices', label: 'Sign out everywhere', why: 'a button under Password, which is the entry' },
+    { page: 'devices', label: 'Remove password', why: 'a button under Password, which is the entry' },
+    { page: 'library', label: 'Update channel', why: 'under Updates, which is the entry' },
+    { page: 'library', label: 'Check for updates automatically', why: 'under Updates, which is the entry' },
     { page: 'ai', label: 'Leave out these three for small models', why: 'under the kinds on Visuals, which is the entry' },
     { page: 'library', label: 'When it starts with the computer', why: 'how Start when I sign in comes up, drawn under it; that row is the entry' },
     { page: 'library', label: 'Quit', why: 'a button that closes the app, not a setting' },

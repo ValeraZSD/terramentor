@@ -4,9 +4,9 @@ import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { Code2, Check, Copy, ArrowDownCircle, RefreshCw, RotateCw, Bug } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
-import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
+import ActionLine from '../ui/ActionLine';
 import Switch from '../ui/Switch';
-import { GROUP_CAPTION, SettingNote, SettingRow } from '../ui/SettingRow';
+import { GROUP_CAPTION, SettingRow } from '../ui/SettingRow';
 import ReportProblemDialog from '../ReportProblemDialog';
 import LicensesDialog from './LicensesDialog';
 import { diagnosticsBlock } from '../../utils/report';
@@ -174,63 +174,47 @@ export default function AboutSection() {
                                     {tr("Check now")}
                                 </Button>
                             </ActionLine>}
-                        more={<>
-                        <UpdateDialog isOpen={updateOpen} onClose={() => setUpdateOpen(false)} />
-
-                        {/* Channel and the automatic check belong to Updates, so
-                            they stay in its row as its smaller lines; their
-                            control was already on the right. `mt-3` over the
-                            row's own `mt-3`: 24px, because with Check now beside
-                            the status nothing stands between "Not checked yet."
-                            and Channel any more, and at 16px the setting read as
-                            part of the status line. */}
-                        <div className="mt-3 flex flex-wrap items-center gap-3">
-                            <div className={ACTION_LINE_TEXT}>
-                                <p className="text-sm font-medium text-strong">{tr("Channel")}</p>
-                                <SettingNote>
-                                    {tr("Stable gets tested releases; Nightly a new build most days. Switching never installs an older version.")}
-                                </SettingNote>
-                            </div>
-                            {/* shrink-0: beside two lines of copy a fit select
-                                was squeezed to "Nig". */}
-                            <ActionLine>
+                    />}
+                    {showUpdates && (
+                        <SettingRow
+                            label={tr("Update channel")}
+                            hint={tr("Stable gets tested releases; Nightly a new build most days. Switching never installs an older version.")}
+                            htmlFor="update-channel"
+                            control={
                                 <Select
+                                    id="update-channel"
                                     fit
                                     disabled={!canPress}
-                                    aria-label={tr("Update channel")}
                                     value={updateStatus?.channel || 'stable'}
                                     onChange={v => setUpdateChannel(v as UpdateChannel)}
                                 >
                                     <option value="stable">{tr("Stable")}</option>
                                     <option value="nightly">{tr("Nightly")}</option>
                                 </Select>
-                            </ActionLine>
-                        </div>
-
-                        <div className="mt-4 flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                                <p className="text-sm font-medium text-strong">{tr("Check automatically")}</p>
-                                {/* Six lines of it stood open on a phone, under a
-                                    switch whose label already says what it does.
-                                    "Off by default" beside a switch that was ON
-                                    read as the app having turned it on itself. */}
-                                <SettingNote>
-                                    {/* Not "the app's only unattended outbound
-                                        call": background AI jobs and resource
-                                        hunting reach out unattended too
-                                        (SECURITY.md lists them all). */}
-                                    {tr("Asks GitHub every few hours, sending only the version. Nothing is downloaded until you ask.")}
-                                </SettingNote>
-                            </div>
-                            <Switch
-                                label={tr("Check for updates automatically")}
-                                checked={!!updateStatus?.enabled}
-                                disabled={!canPress}
-                                onChange={next => setAutoUpdateCheck(next)}
-                            />
-                        </div>
-                        </>}
-                    />}
+                            }
+                        />
+                    )}
+                    {/* The line never says "off by default": beside a switch that
+                        was on it read as the app having turned it on itself. Nor
+                        "the app's only unattended outbound call": background AI
+                        jobs and resource hunting reach out too (SECURITY.md lists
+                        them all). */}
+                    {showUpdates && (
+                        <SettingRow
+                            label={tr("Check for updates automatically")}
+                            hint={tr("Asks GitHub every few hours, sending only the version. Nothing is downloaded until you ask.")}
+                            htmlFor="auto-update-check"
+                            control={
+                                <Switch
+                                    id="auto-update-check"
+                                    label={tr("Check for updates automatically")}
+                                    checked={!!updateStatus?.enabled}
+                                    disabled={!canPress}
+                                    onChange={next => setAutoUpdateCheck(next)}
+                                />
+                            }
+                        />
+                    )}
 
                     {/* REPORTING. The details a maintainer needs are exactly
                         the ones a non-programmer cannot look up, so the app
@@ -299,6 +283,7 @@ export default function AboutSection() {
                         control={<Button onClick={() => setLicensesOpen(true)}>{tr("Show licences")}</Button>}
                     />
                 </Panel>
+                <UpdateDialog isOpen={updateOpen} onClose={() => setUpdateOpen(false)} />
                 <ReportProblemDialog open={reportOpen} onClose={() => setReportOpen(false)} />
                 <LicensesDialog open={licensesOpen} onClose={() => setLicensesOpen(false)} />
             </section>

@@ -185,6 +185,16 @@ async function mounted(label, render, body) {
     }
 }
 
+const setInput = async (input, value) => {
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+};
+const buttonNamed = (el, re) => [...el.querySelectorAll('button')].find((b) => re.test(b.textContent.trim()));
+const press = async (node) => { await act(async () => { node.click(); }); await flush(); };
+const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+
 // ---------------------------------------------------------------------------
 section('a row whose control gives way to what it opened forgets that it was stacked');
 await mounted('SettingRow', () => h(SettingRow, { label: 'Connect a phone', control: h('button', null, 'Show code') }), async (el, rerender) => {
@@ -255,12 +265,6 @@ await mounted('Switch', () => h(Switch, { checked: true, onChange() { }, label: 
 await mounted('Switch without a description', () => h(Switch, { checked: false, onChange() { }, label: 'x' }), async (el) => {
     check('…and none when it is given none', !el.querySelector('[role="switch"]').hasAttribute('aria-describedby'));
 });
-{
-    // Read here as text; the panel itself is mounted further down.
-    const panel = read('src/components/settings/VisualKindsPanel.tsx');
-    check('"Leave out these three for small models" is described by its explanation',
-        /<Switch\b(?:(?!\/>)[\s\S])*describedBy="visual-skip-small-why"/.test(panel) && /id="visual-skip-small-why"/.test(panel));
-}
 
 // ---------------------------------------------------------------------------
 section('the Tailscale row: the switch lets your devices in, the button shares the app, and its answer lands in that row');
@@ -310,14 +314,9 @@ section('the Tailscale row: the switch lets your devices in, the button shares t
         check('…and "Show code" can be pressed again', showCode?.isConnected && !showCode.disabled);
         check('…and the row\'s button now says Try again', /Try again/.test(rowButton()?.textContent ?? '') && !byText(/Share it on Tailscale/), rowButton()?.textContent);
 
-        const press = async () => {
-            const b = rowButton();
-            if (!b) return false;
-            await act(async () => { b.click(); });
-            return true;
-        };
+        const pressRow = async () => { const b = rowButton(); await act(async () => { b?.click(); }); return !!b; };
         // Serve not turned on for the account: Tailscale's own page, as a link button beside Try again.
-        if (!await press()) { check('after no answer, the press can be tried again', false); return; }
+        if (!await pressRow()) { check('after no answer, the press can be tried again', false); return; }
         await act(async () => { answerServe({ url: null, tailscale: true, failed: true, command: 'tailscale serve --bg --https=443 http://127.0.0.1:3282', problem: { kind: 'enable', link: 'https://login.tailscale.com/f/serve?node=nX7' } }); });
         await flush();
         const enableLink = [...(tsRow()?.querySelectorAll('a') ?? [])].find((a) => /Turn on Serve/.test(a.textContent));
@@ -325,7 +324,7 @@ section('the Tailscale row: the switch lets your devices in, the button shares t
             enableLink?.getAttribute('href') === 'https://login.tailscale.com/f/serve?node=nX7' && enableLink.getAttribute('target') === '_blank', tsRow()?.textContent.slice(0, 240));
         check('…saying to allow it there, then press Try again, with no command to run',
             /allow it on the page that opens, then press Try again/.test(tsRow()?.textContent ?? '') && !/tailscale serve --bg/.test(tsRow()?.textContent ?? ''), tsRow()?.textContent.slice(0, 240));
-        if (!await press()) { check('after Serve was turned on, the press can be tried again', false); return; }
+        if (!await pressRow()) { check('after Serve was turned on, the press can be tried again', false); return; }
         await act(async () => { answerServe({ url: null, tailscale: true, failed: true, command: 'tailscale serve --bg --https=8443 http://127.0.0.1:3282', problem: { kind: 'denied', reason: 'Access denied: serve config denied' } }); });
         await flush();
         check('a refusal shows the command to run IN the Tailscale row', /tailscale serve --bg/.test(tsRow()?.textContent ?? ''), tsRow()?.textContent.slice(0, 240));
@@ -336,7 +335,7 @@ section('the Tailscale row: the switch lets your devices in, the button shares t
             phoneRow()?.textContent.slice(0, 240));
 
         const before = getDevicesCalls;
-        if (!await press()) { check('after a refusal, the press can be tried again', false); return; }
+        if (!await pressRow()) { check('after a refusal, the press can be tried again', false); return; }
         served = true;
         await act(async () => { answerServe({ url: 'https://pc.tail1234.ts.net/#pair=abc123', expiresAt: '2026-11-01T12:10:00.000Z' }); });
         await flush();
@@ -407,11 +406,31 @@ section('the device list offers Remove only where the server would take it');
     });
     // The same list where every row keeps its Remove: nothing to explain.
     const all = { devices: (await globalThis.__api.getDevices()).devices.map(d => ({ ...d, removable: true })), tailscale: { login: null, on: false, served: false } };
-    globalThis.__api = { getDevices: async () => all };
-    await mounted('OtherDevices, this computer or a password session', () => h(OtherDevices, { active: true }), async (el) => {
+    // With a password set the code costs it again: asked when the button is pressed, never at rest.
+    globalThis.__api = { getDevices: async () => all, getApiKey: async () => ({ apiKey: null }), pairDevice: async () => { throw new Error('Current password is incorrect'); } };
+    await mounted('OtherDevices over SecuritySettings, Show code with a password set', () => h('div', null, h(OtherDevices, { active: true }), h(SecuritySettings)), async (el) => {
         await flush();
-        check('control: the list shows', el.textContent.includes('Tablet'));
-        check('…with Remove on every row it says nothing about removing', !el.textContent.includes(HOW_TO_REMOVE));
+        check('the list shows, and with Remove on every row it says nothing about removing', el.textContent.includes('Tablet') && !el.textContent.includes(HOW_TO_REMOVE));
+        const atRest = el.querySelectorAll('input').length; await press(buttonNamed(el, /^Show code$/));
+        const field = el.querySelector('form input');
+        check('Show code opens the password field, with the focus in it', atRest === 0 && !!field && doc.activeElement === field);
+        if (!field) return; const row = field.form.parentElement;
+        const send = async (value) => { const f = row.querySelector('form input'); await setInput(f, value); await act(async () => { f.form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); }); await flush(); };
+        await send('not-the-password');
+        check('a refused password is said in the row, the form still open', /incorrect/.test(row.querySelector('[role="status"]')?.textContent ?? '') && !!row.querySelector('form'));
+        const answer = deferred(); globalThis.__api.pairDevice = () => answer.promise;
+        await send('the-password'); await press(buttonNamed(el, /^Change password$/));
+        await act(async () => { answer.resolve({ url: 'https://pc.example/#pair=abc', expiresAt: null }); });
+        check('a form opened in the other card closes this one and takes the focus; a code that arrives after that is not shown', !el.querySelector('[data-qr]') && el.querySelectorAll('form').length === 1 && !row.querySelector('form') && el.querySelector('form').contains(doc.activeElement));
+        await press(buttonNamed(el, /^Show code$/));
+        check('…and back: one form, nothing typed kept', el.querySelectorAll('form').length === 1 && row.querySelector('form input')?.value === '');
+        await press(buttonNamed(el, /^Cancel$/));
+        check('Cancel gives the focus back to Show code', !el.querySelector('form') && doc.activeElement === buttonNamed(el, /^Show code$/), doc.activeElement?.outerHTML.slice(0, 80));
+        const shared = deferred(); Object.assign(globalThis.__api, { pairDevice: async () => ({ url: null, tailscale: true }), serveOnTailnet: () => shared.promise });
+        await press(buttonNamed(el, /^Show code$/)); await send('the-password');
+        await press(buttonNamed(el, /^Share it on Tailscale$/)); await press(buttonNamed(el, /^Not now$/));
+        await act(async () => { shared.resolve({ url: 'https://pc.example/#pair=abc', expiresAt: null }); });
+        check('"Not now" while it is being shared: the code that arrives after that is not shown', !el.querySelector('[data-qr]') && !!buttonNamed(el, /^Show code$/));
     });
     // Removed, this device is signed out: that also takes the courses kept on it away (src/store.ts logout).
     const did = [];
@@ -419,18 +438,14 @@ section('the device list offers Remove only where the server would take it');
     globalThis.__setState({ showConfirm: async () => true, logout: async () => { did.push('sign out'); }, addToast: (kind) => { did.push(kind); } });
     await mounted('OtherDevices, Remove pressed', () => h(OtherDevices, { active: true }), async (el) => {
         const removeOn = async (name) => {
-            await flush();
-            did.length = 0;
+            await flush(); did.length = 0;
             const row = [...el.querySelectorAll('li')].find(li => li.textContent.includes(name));
             await act(async () => { [...row.querySelectorAll('button')].find(b => /^Remove$/.test(b.textContent.trim())).click(); });
-            await flush();
-            return did.join(', ');
+            await flush(); return did.join(', ');
         };
-        const [other, own] = [await removeOn('Tablet'), await removeOn('Phone')];
-        check('another device removed: the list is read again', other === 'remove 2, list', other);
+        const [other, own] = [await removeOn('Tablet'), await removeOn('Phone')]; check('another device removed: the list is read again', other === 'remove 2, list', other);
         check('this device removed: it is signed out', own === 'remove 1, sign out', own);
-        all.devices[0].id = 3;
-        window.dispatchEvent(new window.Event('terramentor:devices-changed'));
+        all.devices[0].id = 3; window.dispatchEvent(new window.Event('terramentor:devices-changed'));
         const refused = await removeOn('Phone');
         check('…and not when the server refuses it', refused === 'error', refused);
     });
@@ -551,6 +566,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
             await settle();
             const switches = [...el.querySelectorAll('[role="switch"]')];
             check('control: the nine cards and the small-models switch are drawn', switches.length === 10, String(switches.length));
+            check('the line that explains each switch is on the page', switches.every((s) => s.getAttribute('aria-describedby').split(' ').every((id) => doc.getElementById(id))));
             check('while the saved list is unread no switch is live', switches.every((s) => s.disabled), switches.filter((s) => !s.disabled).map((s) => s.id).join(', '));
             check('…and the failed read says so, instead of greyed cards with no reason', __toasts.length === 1 && __toasts[0][0] === 'error', JSON.stringify(__toasts));
             await act(async () => { kindSwitch(el, 'p5')?.click(); });
@@ -735,15 +751,15 @@ section('a mastery number that was clamped or left empty goes back into its fiel
     globalThis.__api = { setSetting: async (k, v) => { if (offline) throw new Error('offline'); saved.push([k, v]); } };
     globalThis.__setState({ addToast() { } });
     const type = async (input, value) => {
-        await act(async () => {
-            Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
-            input.dispatchEvent(new window.Event('input', { bubbles: true }));
-        });
+        await setInput(input, value);
         await act(async () => { input.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })); });
         await flush();
     };
     await mounted('LearningSettings', () => h(LearningSettings, { active: true, snapshot: { ok: true, values: {} } }), async (el, rerender) => {
         await flush();
+        const said = (radio, by) => doc.getElementById(radio.getAttribute(by) ?? '')?.textContent ?? '';
+        const ways = [...el.querySelectorAll('input[type="radio"]')].map((r) => [said(r, 'aria-labelledby'), said(r, 'aria-describedby')]);
+        check('each way to prove a topic is named by its name, its line the description', ways.length === 3 && ways.every(([name, line]) => name && line && !name.includes(line)), ways.join(' / '));
         const byLabel = (re) => [...el.querySelectorAll('label')].find((l) => re.test(l.textContent))?.control;
         const threshold = byLabel(/Mastery estimate to pass/);
         const pass = byLabel(/Mastery check score to pass/);
@@ -810,17 +826,6 @@ section('a mastery number that was clamped or left empty goes back into its fiel
         check('…and is read again once it was left', threshold.value === '65', threshold.value);
     });
 }
-
-// --- helpers for the cases below -------------------------------------------
-const setInput = async (input, value) => {
-    await act(async () => {
-        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
-        input.dispatchEvent(new window.Event('input', { bubbles: true }));
-    });
-};
-const buttonNamed = (el, re) => [...el.querySelectorAll('button')].find((b) => re.test(b.textContent.trim()));
-const press = async (node) => { await act(async () => { node.click(); }); await flush(); };
-const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 
 // ---------------------------------------------------------------------------
 section('Model jobs: a refused save puts the control back and says so');
@@ -902,11 +907,12 @@ section('Model jobs: a refused save puts the control back and says so');
 }
 
 // ---------------------------------------------------------------------------
-section('Security: only the pressed button spins, and an error is not cleared by an older success');
+section('Security: closed until asked, only the pressed button spins, and an error is not cleared by an older success');
 {
-    const signOut = deferred();
+    const signOut = deferred(), disable = deferred();
     globalThis.__api = {
         getApiKey: async () => ({ apiKey: null }),
+        disableAuth: () => disable.promise,
         signOutEverywhere: () => signOut.promise,
     };
     globalThis.__setState({ authSite: false, authEnabled: true, loadAuth: async () => { }, addToast() { } });
@@ -928,27 +934,47 @@ section('Security: only the pressed button spins, and an error is not cleared by
     try {
         await mounted('SecuritySettings', () => h(SecuritySettings), async (el) => {
             await flush();
+            const inputs = () => [...el.querySelectorAll('input')];
+            const said = (row) => el.querySelector(`[data-security-row="${row}"] [role="status"]`)?.textContent ?? '';
+            const atRest = inputs().length;
+            const changeBtn = buttonNamed(el, /^Change password$/);
+            const openRemove = () => buttonNamed(el, /^Remove$/);
+            const removeBtn = openRemove();
+            await press(buttonNamed(el, /^Sign out$/));
             const signOutBtn = buttonNamed(el, /^Sign out everywhere$/);
-            const updateBtn = buttonNamed(el, /^Update password$/);
-            const removeBtn = buttonNamed(el, /^Remove password$/);
-            if (!signOutBtn || !updateBtn || !removeBtn) { check('the three password buttons are found', false); return; }
-            await setInput(signOutBtn.parentElement.querySelector('input'), 'a-long-password');
-            await setInput(removeBtn.parentElement.querySelector('input'), 'a-long-password');
+            check('a password is asked for only once its job is chosen', atRest === 0 && inputs().length === 1 && !!signOutBtn);
+            await setInput(inputs()[0], 'a-long-password');
             await press(signOutBtn);
             check('control: the pressed button reports busy', signOutBtn.getAttribute('aria-busy') === 'true');
-            check('"Update password" does not spin while signing out', updateBtn.getAttribute('aria-busy') !== 'true');
-            check('"Remove password" does not spin while signing out', removeBtn.getAttribute('aria-busy') !== 'true');
-            check('…but both wait until it answers', updateBtn.disabled && removeBtn.disabled);
+            check('the other two do not spin while signing out, but wait', [changeBtn, removeBtn].every((b) => b.getAttribute('aria-busy') !== 'true' && b.disabled));
 
+            // Gone on to something else while it is pending: the answer does not pull the focus back.
+            const elsewhere = doc.body.appendChild(doc.createElement('input'));
+            elsewhere.focus();
             await act(async () => { signOut.resolve({}); });
             await flush();
-            const status = () => el.querySelector('[role="status"]')?.textContent ?? '';
-            check('control: the success line is shown', /signed out/i.test(status()), status());
-            // An error within the 4 s: "Update password" with a too-short password.
-            await press(updateBtn);
-            check('control: the error is shown', /at least 10 characters/.test(status()), status());
+            check('an answer that comes late leaves the focus where the reader has gone', doc.activeElement === elsewhere, doc.activeElement?.outerHTML.slice(0, 80));
+            elsewhere.remove();
+            check('control: the success line is shown in its row, whose form has closed', /signed out/i.test(said('signout')) && !el.querySelector('form'), said('signout'));
+            // An error within the 4 s: a new password that is too short.
+            await press(changeBtn);
+            await press(buttonNamed(el, /^Update password$/));
+            check('control: the error is shown', /at least 10 characters/.test(said('password')), said('password'));
             await act(async () => { for (const fn of [...held.values()]) fn(); held.clear(); });
-            check('the earlier success\'s timer does not clear the newer error', /at least 10 characters/.test(status()), status() || 'nothing shown');
+            check('the earlier success\'s timer does not clear the newer error', /at least 10 characters/.test(said('password')), said('password') || 'nothing shown');
+
+            await setInput(inputs()[0], 'typed-before');
+            await press(openRemove());
+            check('another row\'s form takes the place of the open one, empty and with the focus', inputs().length === 1 && inputs()[0].value === '' && doc.activeElement === inputs()[0]);
+            // A browser takes the focus from a button that is disabled while it works; jsdom does not.
+            await setInput(inputs()[0], 'not-the-password');
+            await press(buttonNamed(el, /^Remove password$/));
+            await act(async () => { doc.activeElement.blur(); disable.reject(new Error('Current password is incorrect')); });
+            await flush();
+            check('a refused password is said in its row, and the focus is back in the form', /incorrect/.test(said('disable')) && doc.activeElement === inputs()[0]);
+            await act(async () => { inputs()[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+            await flush();
+            check('Escape closes the form, the focus on the button that opened it', !el.querySelector('form') && doc.activeElement === openRemove(), doc.activeElement?.outerHTML.slice(0, 80));
         });
     } finally {
         globalThis.setTimeout = realSet;
@@ -1171,22 +1197,15 @@ await mounted('ColorField', () => h(ColorField, { value: '#ffffff', onChange() {
 // ---------------------------------------------------------------------------
 section('welcome: an address is OpenRouter by its host name, not by text inside it');
 {
-    let isOpenRouter = null;
-    try {
-        const js = esbuild.buildSync({ stdin: { contents: read('src/components/welcome/modelWay.ts'), resolveDir: join(root, 'src/components/welcome'), loader: 'ts' }, bundle: true, write: false, format: 'cjs' }).outputFiles[0].text;
-        const m = { exports: {} };
-        new Function('module', 'exports', js)(m, m.exports);
-        isOpenRouter = m.exports.isOpenRouter;
-    } catch { /* not in this tree */ }
-    check('control: modelWay.ts exports isOpenRouter', typeof isOpenRouter === 'function');
-    if (isOpenRouter) {
-        for (const url of ['https://openrouter.ai/api/v1', 'openrouter.ai/api/v1', 'HTTPS://OpenRouter.AI/api/v1/', 'https://eu.openrouter.ai/api/v1', 'https://openrouter.ai:443/api/v1']) {
-            check(`OpenRouter: ${url}`, isOpenRouter(url) === true);
-        }
-        for (const url of ['https://proxy.example/x.openrouter.ai/v1', 'https://proxy.example/?to=https://openrouter.ai/api', 'https://notopenrouter.ai/v1',
-            'https://openrouter.ai.example.com/v1', '', 'not a url']) {
-            check(`not OpenRouter: ${url || '(empty)'}`, isOpenRouter(url) === false);
-        }
+    const js = esbuild.buildSync({ stdin: { contents: read('src/components/welcome/modelWay.ts'), resolveDir: join(root, 'src/components/welcome'), loader: 'ts' }, bundle: true, write: false, format: 'cjs' }).outputFiles[0].text;
+    const m = { exports: {} };
+    new Function('module', 'exports', js)(m, m.exports);
+    for (const url of ['https://openrouter.ai/api/v1', 'openrouter.ai/api/v1', 'HTTPS://OpenRouter.AI/api/v1/', 'https://eu.openrouter.ai/api/v1', 'https://openrouter.ai:443/api/v1']) {
+        check(`OpenRouter: ${url}`, m.exports.isOpenRouter(url) === true);
+    }
+    for (const url of ['https://proxy.example/x.openrouter.ai/v1', 'https://proxy.example/?to=https://openrouter.ai/api', 'https://notopenrouter.ai/v1',
+        'https://openrouter.ai.example.com/v1', '', 'not a url']) {
+        check(`not OpenRouter: ${url || '(empty)'}`, m.exports.isOpenRouter(url) === false);
     }
 }
 

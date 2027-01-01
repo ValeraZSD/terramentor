@@ -10,14 +10,13 @@ import { Field, TextInput } from '../ui/Field';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import Switch from '../ui/Switch';
 import { Explain } from '../ui/Disclosure';
-import { ListSection } from '../ui/List';
+import { ChoiceRows, ListSection, NOTE_TEXT } from '../ui/List';
 import { DaysOffSettings } from '../breaks/DaysOffSection';
 import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import FeedSettingsPanel from './FeedSettingsPanel';
 import SrsTuningPanel from './SrsTuningPanel';
 import MasteryTuningPanel from './MasteryTuningPanel';
-import ProvingModeCards from './ProvingModeCards';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import { noteAboutYou, useAboutYou } from '../../utils/aboutYou';
 
@@ -195,12 +194,20 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                 right for almost everyone, and the sentence is what makes
                 changing one of them safe. */}
                 <ListSection id={settingTargetId('proving')} heading={tr("Proving a topic")}>
-                    <div className="p-4">
-                        <ProvingModeCards gateMode={gateMode} onChange={saveGateMode} />
-                    </div>
+                    <ChoiceRows
+                        label={tr("Proving a topic")}
+                        name="gate_mode"
+                        value={gateMode}
+                        onChange={(mode) => void saveGateMode(mode)}
+                        options={[
+                            { value: 'off', label: tr("Just track"), hint: tr("Mark topics done. Nothing is checked.") },
+                            { value: 'advisory', label: tr("Ask me"), hint: tr("Offers the mastery check. You can always mark a topic done anyway.") },
+                            { value: 'enforced', label: tr("Require proof"), hint: tr("A topic counts as done only once you pass the mastery check."), tag: tr("Recommended") },
+                        ]}
+                    />
                     {gateMode !== 'off' && (
-                        <div className="p-4">
-                            <p className="text-sm text-normal">
+                        <div className="px-gutter py-row">
+                            <p className={NOTE_TEXT}>
                                 {tr("A topic counts as proven at {{threshold}}% estimated mastery, or {{pass}}% on one mastery check. A proven topic starts fading after {{days}} days.", { count: Number(decayDays || 14),
                                     threshold: masteryThreshold || '85', pass: checkPass || '80', days: decayDays || '14',
                                 })}
@@ -262,7 +269,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                     heading={tr("Learner profile")}
                     intro={tr("Your background and experience, so the tutor pitches lessons at your level. Stored on this computer and sent to the AI provider you connect. If you turn on sync, the sync server gets a copy too.")}
                 >
-                <div className="p-4">
+                <div className="p-gutter">
                     <div className="relative rounded-lg border border-control bg-field focus-within:ring-2 focus-within:ring-accent/60 focus-within:border-accent transition overflow-hidden">
                         <textarea
                             value={userProfile}
