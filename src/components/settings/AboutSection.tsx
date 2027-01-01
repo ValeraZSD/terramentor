@@ -154,10 +154,12 @@ export default function AboutSection() {
                                 {/* One button: the next step of the update, or the
                                     check while there is none. A press on the update
                                     asks GitHub for the newest version by itself;
-                                    a copy updated by hand has no such press. */}
-                                {view.kind === 'failed' && <Button onClick={() => setUpdateOpen(true)}>{tr("Details")}</Button>}
+                                    a copy updated by hand has no such press.
+                                    A failed download has its details there. */}
                                 <UpdateButton onOpen={() => setUpdateOpen(true)} />
-                                {(view.kind === 'none' || byHand) && <Button
+                                {view.kind === 'failed' && !byHand
+                                    ? <Button onClick={() => setUpdateOpen(true)}>{tr("Details")}</Button>
+                                    : (view.kind === 'none' || byHand) && <Button
                                     onClick={async () => {
                                         setCheckingUpdate(true);
                                         try { await checkForUpdates(); } finally { setCheckingUpdate(false); }
