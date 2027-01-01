@@ -220,9 +220,10 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
         body = (
             <>
                 <p>{t("You have {{current}}. Download it now and restart when it suits you.", { current: status.current })}</p>
+                <p>{t("Your library and your progress stay as they are.")}</p>
                 {restartError && <p role="alert" className="text-danger">{restartError}</p>}
                 {status.latest?.packageSize ? (
-                    <p className="text-slate-600 dark:text-slate-300">{t("Download: at most {{size}} MB, usually a few MB, because only what changed is fetched.", { size: megabytes(status.latest.packageSize) })}</p>
+                    <p className="text-slate-600 dark:text-slate-300 text-pretty">{t("Only what changed is downloaded, at most {{size}} MB.", { size: megabytes(status.latest.packageSize) })}</p>
                 ) : null}
             </>
         );

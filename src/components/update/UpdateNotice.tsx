@@ -35,8 +35,10 @@ export default function UpdateNotice() {
 
     if (result && !result.ok) {
         // Still on this computer: one press from in. Thrown away: fetched again.
+        const view = updateView(status);
         const again = status.controls === false ? null
-            : ({ ready: t("Restart to update"), available: t("Try again") } as Record<string, string>)[updateView(status).kind] ?? null;
+            : view.kind === 'ready' ? t("Restart to update")
+                : view.kind === 'available' ? (view.canInstall ? t("Try again") : t("How to update")) : null;
         return (
             <Strip onClose={status.controls === false ? undefined : dismissResult} closeLabel={t("Dismiss")}>
                 <Info className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 max-sm:self-start" aria-hidden="true" />

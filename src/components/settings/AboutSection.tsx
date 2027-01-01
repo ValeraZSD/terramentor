@@ -41,6 +41,7 @@ export default function AboutSection() {
     const setAutoUpdateCheck = useStore(st => st.setAutoUpdateCheck);
     const setUpdateChannel = useStore(st => st.setUpdateChannel);
     const view = updateView(updateStatus);
+    const byHand = (view.kind === 'available' && !view.canInstall) || (view.kind === 'failed' && view.error.kind === 'manual');
     // A device in without the password reads this panel and presses nothing
     // on it: the server refuses every update press from it.
     const canPress = updateStatus?.controls !== false;
@@ -152,9 +153,10 @@ export default function AboutSection() {
                         control={canPress && <ActionLine>
                                 {/* One button: the next step of the update, or the
                                     check while there is none. A press on the update
-                                    asks GitHub for the newest version by itself. */}
+                                    asks GitHub for the newest version by itself;
+                                    a copy updated by hand has no such press. */}
                                 <UpdateButton onOpen={() => setUpdateOpen(true)} />
-                                {view.kind === 'none' && <Button
+                                {(view.kind === 'none' || byHand) && <Button
                                     onClick={async () => {
                                         setCheckingUpdate(true);
                                         try { await checkForUpdates(); } finally { setCheckingUpdate(false); }
