@@ -268,7 +268,8 @@ const NEEDS_SETTINGS = /no model selected|^model ".*" is not installed|choose an
  * - `credit`: pay at the provider (its page is known, `addCreditUrl`);
  * - `settings`: a key, a model or a connection to put right;
  *   after either of them the reader comes back, so "Try again" stands beside it;
- * - `wait`: nothing to press here, it passes by itself or was said to be final;
+ * - `wait`: nothing to press here, it passes by itself, was said to be final,
+ *   or the same again fails the same and no other model is the reader's to choose;
  * - `again`: start it once more. So is a model out of reach: the reason says
  *   what to check, and trying is what comes after it.
  */
@@ -277,7 +278,7 @@ export function failureFix(f: FailureFacts): FailureFix {
     // The press asks for the yes that was missing.
     if (f.interrupted || f.modelPermission) return 'again';
     // The server sets the model: Settings has nothing to put right.
-    if (modelSetHere()) return f.noModel || isPause(f) ? 'wait' : 'again';
+    if (modelSetHere()) return isPause(f) || tooLong(f) ? 'wait' : 'again';
     if (f.noModel) return 'settings';
     if (isPause(f)) return 'wait';
     if (!spentLimit(f) && addCreditUrl(f)) return 'credit';

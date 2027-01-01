@@ -20,7 +20,7 @@ import { readSettable } from './assistantSettings.js';
 import { getAISettings } from './ai.js';
 import { appIconFromSettings, ICON_SETTING_KEYS } from './iconArt.js';
 import { isTrayHosted, loginItemState } from './desktop.js';
-import { offeredHere } from './extension.js';
+import { modelFixed, offeredHere } from './extension.js';
 import { getFeedSettings } from './feed.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { listProviders } from './searchProviders.js';
@@ -155,7 +155,8 @@ function connectionsText() {
     const model = modelName(getAISettings().model ?? '');
     const saved = rows.map(r => `${Object.hasOwn(KIND_NAMES, r.kind) ? KIND_NAMES[r.kind] : 'a connection'}${modelName(r.model) ? ` (model ${modelName(r.model)})` : ''}`);
     return [
-        saved.length ? `saved connections: ${saved.join('; ')}` : 'no connection saved',
+        modelFixed() ? 'this server sets the AI model itself: there is nothing to connect or choose'
+            : saved.length ? `saved connections: ${saved.join('; ')}` : 'no connection saved',
         `main model in use: ${model || 'none chosen'}`,
     ].join(' · ');
 }

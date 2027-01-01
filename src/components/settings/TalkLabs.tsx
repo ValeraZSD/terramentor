@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
+import { refusedHere } from '../../refusedSettings';
 import Modal from '../Modal';
 import Checkbox from '../Checkbox';
 import Switch from '../ui/Switch';
@@ -70,7 +71,7 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                 control={<Switch checked={on} disabled={!snapshot?.ok} onChange={next => { if (next) setAsking(true); else void writeOn(false); }} label={t("Talk with the tutor")} describedBy={hintId} />}
                 more={failed ? <p role="alert" className="text-help text-danger">{t("That was not saved. Try again.")}</p> : null}
             />
-            {on && <SpendingLimitRow id={settingTargetId('labs-talk-limit')} label={t("Spending limit for one talk")} note={running ? t("A new limit counts from the next talk.") : undefined} limit={limit} />}
+            {on && !refusedHere('labs_talk_limit') && <SpendingLimitRow id={settingTargetId('labs-talk-limit')} label={t("Spending limit for one talk")} note={running ? t("A new limit counts from the next talk.") : undefined} limit={limit} />}
 
             <Modal
                 isOpen={asking}

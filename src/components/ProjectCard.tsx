@@ -31,7 +31,7 @@ import { useDropFlash } from '../hooks/useDropFlash';
 import { useServerDown } from '../hooks/useServerDown';
 import { useTranslation } from 'react-i18next';
 import { cardsOrWaiting, countsInCards } from '../utils/projectShape';
-import { failureFix } from '../utils/failureCause';
+import { failureFix, isPause } from '../utils/failureCause';
 import { isWrittenInPhases } from '../utils/tree';
 import { continueCreationForProject } from './creation/creationRuns';
 import { sourceOf } from './projects/madeFrom';
@@ -78,7 +78,7 @@ export default function ProjectCard({ project, away = false }: { project: Projec
             .filter(task => task.projectId === project.id && (task.kind === 'create_project' || task.kind === 'short_course'))
             .reduce<typeof s.aiTasks[number] | null>((a, b) => (a && a.createdAt > b.createdAt ? a : b), null);
         const failure = last?.status === 'error' ? last.failure : null;
-        return failure && ['credit', 'settings'].includes(failureFix(failure)) ? failure : null;
+        return failure && failureFix(failure) !== 'again' && !isPause(failure) ? failure : null;
     });
     const [showWhy, setShowWhy] = useState(false);
     const hasWindow = !!(project.start_date && project.deadline);

@@ -18,7 +18,7 @@
 // fresh library, AI off, an Ollama connection in use with no model yet, a
 // working connection, an unreachable one, and the last connection removed.
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -199,7 +199,7 @@ S.setRefusedSettings(['ai_provider']);
 const downs = [s, { ...s, connected: false }, { ...s, model: '' }].map(shown);
 check('down, not connected or without a model: one sentence, nothing to connect, no server named', downs.every((d) => d.headline === "The AI can't be reached right now" && d.dot === 'error' && !d.connect && !/Settings|Local|ollama/i.test(d.headline + d.detail + d.tooltip)), JSON.stringify(downs));
 check('…switched off is still the learner\'s switch, and a pause its own sentence', shown({ ...s, enabled: false }).dot === 'offline' && JSON.stringify(shown(paused)) === JSON.stringify(held));
-check('no failure sends the learner to Settings or to pay, as each does elsewhere', JSON.stringify(elsewhere) === '["settings","credit","settings","settings"]' && broken.every((f) => S.failureFix(f) === 'again' && !S.addCreditUrl(f)) && S.failureFix({ message: 'x', noModel: true }) === 'wait', JSON.stringify([elsewhere, broken.map(S.failureFix)]));
+check('no failure sends the learner to Settings or to pay, as each does elsewhere', JSON.stringify(elsewhere) === '["settings","credit","settings","settings"]' && broken.every((f) => S.failureFix(f) === 'again' && !S.addCreditUrl(f)) && S.failureFix({ message: 'x', noModel: true }) === 'again' && S.failureFix({ message: 'maximum context length is 8192 tokens', httpStatus: 400 }) === 'wait', JSON.stringify([elsewhere, broken.map(S.failureFix)]));
 check('a problem report leaves out the unused defaults', !('AI provider' in S.diagnostics({ version: null, aiProvider: 'ollama', aiModel: 'm' })));
 S.setRefusedSettings(undefined);
 
@@ -241,9 +241,9 @@ console.log('\n--- how long a status answer is kept ---');
     const boom = { check: async () => { calls++; throw new Error('boom'); }, now: () => t };
     for (let i = 0; i < 2; i++) { try { await statusHealth({ provider: 'x' }, boom); } catch { thrown++; } }
     check('a check that throws is not remembered', thrown === 2 && calls === 8, `${thrown} thrown, ${calls} checks`);
+    check('fresh course creation does not go through it', !/statusHealth/.test(readFileSync(join(repoRoot, 'server/routes/createProject.js'), 'utf8')));
 
-    // A check already running when the person presses "check" may predate the
-    // fix they just made (they started the server a moment ago): theirs starts now.
+    // A check already running at the press may predate the fix just made: theirs starts now.
     let release;
     const slow = { check: () => { calls++; return new Promise((r) => { release = r; }); }, now: () => t };
     const settingsC = { ...settingsA, baseUrl: 'http://c.example/v1' };

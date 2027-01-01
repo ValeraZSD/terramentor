@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScreenShare } from 'lucide-react';
 import { api } from '../../api';
+import { refusedHere } from '../../refusedSettings';
 import Modal from '../Modal';
 import Checkbox from '../Checkbox';
 import Switch from '../ui/Switch';
@@ -136,7 +137,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     ) : null}
                 />
                 </>)}
-                {on && <SpendingLimitRow id={settingTargetId('labs-screen-teacher-limit')} label={t("Spending limit for one session")} limit={limit} />}
+                {on && !refusedHere('labs_screen_teacher_limit') && <SpendingLimitRow id={settingTargetId('labs-screen-teacher-limit')} label={t("Spending limit for one session")} limit={limit} />}
                 {recordShown && (
                     <SettingRow
                         id={settingTargetId('labs-screen-teacher-record')}
