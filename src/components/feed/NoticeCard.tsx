@@ -57,7 +57,7 @@ export default function NoticeCard({ card }: { card: FeedNoticeCard }) {
                 <Info className="w-4 h-4 text-muted shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="text-sm text-secondary">
                     {!down && <p>{t(card.message)}</p>}
-                    {down && <p>{t("The AI can't be reached right now")}</p>}
+                    {down && <p className="font-medium text-strong">{t("The AI can't be reached right now")}</p>}
                     {down && <p>{t('Nothing you did caused this. Try again in a few minutes.')}</p>}
                 </div>
             </div>
