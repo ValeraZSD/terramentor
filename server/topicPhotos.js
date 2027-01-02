@@ -19,7 +19,8 @@
 // policy): an identifying User-Agent with a contact URL, one request at a
 // time, at least a second apart, `maxlag` on the API (this is background
 // work), a 429 or a lag answer honoured with its Retry-After and never retried
-// more than once, and only a standard thumbnail width (960) from the upload
+// more than once (a search that alone is full is asked again after the others,
+// with growing pauses), and only a standard thumbnail width (960) from the upload
 // host, so no new thumbnail is rendered for us.
 //
 // ## What reaches the learner
@@ -44,6 +45,7 @@ import { NoRoomError, keepFile, noRoomBody } from './storageRoom.js';
 import { sniffMediaType } from './ankiMedia.js';
 import { appVersion, REPO_URL } from './version.js';
 import { failureFacts, logActivity } from './activityLog.js';
+import { keyed } from './clientError.js';
 import * as tasks from './tasks.js';
 import { getSetting } from './settingsStore.js';
 import { getProjectLanguage } from './language.js';
@@ -90,6 +92,13 @@ const REQUEST_GAP_MS = 1000;
  *  every course's photo run behind it. */
 const REQUEST_TIMEOUT_MS = 30_000;
 const RETRY_AFTER_CAP_S = 120;
+/** What the full search refused is asked again in the same run, after each of these pauses. */
+const ROUND_PAUSES_MS = [10_000, 30_000, 60_000];
+/** No further search in a run past this many requests, nor in a round begun this long after the first. */
+const MAX_RUN_REQUESTS = 240;
+const MAX_ROUNDS_MS = 15 * 60_000;
+/** What is missing after that is looked for by itself this much later: as many tries as there are times. */
+const LATER_MS = [10 * 60_000, 60 * 60_000, 6 * 60 * 60_000];
 const MIN_WIDTH = 640;
 const MIN_HEIGHT = 400;
 /** Width / height. A thin panorama or a tall strip shows the subject too small
@@ -655,6 +664,71 @@ export const lastPhotoRun = (projectId) => lastRuns.get(Number(projectId)) ?? nu
 /** Topics whose last search ended for want of room, since the server started: id -> what the learner reads. */
 const noRoomFor = new Map();
 
+/** What the learner reads where a busy archive left photos for later. */
+const BUSY = keyed("The photo archive was too busy to answer. Your course is fine, and the app will look for its photos again by itself.");
+
+/** Examples a busy archive gave no answer for, by course: ONE settings row, `{
+ *  [projectId]: { rows, tries, at, asked } }`: their ids, the tries made by
+ *  itself, when the next is due, and whether the learner had asked for the search. */
+const OWED_KEY = 'photos_owed';
+function owedPhotos() {
+    try {
+        const all = JSON.parse(stmt('SELECT value FROM settings WHERE key = ?').get(OWED_KEY)?.value || '{}');
+        return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+    } catch { return {}; }
+}
+/** Of these examples, the ones still without a photo; found, searched right now or deleted ones are not. */
+const stillOwed = (projectId, rows) => [...new Set(rows)].filter(id => stmt(`SELECT 1 FROM node_photos p
+    JOIN live_nodes n ON n.id = p.node_id JOIN live_projects c ON c.id = n.project_id
+    WHERE p.id = ? AND n.project_id = ? AND p.status = 'none'`).get(id, projectId));
+function keepOwed(projectId, entry) {
+    const all = owedPhotos();
+    const rows = stillOwed(projectId, entry?.rows ?? []);
+    if (!rows.length && !all[projectId]) return;
+    if (rows.length) all[projectId] = { ...entry, rows };
+    else delete all[projectId];
+    stmt('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(OWED_KEY, JSON.stringify(all));
+}
+/** A run is over: what it leaves for later, beside what an earlier one left on
+ *  topics this one did not search. A run the app made itself (`auto`) had all of
+ *  it, and its try is counted already; stopped by the learner, it was the last. */
+function settleOwed(projectId, { outcome, owed = [], searched = [] }, { auto, asked }) {
+    const had = owedPhotos()[projectId];
+    if (auto) keepOwed(projectId, had && { ...had, rows: owed });
+    else if (outcome === 'done' || outcome === 'busy') {
+        const nodeOf = stmt('SELECT node_id FROM node_photos WHERE id = ?');
+        const others = (had?.rows ?? []).filter(id => !searched.includes(nodeOf.get(id)?.node_id));
+        keepOwed(projectId, owed.length ? { rows: [...others, ...owed], tries: 0, at: Date.now() + LATER_MS[0], asked } : had && { ...had, rows: others });
+    }
+    resumeOwedPhotos();
+}
+let laterTimer = null;
+/** Wait for the next search that is due; also as the server starts, a minute after it at the soonest. */
+export function resumeOwedPhotos() {
+    clearTimeout(laterTimer);
+    const due = Object.values(owedPhotos()).map(o => Number(o?.at) || 0);
+    if (!due.length) return;
+    laterTimer = setTimeout(() => { try { lookForOwed(); } catch { /* looked for at the next start */ } }, Math.min(Math.max(Math.min(...due) - Date.now(), 60_000), 24 * 60 * 60_000));
+    laterTimer.unref();
+}
+/** Search again, in the background, for the photos that are due. */
+export function lookForOwed(now = Date.now()) {
+    const aiOff = !getAISettings().enabled || !aiMayWork();
+    for (const [key, entry] of Object.entries(owedPhotos())) {
+        const projectId = Number(key);
+        if (!(entry?.at <= now)) continue;
+        // Not now, and no try spent on it.
+        if (aiOff || running.has(projectId)) { keepOwed(projectId, { ...entry, at: now + LATER_MS[1] }); continue; }
+        // The setting turned off meanwhile ends what creation began, not what the learner asked for.
+        const rows = entry.asked || photosWanted() ? stillOwed(projectId, entry.rows) : [];
+        // Counted before it starts, so one cut off with the app is not made without end.
+        const tries = entry.tries + 1;
+        keepOwed(projectId, rows.length && tries < LATER_MS.length ? { ...entry, tries, at: now + LATER_MS[tries] } : null);
+        if (rows.length) startPhotos(projectId, { rows });
+    }
+    resumeOwedPhotos();
+}
+
 /** Courses a whole-course run went through to the end: ONE settings row
  *  holding their ids (as `placement_dismissed`). Their page stops offering
  *  Find photos, so a course with no topic learned by sight is not offered it
@@ -720,24 +794,33 @@ async function firstGoodPhoto({ about, candidates, picks }, run, used) {
     return null;
 }
 
+/** The words a file's name would start with: "The heart diagram" to "heart diagram". */
+export const titleWords = (words) => words.replace(/^(?:the|an?|de|het|een|der|die|das|le|la|les|el|los|las|il)\s+(?=\S)|^l['’]/iu, '') || words;
+
 /**
  * One search, asked another way each time the archive says its search is full:
- * by the words alone, then by the start of a file's name. `byTitle`: only that
- * last way answered, so nothing found is no proof that there is nothing.
+ * by the words alone, then by the start of a file's name, which the example's
+ * own name is likelier to be than the longer words of its search. `byTitle`:
+ * only that last way answered, so nothing found is no proof that there is nothing.
+ * `e.named`: the names were looked up already, and they say the same again.
  */
-async function searchAnyWay(search, run) {
+async function searchAnyWay(e, run) {
     for (const how of [{}, { byText: true }]) {
-        try { return { candidates: await searchCommons(search, { ...run, ...how, patient: 'archive' }), byTitle: false }; }
+        try { return { candidates: await searchCommons(e.search, { ...run, ...how, patient: 'archive' }), byTitle: false }; }
         catch (err) { if (!(err instanceof ArchiveBusy && err.searchFull)) throw err; }
     }
-    const candidates = await searchCommons(search, { ...run, titles: true, patient: 'archive' });
-    if (!candidates.length) throw new ArchiveBusy(`the photo archive asked to slow down (${SEARCH_FULL})`, true);
-    return { candidates, byTitle: true };
+    const names = e.named ? [] : new Set([e.search, e.name ?? e.subject].map(titleWords));
+    for (const name of names) {
+        const candidates = await searchCommons(name, { ...run, titles: true, patient: 'archive' });
+        if (candidates.length) return { candidates, byTitle: true, named: true };
+    }
+    e.named = true;
+    throw new ArchiveBusy(`the photo archive asked to slow down (${SEARCH_FULL})`, true);
 }
 
 /**
  * Search the archive for each example; `failed` counts searches with no answer.
- * `run.eachAlone`: a search the archive was too full for costs that example only.
+ * A search the archive was too full for costs that example only (`busy`).
  */
 async function searchEach(examples, run) {
     let failed = 0;
@@ -745,10 +828,12 @@ async function searchEach(examples, run) {
     for (const e of examples) {
         e.candidates = [];
         e.picks = [];
-        try { Object.assign(e, await searchAnyWay(e.search, run)); }
+        if (run.spent?.()) { e.failed = e.busy = true; failed++; continue; }
+        try { Object.assign(e, await searchAnyWay(e, run)); }
         catch (err) {
-            if ((err instanceof ArchiveBusy && !(run.eachAlone && err.searchFull)) || err?.name === 'AbortError') throw err;
+            if ((err instanceof ArchiveBusy && !err.searchFull) || err?.name === 'AbortError') throw err;
             e.failed = true;
+            e.busy = err instanceof ArchiveBusy;
             failed++;
             error = err;
         }
@@ -762,40 +847,42 @@ async function pickFor(title, examples, run) {
     if (!withCandidates.length) return;
     const chosen = await choosePhotos(title, withCandidates, { signal: run.signal });
     // An answer nobody can read picked nothing: a deck asks again, a course goes on without.
-    withCandidates.forEach((e, i) => { e.picks = chosen?.[i] ?? []; if (!chosen && run.eachAlone) e.failed = true; });
+    withCandidates.forEach((e, i) => { e.picks = chosen?.[i] ?? []; if (!chosen) e.failed = true; });
 }
 
-/** Search, pick, look and keep, for one topic's pending examples. */
+/** Search, pick, look and keep, for one topic's pending examples. One the archive was
+ *  too full for stays pending and goes on `run.owed`, to be asked for again. */
 async function findForTopic(projectId, node, run) {
     const rows = rowsOf(node.id).filter(r => r.status === 'pending');
     if (!rows.length) return;
-    const examples = rows.map(r => ({ row: r, about: r, subject: r.subject, shows: r.shows, search: r.search || r.subject }));
+    const examples = rows.map(r => ({ row: r, about: r, subject: r.subject, shows: r.shows, search: r.search || r.subject, named: run.named.has(r.id) }));
     const searched = await searchEach(examples, run);
+    const busy = examples.filter(e => e.busy);
+    for (const e of busy) run.owed.add(e.row.id);
+    for (const e of examples) if (e.named) run.named.add(e.row.id);
     // Not one search reached the archive (offline, the archive failing): the
     // topic failed, which the run counts, so a run where every topic did ends
     // failed instead of saying no photo fit.
-    if (searched.failed === rows.length) throw searched.error;
-    run.stats.failed += searched.failed;
+    if (searched.failed === rows.length && !busy.length) throw searched.error;
+    run.stats.failed += searched.failed - busy.length;
     await pickFor(node.title, examples, run);
     // One picture is kept once in a course: practice and cards ask it once,
     // so a second copy under another topic would only take an example's place.
     const inCourse = stmt(`SELECT p.hash, p.file_title FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
         WHERE n.project_id = ? AND p.hash IS NOT NULL`).all(projectId);
     const used = { hashes: new Set(inCourse.map(r => r.hash)), files: new Set(inCourse.map(r => r.file_title).filter(Boolean)) };
-    let unsure = false;
     for (const e of examples) {
         const photo = await firstGoodPhoto(e, run, used);
-        if (!photo && e.byTitle) { unsure = true; continue; }
+        // Looked up by file name alone: that nothing fits is not known.
+        if (!photo && e.byTitle) run.owed.add(e.row.id);
         if (photo) {
             keepPhoto(projectId, e.row, photo.candidate, photo.buf, photo.type, photo.checkedBy);
             run.stats.found++;
-        } else {
+        } else if (!run.owed.has(e.row.id) || !(e.failed || e.byTitle)) {
             stmt(`UPDATE node_photos SET status = 'none' WHERE id = ? AND status = 'pending'`).run(e.row.id);
             run.stats.none++;
         }
     }
-    // Looked up by file name alone: that nothing fits is not known, so the run ends as the archive being busy.
-    if (unsure) throw new ArchiveBusy(`the photo archive asked to slow down (${SEARCH_FULL})`, true);
 }
 
 const folded = (s) => String(s ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
@@ -827,11 +914,11 @@ export function archiveNames(candidate, names) {
  * @returns {Promise<{ out: { photo?: FoundPhoto, none?: boolean, failed?: boolean }[], down: boolean, error?: any, stats: object }>}
  */
 export async function photosForThings(title, things, used, { signal } = {}) {
-    const run = { signal, stats: { requests: 0, waited: 0, failed: 0, looked: 0, refusedByLook: 0 }, vision: await visionReady({ signal, listed: true }), listed: true, maxLooks: Infinity, eachAlone: true };
+    const run = { signal, stats: { requests: 0, waited: 0, failed: 0, looked: 0, refusedByLook: 0 }, vision: await visionReady({ signal, listed: true }), listed: true, maxLooks: Infinity };
     const out = things.map(() => ({ failed: true }));
     const examples = things.map(t => {
         const both = t.search && folded(t.search) !== folded(t.name) ? `${t.name} (${t.search})` : t.name;
-        return { names: [t.name, t.search].filter(Boolean), about: { subject: both }, subject: both, search: t.search || t.name };
+        return { name: t.name, names: [t.name, t.search].filter(Boolean), about: { subject: both }, subject: both, search: t.search || t.name };
     });
     try {
         const { failed, error } = await searchEach(examples, run);
@@ -864,16 +951,26 @@ export const creditOf = (candidate) => ({
  * run re-searches the examples it already has. Resolves with the run's
  * numbers; never throws (a failure is logged and leaves no row pending).
  * `searched` is called once the run needs the archive no more, so the next
- * course's search starts while this one's photos are marked.
+ * course's search starts while this one's photos are marked, or while it waits
+ * to ask again. `owed`: the examples a busy archive gave no answer for.
  */
-async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller, handle, searched } = {}) {
+async function runPhotos(projectId, { nodeIds = null, rows = null, markNodes = [], controller, handle, searched } = {}) {
     const started = performance.now();
     const project = stmt('SELECT id, name, description FROM live_projects projects WHERE id = ?').get(projectId);
     const run = {
         signal: controller.signal,
         stats: { requests: 0, waited: 0, failed: 0, found: 0, none: 0, looked: 0, refusedByLook: 0, marked: 0, marksKept: 0, marksRefused: 0, markFailed: 0 },
         vision: false,
+        // Examples the archive gave no answer for (all of them, in a run that looks for
+        // those again: no connection is no answer either), and those whose file names were looked up.
+        owed: new Set(rows),
+        named: new Set(),
+        until: Infinity,
+        spent: () => run.stats.requests >= MAX_RUN_REQUESTS || Date.now() > run.until,
     };
+    const waitsIn = (nodeId) => rowsOf(nodeId).filter(r => r.status === 'pending' && run.owed.has(r.id));
+    let owed = [];
+    let searchedIds = [];
     // Whether the photos kept are marked after the search (server/photoMarks.js):
     // the search then takes the first 80% of the task's bar.
     let marking = false;
@@ -964,41 +1061,66 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
             nodes = ordered.filter(n => again.has(n.id) || planned.has(n.id));
         }
         topics = nodes.length;
+        searchedIds = nodes.map(n => n.id);
         for (const n of nodes) { state?.nodes.add(n.id); noRoomFor.delete(n.id); }
-        let done = 0;
+        const done = new Set();
         let topicsFailed = 0;
         let lastFailure = null;
         let full = false;
-        for (const n of nodes) {
-            if (run.signal.aborted) break;
-            try {
-                await findForTopic(projectId, n, run);
-            } catch (err) {
-                if (err instanceof ArchiveBusy) { outcome = 'busy'; reason = err.message; break; }
-                // The next photo would not fit either.
-                if (err instanceof NoRoomError) {
-                    outcome = 'failed'; reason = noRoomBody(err); facts = 'no room'; full = true;
-                    // Said now, not after the marks: these topics are searched no more.
-                    for (const left of nodes.slice(nodes.indexOf(n))) {
-                        state?.nodes.delete(left.id);
-                        // Asked for again meanwhile: the next run answers for it.
-                        if (state?.followUp?.ids.has(left.id)) continue;
-                        noRoomFor.set(left.id, reason);
-                        stmt(`UPDATE node_photos SET status = 'none' WHERE node_id = ? AND status = 'pending'`).run(left.id);
+        let round = nodes;
+        let rounds = 0;
+        const searchRound = async () => {
+            for (const n of round) {
+                if (run.signal.aborted) break;
+                try {
+                    await findForTopic(projectId, n, run);
+                } catch (err) {
+                    // The archive itself, not its search alone: everything still waiting is for later.
+                    if (err instanceof ArchiveBusy) {
+                        outcome = 'busy';
+                        for (const r of nodes.flatMap(left => rowsOf(left.id))) if (r.status === 'pending') run.owed.add(r.id);
+                        break;
                     }
-                    break;
+                    // The next photo would not fit either.
+                    if (err instanceof NoRoomError) {
+                        outcome = 'failed'; reason = noRoomBody(err); facts = 'no room'; full = true;
+                        // Said now, not after the marks: these topics are searched no more.
+                        for (const left of round.slice(round.indexOf(n))) {
+                            state?.nodes.delete(left.id);
+                            // Asked for again meanwhile: the next run answers for it.
+                            if (state?.followUp?.ids.has(left.id)) continue;
+                            noRoomFor.set(left.id, reason);
+                            stmt(`UPDATE node_photos SET status = 'none' WHERE node_id = ? AND status = 'pending'`).run(left.id);
+                        }
+                        break;
+                    }
+                    if (err?.name === 'AbortError' || run.signal.aborted) break;
+                    if (!rounds) {
+                        run.stats.failed++;
+                        topicsFailed++;
+                        lastFailure = err;
+                    }
+                } finally {
+                    state?.nodes.delete(n.id);
                 }
-                if (err?.name === 'AbortError' || run.signal.aborted) break;
-                run.stats.failed++;
-                topicsFailed++;
-                lastFailure = err;
-            } finally {
-                state?.nodes.delete(n.id);
+                if (!waitsIn(n.id).length) done.add(n.id);
+                const pct = Math.round((done.size / nodes.length) * (marking ? 80 : 100));
+                handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found`, messageKey: '{{count}} photos found', params: { count: run.stats.found } });
+                await new Promise(r => setImmediate(r));
             }
-            done++;
-            const pct = Math.round((done / nodes.length) * (marking ? 80 : 100));
-            handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found`, messageKey: '{{count}} photos found', params: { count: run.stats.found } });
-            await new Promise(r => setImmediate(r));
+        };
+        await searchRound();
+        run.until = Date.now() + MAX_ROUNDS_MS;
+        // The topics whose search was refused, once the others had their turn.
+        for (const pause of ROUND_PAUSES_MS) {
+            round = nodes.filter(n => !done.has(n.id));
+            // Look again was pressed on a topic: that search goes first, and these are for later.
+            if (!round.length || outcome !== 'done' || run.spent() || state?.followUp || run.signal.aborted) break;
+            // The next course's search need not wait for this one's pause.
+            searched?.();
+            rounds++;
+            try { await waitFor(pause, run.signal); } catch { break; }
+            await searchRound();
         }
         // The archive is free for the next course's search.
         searched?.();
@@ -1071,11 +1193,12 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
         if (run.signal.aborted) outcome = 'cancelled';
         // Every topic failed (the chooser threw each time): the task says
         // failed, not finished. A search where nothing fit is not a failure.
-        else if (outcome === 'done' && nodes.length && topicsFailed === nodes.length) {
+        else if (outcome === 'done' && nodes.length && topicsFailed === nodes.length && !rows) {
             outcome = 'failed';
             reason = 'Finding photos failed';
             facts = failureFacts(lastFailure);
-        }
+        } else if (outcome === 'done' && nodes.some(n => waitsIn(n.id).length)) outcome = 'busy';
+        if (outcome === 'busy') reason = BUSY;
     } catch (err) {
         outcome = err?.name === 'AbortError' || run.signal.aborted ? 'cancelled' : 'failed';
         if (outcome === 'failed') {
@@ -1088,6 +1211,11 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
         // A topic asked for again while this run went on stays pending: the
         // run after this one searches it.
         const next = state?.followUp?.ids || new Set();
+        if (outcome === 'busy') {
+            owed = stmt(`SELECT p.id, p.node_id FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
+                WHERE n.project_id = ? AND p.status = 'pending' ORDER BY p.id`).all(projectId)
+                .filter(r => run.owed.has(r.id) && !next.has(r.node_id)).map(r => r.id);
+        }
         for (const { node_id: id } of stmt(`SELECT DISTINCT node_id FROM node_photos WHERE status = 'pending'
             AND node_id IN (SELECT id FROM nodes WHERE project_id = ? /* with deleted */)`).all(projectId)) {
             if (!next.has(id)) stmt(`UPDATE node_photos SET status = 'none' WHERE node_id = ? AND status = 'pending'`).run(id);
@@ -1099,10 +1227,10 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
     const s = run.stats;
     logActivity({
         area: 'project', event: `photos.${outcome}`, level: outcome === 'done' || outcome === 'cancelled' ? 'info' : 'warn',
-        detail: `${topics} topics · ${s.found} found · ${s.none} none · ${s.requests} requests${s.failed ? ` · ${s.failed} topics failed` : ''}${s.waited ? ` · ${s.waited} waits` : ''}${s.looked ? ` · ${s.looked} looked at` : ''}${s.marked ? ` · ${s.marked} marked · ${s.marksKept} marks kept · ${s.marksRefused} marks refused` : ''}${s.markFailed ? ` · ${s.markFailed} not marked (a call failed)` : ''}${facts ? ` · ${facts}` : ''}`,
+        detail: `${topics} topics · ${s.found} found · ${s.none} none · ${s.requests} requests${owed.length ? ` · ${owed.length} left for later` : ''}${s.failed ? ` · ${s.failed} topics failed` : ''}${s.waited ? ` · ${s.waited} waits` : ''}${s.looked ? ` · ${s.looked} looked at` : ''}${s.marked ? ` · ${s.marked} marked · ${s.marksKept} marks kept · ${s.marksRefused} marks refused` : ''}${s.markFailed ? ` · ${s.markFailed} not marked (a call failed)` : ''}${facts ? ` · ${facts}` : ''}`,
         ms: performance.now() - started, projectId,
     });
-    return { outcome, reason, topics, ...s };
+    return { outcome, reason, topics, owed, searched: searchedIds, ...s };
 }
 
 /**
@@ -1110,10 +1238,12 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
  * with a run already going gets `{ started: false }`. The run is a task the
  * learner sees and can stop; their searches queue behind each other, because
  * the archive asks for one request at a time from each user. A run marking its
- * photos holds up no search but its own course's.
+ * photos holds up no search but its own course's. `rows`: the examples the app
+ * looks for again by itself, and no others of their topics (`lookForOwed`).
  */
-export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin } = {}) {
+export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin, rows = null } = {}) {
     projectId = Number(projectId);
+    if (rows) nodeIds = [...new Set(rows.map(id => stmt('SELECT node_id FROM node_photos WHERE id = ?').get(id)?.node_id).filter(Boolean))];
     if (!getAISettings().enabled || !aiMayWork()) return { started: false, reason: 'ai_off' };
     // Asked again, so what the last search said is over, even if this one is stopped before it starts.
     for (const id of nodeIds ?? []) noRoomFor.delete(Number(id));
@@ -1153,27 +1283,31 @@ export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin 
     // Marked before the run starts, so the answer to "look again" already
     // says pending and the screen keeps checking until the run is over.
     if (nodeIds) {
-        const mark = stmt(`UPDATE node_photos SET status = 'pending' WHERE node_id = ? AND status = 'none'
+        const mark = stmt(`UPDATE node_photos SET status = 'pending' WHERE ${rows ? 'id' : 'node_id'} = ? AND status = 'none'
             AND node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)`);
-        for (const id of nodeIds) mark.run(id, projectId);
+        for (const id of rows ?? nodeIds) mark.run(id, projectId);
     }
     let searched;
     const searchOver = new Promise((r) => { searched = r; });
-    const p = chain.then(() => runPhotos(projectId, { nodeIds, markNodes, controller, handle, searched }))
+    const p = chain.then(() => runPhotos(projectId, { nodeIds, rows, markNodes, controller, handle, searched }))
         .then((result) => {
             if (!nodeIds && result) {
                 lastRuns.set(projectId, {
                     outcome: result.outcome, topics: result.topics, found: result.found,
                     // Kept for the button that asked: with no photo kept it can be pressed again,
                     // else each topic left out says so itself and has its own Look again.
-                    ...(result.reason?.reason === 'no_room' ? { refusal: result.reason } : {}),
+                    ...(result.reason?.messageKey ? { refusal: result.reason } : {}),
                 });
                 if (result.outcome === 'done') { try { markLookedFor(projectId); } catch { /* offered again: harmless */ } }
             }
-            // A run the archive stopped, or one that failed, says so in the
-            // task list instead of reading as finished.
+            if (result) { try { settleOwed(projectId, result, { auto: !!rows, asked: !!origin }); } catch { /* its topics offer Look again */ } }
+            // A run that failed, or got no photo from a busy archive, says so in
+            // the task list instead of reading as finished. One the learner did
+            // not ask for says it on the topic alone (`final`: nothing to press).
             if (result?.outcome === 'cancelled') { try { handle.cancelled?.(); } catch { } }
-            else if (result?.outcome === 'failed' || result?.outcome === 'busy') { try { handle.fail(result.reason); } catch { } }
+            else if (result?.outcome === 'failed' || (result?.outcome === 'busy' && !result.found)) {
+                try { handle.fail(result.reason, rows && result.outcome === 'busy' ? { final: true } : null); } catch { }
+            }
             else try { handle.finish(); } catch { }
             return result;
         })
@@ -1251,12 +1385,14 @@ export function photoView(r) {
  *  by sight, so a topic with no examples may still get some. `marking`: the
  *  run may mark, will mark or is marking photos, and some of this topic's
  *  have no marks yet. Either way the screen checks back. `refusal`: none,
- *  because a photo found for it did not fit. */
+ *  because a photo found for it did not fit, or the archive was too busy and
+ *  the app will look again. */
 export function topicPhotos(nodeId) {
     const rows = rowsOf(nodeId);
     const state = photoState(nodeId, rows);
-    const refusal = state === 'none' ? noRoomFor.get(Number(nodeId)) : undefined;
     const row = stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    const owed = state === 'none' && row ? owedPhotos()[row.project_id]?.rows : null;
+    const refusal = state === 'none' ? noRoomFor.get(Number(nodeId)) ?? (owed && rows.some(r => owed.includes(r.id)) ? BUSY : undefined) : undefined;
     const run = row ? running.get(row.project_id) : null;
     const shown = rows.filter(r => r.status === 'found' && r.hash);
     return {

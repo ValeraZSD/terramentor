@@ -23,7 +23,7 @@
 // covering is not lost for it.
 
 import { randomUUID } from 'node:crypto';
-import { downloadPhoto, licenceLink, searchCommons } from './topicPhotos.js';
+import { downloadPhoto, licenceLink, searchCommons, titleWords } from './topicPhotos.js';
 import { FREE_PHOTO_LICENCE, NOT_FREE } from './curriculumSchema.js';
 import { pictureCredit } from './pictureCovers.js';
 import { statusError } from './clientError.js';
@@ -124,9 +124,6 @@ export function searchWords(raw) {
         .replace(/\s+/g, ' ').trim()
         .slice(0, WORDS_MAX);
 }
-
-/** The words a file's name would start with: "The heart diagram" to "heart diagram". */
-const titleWords = (words) => words.replace(/^(?:the|an?|de|het|een|der|die|das|le|la|les|el|los|las|il)\s+(?=\S)|^l['’]/iu, '') || words;
 
 /** Words for the writing on a picture: hardly any file's name says it has some. */
 const WRITING = /^(labell?ed|labels?|names?|named)$/i;

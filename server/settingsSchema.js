@@ -410,6 +410,8 @@ export const SETTINGS = {
     reopened_projects: server('ui'),
     // Courses a whole-course photo run went through (topicPhotos.js).
     photos_looked_for: server('learning'),
+    // Examples a busy photo archive gave no answer for, looked for later (topicPhotos.js).
+    photos_owed: server('learning'),
     first_lesson_read_at: server('internal'),
     // Marked the old Inbox; deleted at startup (database.js), never written.
     inbox_project_id: server('internal'),
@@ -501,7 +503,7 @@ export const SETTING_SCOPES = Object.freeze({
         'openai_address_migration_done',
         'creation_avg_ms_', 'bulk_avg_ms_',
         // Work THIS computer's model will do: a second copy must not do it too.
-        'word_list_pending_',
+        'word_list_pending_', 'photos_owed',
     ],
 });
 

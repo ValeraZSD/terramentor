@@ -32,6 +32,10 @@
 //   7. both exports carry the credit, a bundle carries the files, and a
 //      bundle imported again has its photos back;
 //   8. a 429 is retried once and then the run stops, logged;
+//      (section 29: a search the archive is too full for costs that example
+//      its turn only; it is asked about again after the others, with growing
+//      pauses, and what is still missing is looked for later by itself, three
+//      times at most; the task, the topic and the page say the archive is busy);
 //   9. with the setting off, creation asks the archive nothing and the model
 //      no photo question; the setting is in the client's registry;
 //  10. SECURITY.md names both hosts;
@@ -381,7 +385,7 @@ const drawingPage = (index, title, o = {}) => {
     if (o.thumb === undefined) ii.thumburl = `https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/${enc(title)}/960px-${enc(title)}.png?utm_source=commons.wikimedia.org`;
     return p;
 };
-const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {}, broken: false, full: false, onSearch: null };
+const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {}, broken: false, full: false, refuse: null, onSearch: null };
 const OVERSIZE = 32 * 1024 * 1024;
 async function fakeArchive(url, init = {}) {
     const u = new URL(url);
@@ -400,6 +404,8 @@ async function fakeArchive(url, init = {}) {
             if (archive.broken) return new Response('server error', { status: 500 });
             // `full`: only the lookup by a file's name answers, with a file that is something else.
             if (archive.full) return Response.json(u.searchParams.has('gpssearch') ? { query: { pages: archive.full } } : { error: { code: 'cirrussearch-too-busy-error' } });
+            // `refuse`: the searches it is too full for (section 29).
+            if (archive.refuse?.(u)) return Response.json({ error: { code: 'cirrussearch-too-busy-error' } });
             const q =(u.searchParams.get('gsrsearch') || '').replace(/ filetype:[a-z|]+$/, '');
             // `hold` keeps a search waiting, so a run is still going while the
             // gate asks for more; `later` answers a search asked a second time.
@@ -801,6 +807,7 @@ ok('a course file carries what each photo is named by, and brings it back', exHa
 
 // ---- 8. a busy archive -----------------------------------------------------------
 section('8. a 429 is retried once, then the run stops');
+const BUSY_LINE = 'The photo archive was too busy to answer. Your course is fine, and the app will look for its photos again by itself.';
 archive.requests = [];
 archive.busy = 2;
 const again = roofsTopic ? await fetch(`${base}/api/nodes/${roofsTopic.id}/photos/find`, { method: 'POST' }) : null;
@@ -812,7 +819,7 @@ ok('the search was asked twice and no more', archive.requests.length === 2, arch
 const busyLog = db.prepare(`SELECT event FROM activity_log WHERE event LIKE 'photos.%' ORDER BY id DESC LIMIT 1`).get();
 ok('the run is logged as stopped by the archive', busyLog?.event === 'photos.busy', busyLog?.event);
 const busyTask = photoTask();
-ok('...and its task says it failed, not finished', busyTask?.status === 'error' && /slow down/.test(busyTask?.error || ''),
+ok('...and its task says the archive is busy, not that it finished', busyTask?.status === 'error' && busyTask.errorKey === BUSY_LINE,
     JSON.stringify(busyTask && { status: busyTask.status, error: busyTask.error }));
 ok('nothing is left waiting', roofsTopic && photoRows(roofsTopic.id).every(r => r.status !== 'pending'));
 
@@ -820,7 +827,7 @@ archive.full = [HALL];
 choiceReply = JSON.stringify({ picks: [] });
 if (roofsTopic) await fetch(`${base}/api/nodes/${roofsTopic.id}/photos/find`, { method: 'POST' });
 await settle();
-ok('a full search answered by file names alone is no proof that no photo fits', photoTask()?.status === 'error' && /slow down/.test(photoTask()?.error || ''), JSON.stringify(photoTask()));
+ok('a full search answered by file names alone is no proof that no photo fits', photoTask()?.status === 'error' && photoTask().errorKey === BUSY_LINE, JSON.stringify(photoTask()));
 archive.full = false; choiceReply = undefined;
 
 // ---- 9. the setting off ----------------------------------------------------------
@@ -1356,6 +1363,120 @@ ok('pressed again, the topic the first run planned is searched again, as planned
     JSON.stringify({ again25: again25.body, done25, rows: offlineTopic && photoRows(offlineTopic.id).map(r => [r.subject, r.status]) }));
 ok('...and only the topics it never planned are asked about', plans25.length === 1
     && !/Offline topic 1$/m.test(plans25[0].user) && /Offline topic 2$/m.test(plans25[0].user), JSON.stringify(plans25.map(c => c.user.slice(-80))));
+planReply = null;
+choiceReply = undefined;
+
+// ---- 29. an archive whose search is often full ------------------------------------
+section('29. a search the archive is too full for costs that example its turn, not the run');
+const searchOf = (u) => (u.searchParams.get('gsrsearch') || '').replace(/ filetype:[a-z|]+$/, '');
+const wayOf = (u) => (u.searchParams.has('gpssearch') ? 'names' : u.searchParams.has('gsrqiprofile') ? 'words' : 'ranked');
+const TEN = ['Himeji Castle', 'Golden Pavilion', 'Supreme Harmony', 'Temple of Heaven', 'Gyeongbokgung', 'Bulguksa Hall', 'One Pillar Pagoda', 'Wat Arun', 'Angkor Wat', 'Borobudur'];
+for (const [i, name] of TEN.entries()) ARCHIVE[`${name} seen from outside`] = [page(1, `${name} 2020.jpg`, { lic: 'CC0', code: 'cc0', artist: `Author ${i}` })];
+planReply = (user) => ({ topics: [...user.matchAll(/^(\d+)\. (.+?)(?: — .*)?$/gm)].filter(m => TEN.some(n => m[2].startsWith(n)))
+    .map(m => { const name = TEN.find(n => m[2].startsWith(n)); return { topic: Number(m[1]), examples: [{ name, search: `${name} seen from outside`, shows: 'Its roof.', answer: name }] }; }) });
+choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1] }] });
+const tenTopics = (name) => {
+    const id = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run(name).lastInsertRowid);
+    TEN.forEach((t, i) => db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, ?)').run(id, t, i + 1));
+    return id;
+};
+const rowsIn = (id) => topicsOf(id).flatMap(n => photoRows(n.id));
+const foundIn = (id) => rowsIn(id).filter(r => r.status === 'found').length;
+const lastPhotoLog = () => db.prepare(`SELECT event, detail FROM activity_log WHERE event LIKE 'photos.%' ORDER BY id DESC LIMIT 1`).get();
+const owedOf = (id) => JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'photos_owed'`).get()?.value || '{}')[id];
+const photosOf = (node) => fetch(`${base}/api/nodes/${node.id}/photos`).then(r => r.json());
+const look = async (id) => { await findCourse(id); return settle(); };
+
+// Half of the ranked searches refused, three of four by the words alone, no file name that starts so: as measured.
+let ranked = 0, worded = 0;
+archive.refuse = (u) => (wayOf(u) === 'ranked' ? ranked++ % 2 === 0 : wayOf(u) === 'words' && worded++ % 4 !== 3);
+archive.requests = [];
+archive.maxInflight = 0;
+const half = tenTopics('Half refused');
+const halfTask = await look(half);
+ok('an archive that refuses half of the searches still gives a photo for every topic', foundIn(half) === 10, JSON.stringify({ found: foundIn(half), log: lastPhotoLog() }));
+ok('...one request at a time, and the run ends finished', archive.maxInflight === 1 && halfTask?.status === 'done' && lastPhotoLog()?.event === 'photos.done', JSON.stringify({ at: archive.maxInflight, task: halfTask?.status, log: lastPhotoLog() }));
+const askedAt = (i) => archive.requests.flatMap((r, at) => (searchOf(r.url).startsWith(TEN[i]) ? [at] : []));
+ok('...a refused topic is asked about again once the others had their turn', askedAt(0).at(-1) > askedAt(9)[0], JSON.stringify([askedAt(0), askedAt(9)]));
+
+// One topic the archive never answers for.
+archive.refuse = (u) => searchOf(u).startsWith(TEN[3]);
+archive.requests = [];
+const one = tenTopics('One never answered');
+const oneTask = await look(one);
+const heaven = topicsOf(one)[3];
+ok('a topic that got no answer does not end the run: the other nine have their photo', foundIn(one) === 9, foundIn(one));
+ok('...which reads as finished, not as photos that were not added', oneTask?.status === 'done', JSON.stringify(oneTask && { s: oneTask.status, e: oneTask.error }));
+const askedFor = archive.requests.filter(r => searchOf(r.url).startsWith(TEN[3])).length;
+ok('...it is asked about again in the same run, a few times and no more', askedFor > 2 && askedFor <= 8, askedFor);
+ok('...its file names are looked up once, the last time by the example\'s own name', (() => {
+    const names = archive.requests.map(r => r.url.searchParams.get('gpssearch')).filter(Boolean);
+    return names.length === 2 && names[1] === TEN[3];
+})(), JSON.stringify(archive.requests.map(r => r.url.searchParams.get('gpssearch')).filter(Boolean)));
+ok('...nothing is left waiting, and the topic says why it has none', rowsIn(one).every(r => r.status !== 'pending')
+    && (await photosOf(heaven))?.refusal?.messageKey === BUSY_LINE, JSON.stringify(await photosOf(heaven)));
+ok('...it is kept to be looked for later, and nothing else is', owedOf(one)?.rows?.length === 1 && owedOf(one).rows[0] === photoRows(heaven.id)[0].id, JSON.stringify(owedOf(one)));
+archive.refuse = null;
+archive.requests = [];
+const LATER = Date.now() + 7 * 3_600_000;
+photos?.lookForOwed?.(Date.now());
+await settle();
+ok('not before its time', archive.requests.length === 0, archive.requests.length);
+photos?.lookForOwed?.(LATER);
+await settle();
+ok('looked for again later, by itself: only that one is searched, and its photo found', foundIn(one) === 10
+    && archive.requests.filter(r => searchOf(r.url)).every(r => searchOf(r.url).startsWith(TEN[3])), JSON.stringify({ found: foundIn(one), asked: archive.requests.map(r => searchOf(r.url)) }));
+ok('...and then nothing is kept for later', !owedOf(one));
+
+// An archive whose search is full all day.
+archive.refuse = (u) => wayOf(u) !== 'names';
+archive.requests = [];
+const day = tenTopics('Full all day');
+const dayTask = await look(day);
+ok('a run with no photo says the archive is busy, in a sentence of the app\'s own', dayTask?.status === 'error' && dayTask.errorKey === BUSY_LINE
+    && dayTask.failure?.messageKey === BUSY_LINE && lastPhotoLog()?.event === 'photos.busy', JSON.stringify({ task: dayTask && { e: dayTask.error, k: dayTask.errorKey }, log: lastPhotoLog() }));
+ok('...the same one to the button that asked, which stays', await (async () => {
+    const s = await practice(day);
+    return s?.lastRun?.outcome === 'busy' && s.lastRun.refusal?.messageKey === BUSY_LINE && s.looked === false;
+})(), JSON.stringify(await practice(day)));
+ok('...within a bound on requests', archive.requests.length <= 240, archive.requests.length);
+let laterRuns = 0;
+for (let i = 1; i <= 6; i++) {
+    const before = archive.requests.length;
+    photos?.lookForOwed?.(Date.now() + i * 24 * 3_600_000);
+    await settle();
+    if (archive.requests.length > before) laterRuns++;
+}
+ok('it is looked for again three times, then no more', laterRuns === 3 && !owedOf(day), JSON.stringify({ laterRuns, owed: owedOf(day) }));
+ok('...a try nobody asked for that finds nothing asks nothing of the learner', photoTask()?.origin?.surface === 'app' && photoTask()?.failure?.final === true, JSON.stringify(photoTask()?.failure?.final));
+ok('...and Look again on a topic still works, and starts the count anew', await (async () => {
+    await lookAgain(topicsOf(day)[0]);
+    await settle();
+    return owedOf(day)?.rows?.length === 1 && owedOf(day).tries === 0;
+})(), JSON.stringify(owedOf(day)));
+setSetting.run('creation_find_photos', 'false');
+archive.refuse = null;
+archive.requests = [];
+photos?.lookForOwed?.(Date.now() + 24 * 3_600_000);
+await settle();
+ok('a search the learner asked for goes on with the photo setting off', archive.requests.length > 0 && !owedOf(day), archive.requests.length);
+setSetting.run('creation_find_photos', 'true');
+
+// A real "slow down" part of the way: stops at once, and says so only where nothing was found.
+archive.requests = [];
+const cut = tenTopics('Cut by a 429');
+let asks = 0;
+archive.onSearch = () => { if (++asks === 3) archive.busy = 2; };
+const cutTask = await look(cut);
+archive.onSearch = null;
+archive.busy = 0;
+ok('a real 429 still stops the run at its second answer, and what it found stands', foundIn(cut) === 2 && lastPhotoLog()?.event === 'photos.busy'
+    && archive.requests.length === 7 && cutTask?.status === 'done', JSON.stringify({ found: foundIn(cut), n: archive.requests.length, log: lastPhotoLog(), task: cutTask?.status }));
+ok('...the topics it did not reach are looked for later', owedOf(cut)?.rows?.length === 8, JSON.stringify(owedOf(cut)));
+const tenth = photos?.startPhotos(cut, { nodeIds: [topicsOf(cut)[9].id], origin: { surface: 'topic', nodeId: topicsOf(cut)[9].id } });
+await tenth?.done;
+ok('a topic found meanwhile is taken off them', owedOf(cut)?.rows?.length === 7, JSON.stringify(owedOf(cut)));
+ok('the server looks for them again after a restart', /startsModelWork\) .*resumeOwedPhotos\(\)/.test(indexSrc));
 planReply = null;
 choiceReply = undefined;
 
