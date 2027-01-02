@@ -614,9 +614,12 @@ turn = chatPhotos.createPhotoTurn(noSight);
     const after = await turn.tool.run('great tit');
     ok('one that stays full is given up after four pauses, as not searched, and the next lookup still runs',
         !!res.threw && waits.join() === '2000,4000,8000,12000' && after.count > 0, JSON.stringify({ res, waits, after: after.summary }));
+    // Not full any more, and nothing is filed under these words.
     full = 3;
+    archive.requests.length = 0;
     res = await chatPhotos.createPhotoTurn(noSight).tool.run('Full words nobody filed');
-    ok('words that find nothing are tried once more as the name they begin with', res.count === 0 && archive.requests.at(-1).url.searchParams.get('gsrsearch')?.startsWith('Full words nobody filetype'), archive.requests.at(-1)?.url.search);
+    const asked = archive.requests.map(q => q.url.searchParams.get('gsrsearch')?.split(' filetype:')[0]);
+    ok('words that find nothing are tried once more as the name they begin with', res.count === 0 && asked.join('|') === 'Full words nobody filed|Full words nobody', asked.join('|'));
     topicPhotos.setPhotoFetchForTest(fakeArchive);
 }
 // The archive says "wait" twice to one lookup: the other, already running, sends nothing more.
