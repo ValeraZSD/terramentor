@@ -34,8 +34,10 @@ const Y_LABEL_PX = 36;
 const TICK_FONT_PX = 10;
 /** …and how much larger the app writes them: 12px, the smallest type read with ease on a phone. */
 const TICK_SCALE = 1.2;
-/** Room added right of the plot for each step of larger text: the last number stands centred on the edge. */
-const RIGHT_PX = 20;
+/** …and the least that is kept once the labels are known: a zoom writes longer ones, such as −12.5. */
+const Y_LABEL_MIN_PX = 24;
+/** Room right of the plot: half the last number, which stands centred on the edge, or a value's knob. */
+const RIGHT_PX = 12;
 /** Width of one character of a tick label: zoomed in, "−0.125" is wider than the gap above. */
 const TICK_CHAR_PX = 5.2;
 
@@ -113,7 +115,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     // ~820px is all margin, so that is the ceiling and the graph is centred in
     // whatever is left.
     // A thumbnail's stage does not scroll: it is cut at its edge, so it is drawn to fit.
-    const available = Math.max(ctx.thumbnail ? 200 : 260, Math.min(ctx.width, 820));
+    const available = Math.max(200, Math.min(ctx.width, 820));
     const specWidth = typeof options.width === 'number' && options.width > 0 ? options.width : null;
     const specHeight = typeof options.height === 'number' && options.height > 0 ? options.height : null;
     const width = available;
@@ -170,7 +172,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         // Styled here, not in index.css: only a page with a graph needs it.
         Object.assign(line.style, {
             width: `${width}px`, maxWidth: '100%', margin: key === 'xAxis' ? '-2px auto 0' : '0 auto -10px',
-            paddingInline: 'var(--vb-plot-left, 40px) 20px', textAlign: key === 'xAxis' ? 'end' : 'start',
+            paddingInline: 'var(--vb-plot-left, 40px) var(--vb-plot-right, 20px)', textAlign: key === 'xAxis' ? 'end' : 'start',
             fontSize: '0.8125rem', lineHeight: '1.35', fontWeight: '500', color: 'var(--vb-muted)',
         });
         line.dir = 'ltr';
@@ -201,15 +203,24 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     // than d3's own, and the margins that hold them grow by as much.
     // A polar graph has no axis numbers and no margins.
     const larger = options.coordinateSystem === 'polar' ? 1 : TICK_SCALE * Math.max(1, readRootFontSize() / BASE_ROOT_PX);
-    const addLeft = Math.round(Y_LABEL_PX * (larger - 1)), addRight = Math.round(RIGHT_PX * (larger - 1));
-    for (const part of [stage, xName, yName]) part?.style.setProperty('--vb-plot-left', `${40 + addLeft}px`);
-    const aspect = (height - 40) / Math.max(1, width - 60 - addLeft - addRight);
-    const fitted = fitYDomain(options, (d, prop, vars) => EvalBuiltIn(d, prop, vars), aspect);
-    if (fitted) {
-        const yAxis = options.yAxis && typeof options.yAxis === 'object' && !Array.isArray(options.yAxis)
-            ? options.yAxis as Record<string, unknown> : {};
-        options.yAxis = { ...yAxis, domain: fitted };
-    }
+    const polar = options.coordinateSystem === 'polar';
+    let addLeft = 0;
+    const addRight = polar ? 0 : Math.round(RIGHT_PX * larger) - 20;
+    const axisOf = (key: 'xAxis' | 'yAxis') => (options[key] && typeof options[key] === 'object' && !Array.isArray(options[key]) ? options[key] as Record<string, unknown> : {});
+    const given = { xAxis: axisOf('xAxis'), yAxis: axisOf('yAxis') };
+    /** Give the numbers left of the plot this much room, and fit the window to the shape that leaves. */
+    const setSides = (labels: number) => {
+        addLeft = polar ? 0 : Math.ceil(labels) + 4 - 40;
+        for (const part of [stage, xName, yName]) {
+            part?.style.setProperty('--vb-plot-left', `${40 + addLeft}px`);
+            part?.style.setProperty('--vb-plot-right', `${20 + addRight}px`);
+        }
+        Object.assign(options, { xAxis: { ...given.xAxis }, yAxis: { ...given.yAxis } });
+        const aspect = (height - 40) / Math.max(1, width - 60 - addLeft - addRight);
+        const fitted = fitYDomain(options, (d, prop, vars) => EvalBuiltIn(d, prop, vars), aspect);
+        if (fitted) options.yAxis = { ...given.yAxis, domain: fitted };
+    };
+    setSides(Y_LABEL_PX * larger);
 
     // Which curves were left to function-plot's default graph type. It fills
     // those in on the datum during the first draw, so this is read before.
@@ -251,6 +262,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         };
     }
     const draw = (): Chart => {
+        stage.replaceChildren();
         const made = functionPlot({
             grid: true,
             ...options,
@@ -261,7 +273,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         // Its margins are fixed at 40 and 20: the room is added round the
         // finished drawing, and a redraw places the plot by this same object.
         const margin = made.meta.margin, svg = stage.querySelector('svg.function-plot');
-        if (addLeft && margin && svg) {
+        if (!polar && margin && svg) {
             margin.left += addLeft;
             svg.setAttribute('width', String(width));
             svg.querySelector('g.canvas')?.setAttribute('transform', `translate(${margin.left},${margin.top})`);
@@ -285,15 +297,13 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     });
     if (blank.length) {
         for (const i of blank) Object.assign(data[i] as Record<string, unknown>, { graphType: 'polyline', sampler: 'builtIn' });
-        stage.replaceChildren();
         chart = draw();
         drawn = chart;
     }
 
-    // The page keeps the wheel and the one-finger scroll; the graph takes a
-    // Ctrl/⌘ wheel, two fingers and a mouse drag (plotGestures.ts).
-    settlePlotGestures(stage, chart);
-
+    const ruler = document.createElement('canvas').getContext('2d');
+    if (ruler) ruler.font = `${TICK_FONT_PX * larger}px sans-serif`;
+    const wide = (label: string) => ruler?.measureText(label).width ?? 0;
     // Every redraw (a pan or zoom) writes the ticks afresh.
     const writeTicks = () => {
         const mark = num(1.5, { decimals: 1 }).includes(',') ? ',' : '.';
@@ -309,9 +319,6 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         // sign at the picture's edge: such a label is drawn narrower. Measured on
         // a canvas, since the first draw is not on the page yet, where SVG text
         // has no width.
-        const ruler = document.createElement('canvas').getContext('2d');
-        if (ruler) ruler.font = `${TICK_FONT_PX * larger}px sans-serif`;
-        const wide = (label: string) => ruler?.measureText(label).width ?? 0;
         // A label stands centred on its tick, and 1.000004M on the plot's right
         // edge lost its M at the picture's: such a one is moved in to fit.
         const xLabels = Array.from(stage.querySelectorAll('g.x.axis g.tick'), t => ({ at: tickPlace(t, 'x'), text: t.querySelector('text') }));
@@ -335,11 +342,28 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         for (const text of stage.querySelectorAll<SVGTextElement>('g.y.axis g.tick text')) {
             text.removeAttribute('textLength');
             const label = text.textContent ?? '';
-            if (label.length <= 6 || !ruler || ruler.measureText(label).width <= room) continue;
+            if (!ruler || wide(label) <= room) continue;
             text.setAttribute('lengthAdjust', 'spacingAndGlyphs');
             text.setAttribute('textLength', String(room));
         }
     };
+    writeTicks();
+    // Measured now that they are written: numbers narrower than the room kept
+    // for them give the rest of it to the plot.
+    if (!polar && ruler) {
+        const shown = Array.from(stage.querySelectorAll('g.y.axis g.tick text:not([display])'), text => wide(text.textContent ?? ''));
+        const labels = Math.max(Y_LABEL_MIN_PX * larger, ...shown);
+        if (labels < Y_LABEL_PX * larger - 2) {
+            setSides(labels);
+            chart = draw();
+            drawn = chart;
+        }
+    }
+
+    // The page keeps the wheel and the one-finger scroll; the graph takes a
+    // Ctrl/⌘ wheel, two fingers and a mouse drag (plotGestures.ts).
+    settlePlotGestures(stage, chart);
+
     writeTicks();
     chart.on('after:draw', writeTicks);
 

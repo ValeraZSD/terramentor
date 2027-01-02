@@ -338,7 +338,11 @@ console.log('\n--- the toolbar: Fix and Save in the row, Code and Copy under "Mo
     check('Save is in place but off while the graph is being drawn', !host.querySelector('svg[data-drawn]') && button(/^Save$/)?.disabled === true, text());
     await settle(600);
     check('the graph is drawn (Save is offered only once something rendered)', !!host.querySelector('svg[data-drawn]'), text());
-    check('only Fix, Save and "More" stand in the row, in that order, and Save is on', button(/^Save$/)?.disabled === false && JSON.stringify([...button(/^Fix$/).parentElement.children].map(b => b.textContent.trim() || b.getAttribute('aria-label'))) === '["Fix","Save","More"]', text());
+    check('only Fix, Save and "More" stand in the row, in that order, and Save is on', button(/^Save$/)?.disabled === false && JSON.stringify([...button(/^Fix$/).closest('[role="group"]').querySelectorAll('button')].map(b => b.textContent.trim() || b.getAttribute('aria-label'))) === '["Fix","Save","More"]', text());
+    // `sr-only` is absolute: with no positioned box in the card the twin lands outside the scroller, and the page grows past the window.
+    let box = host.querySelector('[data-text-twin]')?.parentElement;
+    while (box && !/(^|\s)relative(\s|$)/.test(box.className)) box = box.parentElement;
+    check('its hidden text twin is placed against the card, never a box outside', !!box?.closest('.visual-block'), text());
     check('the menu is shut until "More" is pressed', items().length === 0, JSON.stringify(names()));
     await press(more());
     check('"More" lists Code and Copy', JSON.stringify(names()) === '["Code","Copy code","Report this drawing"]', JSON.stringify(names()));
@@ -357,31 +361,7 @@ console.log('\n--- the toolbar: Fix and Save in the row, Code and Copy under "Mo
     check('Copy from the menu copies the code and says so to a screen reader',
         globalThis.__copied[0] === SPEC && window.document.querySelector('[data-announcer]')?.textContent === 'Copied!',
         `${JSON.stringify(globalThis.__copied)} | ${window.document.querySelector('[data-announcer]')?.textContent}`);
-    check('…and on the card, in words', button(/^Fix$/).parentElement.previousElementSibling.textContent === 'Copied!' && !!more(), text());
-    m.unmount();
-}
-
-console.log('\n--- the hidden text twin stays inside the card that clips it ---');
-{
-    // `sr-only` is `position: absolute`. Its box is placed against the nearest
-    // POSITIONED ancestor, and a scroll container that is not positioned does
-    // not clip it. With no positioned box inside the card, the twin of an
-    // animation in the assistant's reply was placed against the whole panel:
-    // 1px tall at the reply's foot, 107px below the window, so the page grew
-    // past the window and the feed's next "continue" scrolled the app's header
-    // away. The card is `overflow-hidden`; it clips the twin once it is also
-    // the box the twin is placed against.
-    globalThis.__widths = { block: 640 };
-    const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: '{"data":[{"fn":"x^2"}]}', live: false, surface: 'assistant' });
-    await settle(600);
-    const twin = host.querySelector('[data-text-twin]');
-    const card = twin?.closest('.visual-block');
-    const POSITIONED = /(^|\s)(relative|absolute|fixed|sticky)(\s|$)/;
-    let box = twin?.parentElement ?? null;
-    while (box && !POSITIONED.test(box.className || '')) box = box.parentElement;
-    check('a drawn graph carries its text twin, inside the card', !!twin && !!card, text());
-    check('…and the twin is placed against the card or a box inside it, never a box outside',
-        !!card && !!box && card.contains(box), box ? `${box.tagName}.${box.className}` : 'no positioned box up to the document');
+    check('…and on the card, in words', button(/^Fix$/).parentElement.nextElementSibling.firstElementChild.textContent === 'Copied!' && !!more(), text());
     m.unmount();
 }
 

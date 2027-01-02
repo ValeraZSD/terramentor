@@ -38,6 +38,24 @@ export const WIDE_STAGE = 640;
 export const TALL_STAGE = 520;
 
 /**
+ * The tallest a picture that paints its own place may be when it runs from one
+ * edge of its figure to the other: taller, it would not fit a laptop's screen
+ * with a line of its words, and it is drawn inside the margins instead.
+ */
+export const TALL_EDGE = 600;
+
+/**
+ * Whether a picture that paints its own place runs to the figure's edges. Not one
+ * that would be too tall there, nor one whose words need more width than the
+ * figure has: that one scrolls in it.
+ */
+export function reachesEdges(frameWidth: number, frameHeight: number, smallestUnits: number | null, edgeWidth: number): boolean {
+    return frameWidth > 0 && frameHeight > 0
+        && edgeWidth * frameHeight / frameWidth <= TALL_EDGE
+        && sceneStage(frameWidth, frameWidth / 4, smallestUnits, edgeWidth).width <= edgeWidth;
+}
+
+/**
  * How wide a scene is drawn, and by how much its words are drawn smaller than
  * the picture round them (1: not at all).
  *

@@ -1722,18 +1722,53 @@ pre:has(> .visual-block) {
   border: 0;
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   color: inherit;
-  background: rgb(var(--c-white));
   overflow-y: auto;
   overscroll-behavior: contain;
   z-index: 100; /* for a browser without the top layer */
   --widget-max: max(1000px, 100dvh);
 }
-.dark .visual-block-full {
-  background: rgb(var(--c-slate-900));
+/* The strip with no words left in it: its buttons share its width, so the five
+   an animation can have stay on one line at any text size. With larger buttons
+   switched on each keeps its full size, and what does not fit takes a second line. */
+.visual-block-icons {
+  container-type: inline-size;
+  flex-wrap: wrap;
+}
+.visual-block-icons [data-strip-word] {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.visual-block-icons button {
+  width: min(2.75rem, 99cqi / var(--icons));
+  min-width: 0;
+  padding-inline: 0;
 }
 .visual-block-full .visual-block-stage > * {
   width: min(100%, max(760px, (100dvh - 7.5rem) / var(--widget-ratio, 1))) !important;
   margin-inline: auto;
+}
+
+/* A drawing stands a little in from its figure's edges, except one that paints
+   its own place (`data-edge`, renderAnimation): that one fills the figure, whose
+   corners then cut it. */
+.visual-block-stage {
+  --stage-pad: 0.625rem; /* level with the Fix icon under it */
+  --stage-foot: 0.25rem;
+  padding: var(--stage-pad) var(--stage-pad) var(--stage-foot);
+}
+@media (min-width: 640px) {
+  .visual-block-stage {
+    --stage-pad: 0.75rem;
+    --stage-foot: 0.5rem;
+  }
+}
+/* Drawn over the padding, which stays: the next drawing's width is measured inside it. */
+.visual-block-stage > [data-edge] {
+  margin: calc(-1 * var(--stage-pad)) calc(-1 * var(--stage-pad)) calc(-1 * var(--stage-foot)) !important;
+}
+.visual-block-stage > [data-world]:not([data-edge]) {
+  border-radius: 0.375rem;
+  overflow: hidden;
 }
 
 /* A stage whose own scroll bar is drawn by the app (visuals/ScrollMeter, on a

@@ -401,6 +401,107 @@ const COLOR_ATTRS: Array<[string, 'fill' | 'stroke' | 'text']> = [
     ['color', 'text'],
 ];
 
+/** The viewBox as four numbers, or null where the drawing states none. */
+function frameOf(svg: SVGSVGElement): [number, number, number, number] | null {
+    const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    return vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0 ? vb as [number, number, number, number] : null;
+}
+
+/** A rect's place in user units: each length is a number or a percentage of the frame. */
+function rectBox(el: Element, [, , vw, vh]: [number, number, number, number]) {
+    // The common full-bleed backdrop is `width="100%" height="100%"`, which
+    // `parseFloat` alone reads as 100 units and so never as a backdrop.
+    const length = (name: string, whole: number) => {
+        const s = (el.getAttribute(name) || '0').trim();
+        const n = parseFloat(s);
+        return s.endsWith('%') ? (whole * n) / 100 : n;
+    };
+    return { x: length('x', vw), y: length('y', vh), w: length('width', vw), h: length('height', vh) };
+}
+
+const below1 = (el: Element | null, name: string) => parseFloat(el?.getAttribute(name) ?? '') < 1;
+/** See-through: by its own fill, by the nearest `fill-opacity`, or by any group's `opacity` (an inner 1 does not undo an outer 0.3). */
+function isVeiled(el: Element): boolean {
+    if (colorAlpha(el.getAttribute('fill')) < 1 || below1(el.closest('[fill-opacity]'), 'fill-opacity')) return true;
+    for (let at: Element | null = el; at; at = at.parentElement) if (below1(at, 'opacity')) return true;
+    return false;
+}
+
+/** Whether an animation moves an element or a group it is in; the animation may stand elsewhere and name it by `href`. */
+function movesIn(svg: SVGSVGElement): (el: Element) => boolean {
+    const moved = new Set<Element | null>();
+    const all = Array.from(svg.querySelectorAll('*'));
+    for (const a of all) {
+        if (!/^animate(Transform|Motion)$/i.test(a.tagName) && !(/^(animate|set)$/i.test(a.tagName) && /^(x|y|width|height)$/.test(a.getAttribute('attributeName') ?? ''))) continue;
+        const to = a.getAttribute('href') ?? a.getAttribute('xlink:href');
+        moved.add(to ? all.find(el => `#${el.id}` === to) ?? null : a.parentElement);
+    }
+    return (el) => {
+        for (let at: Element | null = el; at && at !== svg; at = at.parentElement) if (moved.has(at)) return true;
+        return false;
+    };
+}
+
+/**
+ * Take a drawing's own frame off it: the rounded corners and the outline of a
+ * rect over the whole drawing, in a clip path too. Where the picture ends is
+ * the page's to draw. A rect that moves is a part of the scene and stays.
+ */
+export function unframe(svg: SVGSVGElement): void {
+    const vb = frameOf(svg);
+    if (!vb) return;
+    const moves = movesIn(svg);
+    for (const el of Array.from(svg.querySelectorAll('rect'))) {
+        // A pattern's tile, a symbol, an arrowhead and a moved group measure in a frame of their own.
+        if (el.childElementCount || el.closest('pattern, symbol, marker, [transform]') || moves(el)) continue;
+        const { x, y, w, h } = rectBox(el, vb);
+        if (!(w >= vb[2] * 0.96 && h >= vb[3] * 0.96 && x <= vb[0] + vb[2] * 0.04 && y <= vb[1] + vb[3] * 0.04)) continue;
+        for (const name of ['rx', 'ry', 'stroke-width']) el.removeAttribute(name);
+        el.setAttribute('stroke', 'none'); // said, or it takes the root's
+    }
+}
+
+/**
+ * Whether a drawing paints its own place from edge to edge (under water, deep
+ * space), in one rect or in bands one above another, rather than standing on
+ * the page. Asked after `themeSvgColors`, which turns a plain backdrop into the
+ * page's colour. If it does, its bands are stretched to the frame's edges, so no
+ * line of the page shows beside them where the frame has grown.
+ */
+export function fillWorld(svg: SVGSVGElement, palette: VisualPalette): boolean {
+    const vb = frameOf(svg);
+    if (!vb) return false;
+    const [vx, vy, vw, vh] = vb;
+    const moves = movesIn(svg);
+    const bands = Array.from(svg.querySelectorAll('rect'))
+        .filter(el => !el.childElementCount && !el.closest('defs, clipPath, mask, pattern, symbol, marker, [transform]') && !isVeiled(el) && !moves(el))
+        .filter((el) => {
+            const fill = (el.getAttribute('fill') || '').trim();
+            const rgb = parseColor(fill);
+            return fill.startsWith('url(') || (!!rgb && rgbToHex(rgb) !== palette.bg);
+        })
+        .map(el => ({ el, ...rectBox(el, vb) }))
+        .filter(b => b.w >= vw * 0.9 && b.x <= vx + vw * 0.05)
+        .sort((a, b) => a.y - b.y || b.h - a.h);
+    if (!bands.length || bands[0].y > vy + vh * 0.05) return false;
+    let foot = bands[0].y, left = -Infinity, right = Infinity;
+    for (const b of bands) {
+        if (b.y > foot + vh * 0.01 || b.y + b.h <= foot) continue;
+        foot = b.y + b.h;
+        left = Math.max(left, b.x);
+        right = Math.min(right, b.x + b.w);
+    }
+    if (foot < vy + vh * 0.9) return false;
+    for (const b of bands) {
+        // One that stops short of the others' sides is a thing in the place: a title's bar, a long table.
+        if (b.x > left + 1 || b.x + b.w < right - 1) continue;
+        const top = b.y <= vy + vh * 0.05 ? vy : b.y;
+        const end = b.y + b.h >= foot - vh * 0.01 ? vy + vh : b.y + b.h;
+        for (const [name, v] of [['x', vx], ['y', top], ['width', vw], ['height', end - top]] as const) b.el.setAttribute(name, String(v));
+    }
+    return true;
+}
+
 /**
  * The backdrop an SVG drew for itself, if it drew one.
  *
@@ -412,34 +513,17 @@ const COLOR_ATTRS: Array<[string, 'fill' | 'stroke' | 'text']> = [
  * right default.
  */
 function declaredBackdrop(svg: SVGSVGElement): { color: string; el: Element } | null {
-    const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
-    if (vb.length !== 4 || !vb.every(Number.isFinite)) return null;
+    const vb = frameOf(svg);
+    if (!vb) return null;
     const [vx, vy, vw, vh] = vb;
-    if (!(vw > 0 && vh > 0)) return null;
-
-    // A length in a rect is user units or a percentage of the viewBox. The
-    // common full-bleed backdrop is `width="100%" height="100%"`, which
-    // `parseFloat` alone reads as 100 units and so never as a backdrop.
-    const length = (raw: string | null, whole: number) => {
-        const s = (raw || '0').trim();
-        const n = parseFloat(s);
-        return s.endsWith('%') ? (whole * n) / 100 : n;
-    };
     for (const el of Array.from(svg.querySelectorAll('rect'))) {
-        const x = length(el.getAttribute('x'), vw);
-        const y = length(el.getAttribute('y'), vh);
-        const w = length(el.getAttribute('width'), vw);
-        const h = length(el.getAttribute('height'), vh);
+        const { x, y, w, h } = rectBox(el, vb);
         // 96%: a scene often insets its backdrop by a pixel or two.
         if (!(w >= vw * 0.96 && h >= vh * 0.96 && x <= vx + vw * 0.04 && y <= vy + vh * 0.04)) continue;
         const stated = el.getAttribute('fill');
         // A translucent rect over the whole drawing is a dim or a wash drawn
         // after the content, not the surface the content sits on.
-        const veiled = ['fill-opacity', 'opacity'].some((a) => {
-            const v = parseFloat(el.getAttribute(a) ?? '');
-            return Number.isFinite(v) && v < 1;
-        });
-        if (veiled || colorAlpha(stated) < 1) continue;
+        if (isVeiled(el)) continue;
         const fill = parseColor(stated);
         if (fill) return { color: rgbToHex(fill), el };
     }
