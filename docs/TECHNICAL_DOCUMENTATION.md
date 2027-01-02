@@ -47,7 +47,11 @@ imports; `schema_fingerprint`, a hash of `sqlite_master` without the sqlite-vec 
 written with `app_version` after the last migration (`server/schemaGuard.js`). A same-version copy is
 named `pre-<version>-build-<code>` and only the newest is kept, beside the three newest copies taken
 before a new version. A copy that cannot be made stops the start before any migration, with a
-translated message naming the copy and the override `MIGRATE_WITHOUT_BACKUP=1`. A column that cannot
+translated message naming the copy and the override `MIGRATE_WITHOUT_BACKUP=1`. The version whose
+start last changed the schema is recorded too (`schema_version`); an older version stops before it
+writes anything, with a message naming both. Two starts go on all the same: of a version the newer
+one left the schema of unchanged, and of the one an update that did not start went back to
+(`TERRAMENTOR_WENT_BACK_FROM`, set by the desktop launcher). A column that cannot
 be added for any reason other than "duplicate column", and a table rebuild or rename that fails, stop
 the start too, except inside the portable-uuid migrations, whose own blocks log the failure and roll
 back. Each schema step that runs (a

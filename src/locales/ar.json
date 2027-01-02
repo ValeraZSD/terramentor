@@ -6586,6 +6586,7 @@
   "This launch did not record a library to restore": "لم يسجل هذا التشغيل مكتبة لاستعادتها",
   "This library is empty, and the note that named your library's location is gone. Terramentor last used a library at:": "هذه المكتبة فارغة، والملاحظة التي حددت موقع مكتبتك مفقودة. آخر مكتبة استخدمها Terramentor كانت في:",
   "This library is itself synced with another Terramentor server, so computers cannot connect to it. Connect your computer to that server instead.": "هذه المكتبة نفسها متزامنة مع خادم Terramentor آخر، لذا لا يمكن توصيل الحواسيب بها. يرجى توصيل حاسوبك بذلك الخادم بدلا من ذلك.",
+  "This library was last updated by Terramentor {{newer}}. This is Terramentor {{version}}, an older version that could damage it, so the library was not opened and nothing in it was changed. To open it, install Terramentor {{newer}} or a later version. The library is in {{folder}}.": "آخر تحديث لهذه المكتبة كان بواسطة Terramentor {{newer}}. هذا هو Terramentor {{version}}، وهو إصدار أقدم قد يتلفها، لذلك لم يتم فتح المكتبة ولم يتغير فيها شيء. لفتحها يلزم تثبيت Terramentor {{newer}} أو إصدار أحدث. توجد المكتبة في {{folder}}.",
   "This link holds a newer edition of a course you have.": "يحتوي هذا الرابط على إصدار أحدث من دورة لديك.",
   "This link holds no course.": "لا يحتوي هذا الرابط على دورة.",
   "This link is incomplete. Open it again from the message it came in, or copy all of it.": "هذا الرابط غير مكتمل. يرجى فتحه مرة أخرى من الرسالة التي وصل فيها، أو نسخه كاملا.",

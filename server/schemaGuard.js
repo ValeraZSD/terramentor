@@ -22,9 +22,14 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync, statfsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { KeyedError, inLanguage, k } from './clientError.js';
+import { compareVersions } from './versionOrder.js';
 
 /** The environment variable that lets a start change the schema with no copy. */
 export const MIGRATE_WITHOUT_BACKUP = 'MIGRATE_WITHOUT_BACKUP';
+
+/** The environment variable the desktop launcher names the version in that an
+ *  update went back from: this older one may open what that one left. */
+export const WENT_BACK_FROM = 'TERRAMENTOR_WENT_BACK_FROM';
 
 const SERVER_DIR = new URL('./', import.meta.url);
 
@@ -122,6 +127,26 @@ export function snapshotRefusal({ target, cause, free, needed, lang }) {
         ? new KeyedError(DISK_FULL, { folder, needed: mb(needed), free: mb(free), short: Math.max(1, Math.ceil((needed - free) / 1e6)) })
         : new KeyedError(NOT_WRITTEN, { folder, reason: cause || 'unknown' });
     err.code = 'SNAPSHOT_FAILED';
+    err.message = translated(lang, err.messageKey, err.params);
+    return err;
+}
+
+const TOO_NEW = k('This library was last updated by Terramentor {{newer}}. This is Terramentor {{version}}, an older version that could damage it, so the library was not opened and nothing in it was changed. To open it, install Terramentor {{newer}} or a later version. The library is in {{folder}}.');
+
+/**
+ * Whether the library's schema came from a newer version than this one.
+ * `schemaVersion` is the version whose start last changed it (the `settings`
+ * row `schema_version`), not the last one that opened it: a newer version that
+ * changed nothing leaves a library this one reads as before. An update that
+ * did not start put this version back on purpose, and it must open.
+ */
+export const fromNewerVersion = ({ schemaVersion, version, wentBackFrom = process.env[WENT_BACK_FROM] }) =>
+    !!schemaVersion && !!version && schemaVersion !== wentBackFrom && compareVersions(schemaVersion, version) > 0;
+
+/** The error a start on a newer version's library throws, said like `snapshotRefusal`. */
+export function newerLibraryRefusal({ file, newer, version, lang }) {
+    const err = new KeyedError(TOO_NEW, { newer, version, folder: dirname(file) });
+    err.code = 'LIBRARY_TOO_NEW';
     err.message = translated(lang, err.messageKey, err.params);
     return err;
 }

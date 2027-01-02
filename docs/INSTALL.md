@@ -112,7 +112,8 @@ app does not start and says why, and no migration runs: free the space and start
 `MIGRATE_WITHOUT_BACKUP=1` for one start to change the library without a copy. The copy holds the
 database only: keys and sign-ins live in `terramentor.secrets.json` beside it, and uploaded files
 and card pictures in the `vault` folder, so a document deleted after the upgrade comes back from
-the copy without its file. A minor version may
+the copy without its file. An older version started on a library whose schema a newer one has
+changed does not open it: it names the version to install, and changes nothing. A minor version may
 migrate the database and a patch never does; every [changelog](../CHANGELOG.md) entry says which.
 
 ## What 1.0 promises
