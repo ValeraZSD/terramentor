@@ -596,8 +596,8 @@ try {
     const named = (re) => buttons().filter(b => re.test(b.textContent.trim()));
     const connectBtn = named(/^Connect OpenRouter$/).find(b => notice?.contains(b));
     const otherBtn = named(/^Other ways$/).find(b => notice?.contains(b));
-    ok('with no model, the notice says the ways on, its two connect buttons in one group',
-        !!connectBtn && connectBtn.parentElement === otherBtn?.parentElement && /go back and import a course file/.test(notice?.textContent), notice?.textContent ?? 'no notice');
+    ok('with no model, the notice says the ways on, its two connect buttons in one group and no chatbot button',
+        !!connectBtn && connectBtn.parentElement === otherBtn?.parentElement && /go back and import a course file/.test(notice?.textContent) && named(/chatbot/i).length === 0, notice?.textContent ?? 'no notice');
     act(() => r.unmount());
 
     // The two connect buttons leave the form for another page, so with
