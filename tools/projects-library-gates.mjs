@@ -801,16 +801,16 @@ section('the page stays usable when the library changes under it');
 }
 
 // ---- an empty library ----------------------------------------------------------
-section('No courses yet: New course stands where the reader is told so');
+section('No course yet: the card Today shows, with the one New course button');
 {
     const pg = await page('/projects', []);
     const creates = () => [...pg.el.querySelectorAll('button')].filter(b => b.textContent.trim() === 'New course');
     check('before the list has come, New course keeps its place unseen', creates().length === 1 && creates()[0].classList.contains('invisible'), creates()[0]?.className);
     await pg.load();
-    const line = [...pg.el.querySelectorAll('p')].find(p => p.textContent === 'No courses yet');
-    check('the empty page has one New course button, under "No courses yet"', creates().length === 1 && !!line?.parentElement.contains(creates()[0]), `${creates().length} buttons`);
+    const card = pg.el.querySelector('section[aria-label="Start here"]');
+    check('the empty page has one New course button, in the Start here card', creates().length === 1 && !!card?.contains(creates()[0]) && /Create your first course/.test(card.textContent), `${creates().length} buttons`);
     await pg.setLib([LIB[0]]);
-    check('…and with a course, one again, in the heading row', creates().length === 1 && !/No courses yet/.test(pg.text()), `${creates().length} buttons`);
+    check('…and with a course, one again, in the heading row', creates().length === 1 && !/Create your first course/.test(pg.text()), `${creates().length} buttons`);
     pg.close();
 }
 

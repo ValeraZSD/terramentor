@@ -1,9 +1,9 @@
 // src/components/NewProjectModal.tsx
-// The New course window, the ONE place a course is started. It opens on a
-// choice: create a course, or import one (a course file, a deck or a word
-// list). What is typed in it lives in the form below, which exists only while
-// the window is open, so every way of closing it (Cancel,
-// Escape, the backdrop, a finished import) also clears it. An AI creation is
+// The New course window, the ONE place a course is started. Every button that
+// makes a course opens it on the same form; importing one (a course file, a
+// deck or a word list) is the button beside Create. What is typed in it lives
+// in the form below, which exists only while the window is open, so every way
+// of closing it (Cancel, Escape, the backdrop, a finished import) also clears it. An AI creation is
 // STARTED here and then lives in creation/creationRuns.ts — its screen, its
 // stream and its ETA — so the form stays a form while any number of runs go on.
 //
@@ -17,10 +17,10 @@
 // one level for one video or a short document, phases for a subject or a book.
 //
 // One column at every width: the name (with the icon-and-colour tile at its
-// start), the goal, the deadline, the size, the material, the lessons' language, and one button, in a
+// start), the goal, the deadline, the size, the material, the lessons' language, and two buttons, in a
 // box of fixed size (`COURSE_DIALOG_SIZE`). Appearance is a single tile rather
 // than a set of open controls beside the form.
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { Bot, FileInput, Link2, ListPlus, PenLine } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import ConnectAIActions from './ConnectAIActions';
@@ -43,6 +43,7 @@ import { Field, TextArea, TextInput } from './ui/Field';
 import ScrollShade from './ui/ScrollShade';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
+import { useRowOrStack } from '../hooks/useRowOrStack';
 import { firstField, focusableIn } from '../hooks/useDialogFocus';
 import { useConfirmDiscard } from '../hooks/useConfirmDiscard';
 import { hasPhysicalKeyboard } from '../utils/platform';
@@ -53,7 +54,6 @@ import NameWithLook from './creation/NameWithLook';
 import { useCourseLook } from './creation/useCourseLook';
 import CourseDeadlineField, { deadlineProblem } from './creation/CourseDeadlineField';
 import CourseSizeField from './creation/CourseSizeField';
-import ChoiceTile from './creation/ChoiceTile';
 import { onFormFiles } from './creation/formFiles';
 import { DEFAULT_PROJECT_ICON } from './ProjectIcon';
 import { useToday } from '../hooks/useToday';
@@ -67,20 +67,17 @@ import { failureText } from '../utils/failureText';
 const LINK_READS_AT_ONCE = 4;
 /** What one link read sends: the link, or a transcript pasted for it. */
 type ReadBody = { url?: string; transcript?: string; title?: string };
-/** The form's own width at which the foot is one row: its sentence, then the
- *  import button, then Create (the sentence may wrap to two lines there). */
+/** The form's own width at which the foot is one row: its sentence, then
+ *  Import, then Create (the sentence may wrap to two lines there). */
 const ONE_ROW_FOOT_REM = 38;
 
 /** `draft` refills the form: a creation that failed before it made a project
  *  hands back what was typed, and its files, still read (see `takeDraft`). */
-export default function NewProjectModal({ isOpen, draft, courseLink = null, toForm = false, layer, onClose }: {
+export default function NewProjectModal({ isOpen, draft, courseLink = null, layer, onClose }: {
     isOpen: boolean;
     draft: CreationInput | null;
     /** A course link the app was opened with that could not be read: the dialog opens on Import with it filled in. */
     courseLink?: string | null;
-    /** Open on the Create form, past the first choice: the Today page's
-     *  "Create a course" has already made it. */
-    toForm?: boolean;
     /** The dialog's layer, when it can open over another one (`Modal`). */
     layer?: string;
     onClose: () => void;
@@ -96,7 +93,7 @@ export default function NewProjectModal({ isOpen, draft, courseLink = null, toFo
     const holdsWork = useRef(false);
     const confirmDiscard = useConfirmDiscard();
     // Every way of closing it unasked (✕, Escape, a tap outside, the system's
-    // Back on the first step) asks first when there is work to lose. An import
+    // Back on the form) asks first when there is work to lose. An import
     // that finished and Create with AI are not discards: they close directly.
     // The same ask before a button that leaves for another page (the connect
     // buttons: Settings, OpenRouter's sign-in).
@@ -104,21 +101,18 @@ export default function NewProjectModal({ isOpen, draft, courseLink = null, toFo
     const leave = async () => {
         if (await mayLeave()) cancel();
     };
-    // The first step, two tiles, takes the height it needs; the form has a
-    // fixed box.
-    const [choosing, setChoosing] = useState(!draft && !courseLink && !toForm);
-    // Where the title's ← goes, set by the step on show; none on the first.
+    // On Import, the way back to the form: the title's ←. Null on the form.
     const [back, setBack] = useState<(() => void) | null>(null);
     const onBack = useCallback((to: (() => void) | null) => setBack(() => to), []);
     // Always the FORM: a creation in progress has its own screen
     // (creation/CreationRunView), so this dialog never turns into one and
     // never stands between the reader and a new project.
     return (
-        // "New course": every line in the dialog says course (Course material,
-        // Import a course, Lessons…), so the title says it too.
-        <Modal isOpen={isOpen} onClose={leave} title={t("New course")} maxWidth={COURSE_DIALOG_SIZE.maxWidth}
-            className={choosing ? '' : COURSE_DIALOG_SIZE.className} fill layer={layer} onBack={back ?? undefined}>
-            <NewProjectForm draft={draft} courseLink={courseLink} toForm={toForm} onClose={onClose} onCancel={cancel} mayLeave={mayLeave} release={release} holdsWork={holdsWork} onChoosing={setChoosing} onBack={onBack} />
+        // The title is the name of the button that opened it: "New course", and
+        // "Import a course" once that one is pressed.
+        <Modal isOpen={isOpen} onClose={leave} title={back ? t("Import a course") : t("New course")} maxWidth={COURSE_DIALOG_SIZE.maxWidth}
+            className={COURSE_DIALOG_SIZE.className} fill layer={layer} onBack={back ?? undefined}>
+            <NewProjectForm draft={draft} courseLink={courseLink} onClose={onClose} onCancel={cancel} mayLeave={mayLeave} release={release} holdsWork={holdsWork} onBack={onBack} />
         </Modal>
     );
 }
@@ -130,13 +124,10 @@ const fromDraft = (docs: StagedDocument[] = []): SourceFile[] =>
         url: doc.ok && doc.source?.url ? doc.source.url : undefined,
     }));
 
-function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave, release, holdsWork, onChoosing, onBack }: {
+function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, release, holdsWork, onBack }: {
     draft: CreationInput | null;
     courseLink: string | null;
-    toForm: boolean;
-    /** Whether the first step (create or import) is showing. */
-    onChoosing: (choosing: boolean) => void;
-    /** What the title's ← does on this step; null on the first. */
+    /** What the title's ← does on this view; null on the form. */
     onBack: (to: (() => void) | null) => void;
     /** Closes after a Create: the files went with it. */
     onClose: () => void;
@@ -173,14 +164,11 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         return () => { live = false; };
     }, []);
 
-    // A plain open asks first: create or import. A form handed back (a run's
-    // Back, the assistant's "Open in New course") opens on the form itself, and
-    // a course link the app was opened with opens on Import.
-    const [createMode, setCreateMode] = useState<'choose' | 'ai' | 'import'>(draft || toForm ? 'ai' : courseLink ? 'import' : 'choose');
+    // The form, whichever button opened it. Only a course link the app was
+    // opened with, and could not read, opens on Import.
+    const [createMode, setCreateMode] = useState<'ai' | 'import'>(courseLink && !draft ? 'import' : 'ai');
     // A link typed into the source box but not yet added.
     const [linkDraft, setLinkDraft] = useState('');
-    // Before paint, so a reopened dialog never shows the old height first.
-    useLayoutEffect(() => { onChoosing(createMode === 'choose'); }, [createMode, onChoosing]);
     const [newName, setNewName] = useState(draft?.name ?? '');
     const [newDescription, setNewDescription] = useState(draft?.description ?? '');
     // Colour and icon start as the first palette colour no other project
@@ -393,7 +381,9 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const withReader = (read: StagedDocument, had: SourceFile['doc']): StagedDocument => (read.ok && read.scan && had?.ok
         ? { ...read, scan: { ...read.scan, reader: had.scan?.reader } } : read);
 
+    const transcripts = useRef(new Map<string, string>());
     const linkFixes = {
+        transcripts,
         mayLeave: async () => { const may = await mayLeave(); if (may) onCancel(); return may; },
         onScan: (key: string, scan: FileScan) => {
             setFiles(prev => prev.map(f => (f.key === key && f.doc?.ok ? { ...f, doc: { ...f.doc, scan } } : f)));
@@ -474,7 +464,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     });
 
     // ONE way to create here, with AI. A course is not built by hand, so the
-    // dialog offers no empty-project button. The other door is Import.
+    // dialog offers no empty-project button. The other door is Import, beside it.
     //
     // Start a creation and hand it to the run store. The run's own screen comes
     // in over this form, which closes once it is covered
@@ -501,21 +491,26 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     };
 
     const bodyRef = useRef<HTMLDivElement>(null);
-    // A tile or the title's ← changes the view under the focus: move it into the
+    // Import and the title's ← change the view under the focus: move it into the
     // view that replaced it, the way the dialog's own open does
     // (`useDialogFocus`), or a keyboard or a screen reader is left on the page.
+    // Back on the form it is on Import, the button that left it.
+    const importButton = useRef<HTMLButtonElement>(null);
     const moved = useRef(false);
+    const [linkGiven, setLinkGiven] = useState(courseLink ?? '');
     const go = (mode: typeof createMode) => {
         moved.current = true;
+        // The link the app was opened with is for its first showing: a way back to Import has the file target too.
+        if (mode === 'ai') setLinkGiven('');
         setCreateMode(mode);
     };
     const takeGiven = useEffectEvent((given: File[]) => { go('ai'); addFiles(given, true); });
     useEffect(() => onFormFiles((given) => takeGiven(given)), []);
-    // Past the first choice, the title's ← goes back to it. Before paint,
-    // with the height (`onChoosing`), so the head never shows the old step's.
+    // On Import, the title's ← goes back to the form. Before paint, so the
+    // head never shows the other view's.
     useLayoutEffect(() => {
-        onBack(createMode === 'choose' ? null : () => go('choose'));
-        // Gone with the step: a closed window opens again without the last one's ←.
+        onBack(createMode === 'import' ? () => go('ai') : null);
+        // Gone with the view: a closed window opens again without the last one's ←.
         return () => onBack(null);
         // `go` only sets state and a ref.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -524,7 +519,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         const box = bodyRef.current;
         if (!moved.current || !box) return;
         moved.current = false;
-        const target = createMode === 'choose' ? box.querySelector<HTMLElement>('[data-tile]')
+        const target = createMode === 'ai' && importButton.current ? importButton.current
             : (hasPhysicalKeyboard() ? firstField(box) : null) ?? focusableIn(box)[0];
         target?.focus({ preventScroll: true });
     }, [createMode]);
@@ -631,28 +626,10 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                 buttons below it stay put, and a shade at its edge says when
                 there is more (at 1280x800 the file list runs under the foot). */}
             <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
-            <ScrollShade frameClassName="flex min-h-0 flex-1 flex-col" className="min-h-0 flex-1 px-6 py-4">
-                <div>
-                    {createMode === 'choose' ? (
-                        // Two doors, the one most people want first. Creating
-                        // takes anything the learner has; importing takes what
-                        // was made elsewhere.
-                        <div className="space-y-3">
-                            <ChoiceTile
-                                icon={<PenLine className="h-5 w-5" />}
-                                title={t("Create a course")}
-                                line={t("Say what you want to learn, and add links or files if you have them. The AI sizes it to fit.")}
-                                onClick={() => go('ai')}
-                            />
-                            <ChoiceTile
-                                icon={<FileInput className="h-5 w-5" />}
-                                title={t("Import a course")}
-                                line={t("A course file, an Anki deck, or a word list.")}
-                                onClick={() => go('import')}
-                            />
-                        </div>
-                    ) : createMode === 'import' ? (
-                        <ProjectImportZone onDone={onCancel} link={courseLink ?? ''} />
+            <ScrollShade frameClassName="flex min-h-0 flex-1 flex-col" className={cx('min-h-0 flex-1 px-6 py-4', createMode === 'import' && 'flex flex-col')}>
+                <div className={createMode === 'import' ? 'flex shrink-0 grow flex-col' : undefined}>
+                    {createMode === 'import' ? (
+                        <ProjectImportZone onDone={onCancel} link={linkGiven} mayLeave={mayLeave} />
                     ) : (
                         <div className="space-y-4">
                             {/* Nothing connected: say so before anything is typed,
@@ -664,7 +641,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                                     <div className="min-w-0 flex-1">
                                         <p className="text-sm font-medium text-amber-900 dark:text-amber-200">{t("Writing a course needs an AI model")}</p>
                                         <p className="mt-0.5 text-sm text-amber-800 dark:text-amber-300">
-                                            {t("Connect one, or go back and import a course file, an Anki deck or a word list.")}
+                                            {t("Connect one, or import a course file, an Anki deck or a word list.")}
                                         </p>
                                         <div className="mt-3">
                                             <ConnectAIActions returnTo={window.location.pathname} confirmLeave={mayLeave} onLeave={onCancel} />
@@ -698,19 +675,32 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         KEEPS its room when there is nothing to say: hidden, it
                         would move the foot's top edge on a phone the moment a
                         file was read. */}
-                    <p className={cx('min-w-0 text-sm text-slate-500 dark:text-slate-400', wide && 'flex-1', !blockedAI && !missingPages && 'invisible')} aria-live="polite">
+                    <p className={`min-w-0 text-sm text-slate-500 dark:text-slate-400 ${wide ? 'flex-1' : ''} ${blockedAI || missingPages ? '' : 'invisible'}`} aria-live="polite">
                         {blockedAI || missingPages || t("Type a name, or add a link or a file, to start.")}
                     </p>
-                    {/* Import is the window's other first choice (Back), so the
-                        foot holds Create alone. One primary button, and Cancel is the dialog's ✕ (and
-                        Escape). Narrow, it takes the full width. */}
-                    <div className={cx('flex', wide ? 'shrink-0' : '[&>button]:w-full')}>
+                    <WaysToACourse wide={wide}>
+                        <Button ref={importButton} variant="neutral" onClick={() => go('import')} icon={<FileInput className="w-4 h-4" />} className="whitespace-nowrap">
+                            {t("Import a course")}
+                        </Button>
                         <Button variant="primary" onClick={() => withModel(handleCreateWithAI)} disabled={!!blockedAI || !!badDate || !!paused} title={blockedAI || undefined} icon={<PenLine className="w-4 h-4" />} className="whitespace-nowrap">
                             {t("Create with AI")}
                         </Button>
-                    </div>
+                    </WaysToACourse>
                 </div>
             )}
         </>
     );
+}
+
+/**
+ * The two ways to a course, Create the primary one. Cancel is the dialog's ✕ (and
+ * Escape). Narrow, they share the line, or take one each where their words do
+ * not fit beside each other. A component of its own so that the row is measured
+ * each time it comes back from Import.
+ */
+function WaysToACourse({ wide, children }: { wide: boolean; children: ReactNode }) {
+    const { t } = useTranslation();
+    const row = useRef<HTMLDivElement>(null);
+    const stacked = useRowOrStack(row, [t("Import a course"), t("Create with AI"), String(wide)]) && !wide;
+    return <div ref={row} className={cx('flex gap-2', wide ? 'shrink-0' : stacked ? 'flex-col' : '[&>button]:grow')}>{children}</div>;
 }

@@ -1051,7 +1051,7 @@ section('a file shared with the app');
 
     p = await app({ file: null }, (g) => g.createElement(Theirs, { g }));
     await p.share('s1');
-    await pressNew({ ...p, w: { document: { querySelector: () => [...p.w.document.querySelectorAll('[role="dialog"]')].at(-1)?.querySelector('[data-tile]') } } });
+    await pressNew(p);
     check('a New course form that is already open takes it, and there is no second one', [p.titles(), staged(p)], [['New course'], [['s1.pdf']]]);
     check('  and nothing in it moves', order(p), ORDER);
     const inTheirs = p.named('sharedDone').length;

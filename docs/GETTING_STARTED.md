@@ -49,16 +49,16 @@ A new library opens on two or three short steps, and then on **Courses**, where
    a major lab, and a fast, low-cost one is enough for most subjects. On a server whose owner
    has already chosen the model, this step is left out.
 
-**New course** offers two ways: **Create a course**, where you name what you want to learn and
-press **Create with AI** (a goal is optional), or **Import a course** from a course file, an Anki
-deck or a word list.
+**New course**, the same button everywhere, opens one form: name what you want to learn and press
+**Create with AI** (a goal is optional). **Import a course** beside it takes a course file, an Anki
+deck or a word list instead.
 
 Every step can be skipped, and Settings changes any of it later. Skipping the model step means
 the app opens your courses, lessons and flashcards but writes nothing new until a model is
 connected. Until your first lesson is written, Today shows a **Start here** card with the one
-next step: with no course yet, its button opens the New course form. When no model can write a
+next step: with no course yet, its **New course** button opens the form, and Courses shows the same card. When no model can write a
 course (none connected, AI switched off, or the chosen model not answering), the card's main
-button is **Open the sample course**, beside **Create a course**: a short course on how memory works, with lessons, questions
+button is **Open the sample course**, beside **New course**: a short course on how memory works, with lessons, questions
 and flashcards that all work without a model. After that, the *Getting started* checklist at
 the top of the feed is the short version of this page: five steps, each ticked by doing the
 thing, and a step whose place is on Today has the button that takes you there (**New course**,
@@ -136,8 +136,7 @@ For example, 6 of 41 topics finished is about 15%. The card can say 13% when one
 is six flashcards you have not reviewed yet, and more than 15% once you have reviewed cards in the
 open topics.
 
-**New course** first asks whether to create a course or import one. **Create a course** asks for
-a name, what you want to learn, and optionally its material: any number of files and links (a web
+**New course** asks for a name, what you want to learn, and optionally its material: any number of files and links (a web
 page, a PDF, a YouTube video), mixed. Its **Size** row starts on **Auto**, where the model judges
 the size from the name, the goal and the material: a small source with a plain goal usually
 becomes a short course of a few topics with no dates; anything bigger, any material over about
@@ -154,7 +153,7 @@ task bar at the bottom of every page shows how far it has got. You can start stu
 the first lesson is written (the draft's screen offers **Start Studying** then); Today and the course's Study show
 a lesson still being written in its place, and it appears there when it is ready. Up to three drafts run at once on a
 hosted model; on a model running on your own computer the next one waits its turn. A course file
-(`.studyvault` or JSON) or an Anki deck is opened with **Import a course**, the dialog's other first choice.
+(`.studyvault` or JSON) or an Anki deck is opened with **Import a course**, the button beside **Create with AI**.
 
 ## Scheduling and pace
 
@@ -271,7 +270,7 @@ Ways to bring things in, and to ask about them:
   looks there itself.
 - **Explain**: select a word, a phrase or a formula in a lesson and press **Explain** for its
   meaning beside it; a short term can then be added as a flashcard.
-- **Word lists**: **New course → Create a course → Or make flashcards from a word list** takes a
+- **Word lists**: **New course → Or make flashcards from a word list** takes a
   word list (one word per line, or a word and its translation), typed, pasted or opened from a
   .csv, .tsv or .txt file, and makes it a deck; **Import a course** opens such a file the same way. The words a lesson glosses,
   and the key terms of any other lesson, come back as flashcards on their own, up to 12 a topic.

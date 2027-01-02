@@ -6,6 +6,7 @@ import { FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { Loader2, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { onActivateKey } from '../utils/a11y';
+import { usePhysicalKeyboard } from '../utils/platform';
 import { CourseLinkError, CourseLinkProblem, courseFromText, packedCourseIn } from '../utils/courseLink';
 import { courseFileOf, outlineOf, shown } from '../utils/courseOutline';
 import { useCourseFileImport } from '../hooks/useCourseFileImport';
@@ -23,15 +24,19 @@ const IMPORTABLE_RE = /\.(json|studyvault|zip|apkg|colpkg|csv|tsv|txt)$/i;
 
 /** `onDone` closes the dialog: called once a project exists, and before a
  *  deck is handed over. A file that fails to import leaves the dialog open. */
-export default function ProjectImportZone({ onDone, link: linkGiven = '' }: {
+export default function ProjectImportZone({ onDone, mayLeave = async () => true, link: linkGiven = '' }: {
     onDone: () => void;
+    /** Asked first: an import closes the window, with what was typed on its form. */
+    mayLeave?: () => Promise<boolean>;
     /** A course link the app was opened with that could not be read: filled
      *  in, so the line under the field says what is wrong with it. */
     link?: string;
 }) {
     const { t } = useTranslation();
     const { importing, importFile } = useCourseFileImport();
-    const processImport = (file: File) => importFile(file, onDone);
+    // A finger drops nothing: on a touchscreen the line only says to choose.
+    const keyboard = usePhysicalKeyboard();
+    const processImport = async (file: File) => { if (await mayLeave()) await importFile(file, onDone); };
     const [isDragging, setIsDragging] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -125,16 +130,16 @@ export default function ProjectImportZone({ onDone, link: linkGiven = '' }: {
     );
 
     return (
-        <div className="space-y-4">
+        <div className="flex grow flex-col gap-4">
         {/* A link the app was opened with has one thing to do: the file
             target is for someone who came to import, not for them. */}
         {!linkGiven && (
         <div
-            // The view's one target, so it is a real place to drop a file:
-            // 8rem tall, because a compact row looks lost on an otherwise
-            // empty screen. Icon left and the dashed edge in slate-400, like
-            // the material row.
-            className={`flex min-h-32 items-center gap-3 border-2 border-dashed rounded-xl px-4 py-3 text-start cursor-pointer transition-colors ${isDragging
+            // The view's one target, so it takes what the link row leaves of the
+            // window, its words in the middle. A compact row looked lost in a
+            // window as large as the form's. The least height is the inner box's:
+            // larger controls give every button one of their own.
+            className={`flex grow flex-col border-2 border-dashed rounded-xl px-6 text-center cursor-pointer transition-colors ${isDragging
                 ? 'border-accent bg-accent/10'
                 : 'border-slate-400 dark:border-slate-500 hover:border-accent'
                 }`}
@@ -142,7 +147,6 @@ export default function ProjectImportZone({ onDone, link: linkGiven = '' }: {
             onKeyDown={onActivateKey(handleDropZoneClick)}
             role="button"
             tabIndex={0}
-            aria-label={t("Import file — choose or drop a course file")}
             onDrop={handleDrop}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
@@ -154,30 +158,32 @@ export default function ProjectImportZone({ onDone, link: linkGiven = '' }: {
                 onChange={handleImportFileChange}
                 className="hidden"
             />
-            {importing ? (
-                <>
-                    <Loader2 className="h-5 w-5 shrink-0 text-accent-fg animate-spin" aria-hidden="true" />
-                    <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                        {t("Importing...")}
-                    </p>
-                </>
-            ) : (
-                <>
-                    <Upload className="h-5 w-5 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-                    {/* Plain words, and no list of extensions: ".json
-                        (structure only) · .studyvault" meant nothing to any
-                        outside reader, and the file picker only offers the
-                        kinds it takes anyway (`accept`). */}
-                    <span className="min-w-0">
-                        <span className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-                            {t("Add a course exported from Terramentor, an Anki deck or a word list")}
+            <div className="flex min-h-64 grow flex-col items-center justify-center gap-3 py-6">
+                {importing ? (
+                    <>
+                        <Loader2 className="h-6 w-6 shrink-0 text-accent-fg animate-spin" aria-hidden="true" />
+                        <p className="text-base font-medium text-slate-700 dark:text-slate-300">
+                            {t("Importing...")}
+                        </p>
+                    </>
+                ) : (
+                    <>
+                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent/10 text-accent-fg" aria-hidden="true"><Upload className="h-6 w-6" /></span>
+                        {/* Plain words, and no list of extensions: ".json
+                            (structure only) · .studyvault" meant nothing to any
+                            outside reader, and the file picker only offers the
+                            kinds it takes anyway (`accept`). */}
+                        <span className="min-w-0">
+                            <span className="block text-base font-medium text-slate-700 dark:text-slate-200">
+                                {t("Add a course exported from Terramentor, an Anki deck or a word list")}
+                            </span>
+                            <span className="mt-1 block text-sm text-slate-500 dark:text-slate-400">
+                                {keyboard ? t("Choose a file, or drop it here") : t("Choose a file")}
+                            </span>
                         </span>
-                        <span className="block text-sm text-slate-500 dark:text-slate-400">
-                            {t("Choose a file, or drop it here")}
-                        </span>
-                    </span>
-                </>
-            )}
+                    </>
+                )}
+            </div>
         </div>
         )}
         {/* A course link is the same file inside the link, sent as a message

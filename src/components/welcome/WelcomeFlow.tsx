@@ -136,7 +136,7 @@ export default function WelcomeFlow() {
     };
     // On to the Courses page, from the button that was pressed.
     const entering = useRef(false);
-    const createCourse = (button: HTMLElement | null) => {
+    const toCourses = (button: HTMLElement | null) => {
         if (entering.current || finished.current) return;
         entering.current = true;
         enterThroughWater(button, () => void finish('/projects'));
@@ -201,13 +201,13 @@ export default function WelcomeFlow() {
         if (finished.current || !here.current) return;
         // At once: the water starts from the button as it reads, not as it waits.
         flushSync(() => setWaiting(false));
-        if (status?.modelFixed) createCourse(button);
+        if (status?.modelFixed) toCourses(button);
         else setStep(MODEL_STEP);
     };
     // A model step the server would refuse: a late answer, or a reload on it.
     const leaving = fixed && step === MODEL_STEP;
     useEffect(() => {
-        if (leaving) createCourse(null);
+        if (leaving) toCourses(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [leaving]);
 
@@ -374,7 +374,7 @@ export default function WelcomeFlow() {
                                 offers the sample course: it needs no model. */}
                             <StepBar onBack={() => setStep(ABOUT_STEP)}>
                                 {ready
-                                    ? <Button variant="primary" onClick={(e) => createCourse(e.currentTarget)}>{t("Create your first course")}</Button>
+                                    ? <Button variant="primary" onClick={(e) => toCourses(e.currentTarget)}>{t("Continue")}</Button>
                                     : <Button variant="neutral" onClick={() => void finish('/')}>{t("Skip for now")}</Button>}
                             </StepBar>
                         </div>

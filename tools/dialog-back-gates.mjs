@@ -368,16 +368,15 @@ await block(async () => {
 });
 
 section('8. New course asks before it drops what was typed');
-const create = () => click(buttons().find(b => b.textContent.includes('Create a course')));
+const toImport = () => press('Import a course', titled('New course'));
 const openTyped = async () => {
     await set({ nc: true, draft: null }); await settle();
-    await create();
     await fill(nameField(), 'Knots');
 };
 
 await block(async () => {
     await set({ nc: true, draft: null }); await settle();
-    check('it opens on the first choice', buttons().some(b => b.textContent.includes('Create a course')));
+    check('it opens on the form', !!nameField());
     await press('Close dialog', titled('New course'));
     check('untouched, ✕ closes it without asking', !titled('New course') && !asking() && logged() === 'nc-close');
 });
@@ -388,21 +387,21 @@ await block(async () => {
 });
 await block(async () => {
     await set({ nc: true, draft: null }); await settle();
-    await create();
-    check('the form is showing', !!nameField());
+    await toImport();
+    check('Import is showing', !!titled('Import a course') && !nameField());
     await back();
-    check('Back on the form steps back to the first choice', !!titled('New course') && !nameField() && buttons().some(b => b.textContent.includes('Create a course')) && logged() === '');
+    check('Back on Import steps back to the form', !!titled('New course') && !!nameField() && logged() === '');
 });
 await block(async () => {
     await openTyped();
+    await toImport();
     await back();
-    check('with a typed name, Back steps back first, keeping the window', !!titled('New course') && !asking() && !nameField());
+    check('with a typed name, Back on Import steps back first, keeping the window and the name', !!titled('New course') && !asking() && nameField()?.value === 'Knots');
     await back();
-    check('then Back on the first choice asks', !!asking() && !!titled('New course'), body().textContent.slice(0, 200));
+    check('then Back on the form asks', !!asking() && !!titled('New course'), body().textContent.slice(0, 200));
     check('asking moved no page', path() === '/projects', path());
     await press('Keep editing');
     check('Keep editing keeps the window', !asking() && !!titled('New course') && logged() === '');
-    await create();
     check('and the typed name', nameField()?.value === 'Knots', nameField()?.value);
 });
 for (const [how, act_] of [['✕', () => press('Close dialog', titled('New course'))], ['Escape', escape], ['a tap outside', tapOutside]]) {
@@ -441,7 +440,6 @@ await block(async () => {
 });
 await block(async () => {
     await set({ nc: true, draft: null }); await settle();
-    await create();
     const link = body().querySelector('#course-material-link');
     check('the form has its link box', !!link);
     await fill(link, 'https://example.org/knots');
@@ -450,14 +448,12 @@ await block(async () => {
 });
 await block(async () => {
     await set({ nc: true, draft: null }); await settle();
-    await create();
     await fill(body().querySelector('#course-material-link'), 'https://example.org/knots');
+    await toImport();
     await back();
-    check('Back from the form with a typed link steps to the first choice', !!titled('New course') && !asking() && buttons().some(b => b.textContent.includes('Create a course')));
-    await create();
-    check('and the typed link is still in its box on the way in again', body().querySelector('#course-material-link')?.value === 'https://example.org/knots');
-    await back(); await back();
-    check('Back at the first choice asks, the link being typed work', !!asking() && !!titled('New course'));
+    check('a typed link is still in its box after Import and Back', !asking() && body().querySelector('#course-material-link')?.value === 'https://example.org/knots');
+    await back();
+    check('Back on the form asks, the link being typed work', !!asking() && !!titled('New course'));
 });
 await block(async () => {
     await openTyped();

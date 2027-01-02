@@ -10,7 +10,7 @@
 // transcript, or the video's title as the course's name). Both end as staged
 // documents the creation run takes by id. The parent owns the list and the
 // requests; this draws them.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
     AlertCircle, BookOpen, File, FileText, FileX, FolderOpen, Globe, Link2, Loader2, Plus, SquarePlay, X,
 } from 'lucide-react';
@@ -165,6 +165,8 @@ async function droppedFiles(dt: DataTransfer): Promise<{ loose: File[]; inFolder
 export interface LinkFixes {
     onRetry: (key: string) => void;
     onTranscript: (key: string, text: string) => void;
+    /** Transcripts pasted and not added yet, by file: kept while the window shows Import. */
+    transcripts: RefObject<Map<string, string>>;
     /** A video with nothing to read: its title names the course instead. */
     onUseTitle: (key: string) => void;
     onScan: (key: string, scan: FileScan) => void;
@@ -195,7 +197,7 @@ export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes, dr
     const addRef = useRef<HTMLButtonElement>(null);
     const [menuOpen, setMenuOpen] = useState(false);
     const [dragOver, setDragOver] = useState(false);
-    // Seeded from the window: ← to the first choice and back again keeps a typed
+    // Seeded from the window: Import and back again keeps a typed
     // link, as it keeps the name and the goal, so it stays work to lose.
     const [text, setText] = useState(draft);
     const onDraftRef = useRef(onDraft);
@@ -453,8 +455,9 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     let title: string | undefined;
     let fix: ReactNode = null;
     let kept = '';
-    const [pasting, setPasting] = useState(false);
-    const [transcript, setTranscript] = useState('');
+    const [transcript, setTranscript] = useState(() => fixes.transcripts.current.get(file.key) ?? '');
+    const [pasting, setPasting] = useState(!!transcript);
+    useEffect(() => { fixes.transcripts.current.set(file.key, transcript); }, [fixes.transcripts, file.key, transcript]);
     const pasteRef = useRef<HTMLTextAreaElement>(null);
     useEffect(() => { if (pasting) pasteRef.current?.focus(); }, [pasting]);
 

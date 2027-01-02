@@ -166,7 +166,7 @@ interface TextAreaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>
 export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function TextArea(
     { className, ...rest }, ref,
 ) {
-    return <textarea ref={ref} className={cx('w-full px-3 py-2 text-sm', FIELD_BASE, className)} {...rest} />;
+    return <textarea ref={ref} className={cx('block w-full px-3 py-2 text-sm', FIELD_BASE, className)} {...rest} />;
 });
 
 /**

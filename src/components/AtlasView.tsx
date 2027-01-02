@@ -28,7 +28,8 @@ import { useSearchParams } from 'react-router-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useSyncState } from '../hooks/useSyncState';
-import ArrivingCourses, { arrivalOf } from './feed/ArrivingCourses';
+import { arrivalOf } from './feed/ArrivingCourses';
+import StartHereCard, { StartHereCanvas } from './feed/StartHereCard';
 import { useElementHeight, useElementWidth } from '../hooks/useElementWidth';
 import { CHROME_SURFACE } from './atlas/chromeSurface';
 import { atlasEscapeLayer, pageMayTakeEscape, searchFieldEscape } from '../utils/escapeKey';
@@ -784,23 +785,8 @@ export default function AtlasView() {
     // not as the explanation.
     // No course yet: the model is not what is missing, the topics are.
     if (data && !data.available && data.empty) {
-        if (arriving) return (
-            <div className="px-4 mt-6">
-                <h1 className="sr-only">{tr("Atlas")}</h1>
-                <div className="max-w-2xl mx-auto"><ArrivingCourses>{null}</ArrivingCourses></div>
-            </div>
-        );
         return (
-            <div className="max-w-lg mx-auto mt-16 px-4 text-center">
-                <MapIcon className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-4" aria-hidden="true" />
-                <h1 className="text-xl font-semibold text-slate-900 dark:text-white mb-2">{tr("Nothing to map yet")}</h1>
-                <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
-                    {tr("Once you have a course, its topics appear here, grouped by meaning.")}
-                </p>
-                <Button variant="primary" onClick={() => navigate('/projects', { state: { create: true } })}>
-                    {tr("New course")}
-                </Button>
-            </div>
+            <StartHereCanvas heading={<h1 className="sr-only">{tr("Atlas")}</h1>}><StartHereCard atlas /></StartHereCanvas>
         );
     }
 
