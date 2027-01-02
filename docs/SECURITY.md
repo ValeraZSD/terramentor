@@ -1446,13 +1446,15 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   after a restart; with the switch off, only where you had pressed for the search. No other connection for photos starts when the app
   starts, with one exception: a deck with photos you asked for that was cut off goes on ("Photos
   for a deck"; a list of words goes on the same way, "Recordings for a deck of words"). Otherwise it only makes, from photos already kept, the cards that have none yet.
-- **Where it connects.** `commons.wikimedia.org` (the archive's search) and the archive's file
+- **Where it connects.** `commons.wikimedia.org` (the archive's search),
+  `en.wikipedia.org` (when that search is full or finds nothing: the lead picture of the article with
+  the example's name, by title), on a server given a key `api.openverse.org` (below), and the archive's file
   hosts `thumb.wikimedia.org` and `upload.wikimedia.org` (the chosen photo, at the 960 px width
   the archive keeps rendered; the archive's `utm_` tags are taken off the address first). A
   drawing is fetched only as the PNG the archive renders of it at that width, never as the SVG
   file itself; a drawing with no such rendering is not kept, and the PNG is laid on white
   before it is stored, so the library holds no SVG.
-  Nothing else: the app downloads only the addresses the archive's own search answered with,
+  Nothing else: the app downloads only the addresses the archive itself answered with,
   never an address a model wrote, and a redirect to any other host is refused. Both go
   through `server/netSafety.js` like every other fetch.
 - **What it sends.** Search words for each example (written by the course's model from the
@@ -1462,6 +1464,30 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   User-Agent naming the app, its version, its project page (or the update repository the
   server was started with, `UPDATE_REPO_URL`) and the Node.js version it runs on, because Wikimedia refuses anonymous clients, and your IP, as a browser
   would. No key, no account.
+- **Openverse, only on a server given a key** (`OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET`
+  in its environment; no screen shows or takes them, and no build carries one;
+  `TERRAMENTOR_OPENVERSE=off` turns it off). When Commons' own search is full or finds nothing, the
+  example's search words go to this search engine for free pictures, which is asked for files of
+  Wikimedia Commons alone. It only names them: each is read on Commons before it is used, so the
+  licence, the author and the picture never come from Openverse. An answer that is not one leaves
+  it alone for ten minutes. That part of the search was made using
+  Openverse; the app is not endorsed or certified by it.
+- **A memory shared by the libraries of one server, off unless its operator sets one**
+  (`TERRAMENTOR_PHOTO_MEMORY`, `server/photoMemory.js`). It keeps a place's name, the Commons file
+  that showed it, that file's author, licence and source page, and the day they were read. Nothing
+  says who asked or for which course, and a name is kept only when every word of it stands in the
+  archive's own text for the file. The next course reads the file's record on Commons again, without a search.
+  Give the file to the account the libraries run as and to no other: whoever can write it can
+  suggest a free picture on Commons for a place, though not its licence, its credit or a file from
+  anywhere else. A library that may only read it still keeps out what was removed. With no such
+  file, or one that fails, the search runs as if there were none.
+- **A photo taken out.** `node --env-file-if-exists=.env server/removedPhotos.js "File:Name.jpg"` on such a server removes a
+  photo from the memory and, within the hour, from every library there, with its
+  place under answers; `server/removedPhotos.json` does the same in every copy of the app with its
+  next update. The command takes the photo's Commons address too, and needs the memory to exist. A
+  card that asks nothing without the photo goes with it; one already answered is withdrawn and its
+  answers are kept. The same picture added by the learner is theirs and stays.
+- **A deck with photos** asks Commons alone, neither of the two above.
 - **How often, and how much.** One request at a time, at least a second apart, each given up
   after 30 seconds. A "slow down" answer (429, 503 or a lag notice) is waited out once, for as
   long as its `Retry-After` asks between 1 and 120 seconds (5 when it names none); the same
@@ -1481,6 +1507,17 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   place; small previews in a card list or the card editor show none. A JSON export carries the credit, a course bundle the files as well. The credit is the
   archive's record, copied as it stands: Wikimedia gives no warranty on it, and neither does
   this app.
+- **What the app does to a photo.** The stored file is the archive's own 960 px copy, unchanged; a
+  drawing's see-through ground is filled with white. Marks are kept apart from the file and drawn
+  over it on the screen, and the credit then says "Marks added by Terramentor". A small preview
+  shows the middle of a photo; a press shows all of it. CC BY and CC BY-SA allow this, also in
+  something that is sold, as long as the credit stays. CC BY-SA adds that a changed version you pass
+  on goes under the same licence: if you publish a marked or cropped copy of such a photo
+  yourself, put that copy under CC BY-SA too. It does not reach your notes, cards or course around it.
+- **People and brands.** A licence covers the photographer's rights, not those of a person or a
+  trademark in the picture. The model that picks is told never to choose a photo whose subject is a
+  person who can be recognised, or a brand or its logo, unless the example is that person or brand,
+  and a file the archive marks with such a restriction is left out. That is care, not proof: look before you publish.
 - **Models.** The course's model names the examples and picks among the search results by
   number. When the vision job's model is known to see images, it also looks at each photo
   before it is kept (at most 24 a run). Marks on the photos (boxes, ovals, arrows naming the
@@ -2034,7 +2071,8 @@ about ten minutes:
    With the "Photos" model job on, a creation also reaches `commons.wikimedia.org`, `thumb.wikimedia.org`
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
-   topic only, with the job on or off, like **Find resources**.
+   topic only, with the job on or off, like **Find resources**. When Commons is busy or has nothing,
+   each of these also reaches `en.wikipedia.org` and, on a server given a key for it, `api.openverse.org`.
    Pressing **Search** where you make cards from a picture reaches the same three hosts, for the
    words in the field only.
    Pressing **Make the deck** on a proposed deck with photos, or on a proposed list of words in a

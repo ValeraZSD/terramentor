@@ -32,7 +32,7 @@ const textOf = (photo: ChatPhoto, t: TFunction): string => {
 const asPicture = (photo: ChatPhoto, t: TFunction): ViewerPicture => ({
     key: photo.uuid, src: photo.src, name: photo.title, width: photo.width, height: photo.height,
     marks: photo.marks, photoMarks: photo.photoMarks, alt: textOf(photo, t),
-    footer: photo.author || photo.licence || photo.sourceUrl ? <PhotoCredit photo={photo} /> : undefined,
+    footer: photo.author || photo.licence || photo.sourceUrl ? <PhotoCredit photo={photo} marked={!!(photo.marks?.length || photo.photoMarks?.length)} /> : undefined,
 });
 
 export function ChatPhotoFigure({ photo, album }: { photo: ChatPhoto | undefined; album?: ChatPhoto[] }) {

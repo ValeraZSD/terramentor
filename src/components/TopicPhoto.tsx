@@ -37,8 +37,9 @@ function archiveName(source: string | undefined) {
  * long licence) breaks behind it, never before it. `onPage`: under the picture
  * on a page of the app, not over it in the dark viewer. `recording`: a card's
  * recording, on one quiet line, so it does not compete with the answer above.
+ * `marked`: the app draws marks over this photo, which the free licences ask to be said.
  */
-export function PhotoCredit({ photo, onPage = false, recording = false }: { photo: PhotoCreditFields; onPage?: boolean; recording?: boolean }) {
+export function PhotoCredit({ photo, onPage = false, recording = false, marked = false }: { photo: PhotoCreditFields; onPage?: boolean; recording?: boolean; marked?: boolean }) {
     const { t } = useTranslation();
     const source = safeHref(photo.sourceUrl);
     const licence = safeHref(photo.licenceUrl);
@@ -62,6 +63,7 @@ export function PhotoCredit({ photo, onPage = false, recording = false }: { phot
                 {photo.licence && <><span className="whitespace-nowrap">{link(licence, photo.licence)}{' ·'}</span>{' '}</>}
                 {link(source, archiveName(source))}
             </p>
+            {marked && <p>{t("Marks added by Terramentor.")}</p>}
         </>
     );
 }
@@ -85,7 +87,7 @@ export function creditedPicture(photo: { hash: string; uuid?: string; width?: nu
  * reader). Practice and cards open photos through `creditedPicture` alone.
  */
 function lessonPicture(photo: TopicPhoto, text: string): ViewerPicture {
-    return { ...creditedPicture(photo, photo.subject), photoMarks: photo.marks, alt: text };
+    return { ...creditedPicture(photo, photo.subject), photoMarks: photo.marks, alt: text, footer: <PhotoCredit photo={photo} marked={!!photo.marks?.length} /> };
 }
 
 /** The photo's text: the example, what to look at, and what is marked on it. */

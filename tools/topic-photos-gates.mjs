@@ -30,9 +30,9 @@ const SERVER_DIR = argOf('--server') ? resolve(argOf('--server')) : null;
 const B = SERVER_DIR ? pathToFileURL(SERVER_DIR + '/').href : new URL('../server/', import.meta.url).href;
 
 const scratch = mkdtempSync(join(tmpdir(), 'topic-photos-gates-'));
-process.env.DB_PATH = join(scratch, 'test.db');
-process.env.VAULT_ROOT = join(scratch, 'vault');
-process.env.DATA_DIR = scratch;
+Object.assign(process.env, { DB_PATH: join(scratch, 'test.db'), VAULT_ROOT: join(scratch, 'vault'), DATA_DIR: scratch });
+const PHOTO_ENV = ['OPENVERSE_CLIENT_ID', 'OPENVERSE_CLIENT_SECRET', 'TERRAMENTOR_OPENVERSE', 'TERRAMENTOR_PHOTO_MEMORY'];
+for (const k of PHOTO_ENV) delete process.env[k];
 
 let pass = 0, fail = 0;
 const ok = (label, cond, extra = '') => {
@@ -195,7 +195,7 @@ const stub = createServer((req, res) => {
                 { topic: 9, examples: [{ name: 'Nowhere', search: 'Nowhere at all', shows: '' }] },
             ] });
         } else if (kind === 'photo_choice' && choiceReply !== undefined) {
-            content = choiceReply;
+            content = typeof choiceReply === 'function' ? choiceReply(user) : choiceReply;
         } else if (kind === 'photo_choice') {
             content = JSON.stringify({ picks: [
                 { example: 1, candidates: [1] },
@@ -313,10 +313,14 @@ const drawingPage = (index, title, o = {}) => {
     if (o.thumb === undefined) ii.thumburl = `https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/${enc(title)}/960px-${enc(title)}.png?utm_source=commons.wikimedia.org`;
     return p;
 };
-const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {}, broken: false, full: false, refuse: null, onSearch: null };
+const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {}, broken: false, full: false, refuse: null, onSearch: null, lead: {}, files: [] };
 const OVERSIZE = 32 * 1024 * 1024;
 async function fakeArchive(url, init = {}) {
     const u = new URL(url);
+    // The lead pictures of articles, and files asked for by name or page number (section 30).
+    if (u.hostname === 'en.wikipedia.org') return Response.json({ query: { pages: u.searchParams.get('titles').split('|').map(t => ({ title: t, pageimage: archive.lead[t] })) } });
+    const named = u.searchParams.get('titles')?.split('|'), ids = u.searchParams.get('pageids')?.split('|').map(Number);
+    if (named || ids) return Response.json({ query: { pages: [...Object.values(ARCHIVE).flat(), ...archive.files].filter(p => (named ? named.includes(p.title) : ids.includes(p.pageid))) } });
     archive.inflight++;
     archive.maxInflight = Math.max(archive.maxInflight, archive.inflight);
     try {
@@ -335,8 +339,7 @@ async function fakeArchive(url, init = {}) {
             // `refuse`: the searches it is too full for (section 29).
             if (archive.refuse?.(u)) return Response.json({ error: { code: 'cirrussearch-too-busy-error' } });
             const q =(u.searchParams.get('gsrsearch') || '').replace(/ filetype:[a-z|]+$/, '');
-            // `hold` keeps a search waiting, so a run is still going while the
-            // gate asks for more; `later` answers a search asked a second time.
+            // `hold` keeps a search waiting; `later` answers one asked a second time.
             if (archive.hold) await archive.hold;
             // `onSearch` looks at the app while it searches (section 27).
             archive.onSearch?.(q);
@@ -345,9 +348,7 @@ async function fakeArchive(url, init = {}) {
             return new Response(JSON.stringify({ batchcomplete: true, query: { pages } }), { status: 200, headers: { 'content-type': 'application/json' } });
         }
         if ((u.hostname === 'upload.wikimedia.org' || u.hostname === 'thumb.wikimedia.org') && archive.oversize) {
-            // A photo far past the cap, streamed in 256 KB pieces: on the
-            // thumbnail host with its length announced, on the upload host
-            // without one. `streamed` counts what the app pulled.
+            // A photo far past the cap in 256 KB pieces, its length announced on the thumbnail host alone. `streamed`: what the app pulled.
             const piece = Buffer.alloc(256 * 1024, 7);
             let sent = 0;
             const body = new ReadableStream({
@@ -362,17 +363,13 @@ async function fakeArchive(url, init = {}) {
             if (u.hostname === 'thumb.wikimedia.org') headers['content-length'] = String(OVERSIZE);
             return new Response(body, { status: 200, headers });
         }
-        // A drawing's rendering: a PNG with see-through corners, as the
-        // archive renders a round or triangular sign; one named "notpng"
-        // comes back as something else.
+        // A drawing's rendering: a PNG with see-through corners; one named "notpng" comes back as something else.
         if ((u.hostname === 'upload.wikimedia.org' || u.hostname === 'thumb.wikimedia.org') && /\.svg\.png$/.test(u.pathname)) {
             if (/notpng/.test(u.pathname)) return new Response(jpeg(u.pathname), { status: 200, headers: { 'content-type': 'image/png' } });
             return new Response(await signPng(), { status: 200, headers: { 'content-type': 'image/png' } });
         }
         if (u.hostname === 'upload.wikimedia.org' || u.hostname === 'thumb.wikimedia.org') {
-            // The marks pass decodes a photo before any model is sent it, so the
-            // photos it marks are real pictures: section 27's, and the hall the
-            // course of section 2 keeps.
+            // The marks pass decodes a photo before a model is sent it, so those it marks are real pictures.
             if (/\/960px-(Marked_|Hall_of_Supreme_Harmony_2019)/.test(u.pathname)) return new Response(await realJpeg(u.pathname), { status: 200, headers: { 'content-type': 'image/jpeg' } });
             return new Response(jpeg(u.pathname), { status: 200, headers: { 'content-type': 'image/jpeg' } });
         }
@@ -434,7 +431,6 @@ const topicsOf = (projectId) => projectId
     ? db.prepare('SELECT id, title FROM nodes WHERE project_id = ? AND is_note = 0 ORDER BY position, id').all(projectId)
     : [];
 
-// ---- 1. the licence and shape filter --------------------------------------------
 section('1. only free licences, sensible sizes, the archive\'s own hosts');
 const kept = (p) => !!photos?.candidateOf(p);
 ok('CC BY-SA 4.0 with an author is kept', kept(HALL));
@@ -571,7 +567,6 @@ ok('a "photos.done" row', logRow?.event === 'photos.done', JSON.stringify(logRow
 ok('its detail is counts, no titles, names or searches', !!logRow && /^\d+ topics · \d+ found · \d+ none · \d+ requests/.test(logRow.detail || '')
     && !/Hall|Harmony|Bulguksa|Chinese|palace|Todai/i.test(logRow.detail || ''), logRow?.detail);
 
-// ---- 5. the lesson writer --------------------------------------------------------
 section('5. lessons place photos by number; the card carries them with credit');
 const { generateForNode } = await import(`${B}feedGen.js`);
 async function writePartOne(nodeId) {
@@ -592,9 +587,7 @@ ok('[[photo:1]] is stored as the photo\'s id, on a line of its own', !!hall.uuid
 ok('a number not offered is dropped', !stored.includes('[[photo:5]]') && !/\[\[photo:\d+\]\]/.test(stored));
 ok('an image the model wrote is dropped', !stored.includes('evil.example') && !/!\[[^\]]*\]\(/.test(stored));
 ok('the prose around them is kept', stored.includes('double-eaved hip roof') && stored.includes('Compare that with a temple hall'));
-// A photo a part already shows is not offered to the topic's other parts:
-// every part was given the whole list and the same two photos came back in
-// each part of a three-part lesson.
+// A photo a part already shows is not offered to the topic's other parts.
 const { lessonPhotoBlock } = await import(`${B}ai.js`);
 const allHall = hallsTopic ? photos?.lessonPhotos(hallsTopic.id) : null;
 const part2 = hallsTopic && photos?.photosForPart ? photos.photosForPart(hallsTopic.id, allHall, 2) : null;
@@ -696,7 +689,6 @@ ok('a by-sight topic with no photo is told not to point at pictures', w2.prompt.
 const w3 = historyTopic ? await writePartOne(historyTopic.id) : { prompt: '' };
 ok('a topic not learned by sight gets the prompt it always had', !!w3.prompt && !w3.prompt.includes('NO PICTURES') && !w3.prompt.includes('PHOTOS:'));
 
-// ---- 7. exports and a bundle round trip ------------------------------------------
 section('7. exports carry the credit; a bundle carries the files and brings them back');
 const exported = made.id ? await (await fetch(`${base}/api/export/${made.id}`)).json().catch(() => ({})) : {};
 const exHall = (exported.nodes || []).find(n => n.title === TOPICS[0].title);
@@ -733,15 +725,14 @@ ok('a course file carries what each photo is named by, and brings it back', exHa
     && bHall?.photos?.[1]?.answer === 'Temple hall' && backRows.map(r => r.answer).join() === 'Hall of Supreme Harmony,Temple hall'
     && newTopics[1] && photoRows(newTopics[1].id)[0]?.answer === 'Temple hall', JSON.stringify({ ex: exHall?.photos?.map(p => p.answer), back: backRows.map(r => r.answer) }));
 
-// ---- 8. a busy archive -----------------------------------------------------------
 section('8. a 429 is retried once, then the run stops');
+const lookAgain = async (node) => node
+    ? fetch(`${base}/api/nodes/${node.id}/photos/find`, { method: 'POST' }).then(r => r.ok ? r.json() : null) : null;
 const BUSY_LINE = 'The photo archive was too busy to answer. Your course is fine, and the app will look for its photos again by itself.';
 archive.requests = [];
 archive.busy = 2;
-const again = roofsTopic ? await fetch(`${base}/api/nodes/${roofsTopic.id}/photos/find`, { method: 'POST' }) : null;
-ok('"look again" on a topic with no photo starts a run', again?.status === 200);
-const againBody = again?.ok ? await again.json() : null;
-ok('...and its answer already says pending, so the screen keeps checking', againBody?.state === 'pending', againBody?.state);
+const again = await lookAgain(roofsTopic);
+ok('"look again" on a topic with no photo starts a run, and its answer already says pending, so the screen keeps checking', again?.started === true && again.state === 'pending', again);
 await settle();
 ok('the search was asked twice and no more', archive.requests.length === 2, archive.requests.length);
 const busyLog = db.prepare(`SELECT event FROM activity_log WHERE event LIKE 'photos.%' ORDER BY id DESC LIMIT 1`).get();
@@ -753,12 +744,10 @@ ok('nothing is left waiting', roofsTopic && photoRows(roofsTopic.id).every(r => 
 
 archive.full = [HALL];
 choiceReply = JSON.stringify({ picks: [] });
-if (roofsTopic) await fetch(`${base}/api/nodes/${roofsTopic.id}/photos/find`, { method: 'POST' });
-await settle();
+await lookAgain(roofsTopic).then(() => settle());
 ok('a full search answered by file names alone is no proof that no photo fits', photoTask()?.status === 'error' && photoTask().errorKey === BUSY_LINE, JSON.stringify(photoTask()));
 archive.full = false; choiceReply = undefined;
 
-// ---- 9. the setting off ----------------------------------------------------------
 section('9. with the setting off, nothing is asked');
 const put = await fetch(`${base}/api/settings/creation_find_photos`, {
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ value: 'false' }),
@@ -771,14 +760,10 @@ ok('the course is created', !!off.done);
 ok('no request to the archive', archive.requests.length === 0, archive.requests.length);
 ok('no photo question to the model', !calls.some(c => c.kind === 'photo_plan' || c.kind === 'photo_choice'));
 
-// ---- 10. SECURITY.md -------------------------------------------------------------
 section('10. SECURITY.md names the new outbound hosts');
 const securityMd = readFileSync(SERVER_DIR ? join(SERVER_DIR, '..', 'docs', 'SECURITY.md') : new URL('../docs/SECURITY.md', import.meta.url), 'utf8');
-ok('commons.wikimedia.org', securityMd.includes('commons.wikimedia.org'));
-ok('upload.wikimedia.org', securityMd.includes('upload.wikimedia.org'));
-ok('thumb.wikimedia.org', securityMd.includes('thumb.wikimedia.org'));
+for (const host of ['commons.wikimedia.org', 'upload.wikimedia.org', 'thumb.wikimedia.org', 'en.wikipedia.org', 'api.openverse.org']) ok(host, securityMd.includes(host));
 
-// ---- 11. the screen reads the markers the server writes --------------------------
 section('11. the lesson card finds each placed photo; other renderers drop the line');
 const srcRoot = SERVER_DIR ? join(SERVER_DIR, '..', 'src') : fileURLToPath(new URL('../src/', import.meta.url));
 let markers = null;
@@ -800,13 +785,11 @@ const stripped = markers?.stripPhotoMarkers ? markers.stripPhotoMarkers(written)
 ok('any other renderer drops the marker lines and keeps the words', written.length > 0 && !stripped.includes('[[photo:')
     && stripped.includes('Look at the roof.') && stripped.includes('And its eaves.'), JSON.stringify(stripped));
 
-// ---- 12. the task says where its result lands ------------------------------------
 section('12. the photo task names its course');
 const appRun = tasks.listTasks().find(x => x.kind === 'find_photos' && x.origin?.surface === 'app');
 ok('a run started by course creation carries the course in its origin', !!appRun && appRun.origin?.job === 'find_photos'
     && Number.isInteger(appRun.origin?.projectId), JSON.stringify(appRun?.origin));
 
-// ---- 13. a photo past the size cap ----------------------------------------------
 section('13. a photo past the size cap is dropped, and never read whole');
 setSetting.run('creation_find_photos', 'true');
 archive.requests = [];
@@ -824,7 +807,6 @@ ok('neither is kept: the topic has no photo and the course no file', !!bigHalls 
 ok(`the app stopped reading at the cap (pulled ${(archive.streamed / 1048576).toFixed(1)} MB of two ${OVERSIZE / 1048576} MB photos)`,
     archive.streamed > 0 && archive.streamed <= 6 * 1024 * 1024, archive.streamed);
 
-// ---- 14. starting a run never throws into its caller ----------------------------
 section('14. a run that cannot be registered fails quietly and leaves nothing stuck');
 let threw = null, refused = null;
 try {
@@ -834,12 +816,10 @@ ok('startPhotos returns instead of throwing (course creation calls it)', !threw 
     threw ? threw.message : JSON.stringify(refused));
 ok('...and logs the failure as facts, not text', db.prepare(`SELECT detail FROM activity_log WHERE event = 'photos.failed' ORDER BY id DESC LIMIT 1`).get()?.detail?.includes('the task list broke') === false);
 ok('...and no topic was left pending', !!bigHalls && photoRows(bigHalls.id).every(r => r.status === 'none'));
-const retry = bigHalls ? await fetch(`${base}/api/nodes/${bigHalls.id}/photos/find`, { method: 'POST' }) : null;
-const retryBody = retry?.ok ? await retry.json() : null;
-ok('the course is not left marked as running: Look again starts a run', retryBody?.started === true, JSON.stringify(retryBody));
+const retry = await lookAgain(bigHalls);
+ok('the course is not left marked as running: Look again starts a run', retry?.started === true, JSON.stringify(retry));
 await settle();
 
-// ---- 15. a course file's links ---------------------------------------------------
 section('15. an imported photo keeps only a licence deed and an archive file page');
 const schema = await import(`${B}curriculumSchema.js`);
 const goodPhoto = {
@@ -874,51 +854,52 @@ for (const [label, url] of [
     ok(`a licence link ${label} is dropped, the photo kept`, p?.media === 'hall.jpg' && p.credit?.licence_url === null, JSON.stringify(p?.credit));
 }
 
-// ---- 16. Look again while the course's run goes on ------------------------------
 section('16. Look again while the course\'s run goes on is searched right after it');
 const until = async (check, ms = 15_000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) { const v = check(); if (v) return v; await sleep(25); }
     return check();
 };
-let release = () => { };
+/** Start a run and hold it at its first search: what its start answered, and the way to let it go on. */
+const heldRun = async (start, started = (r) => r?.started) => {
+    const asked = archive.requests.length;
+    let free;
+    archive.hold = new Promise(r => { free = r; });
+    const run = await start();
+    await until(() => archive.requests.length > asked, started(run) ? 15_000 : 0);
+    return { run, free: () => { free(); archive.hold = null; } };
+};
+const photoRuns = () => tasks.listTasks().filter(x => x.kind === 'find_photos');
 archive.requests = [];
-// The temple's search finds nothing while the course is created, and a free
-// photo when it is asked again.
+// The temple's search finds a free photo only when it is asked again.
 archive.later['Bulguksa temple'] = [page(9, 'Bulguksa free.jpg', { lic: 'CC0', code: 'cc0', artist: 'Kim Min' })];
 const busyCourse = await create('Telling East Asian buildings apart, busy');
 await settle();
 const [busyHalls, busyRoofs] = topicsOf(busyCourse.id);
 ok('the temple topic starts with no photo', !!busyRoofs && photoRows(busyRoofs.id).every(r => r.status === 'none'));
 // A run for the halls that waits at its first search...
-if (busyHalls && hasTable) db.prepare(`UPDATE node_photos SET status = 'none', hash = NULL WHERE node_id = ?`).run(busyHalls.id);
+const reset20 = (node) => { if (node && hasTable) db.prepare(`UPDATE node_photos SET status = 'none', hash = NULL WHERE node_id = ?`).run(node.id); };
+reset20(busyHalls);
 const templeAsks = () => archive.requests.filter(r => r.url.searchParams.get('gsrsearch')?.startsWith('Bulguksa temple')).length;
 const templeAtCreation = templeAsks();
-const askedSoFar = archive.requests.length;
-archive.hold = new Promise(r => { release = r; });
-const hallsRes = busyHalls ? await fetch(`${base}/api/nodes/${busyHalls.id}/photos/find`, { method: 'POST' }) : null;
-const hallsRun = hallsRes?.ok ? await hallsRes.json() : null;
-await until(() => archive.requests.length > askedSoFar, hallsRun?.started ? 15_000 : 0);
+const { run: hallsRun, free: release } = await heldRun(() => lookAgain(busyHalls));
 // ...and Look again on the temple while it waits.
-const asked = busyRoofs ? await fetch(`${base}/api/nodes/${busyRoofs.id}/photos/find`, { method: 'POST' }) : null;
-const askedBody = asked?.ok ? await asked.json() : null;
+const askedBody = await lookAgain(busyRoofs);
 ok('the topic is taken while the run goes on, and its answer says pending', hallsRun?.started === true
     && askedBody?.started === true && askedBody?.state === 'pending', JSON.stringify({ hallsRun, askedBody }));
-const tasksAtAsk = tasks.listTasks().filter(x => x.kind === 'find_photos').length;
+const tasksAtAsk = photoRuns().length;
 release();
-archive.hold = null;
 const foundAfter = await until(() => busyRoofs && photoRows(busyRoofs.id).some(r => r.status === 'found') && photoRows(busyRoofs.id));
 const templeSearches = templeAsks();
 ok('the topic is searched again after the run, and its photo found', !!foundAfter && templeAtCreation === 1 && templeSearches === 2
     && foundAfter[0].status === 'found' && foundAfter[0].author === 'Kim Min', JSON.stringify({ templeSearches, rows: busyRoofs && photoRows(busyRoofs.id).map(r => r.status) }));
-const followUp = tasks.listTasks().filter(x => x.kind === 'find_photos').at(-1);
-ok('...by a run of its own, started from the topic', tasks.listTasks().filter(x => x.kind === 'find_photos').length === tasksAtAsk + 1
+const followUp = photoRuns().at(-1);
+ok('...by a run of its own, started from the topic', photoRuns().length === tasksAtAsk + 1
     && followUp?.origin?.surface === 'topic' && followUp.origin.nodeId === busyRoofs?.id, JSON.stringify(followUp?.origin));
 await settle();
 ok('nothing is left waiting in the course', topicsOf(busyCourse.id).every(n => photoRows(n.id).every(r => r.status !== 'pending')));
 archive.later = {};
 
-// ---- 18. one picture once per course --------------------------------------------
 section('18. a picture the course already keeps under one topic is not kept under another');
 // Look again on the temple topic of the first course, whose search now offers
 // only the palace hall's file: a free photo, but the palace topic holds it.
@@ -943,7 +924,6 @@ ok('once the palace topic is deleted, the temple topic may keep that picture', p
     && thirdRows[0]?.status === 'found' && thirdRows[0]?.hash === hallRows[0]?.hash, JSON.stringify({ del: palaceGone?.status, rows: thirdRows.map(r => r.status) }));
 archive.later = {};
 
-// ---- 19. the plan reuses the course's answers and keeps no unnamed example --------
 section('19. the plan reuses the course\'s answers; an example it gives no answer is dropped');
 const planTopics = [{ id: -1, title: 'Palace halls' }, { id: -2, title: 'Temple halls' }];
 const planProject = { id: made.id, name: 'Telling East Asian buildings apart', description: '' };
@@ -970,7 +950,6 @@ ok('...while a plan that names none keeps its examples, named by their topic as 
     && noneNamed[0].examples.length === 1 && noneNamed[0].examples[0].answer === null, JSON.stringify(noneNamed));
 planReply = null;
 
-// ---- 17. a course file naming a file the app does not keep as a photo ------------
 section('17. an imported photo naming a sound, a GIF or an oversize file loses the photo');
 let oddImport = null;
 if (zip && bHall?.photos?.length === 2) {
@@ -998,7 +977,6 @@ ok('the course is imported with its three examples', oddRows.length === 3, JSON.
 ok('...none of them kept as a photo, and no credit carried', oddRows.length === 3 && oddRows.every(r => r.status === 'none' && !r.hash && !r.author),
     JSON.stringify(oddRows.map(r => ({ s: r.status, h: !!r.hash }))));
 
-// ---- 20. a topic deleted while the model plans gets no examples ------------------
 section('20. a topic deleted while the plan is asked for is neither planned nor searched');
 setSetting.run('creation_find_photos', 'true');
 archive.requests = [];
@@ -1023,38 +1001,26 @@ ok('the other topic is still planned and searched', !!keptTopic && photoRows(kep
 ok('while the plan is asked for, a topic page is told to check back (planning)', whilePlanning?.state === null
     && whilePlanning?.planning === true, JSON.stringify(whilePlanning));
 ok('...and once the run is over it is not', !!keptTopic && photos?.topicPhotos(keptTopic.id).planning === false);
-// ---- 21. a follow-up that cannot start leaves nothing pending ---------------------
 section('21. Look again queued behind a run, then AI turned off: nothing is left pending');
-if (busyHalls && busyRoofs && hasTable) {
-    db.prepare(`UPDATE node_photos SET status = 'none', hash = NULL WHERE node_id IN (?, ?)`).run(busyHalls.id, busyRoofs.id);
-}
-let free = () => { };
-archive.hold = new Promise(r => { free = r; });
-const before19 = archive.requests.length;
-const run19 = busyHalls ? await fetch(`${base}/api/nodes/${busyHalls.id}/photos/find`, { method: 'POST' }).then(r => r.ok ? r.json() : null) : null;
-await until(() => archive.requests.length > before19, run19?.started ? 15_000 : 0);
-const tasksAtRun19 = tasks.listTasks().filter(x => x.kind === 'find_photos').length;
-const queued19 = busyRoofs ? await fetch(`${base}/api/nodes/${busyRoofs.id}/photos/find`, { method: 'POST' }).then(r => r.ok ? r.json() : null) : null;
-const tasks19 = tasks.listTasks().filter(x => x.kind === 'find_photos').length;
+reset20(busyHalls);
+reset20(busyRoofs);
+const { run: run19, free: free19 } = await heldRun(() => lookAgain(busyHalls));
+const tasksAtRun19 = photoRuns().length;
+const queued19 = await lookAgain(busyRoofs);
+const tasks19 = photoRuns().length;
 setSetting.run('ai_enabled', 'false');
-free();
-archive.hold = null;
+free19();
 await settle();
 await until(() => busyRoofs && photoRows(busyRoofs.id).every(r => r.status !== 'pending'), 3_000);
 ok('the topic was queued behind the run (pending, no task of its own yet)', run19?.started === true && queued19?.started === true
     && queued19?.state === 'pending' && tasks19 === tasksAtRun19, JSON.stringify({ run19, queued19, tasks19, tasksAtRun19 }));
-ok('...no follow-up run started with AI off', tasks.listTasks().filter(x => x.kind === 'find_photos').length === tasks19);
+ok('...no follow-up run started with AI off', photoRuns().length === tasks19);
 ok('...and its rows are not left pending', !!busyRoofs && photoRows(busyRoofs.id).length > 0 && photoRows(busyRoofs.id).every(r => r.status === 'none'),
     JSON.stringify(busyRoofs && photoRows(busyRoofs.id).map(r => r.status)));
 setSetting.run('ai_enabled', 'true');
 
-// ---- 22. how a run ends -----------------------------------------------------------
 section('22. a run says how it ended, and the chooser\'s picks stay within the limit');
-const lookAgain = async (node) => node
-    ? fetch(`${base}/api/nodes/${node.id}/photos/find`, { method: 'POST' }).then(r => r.ok ? r.json() : null) : null;
-const reset20 = (node) => { if (node && hasTable) db.prepare(`UPDATE node_photos SET status = 'none', hash = NULL WHERE node_id = ?`).run(node.id); };
-// The chooser names the same example twice, four photos in all, and every
-// download is dropped (past the size cap): only two are ever fetched.
+// The chooser names one example twice, four photos in all, each past the size cap: only two are ever fetched.
 const HALL_Q = 'Hall of Supreme Harmony Forbidden City';
 archive.later[HALL_Q] = [1, 2, 3, 4].map(i => page(20 + i, `Taihedian ${i}.jpg`, { lic: 'CC0', code: 'cc0' }));
 choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1, 2] }, { example: 1, candidates: [3, 4] }] });
@@ -1083,17 +1049,12 @@ archive.later = {};
         && full.state === 'none' && full.refusal?.messageKey === 'Gate: full.' && full.refusal?.reason === 'no_room', JSON.stringify({ status: fullTask?.status, full }));
     noRoom = false;
     // Asked again behind another course's run, and stopped before it starts.
-    let freeFull = () => { };
-    archive.hold = new Promise(r => { freeFull = r; });
-    const askedFull = archive.requests.length;
     reset20(keptTopic);
-    const ahead = await lookAgain(keptTopic);
-    await until(() => archive.requests.length > askedFull, ahead?.started ? 15_000 : 0);
+    const { run: ahead, free: freeFull } = await heldRun(() => lookAgain(keptTopic));
     await lookAgain(busyHalls);
     const behind = photoTask();
     const cut = behind?.origin?.nodeId === busyHalls?.id ? tasks.cancelTask(behind.id) : null;
     freeFull();
-    archive.hold = null;
     await until(() => tasks.listTasks().every(t => t.kind !== 'find_photos' || t.status !== 'running'));
     const unsaid = await photosOf(busyHalls);
     ok('...nor does it say so once it was asked again, even if that search was stopped before it started', ahead?.started === true && cut?.ok === true && unsaid.state === 'none' && !unsaid.refusal, JSON.stringify({ ahead, cut, unsaid }).slice(0, 300));
@@ -1115,17 +1076,12 @@ choiceReply = undefined;
 // A run stopped while it waits behind another, its course deleted meanwhile.
 reset20(busyHalls);
 reset20(keptTopic);
-let free20 = () => { };
-archive.hold = new Promise(r => { free20 = r; });
-const asked20 = archive.requests.length;
-const first20 = await lookAgain(busyHalls);
-await until(() => archive.requests.length > asked20, first20?.started ? 15_000 : 0);
+const { free: free20 } = await heldRun(() => lookAgain(busyHalls));
 const second20 = await lookAgain(keptTopic);
 const waiting = photoTask();
 const stopped = waiting && waiting.origin?.nodeId === keptTopic?.id ? tasks.cancelTask(waiting.id) : null;
 if (midDelete.id) db.prepare('UPDATE projects SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), midDelete.id);
 free20();
-archive.hold = null;
 await until(() => photoTask()?.status !== 'running' && tasks.listTasks().every(t => t.kind !== 'find_photos' || t.status !== 'running'));
 const after20 = tasks.listTasks().find(t => t.id === waiting?.id);
 ok('a run stopped while it waited, its course deleted meanwhile, says stopped, not finished', second20?.started === true
@@ -1138,7 +1094,6 @@ ok('at startup, rows a stopped process left waiting read as none', settled > 0 &
 const indexSrc = readFileSync(SERVER_DIR ? join(SERVER_DIR, 'index.js') : new URL('../server/index.js', import.meta.url), 'utf8');
 ok('...which the server does as it starts', /settleStalePhotos\(\)/.test(indexSrc));
 
-// ---- 23. a course made without photos gets them from its page ---------------------
 section('23. a course made without photos gets them from its page; signs come as drawings on white');
 const findCourse = (id) => fetch(`${base}/api/projects/${id}/photos/find`, { method: 'POST' })
     .then(async r => ({ status: r.status, body: await r.json().catch(() => null) }));
@@ -1167,16 +1122,12 @@ const madeState = await practice(made.id);
 ok('...while a course whose creation run went through says so (its page offers no second look)', madeState?.looked === true, JSON.stringify(madeState));
 calls = [];
 const asked23 = archive.requests.length;
-let free23 = () => { };
-archive.hold = new Promise(r => { free23 = r; });
-const tasks23 = tasks.listTasks().filter(x => x.kind === 'find_photos').length;
-const press = await findCourse(off.id);
-await until(() => archive.requests.length > asked23, press.body?.started ? 15_000 : 0);
+const tasks23 = photoRuns().length;
+const { run: press, free: free23 } = await heldRun(() => findCourse(off.id), (r) => r.body?.started);
 const during = await practice(off.id);
 const again23 = await findCourse(off.id);
 const task23 = photoTask();
 free23();
-archive.hold = null;
 await settle();
 const after23 = await practice(off.id);
 ok('the press starts a run for the course, with creation\'s setting off (it is the learner\'s own ask)', press.status === 200 && press.body?.started === true
@@ -1185,7 +1136,7 @@ ok('...the course reads as finding while it runs, and not once it is over', duri
 ok('...then says what came of it, and that a run has been through it', after23?.looked === true && after23?.lastRun?.outcome === 'done'
     && after23?.lastRun?.topics === 1 && after23?.lastRun?.found === 1, JSON.stringify(after23));
 ok('...a second press while it runs starts nothing', again23.status === 200 && again23.body?.started === false && again23.body?.finding === true
-    && tasks.listTasks().filter(x => x.kind === 'find_photos').length === tasks23 + 1, JSON.stringify(again23));
+    && photoRuns().length === tasks23 + 1, JSON.stringify(again23));
 ok('...its task says it came from the course\'s page', task23?.origin?.surface === 'project' && task23?.origin?.projectId === off.id, JSON.stringify(task23?.origin));
 const choice23 = calls.find(c => c.kind === 'photo_choice');
 ok('the picker is told a sign\'s drawing beats a photo of it, and sees which candidates are drawings', !!choice23
@@ -1211,11 +1162,9 @@ if (signFile?.length) {
 }
 ok('the kept drawing is a PNG laid on white: its see-through corner is white, the sign still red', signMedia?.mime === 'image/png'
     && corner?.join() === '255,255,255,255' && middle?.[0] > 200 && middle?.[1] < 40 && middle?.[3] === 255, JSON.stringify({ mime: signMedia?.mime, corner, middle }));
-planReply = null;
-choiceReply = undefined;
+[planReply, choiceReply] = [null, undefined];
 setSetting.run('creation_find_photos', 'true');
 
-// ---- 24. a long course is asked about to its end ----------------------------------
 section('24. a course longer than one plan call is asked about to its last topic');
 const longId = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run('A long course').lastInsertRowid);
 const insLong = db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, ?)');
@@ -1254,15 +1203,11 @@ const earlyTopic = db.prepare('SELECT id FROM nodes WHERE project_id = ? AND tit
 const earlyRows = earlyTopic ? photoRows(earlyTopic.id) : [];
 ok('an example the first call listed is not listed again by the second', earlyRows.length === 1 && earlyRows[0].status === 'found'
     && lateRows.length === 1, JSON.stringify({ early: earlyRows.map(r => [r.subject, r.status]), late: lateRows.map(r => r.subject) }));
-planReply = null;
-choiceReply = undefined;
+[planReply, choiceReply] = [null, undefined];
 
-// ---- 25. a run that reached no archive, then the press again ---------------------
 section('25. a run where no search reached the archive fails; pressing again searches what it planned');
 const offlineId = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run('An offline course').lastInsertRowid);
-const insOffline = db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, ?)');
-insOffline.run(offlineId, 'Offline topic 1', 1);
-insOffline.run(offlineId, 'Offline topic 2', 2);
+for (const i of [1, 2]) insLong.run(offlineId, `Offline topic ${i}`, i);
 const OFFLINE_Q = 'Offline course hall';
 ARCHIVE[OFFLINE_Q] = [HALL];
 planReply = (user) => /^1\. Offline topic 1$/m.test(user)
@@ -1291,20 +1236,19 @@ ok('pressed again, the topic the first run planned is searched again, as planned
     JSON.stringify({ again25: again25.body, done25, rows: offlineTopic && photoRows(offlineTopic.id).map(r => [r.subject, r.status]) }));
 ok('...and only the topics it never planned are asked about', plans25.length === 1
     && !/Offline topic 1$/m.test(plans25[0].user) && /Offline topic 2$/m.test(plans25[0].user), JSON.stringify(plans25.map(c => c.user.slice(-80))));
-planReply = null;
-choiceReply = undefined;
+[planReply, choiceReply] = [null, undefined];
 
-// ---- 29. an archive whose search is often full ------------------------------------
 section('29. a search the archive is too full for costs that example its turn, not the run');
 const searchOf = (u) => (u.searchParams.get('gsrsearch') || '').replace(/ filetype:[a-z|]+$/, '');
 const TEN = ['Himeji Castle', 'Golden Pavilion', 'Supreme Harmony', 'Temple of Heaven', 'Gyeongbokgung', 'Bulguksa Hall', 'One Pillar Pagoda', 'Wat Arun', 'Angkor Wat', 'Borobudur'];
 for (const [i, name] of TEN.entries()) ARCHIVE[`${name} seen from outside`] = [page(1, `${name} 2020.jpg`, { lic: 'CC0', code: 'cc0', artist: `Author ${i}` })];
-planReply = (user) => ({ topics: [...user.matchAll(/^(\d+)\. (.+?)(?: — .*)?$/gm)].map(m => ({ topic: Number(m[1]), examples: [{ name: m[2], search: `${m[2]} seen from outside`, shows: 'Its roof.', answer: m[2] }] })) });
-choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1] }] });
+const tenPlan = (user) => ({ topics: [...user.matchAll(/^(\d+)\. (.+?)(?: — .*)?$/gm)].map(m => ({ topic: Number(m[1]), examples: [{ name: m[2], search: `${m[2]} seen from outside`, shows: 'Its roof.', answer: m[2] }] })) });
+const tenChoice = JSON.stringify({ picks: [{ example: 1, candidates: [1] }] });
+[planReply, choiceReply] = [tenPlan, tenChoice];
 /** A course of the ten, searched while the archive refuses what `refuse` says: its id, its topics, its task. */
 const ten = async (name, refuse, find = (id) => findCourse(id)) => {
     const id = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run(name).lastInsertRowid);
-    TEN.forEach((t, i) => db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, ?)').run(id, t, i + 1));
+    TEN.forEach((t, i) => insLong.run(id, t, i + 1));
     Object.assign(archive, { refuse, requests: [], maxInflight: 0 });
     await find(id);
     return { id, task: await settle(), topics: topicsOf(id) };
@@ -1359,11 +1303,8 @@ const cut = await ten('Cut by a 429', null);
 ok('a real 429 still stops the run at its second answer; what it found stands, the rest is for later', foundIn(cut) === 2 && archive.requests.length === 7 && cut.task?.status === 'done' && owedOf(cut).length === 8, [foundIn(cut), archive.requests.length, owedOf(cut).length]);
 Object.assign(archive, { onSearch: null, busy: 0 });
 [planReply, choiceReply] = [null, undefined];
-// ---- 26. the plan gives each part its own photos ---------------------------------
 section('26. a lesson of several parts: each part shows the photos the plan gives it');
-// A part's writer is offered only the photos the plan gives that part. The
-// writer here places every photo it is offered, so what a part shows is what
-// it was offered: a writer offered every photo would put them all in part 1.
+// The writer here places every photo it is offered, so what a part shows is what it was offered.
 const { backOffLessonsForTest } = await import(`${B}feedGen.js`);
 backOffLessonsForTest(10 * 60_000); // no background burst writes these topics meanwhile
 const PLAIN_LESSON = LESSON.replace(/\n\n(?:\[\[photo:\d+\]\]|!\[[^\n]*)(?=\n\n)/g, '');
@@ -1609,7 +1550,6 @@ partsReply = null;
 lessonReply = null;
 backOffLessonsForTest(0);
 
-// ---- 27. marks on photos ---------------------------------------------------------
 section('27. marks on photos: placed by a model that sees, shown only where a second look agrees');
 const MARKS_Q = { 'Great tit': 'Marked great tit', 'Blue tit': 'Marked blue tit', 'Coal tit': 'Marked coal tit' };
 ARCHIVE[MARKS_Q['Great tit']] = [page(1, 'Marked great tit.jpg', { w: 1600, h: 1000 })];
@@ -1732,9 +1672,7 @@ const boxEdge = colourAt(0.1 * W, 0.29 * H);
 ok('the drawn copy has the first mark in orange on its left edge, at the photo\'s scale', !!drawn && boxEdge[0] > 200 && boxEdge[1] > 50 && boxEdge[1] < 170 && boxEdge[2] < 90,
     JSON.stringify({ size: [W, H], boxEdge }));
 
-// An answer that cannot be read is a failed call, never "nothing to mark":
-// the photo stays unmarked, and the next run marks it, with any other photo
-// of the course still unmarked, without searching for photos again.
+// An answer that cannot be read is a failed call, never "nothing to mark": the next run marks it, with no new search.
 ARCHIVE['Marked Marsh tit'] = [page(1, 'Marked marsh tit.jpg', { w: 1200, h: 1000 })];
 ARCHIVE['Marked Willow tit'] = [page(1, 'Marked willow tit.jpg', { w: 1200, h: 1000 })];
 ARCHIVE['Marked Crested tit'] = [page(1, 'Marked crested tit.jpg', { w: 1200, h: 1000 })];
@@ -1825,8 +1763,7 @@ ok('a photo found again loses the marks it had and is marked afresh',
     && same(marksOf(titOf('Willow tit'))?.map?.(m => m.label), ['Pale wing panel']),
     JSON.stringify({ rows: titState(), kinds: calls.map(c => [c.kind, subjectOf(c.user)]) }));
 
-// A photo whose marking call keeps failing is sent three times at most while
-// the app runs: it never costs a call in every run.
+// A photo whose marking call keeps failing is sent three times at most while the app runs.
 ARCHIVE['Marked Bearded tit'] = [page(1, 'Marked bearded tit.jpg', { w: 1200, h: 1000 })];
 markReply = (user) => (subjectOf(user) === 'Bearded tit' ? 'A small brown bird in the reeds.' : birdMark(user));
 const stubborn = await create('Garden birds, one that keeps failing');
@@ -1926,8 +1863,7 @@ ok('a photo whose marking call keeps failing is sent three times at most while t
 }
 markReply = birdMark;
 checkReply = birdCheck;
-planReply = null;
-choiceReply = undefined;
+[planReply, choiceReply] = [null, undefined];
 {
     // From the server copy under test; code without marks has no such module.
     const shapes = await import(B + 'photoMarkShapes.js').catch(() => null);
@@ -2111,8 +2047,7 @@ for (const [model, what] of [['stub-blind', 'a model whose catalogue says it rea
     JSON.stringify({ started: started?.status, probes: slowProbes - probesBefore, stopped, status: ended?.status, took }));
 }
 process.env.AI_MODEL = 'stub-model';
-planReply = null;
-choiceReply = undefined;
+[planReply, choiceReply] = [null, undefined];
 
 // A course file carries the marks; an imported mark is held to the same shape.
 // A model's name past 200 characters, as long as a name may be (256): kept
@@ -2458,15 +2393,80 @@ if (hasMarkCol && photos?.startPhotos) {
     ok('a search\'s look at a photo waits for the photo another course is marking, then is made', same(whileHeld, ['photo_marks'])
         && kinds()[1] === 'photo_look' && waxwing?.status === 'found' && !!waxwing.checked_by && waxwing.marks === '[]',
     JSON.stringify({ whileHeld, kinds: kinds(), row: waxwing && [waxwing.status, waxwing.checked_by, waxwing.marks] }));
+
+    section('30. photos do not hang on one archive\'s search');
+    const archives = await import(`${B}photoArchives.js`).catch(() => null);
+    const removal = { ...await import(`${B}removedPhotos.js`).catch(() => null), ...await import(`${B}photoRemoval.js`).catch(() => null) };
+    [planReply, choiceReply] = [tenPlan, tenChoice];
+    const memoryFile = join(scratch, 'memory.db');
+    const noSearch = (u) => u.searchParams.has('gsrsearch') || u.searchParams.has('gpssearch');
+    const inOpenverse = TEN.map((n, i) => page(600 + i, `${n} from afar.jpg`, i === 3 ? { lic: 'CC BY-NC 2.0', code: 'cc-by-nc-2.0' } : {}));
+    let out = [], slow = false;
+    archives?.setOpenverseFetchForTest(async (url, init) => {
+        out.push({ url: new URL(url), auth: init.headers.Authorization, body: init.body, redirect: init.allowRedirect?.(new URL('https://evil.example/')) });
+        if (/token/.test(url)) return Response.json({ access_token: 'tok', expires_in: 43200 });
+        if (slow) return new Response('', { status: 429, headers: { 'retry-after': '60' } });
+        const at = TEN.findIndex(n => new URL(url).searchParams.get('q').startsWith(n));
+        return Response.json({ results: [{ foreign_landing_url: 'https://www.flickr.com/photos/ann/1', license: 'by', url: 'https://live.staticflickr.com/1.jpg' }, { foreign_landing_url: `https://commons.wikimedia.org/w/index.php?curid=${600 + at}`, license: 'by' }] });
+    });
+    const searches = () => out.filter(r => /images/.test(r.url.pathname));
+    archive.files = inOpenverse;
+    archive.lead = { [TEN[0]]: `${TEN[0]}_2020.jpg`, [TEN[1]]: 'A_logo_nobody_may_use.png' };
+    const byLead = await ten('By the article', noSearch);
+    ok('with the search full, the lead picture of the place\'s article is taken, read on the archive itself; with no key nobody else is asked', foundIn(byLead) === 1
+        && rowsIn(byLead)[0].file_title === `File:${TEN[0]} 2020.jpg` && rowsIn(byLead)[0].author === 'Author 0' && !out.length && owedOf(byLead).length === 9, [foundIn(byLead), out.length, owedOf(byLead).length]);
+    Object.assign(process.env, { OPENVERSE_CLIENT_ID: 'gate-id', OPENVERSE_CLIENT_SECRET: 'gate-secret', TERRAMENTOR_PHOTO_MEMORY: memoryFile });
+    const both = await ten('Secret plans of Ann', noSearch);
+    ok('with a key, Openverse names the files the article did not; one whose licence the archive gives as non-commercial is left out', foundIn(both) === 9
+        && rowsIn(both)[3].status === 'none' && rowsIn(both).filter(r => r.hash).every(r => r.source_url.startsWith('https://commons.wikimedia.org/wiki/File:')), rowsIn(both).map(r => r.file_title));
+    ok('...asked for files of that archive alone, under free licences, with one sign-in, the secret only in it', searches().length >= 9 && out.length === searches().length + 1
+        && searches().every(r => r.url.host === 'api.openverse.org' && r.url.searchParams.get('source') === 'wikimedia' && r.url.searchParams.get('license') === 'cc0,pdm,by,by-sa' && r.auth === 'Bearer tok')
+        && out.every(r => !/gate-secret/.test(r.url) && r.redirect === false) && /gate-secret/.test(out[0].body), out.map(r => String(r.url)));
+    const kept = new (db.constructor)(memoryFile, { readonly: true });
+    const known = kept.prepare('SELECT * FROM known_photos').all();
+    ok('what a look passed is remembered by the place\'s name and public credit, with nothing of the course', known.length === 9 && known.some(r => r.name === 'wat arun' && r.licence === 'CC BY-SA 4.0')
+        && !/secret|plans|ann\b(?! lee)/i.test(JSON.stringify(known.map(r => ({ ...r, author: '' })))), JSON.stringify(known.slice(0, 2)));
+    [out, slow, archive.lead] = [[], true, {}];
+    archive.files = inOpenverse.filter(p => !p.title.includes('Borobudur'));
+    const next = await ten('The next course', noSearch);
+    ok('the next course gets them with no search; a file gone from the archive is forgotten', foundIn(next) === 8 && !archive.requests.some(r => [TEN[1], TEN[7]].some(n => searchOf(r.url).startsWith(n)))
+        && !kept.prepare("SELECT 1 FROM known_photos WHERE name = 'borobudur'").get(), foundIn(next));
+    ok('an Openverse that says slow down is left alone for the rest of the run', searches().length === 1, searches().length);
+    removal?.removePhoto?.(removal.namedFile(`https://commons.wikimedia.org/w/index.php?title=${encodeURIComponent(inOpenverse[7].title)}`));
+    const [answered, used] = [both, next].map(c => rowsIn(c)[7]).map(r => ({ ...db.prepare('SELECT * FROM flashcards WHERE photo_uuid = ?').get(r?.uuid), hash: r?.hash, topic: r?.node_id }));
+    if (answered.id) db.prepare("INSERT INTO review_log (card_id, reviewed_at, rating) VALUES (?, '2026-12-01T10:00:00.000Z', 3)").run(answered.id);
+    const own = db.prepare("INSERT INTO flashcards (node_id, front, back, media) VALUES (?, 'Mine', 'My own copy', ?)").run(used.topic ?? topicIds[0], JSON.stringify({ front: [{ type: 'image', hash: used.hash }], back: [] })).lastInsertRowid;
+    const bare = db.prepare("INSERT INTO flashcards (node_id, front, back, media, deleted_at) VALUES (?, 'Which temple?', '', ?, '2026-12-01T10:00:00.000Z')").run(used.topic ?? topicIds[0],
+        JSON.stringify({ front: [], back: [{ type: 'image', hash: 'ab'.repeat(32), credit: { sourceUrl: `https://commons.wikimedia.org/w/index.php?title=${encodeURIComponent(inOpenverse[7].title)}` } }] })).lastInsertRowid;
+    const dropped = removal?.dropRemovedPhotos?.();
+    const watArun = [both, next].map(c => rowsIn(c)[7]);
+    ok('a photo removed on request leaves every course, its card, file and the memory', dropped > 0 && watArun.every(r => r.status === 'none' && !r.hash && !r.author)
+        && !db.prepare('SELECT 1 FROM flashcards WHERE photo_uuid = ?').get(watArun[1].uuid) && !kept.prepare("SELECT 1 FROM known_photos WHERE name = 'wat arun'").get(), dropped);
+    const [past, mine, blank] = [answered.id ?? 0, own, bare].map(id => db.prepare('SELECT f.media, f.deleted_by, n.project_id FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE f.id = ?').get(id));
+    ok('...a card left with no answer, already deleted by the learner, cannot be restored blank', blank.deleted_by === 'app' && !blank.media, blank);
+    ok('...a card already answered is withdrawn with its answers kept; the same picture the learner added stays', past?.deleted_by === 'app' && !past.media && !!db.prepare('SELECT 1 FROM review_log WHERE card_id = ?').get(answered.id)
+        && mine.media.includes(used.hash) && !mine.deleted_by && !!db.prepare('SELECT 1 FROM media_files WHERE project_id = ? AND hash = ?').get(mine.project_id, used.hash), { past, mine });
+    archives?.setOpenverseFetchForTest(async () => { throw new Error('asked'); });
+    Object.assign(process.env, { TERRAMENTOR_OPENVERSE: 'off' });
+    archive.lead = { [TEN[7]]: inOpenverse[7].title.replace('File:', '') };
+    ok('...and is not found again; the switch turns Openverse off', rowsIn(await ten('Once more', noSearch))[7].status === 'none' && archives?.openverseOn() === false);
+    choiceReply = (user) => JSON.stringify({ picks: [{ example: 1, candidates: /from afar/.test(user) ? [] : [1] }] });
+    const unfit = await ten('Another look', null);
+    [choiceReply, archive.broken] = [JSON.stringify({ picks: [] }), true];
+    const lost = await ten('Another look, the archive failing', null);
+    archive.broken = false;
+    ok('a remembered photo that does not fit is searched past; that search failing is a failure, not "nothing fits"', foundIn(unfit) === 10 && rowsIn(unfit).every(r => r.file_title.includes('2020'))
+        && foundIn(lost) === 0 && lost.task?.status === 'error', [foundIn(unfit), foundIn(lost), lost.task?.status]);
+    kept.close();
+    for (const k of PHOTO_ENV) delete process.env[k];
+    Object.assign(archive, { refuse: null, lead: {}, files: [] });
     process.env.AI_PROVIDER = 'openai';
     delete process.env.AI_OLLAMA_URL;
 }
-planReply = null;
-choiceReply = undefined;
+[planReply, choiceReply] = [null, undefined];
 markReply = null;
 checkReply = null;
 
-// ---- 28. the marks layer on screen -----------------------------------------------
 section('28. the marks layer: every label inside the photo, the same in right to left');
 let layout = null;
 try {

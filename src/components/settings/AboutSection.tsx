@@ -294,11 +294,12 @@ export default function AboutSection() {
                     />
 
                     {/* The licences of what the app is built from ask to travel
-                        with it: the build carries them, and this shows them. */}
+                        with it: the build carries them, and this shows them.
+                        Openverse's terms ask for the second sentence. */}
                     <SettingRow
                         id={settingTargetId('licences')}
                         label={tr("Open-source software")}
-                        detail={tr("What the app is built from, with each licence.")}
+                        detail={`${tr("What the app is built from, with each licence.")} ${tr("Part of the online photo search was made using Openverse, but this app is not endorsed or certified by Openverse.")}`}
                         control={<Button onClick={() => setLicensesOpen(true)}>{tr("Show licences")}</Button>}
                     />
                 </Panel>

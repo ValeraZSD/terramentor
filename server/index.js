@@ -4,7 +4,7 @@
 // First, before the library is opened: everything this process creates is for
 // its owner only (server/ownerOnlyUmask.js says why it is a module of its own).
 import './ownerOnlyUmask.js';
-import { closeDatabase, DB_PATH } from './database.js';
+import db, { closeDatabase, DB_PATH } from './database.js';
 import { stopWithin } from './shutdown.js';
 import { endLiveSession } from './routes/live.js';
 import { endTalk } from './routes/talk.js';
@@ -30,6 +30,7 @@ import { lookThroughLibrary } from './scannedPages.js';
 import { resumePendingRecovery } from './pdfRecovery.js';
 import { scheduleWordListResume } from './wordListDeck.js';
 import { resumeOwedPhotos, settleStalePhotos } from './topicPhotos.js';
+import { dropRemovedPhotos } from './photoRemoval.js';
 import { sweepChatPhotos } from './chatPhotos.js';
 import { startEventLoopMonitor } from './slowLog.js';
 import { isDesktop } from './desktop.js';
@@ -319,6 +320,10 @@ if (startsModelWork) scheduleWordListResume({ delay: 9000 });
 try { settleStalePhotos(); } catch { /* never fatal */ }
 // Photos a busy archive gave no answer for are looked for again when they are due.
 if (startsModelWork) { try { resumeOwedPhotos(); } catch { /* never fatal */ } }
+// Photos taken out on request (server/photoRemoval.js): now, and within the hour of a new one.
+const dropRemoved = () => { try { dropRemovedPhotos(); } catch (e) { console.error('[Photos] removing failed (non-fatal):', e.message); } };
+setTimeout(dropRemoved, 9000);
+setInterval(dropRemoved, 60 * 60 * 1000).unref();
 // Photos of answers whose message is gone (a topic's chat removed with it).
 try { sweepChatPhotos(); } catch { /* never fatal */ }
 
