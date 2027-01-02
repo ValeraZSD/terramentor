@@ -3,6 +3,7 @@ import { Copy, Check, Loader2, ArrowRight, AlertTriangle, BookOpen, ChevronRight
 import { api } from '../api';
 import { useStore } from '../store';
 import { announce } from '../utils/a11y';
+import { parseChatReply } from '../utils/chatReply';
 import { copyText } from '../utils/clipboard';
 import { listFormat } from '../utils/locale';
 import { TextInput, Select } from './ui/Field';
@@ -149,15 +150,10 @@ function ReplyBox({
 
     const submit = () => {
         setParseError('');
-        const trimmed = text.trim()
-            // Models fence their JSON however often you ask them not to.
-            .replace(/^```(?:json)?\s*/i, '')
-            .replace(/```\s*$/, '')
-            .trim();
-        if (!trimmed) { setParseError(tr("Paste the reply first.")); return; }
+        if (!text.trim()) { setParseError(tr("Paste the reply first.")); return; }
         let parsed: unknown;
         try {
-            parsed = JSON.parse(trimmed);
+            parsed = parseChatReply(text);
         } catch (e) {
             // The most common cause by far is a reply that ran out of budget
             // mid-object, and saying so is more use than the parser's offset.

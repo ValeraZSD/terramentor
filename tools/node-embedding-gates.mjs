@@ -293,8 +293,10 @@ check('a neighbour lookup still works in the new space',
 console.log('\n--- degraded (no embedding model) ---');
 await new Promise(r => stub.close(r));
 db.prepare('UPDATE nodes SET description = ? WHERE id = ?').run('changed while the model is down', nStanding);
+const { listTasks: shownTasks } = await import(B + 'tasks.js');
+const mappedBefore = shownTasks().length;
 const res = await syncNodeEmbeddings();
-check('an unreachable model embeds nothing', res.embedded === 0);
+check('an unreachable model embeds nothing, and the task dock does not say it finished', res.embedded === 0 && shownTasks().length === mappedBefore, shownTasks().map(t => `${t.label} ${t.status}`).join('; '));
 check('and records the topic as unavailable',
     db.prepare('SELECT status s FROM node_embeddings WHERE node_id = ?').get(nStanding)?.s === 'unavailable');
 // A failed topic must never be recorded with a real hash, or it would look
@@ -409,8 +411,8 @@ console.log('\n--- a connection that has no embeddings ---');
         emb.indexDocument(id);
         await settle();
         check(`a document added on the ${format} wire waits as unavailable, not as an error`, status(id) === 'unavailable', status(id));
-        const failed = listTasks().filter(t => t.kind === 'embed' && t.labelParams?.title === title && t.status !== 'done');
-        check('...and the task dock shows no failure for it', failed.length === 0, failed.map(t => `${t.status}: ${t.errorMessage ?? ''}`).join('; '));
+        const shown = listTasks().filter(t => t.kind === 'embed' && t.labelParams?.title === title);
+        check('...and the task dock shows neither a failure nor "Finished" for it', shown.length === 0, shown.map(t => `${t.status}: ${t.errorMessage ?? ''}`).join('; '));
         check('...and no request was made', embedCalls === calls, `${embedCalls - calls} calls`);
     }
     db.prepare(`DELETE FROM settings WHERE key = 'ai_api_format'`).run();
