@@ -4883,6 +4883,7 @@
   "This launch did not record a library to restore": "การเปิดครั้งนี้ไม่ได้บันทึกห้องสมุดไว้ให้กู้คืน",
   "This library is empty, and the note that named your library's location is gone. Terramentor last used a library at:": "ห้องสมุดนี้ว่างเปล่า และโน้ตที่ระบุตำแหน่งห้องสมุดของคุณหายไป ห้องสมุดที่ Terramentor ใช้ล่าสุดอยู่ที่:",
   "This library is itself synced with another Terramentor server, so computers cannot connect to it. Connect your computer to that server instead.": "ห้องสมุดนี้ซิงค์กับเซิร์ฟเวอร์ Terramentor อื่นอยู่แล้ว คอมพิวเตอร์จึงเชื่อมต่อกับห้องสมุดนี้ไม่ได้ ให้เชื่อมต่อคอมพิวเตอร์กับเซิร์ฟเวอร์นั้นแทน",
+  "This library was last updated by Terramentor {{newer}}. This is Terramentor {{version}}, an older version that could damage it, so the library was not opened and nothing in it was changed. To open it, install Terramentor {{newer}} or a later version. The library is in {{folder}}.": "ห้องสมุดนี้อัปเดตล่าสุดโดย Terramentor {{newer}} ส่วนนี่คือ Terramentor {{version}} ซึ่งเป็นรุ่นเก่ากว่าที่อาจทำให้ห้องสมุดเสียหาย จึงไม่ได้เปิดห้องสมุดและไม่มีอะไรในนั้นเปลี่ยนไป หากต้องการเปิด ให้ติดตั้ง Terramentor {{newer}} หรือรุ่นที่ใหม่กว่า ห้องสมุดอยู่ที่ {{folder}}",
   "This link holds a newer edition of a course you have.": "ลิงก์นี้เป็นฉบับใหม่กว่าของคอร์สที่คุณมี",
   "This link holds no course.": "ลิงก์นี้ไม่มีคอร์ส",
   "This link is incomplete. Open it again from the message it came in, or copy all of it.": "ลิงก์นี้ไม่สมบูรณ์ เปิดอีกครั้งจากข้อความที่ได้รับลิงก์มา หรือคัดลอกให้ครบทั้งหมด",

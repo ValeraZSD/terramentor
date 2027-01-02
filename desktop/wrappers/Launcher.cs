@@ -61,6 +61,10 @@ static class Launcher
         string node = Path.Combine(root, "runtime", "node.exe");
         string script = Path.Combine(root, "desktop", "launcher.js");
 
+        // Before the single instance: the updater starts the new version's
+        // tray, which must find nobody holding it.
+        if (!Recovered(root)) return 0;
+
         if (!File.Exists(node) || !File.Exists(script))
         {
             // Nothing to start: the folder was unpacked incompletely. A message
@@ -128,6 +132,39 @@ static class Launcher
         GC.KeepAlive(single);   // the mutexes must outlive the message loop
         GC.KeepAlive(running);
         return app.ExitCode;
+    }
+
+    /**
+     * An update that was cut short (power lost) is undone first, by the
+     * updater's own runtime: the app's may be among the files it was moving
+     * (desktop/recover.js). False when an update is at work: it opens the
+     * window itself. Asked before anything says this copy is incomplete.
+     */
+    public static bool Recovered(string root)
+    {
+        string update = Path.Combine(root, ".update");
+        string node = Path.Combine(update, "runner", "runtime", "node.exe");
+        string script = Path.Combine(update, "runner", "desktop", "recover.js");
+        // The updater's own start of the version it put in place.
+        if (Environment.GetEnvironmentVariable("TERRAMENTOR_UPDATER_START") == "1") return true;
+        if (!File.Exists(Path.Combine(update, "swap.json")) || !File.Exists(node) || !File.Exists(script)) return true;
+        try
+        {
+            ProcessStartInfo psi = new ProcessStartInfo(node, QuoteArg(script));
+            psi.WorkingDirectory = Path.Combine(update, "runner");
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            using (Process p = Process.Start(psi))
+            {
+                p.WaitForExit();
+                return p.ExitCode != 3;
+            }
+        }
+        catch (Exception)
+        {
+            // What is left starts, or says what is missing.
+            return true;
+        }
     }
 
     /**

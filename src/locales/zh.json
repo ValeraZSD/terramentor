@@ -4883,6 +4883,7 @@
   "This launch did not record a library to restore": "这次启动没有记录可恢复的课程库",
   "This library is empty, and the note that named your library's location is gone. Terramentor last used a library at:": "这个课程库是空的，而标注它位置的文件不见了。Terramentor 上次使用的课程库位于：",
   "This library is itself synced with another Terramentor server, so computers cannot connect to it. Connect your computer to that server instead.": "此课程库本身正与另一台 Terramentor 服务器同步，因此电脑无法连接到它。请改为把电脑连接到那台服务器。",
+  "This library was last updated by Terramentor {{newer}}. This is Terramentor {{version}}, an older version that could damage it, so the library was not opened and nothing in it was changed. To open it, install Terramentor {{newer}} or a later version. The library is in {{folder}}.": "这个课程库上次由 Terramentor {{newer}} 更新。这是 Terramentor {{version}}，较旧的版本可能会损坏课程库，所以没有打开它，其中的内容也没有任何改动。要打开它，请安装 Terramentor {{newer}} 或更新的版本。课程库位于 {{folder}}。",
   "This link holds a newer edition of a course you have.": "此链接包含你已有课程的较新版本。",
   "This link holds no course.": "此链接中没有课程。",
   "This link is incomplete. Open it again from the message it came in, or copy all of it.": "此链接不完整。请从收到它的消息中重新打开，或完整复制。",

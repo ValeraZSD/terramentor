@@ -5563,6 +5563,7 @@
   "This launch did not record a library to restore": "בהפעלה הזו לא נרשמה ספרייה לשחזור",
   "This library is empty, and the note that named your library's location is gone. Terramentor last used a library at:": "הספרייה הזו ריקה, והפתק שציין את מיקום הספרייה שלך נעלם. בפעם האחרונה Terramentor השתמש בספרייה בנתיב:",
   "This library is itself synced with another Terramentor server, so computers cannot connect to it. Connect your computer to that server instead.": "הספרייה הזו עצמה מסונכרנת עם שרת Terramentor אחר, ולכן מחשבים לא יכולים להתחבר אליה. יש לחבר את המחשב שלך לאותו שרת במקום זאת.",
+  "This library was last updated by Terramentor {{newer}}. This is Terramentor {{version}}, an older version that could damage it, so the library was not opened and nothing in it was changed. To open it, install Terramentor {{newer}} or a later version. The library is in {{folder}}.": "הספרייה הזו עודכנה לאחרונה על ידי Terramentor {{newer}}. זו Terramentor {{version}}, גרסה ישנה יותר שעלולה לפגוע בה, ולכן הספרייה לא נפתחה ושום דבר בה לא השתנה. כדי לפתוח אותה יש להתקין את Terramentor {{newer}} או גרסה חדשה יותר. הספרייה נמצאת ב-{{folder}}.",
   "This link holds a newer edition of a course you have.": "הקישור הזה מכיל מהדורה חדשה יותר של קורס שיש לך.",
   "This link holds no course.": "הקישור הזה לא מכיל קורס.",
   "This link is incomplete. Open it again from the message it came in, or copy all of it.": "הקישור הזה לא שלם. יש לפתוח אותו שוב מתוך ההודעה שבה הגיע, או להעתיק את כולו.",

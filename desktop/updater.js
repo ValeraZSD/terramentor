@@ -8,7 +8,7 @@
 // as a DETACHED process running from the runtime linked (or copied) under
 // `.update/runner/`, because nothing can rename a folder while a program inside
 // it is running — and the folders this moves are the ones the app runs from.
-// The copy holds this file, updateCore.js, server/version.js (for the version
+// The copy holds this file, updateCore.js, recover.js, server/version.js (for the version
 // comparison) and server/instanceKey.js (to tell the new version from anything
 // else on its ports), laid out as in the app so the imports below resolve.
 //
@@ -31,7 +31,8 @@
 //   2. verify `.update/next` against the release's file list (while 1 waits;
 //      acted on only after it)
 //   3. move the app's own top-level entries to `.update/previous`, the staged
-//      ones into the app folder — journalled, so a cut can be undone; the
+//      ones into the app folder — journalled, so a cut can be undone (by
+//      recover.js, which the app's entry points run first); the
 //      `previous` of the update before is set aside, and removed once 5 passes
 //   4. start the new version with the same command line the person used
 //   5. wait for it to answer as THIS library on THAT version; if it does not
@@ -41,12 +42,12 @@
 //      version shows the person.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { join } from 'node:path';
 import {
-    SIGNATURE_NAME, UPDATER_START_ENV, UPDATE_DIR, appTopLevel, fileListRef, parseFileList, readJson, safeRelPath, sha256, swapIn, sweepAside, undoSwap, verifySignedManifest, verifyTree,
+    SIGNATURE_NAME, UPDATER_START_ENV, UPDATE_DIR, appTopLevel, fileListRef, flushFile, parseFileList, readJson, safeRelPath, sha256, swapIn, sweepAside, undoSwap, verifySignedManifest, verifyTree, writeDurably,
 } from './updateCore.js';
 import { compareVersions } from '../server/version.js';
 import { newNonce, provesInstance, readInstanceKeyFile } from '../server/instanceKey.js';
@@ -234,7 +235,8 @@ function stop(child) {
 }
 
 function finish(result) {
-    writeFileSync(resultFile, JSON.stringify({ ...result, at: new Date().toISOString() }, null, 2));
+    const text = JSON.stringify({ ...result, at: new Date().toISOString() }, null, 2);
+    try { writeDurably(resultFile, text); } catch { writeFileSync(resultFile, text); }
     log(result.ok ? `installed ${result.to}` : `${result.to} not installed: ${result.reason}`);
 }
 
@@ -282,6 +284,11 @@ function finish(result) {
     let installedList = null;
     try { installedList = parseFileList(readFileSync(join(appRoot, 'files.json'), 'utf8')); } catch { /* the new list alone */ }
     const names = appTopLevel(installedList, list);
+    // What recovers a swap cut short (recover.js) was written a moment ago: on
+    // the disk before anything moves. The runtime beside it is a link, or in use.
+    for (const d of ['.', 'desktop', 'server']) for (const f of readdirSync(join(upd, 'runner', d), { withFileTypes: true })) {
+        if (f.isFile()) try { flushFile(join(upd, 'runner', d, f.name)); } catch { /* the swap itself does not need it */ }
+    }
     let journal;
     const swapStarted = Date.now();
     try {
@@ -377,8 +384,23 @@ async function rollBack({ base, installed, ready, journal, run, up }) {
     }
     // A copy it handed itself to, if one still holds the lock, is not this
     // updater's to stop; the old version's start below hands itself to it in turn.
+    const note = () => {
+        rmSync(join(upd, 'ready.json'), { force: true });
+        let said = '';
+        try { said = readFileSync(join(upd, 'start-failed.txt'), 'utf8').trim().split(/\r?\n/).filter(Boolean).slice(0, 3).join(' ').slice(0, 300); } catch { /* it only exited */ }
+        rmSync(join(upd, 'start-failed.txt'), { force: true });
+        finish({
+            ...base, ok: false, step: 'start', failed: ready.version,
+            reason: up.why === 'exited'
+                ? `Version ${ready.version} stopped while starting, so Terramentor went back to ${installed}.`
+                : `Version ${ready.version} did not start within ${up.seconds} seconds, so Terramentor went back to ${installed}.`,
+            // What the new version itself reported, kept apart so the note can
+            // show it under Details without repeating the sentence above.
+            ...(said ? { said } : {}),
+        });
+    };
     try {
-        await undoSwap({ journal, journalFile });
+        await undoSwap({ journal, journalFile, whenBack: note });
     } catch (e) {
         finish({ ...base, ok: false, step: 'rollback', reason: `The new version did not start and the old one could not be put back (${e.code || e.message}). The old files are in ${previousDir}.` });
         // The journal stays for the next start to undo (launcher.js), but no
@@ -386,19 +408,6 @@ async function rollBack({ base, installed, ready, journal, run, up }) {
         // launcher reads a live updater pid for that, which goes with this exit.
         return;
     }
-    rmSync(join(upd, 'ready.json'), { force: true });
-    let said = '';
-    try { said = readFileSync(join(upd, 'start-failed.txt'), 'utf8').trim().split(/\r?\n/).filter(Boolean).slice(0, 3).join(' ').slice(0, 300); } catch { /* it only exited */ }
-    rmSync(join(upd, 'start-failed.txt'), { force: true });
-    finish({
-        ...base, ok: false, step: 'start', failed: ready.version,
-        reason: up.why === 'exited'
-            ? `Version ${ready.version} stopped while starting, so Terramentor went back to ${installed}.`
-            : `Version ${ready.version} did not start within ${up.seconds} seconds, so Terramentor went back to ${installed}.`,
-        // What the new version itself reported, kept apart so the note can
-        // show it under Details without repeating the sentence above.
-        ...(said ? { said } : {}),
-    });
     // No second start here: a tray older than this updater ends with 0 after
     // showing why it could not start, and a retry would only show that box again.
     const back = start();

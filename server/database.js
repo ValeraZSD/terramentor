@@ -16,7 +16,7 @@ import { bootMark } from './bootTimes.js';
 import { stampUnstampedLessons } from './topicSource.js';
 import { NOW_ISO, NOT_REPORTED } from './sqlText.js';
 import {
-  BUILD_COPY, MIGRATE_WITHOUT_BACKUP, migrationCodeId, roomForCopy, schemaFingerprint, snapshotLabel, snapshotRefusal,
+  BUILD_COPY, MIGRATE_WITHOUT_BACKUP, fromNewerVersion, migrationCodeId, newerLibraryRefusal, roomForCopy, schemaFingerprint, snapshotLabel, snapshotRefusal,
 } from './schemaGuard.js';
 
 // The first module to do work (index.js imports it right after the umask), so
@@ -34,6 +34,7 @@ const db = new Database(DB_FILE);
 // before anything makes a table; defaults that differ between new and upgraded
 // libraries use it.
 const LIBRARY_IS_NEW = !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get();
+refuseNewerLibrary();
 // Owner-only, set before WAL mode is switched on: SQLite gives the -wal and
 // -shm files the database's own mode when it creates them.
 // An older 0644 library is tightened too. Its folder is only reported, because
@@ -80,7 +81,7 @@ try {
 
 // Migrations are forward-only: columns are never dropped and two tables are
 // rebuilt to shed a CHECK. An older build on a migrated file is a wrong build,
-// not a rollback.
+// not a rollback, and is refused before it writes anything (`refuseNewerLibrary`).
 // So whenever this start may change the schema (version changed, or migration
 // code or schema differs from the last finished start, schemaGuard.js), copy the
 // database first, once per change.
@@ -101,6 +102,18 @@ function currentAppVersion() {
   } catch {
     return null;
   }
+}
+
+/** Stop a start on a library whose schema a newer version made, before anything is written. */
+function refuseNewerLibrary() {
+  if (LIBRARY_IS_NEW) return;
+  const setting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value || null;
+  const newer = setting('schema_version'), version = currentAppVersion();
+  if (!fromNewerVersion({ schemaVersion: newer, version })) return;
+  const refusal = newerLibraryRefusal({ file: DB_FILE, newer, version, lang: setting('ui_language') });
+  console.error(`[DB] The library's schema is from version ${newer}, newer than this ${version}; it was not changed.`);
+  db.close();
+  throw refusal;
 }
 
 /**
@@ -3098,7 +3111,12 @@ try {
   db.transaction(() => {
     const v = currentAppVersion();
     if (v) stamp.run('app_version', v);
-    stamp.run('schema_fingerprint', schemaFingerprint(db));
+    // Whose schema this is: the version that last changed it, or this one when
+    // an update went back to it (`refuseNewerLibrary` let it open).
+    const was = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value;
+    const schema = schemaFingerprint(db), from = was('schema_version');
+    if (v && (!from || was('schema_fingerprint') !== schema || fromNewerVersion({ schemaVersion: from, version: v, wentBackFrom: '' }))) stamp.run('schema_version', v);
+    stamp.run('schema_fingerprint', schema);
     if (MIGRATION_CODE) stamp.run('schema_code', MIGRATION_CODE);
     else db.prepare("DELETE FROM settings WHERE key = 'schema_code'").run();
     // The attempt finished: its copy is no longer the one to keep on a retry.

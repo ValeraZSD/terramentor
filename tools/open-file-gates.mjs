@@ -9,7 +9,7 @@
  *
  *   - which argument is the file (desktop/lib.js `openRequest`), and on Windows
  *     that the tray program (desktop/wrappers/Launcher.cs `SplitOpenRequest`)
- *     reads the same arguments the same way;
+ *     reads them the same way, and first undoes an update cut short (`Recovered`);
  *   - the proof: right key, nonce, port and path, or refused;
  *   - which paths are refused before anything is read;
  *   - the waiting tokens: single use, a time limit, a cap, no replayed nonce;
@@ -22,7 +22,7 @@
  *
  *   node tools/open-file-gates.mjs
  */
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, realpathSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, posix, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -128,6 +128,15 @@ if (process.platform === 'win32') {
     const input = join(scratch, 'split-in.json');
     const output = join(scratch, 'split-out.json');
     writeFileSync(input, JSON.stringify(cases), 'utf8');
+    // An app folder in the middle of an update, whose recovery ends with each code; -1: no update.
+    const roots = [0, 3, -1].map((code) => {
+        const root = join(scratch, `update${code}`), runner = join(root, '.update', 'runner');
+        for (const d of ['runtime', 'desktop']) mkdirSync(join(runner, d), { recursive: true });
+        copyFileSync(process.execPath, join(runner, 'runtime', 'node.exe'));
+        writeFileSync(join(runner, 'desktop', 'recover.js'), `process.exitCode = ${code < 0 ? 3 : code};`);
+        if (code >= 0) writeFileSync(join(root, '.update', 'swap.json'), '{}');
+        return root;
+    });
     const ps = join(scratch, 'split.ps1');
     writeFileSync(ps, [
         '$ErrorActionPreference = "Stop"',
@@ -144,11 +153,17 @@ if (process.platform === 'win32') {
         '  $rest = $m.Invoke($null, $p)',
         '  $out.Add([object[]]@($p[1], [object[]]$rest))',
         '}',
+        `foreach ($r in ${roots.map((r) => `'${r.replace(/'/g, "''")}'`).join(', ')}) { Write-Output ('recovered ' + $t.GetMethod('Recovered').Invoke($null, [object[]]@($r))) }`,
         `[IO.File]::WriteAllText('${output.replace(/'/g, "''")}', $ser.Serialize($out), (New-Object Text.UTF8Encoding $false))`,
     ].join('\r\n'), 'utf8');
     const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps], { cwd, encoding: 'utf8', windowsHide: true, timeout: 120_000 });
     let split = null;
     try { split = JSON.parse(readFileSync(output, 'utf8')); } catch { /* reported below */ }
+    check('the tray program goes on after an update is undone, stops while one is at work, and asks nothing with none',
+        [...(r.stdout || '').matchAll(/recovered (\w+)/g)].map((m) => m[1]), ['True', 'False', 'True']);
+    const main = readFileSync(join(repoRoot, 'desktop', 'wrappers', 'Launcher.cs'), 'utf8');
+    ok('...before it calls the copy incomplete or takes the single instance', main.indexOf('Recovered(root)') > 0
+        && main.indexOf('Recovered(root)') < main.indexOf('is incomplete') && main.indexOf('Recovered(root)') < main.indexOf('new Mutex('));
     ok('Launcher.cs compiles and its SplitOpenRequest runs', Array.isArray(split) && split.length === cases.length, (r.stderr || r.stdout || '').trim().slice(0, 400));
     if (Array.isArray(split)) {
         cases.forEach((argv, i) => {
