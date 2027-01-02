@@ -98,7 +98,7 @@ const headDir = join(scratch, 'head');
 const files = ['Modal', 'ConfirmDialog', 'Toast',
     'ScheduleModal', 'AnkiImportModal', 'BulkGenerateModal', 'PlacementModal',
     'ReportProblemDialog', 'TaskDetailModal', 'TaskFailureModal', 'visuals/ExportVisualModal', 'drills/DrillModal',
-    'SearchBar', 'MasteryGateModal', 'ExternalAuthoring', 'ModelPicker', 'settings/connections/AddConnectionDialog',
+    'SearchBar', 'MasteryGateModal', 'ModelPicker', 'settings/connections/AddConnectionDialog',
     'update/UpdateControl', 'update/WhatsNewDialog'];
 if (HEAD) {
     for (const f of files) {
@@ -189,7 +189,6 @@ await esbuild.build({
             export { default as DrillModal } from '${from('drills/DrillModal')}';
             export { default as SearchBar } from '${from('SearchBar')}';
             export { default as MasteryGateModal } from '${from('MasteryGateModal')}';
-            export { OutlineBriefPanel, MaterialPassPanel } from '${from('ExternalAuthoring')}';
             export { default as ModelPicker } from '${from('ModelPicker')}';
             export { default as AddConnectionDialog } from '${from('settings/connections/AddConnectionDialog')}';
             export { default as UpdateControl } from '${from('update/UpdateControl')}';
@@ -1313,86 +1312,6 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         s.hide();
     }
 
-    section('the course-writing panels say when a request failed, and offer another go');
-    {
-        let calls = 0;
-        globalThis.__api = {
-            authoringPhases: async () => { if (++calls === 1) throw new Error('the server is down'); return { project: { id: 1, name: 'P' }, phases: [] }; },
-        };
-        const m = mountNode(h(surfaces.MaterialPassPanel, { projectId: 1 }));
-        await settle();
-        check('a failed phase list says why instead of a spinner that never ends', /the server is down/.test(textOf(m.el)) && !!buttonIn(m.el, 'Try again'),
-            textOf(m.el).slice(0, 120));
-        act(() => { buttonIn(m.el, 'Try again')?.click(); });
-        await settle();
-        check('Try again asks again and shows what came back', calls === 2 && /no phases to write/.test(textOf(m.el)), `${calls} call(s); ${textOf(m.el).slice(0, 120)}`);
-        m.unmount();
-
-        let briefs = 0;
-        globalThis.__api = {
-            authoringPhases: async () => ({ project: { id: 1, name: 'P' }, phases: [{ id: 5, title: 'Waves', leaves: 2, withMaterial: 0 }] }),
-            materialBrief: async () => { if (++briefs === 1) throw new Error('the brief failed'); return { prompt: 'PROMPT', phase: null, leaves: 2 }; },
-        };
-        const p = mountNode(h(surfaces.MaterialPassPanel, { projectId: 1 }));
-        await settle();
-        check('a failed brief request is said beside the copy button, with Try again',
-            /the brief failed/.test(textOf(p.el)) && !!buttonIn(p.el, 'Try again'), textOf(p.el).slice(0, 200));
-        check('with no brief there is no "Read it first (0k characters)" to open',
-            !/Read it first/.test(textOf(p.el)), textOf(p.el).slice(0, 200));
-        act(() => { buttonIn(p.el, 'Try again')?.click(); });
-        await settle();
-        check('Try again asks for the brief again, and the message goes', briefs === 2 && !/the brief failed/.test(textOf(p.el)),
-            `${briefs} call(s)`);
-        p.unmount();
-
-        // Switching to a phase whose brief fails: the count of the phase before
-        // is not left in the step's title beside the error.
-        globalThis.__api = {
-            authoringPhases: async () => ({ project: { id: 1, name: 'P' }, phases: [
-                { id: 5, title: 'Waves', leaves: 2, withMaterial: 0 }, { id: 6, title: 'Optics', leaves: 3, withMaterial: 0 }] }),
-            materialBrief: async (_p, phaseId) => { if (phaseId === 6) throw new Error('no brief for optics'); return { prompt: 'PROMPT', phase: null, leaves: 2 }; },
-        };
-        const sw = mountNode(h(surfaces.MaterialPassPanel, { projectId: 1 }));
-        await settle();
-        check('a phase with a brief says how many topics are still to write', /2 topics still to write/.test(textOf(sw.el)), textOf(sw.el).slice(0, 200));
-        act(() => { [...sw.el.querySelectorAll('[data-row="phase"]')].find(b => /Optics/.test(b.textContent))?.click(); });
-        await settle();
-        check('after a failed brief the title no longer carries the other phase\'s count',
-            /no brief for optics/.test(textOf(sw.el)) && !/still to write/.test(textOf(sw.el)), textOf(sw.el).slice(0, 240));
-        sw.unmount();
-
-        // A reply that merged, then a phase list that cannot be read again: the
-        // counts are the old ones, and the screen says so instead of staying quiet.
-        let phaseReads = 0;
-        globalThis.__api = {
-            authoringPhases: async () => {
-                if (++phaseReads > 1) throw new Error('the phase list is down');
-                return { project: { id: 1, name: 'P' }, phases: [{ id: 5, title: 'Waves', leaves: 2, withMaterial: 0 }] };
-            },
-            materialBrief: async () => ({ prompt: 'PROMPT', phase: null, leaves: 2 }),
-            mergeMaterial: async () => ({ added: 1, topics: [1], unmatched: [], warnings: [] }),
-        };
-        const q = mountNode(h(surfaces.MaterialPassPanel, { projectId: 1 }));
-        await settle();
-        const reply = q.el.querySelector('textarea');
-        act(() => {
-            Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(reply, '{"leaves":[]}');
-            reply.dispatchEvent(new window.Event('input', { bubbles: true }));
-        });
-        act(() => { [...q.el.querySelectorAll('button')].find(b => /Add this reply/.test(b.textContent))?.click(); });
-        await settle();
-        check('a phase list that fails to refresh after a merge says so, with Try again',
-            /the phase list is down/.test(textOf(q.el)) && !!buttonIn(q.el, 'Try again') && !!q.el.querySelector('[data-row="phase"]'),
-            `${phaseReads} read(s); ${textOf(q.el).slice(0, 200)}`);
-        q.unmount();
-
-        globalThis.__api = { outlineBrief: async () => { throw new Error('the outline brief failed'); } };
-        const o = mountNode(h(surfaces.OutlineBriefPanel, { subject: 'Waves', setSubject() { }, language: 'en', onImported() { } }));
-        await wait(450);
-        check('the outline prompt box says when its request failed', /the outline brief failed/.test(textOf(o.el)) && !!buttonIn(o.el, 'Try again'),
-            textOf(o.el).slice(0, 200));
-        o.unmount();
-    }
     globalThis.__api = {};
 }
 

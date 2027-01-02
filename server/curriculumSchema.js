@@ -22,7 +22,6 @@
  */
 
 import { sanitizeUrl } from './urlSafety.js';
-import { cleanRegionLabel } from './curriculumLabel.js';
 import { userSearchWords } from './projectFields.js';
 import { KeyedError } from './clientError.js';
 import { normalizeSpeechMarks, MAX_MARK_TEXT } from './speechMarks.js';
@@ -57,8 +56,8 @@ export function sanitizeResourceType(type) {
 
 /**
  * Bounds. `importNode` recurses inside a `db.transaction`, so a deep `children`
- * chain would overflow the stack mid-transaction. 20 levels is past what the
- * authoring brief asks for.
+ * chain would overflow the stack mid-transaction. 20 levels is past what any
+ * real course uses.
  */
 export const MAX_IMPORT_DEPTH = 20;
 export const MAX_IMPORT_NODES = 20000;
@@ -97,26 +96,6 @@ export const LIMITS = {
     // app stamps its writing with that id, and its export must import marked.
     modelName: 256,
 };
-
-/**
- * The fields the importer reads. Exported so `tools/import-gates.mjs` can hold
- * them against the field tables in the outline brief (`briefs/outline.md`),
- * which is hand-maintained.
- */
-export const READ_PROJECT_FIELDS = ['name', 'description', 'color', 'icon', 'content_language', 'version', 'uuid', 'new_per_day'];
-export const READ_NODE_FIELDS = ['title', 'description', 'notes', 'status', 'is_note', 'uuid', 'children', 'questions', 'flashcards', 'resources'];
-export const READ_RESOURCE_FIELDS = ['title', 'url', 'type', 'completed', 'uuid'];
-
-/**
- * Fields the app's own exporters write and this reads back, deliberately NOT in
- * the brief. A pagination stage is cut out of card order by the Anki importer,
- * and whether a course teaches is the learner's switch; neither is authored.
- * `learning_language` is derived when a course is created. `search_words` are the
- * learner's own; a model's are not exported. `generated_by` names the model that
- * wrote a topic. `photos` are found by the app (server/topicPhotos.js).
- */
-export const ROUND_TRIP_PROJECT_FIELDS = ['teaches', 'learning_language', 'search_words'];
-export const ROUND_TRIP_NODE_FIELDS = ['role', 'generated_by', 'photos'];
 
 /** `nodes.role`, as server/nodeRole.js names it (that module opens the database, so it is not imported here). */
 const NODE_ROLES = ['topic', 'pagination'];
@@ -815,144 +794,6 @@ function normalizeResources(resources, at, warnings) {
     return out;
 }
 
-/*
- * Pass two: material merged into a course that already exists.
- *
- * Unlike `POST /api/import`, which always makes a NEW project, here a cloud
- * model's reply for one phase must land on existing leaves. It only ADDS
- * `is_note` children under leaves that exist; nothing is renamed, reordered,
- * deleted or rescheduled.
- *
- * Matching is by TITLE, which the model was told to echo. `cleanRegionLabel` is
- * the fallback for added or dropped numbering. An ambiguous match is reported,
- * not guessed: picking one could put a lesson on the wrong topic.
- */
-
-export const MAX_MATERIAL_LEAVES = 200;
-export const MAX_MATERIAL_PER_LEAF = 12;
-/**
- * An Overview at least this long is a READING, not the 2–5 sentence signpost
- * pass one writes (typically 150–500 characters).
- * Below it a leaf still counts as unwritten and is listed for pass two.
- */
+/** An Overview at least this long is a READING, not the 2–5 sentence signpost a
+ *  new course starts with (typically 150–500 characters). */
 export const MATERIAL_MIN_CHARS = 1200;
-
-/** Does this leaf already hold teaching material, by either route? */
-export function leafHasMaterial({ hasNotes = false, descriptionLength = 0 } = {}) {
-    return !!hasNotes || Number(descriptionLength) >= MATERIAL_MIN_CHARS;
-}
-
-/**
- * Validate a pass-two reply:
- * `{ leaves: [{ title, overview?: string, material?: [{title, description}] }] }`.
- *
- * `overview` is the reading and goes into the leaf's own Overview column.
- * `material` is the rare separable extra (a reference table, a worked paper) and
- * becomes an attached `is_note` child. The shape is deliberately NOT the node
- * shape: a model given `children` and `is_note` nests arbitrary trees and forgets
- * the flag, so `is_note` is applied here.
- */
-export function normalizeMaterialPayload(payload) {
-    if (!payload || typeof payload !== 'object') throw new ImportError('Invalid format: expected an object');
-    const leaves = payload.leaves;
-    if (!Array.isArray(leaves)) throw new ImportError('Invalid format: missing "leaves" array');
-    if (!leaves.length) throw new ImportError('The file contains no topics.');
-    if (leaves.length > MAX_MATERIAL_LEAVES) {
-        throw new ImportError(`More than ${MAX_MATERIAL_LEAVES} topics in one file — this is almost always a malformed file.`);
-    }
-
-    const warnings = new Warnings();
-    const out = [];
-
-    leaves.forEach((leaf, i) => {
-        const at = `leaves[${i}]`;
-        if (!leaf || typeof leaf !== 'object' || Array.isArray(leaf)) throw new ImportError(`Invalid entry at ${at}: must be an object`);
-        if (!leaf.title || typeof leaf.title !== 'string') throw new ImportError(`Invalid entry at ${at}: must have a title string`);
-
-        const list = leaf.material == null ? [] : leaf.material;
-        if (!Array.isArray(list)) throw new ImportError(`Invalid material at ${at}: must be an array`);
-        if (leaf.overview != null && typeof leaf.overview !== 'string') throw new ImportError(`Invalid overview at ${at}: must be a string`);
-        const overview = str(leaf.overview, LIMITS.description).trim();
-
-        const material = [];
-        list.slice(0, MAX_MATERIAL_PER_LEAF).forEach((item, j) => {
-            const where = `${at}.material[${j}]`;
-            if (!item || typeof item !== 'object' || Array.isArray(item)) throw new ImportError(`Invalid material at ${where}`);
-            const description = str(item.description, LIMITS.description);
-            // An empty material node is dropped: the topic stays listed as
-            // unwritten and can be asked for again, where an empty reading would
-            // look done forever.
-            if (!description.trim()) {
-                warnings.add(`Dropped an empty reading at ${where} — nothing was written for it.`);
-                return;
-            }
-            const title = str(item.title, LIMITS.title).trim() || str(leaf.title, LIMITS.title);
-            material.push({ title, description });
-        });
-
-        if (list.length > MAX_MATERIAL_PER_LEAF) {
-            warnings.add(`"${str(leaf.title, 60)}" carried more than ${MAX_MATERIAL_PER_LEAF} readings — the extras were ignored.`);
-        }
-        if (!material.length && !overview) {
-            warnings.add(`"${str(leaf.title, 60)}" had no usable material and was skipped.`);
-            return;
-        }
-        out.push({ title: str(leaf.title, LIMITS.title), overview: overview || null, material });
-    });
-
-    if (!out.length) throw new ImportError('No usable material in the file — every entry was empty.');
-    return { leaves: out, warnings: warnings.list() };
-}
-
-/**
- * Resolve payload titles against the course's real leaves.
- *
- * @param {{title: string}[]} payloadLeaves  from `normalizeMaterialPayload`
- * @param {{id: number, title: string, hasMaterial?: boolean}[]} courseLeaves
- * @returns {{matches: object[], unmatched: object[]}}
- */
-export function matchMaterialToLeaves(payloadLeaves, courseLeaves, { replace = false } = {}) {
-    const exact = new Map();
-    const cleaned = new Map();
-    const index = (map, key, leaf) => {
-        const list = map.get(key);
-        if (list) list.push(leaf);
-        else map.set(key, [leaf]);
-    };
-    for (const leaf of courseLeaves) {
-        index(exact, String(leaf.title || '').trim().toLowerCase(), leaf);
-        index(cleaned, cleanRegionLabel(leaf.title).toLowerCase(), leaf);
-    }
-
-    const matches = [];
-    const unmatched = [];
-    const used = new Set();
-
-    for (const entry of payloadLeaves) {
-        const raw = entry.title.trim().toLowerCase();
-        let candidates = exact.get(raw) || [];
-        if (!candidates.length) candidates = cleaned.get(cleanRegionLabel(entry.title).toLowerCase()) || [];
-
-        const free = candidates.filter(c => !used.has(c.id));
-        if (!free.length) {
-            unmatched.push({
-                title: entry.title,
-                reason: candidates.length ? 'already filled from this file' : 'no topic with this title',
-            });
-            continue;
-        }
-        if (free.length > 1) {
-            unmatched.push({ title: entry.title, reason: 'more than one topic has this title' });
-            continue;
-        }
-        const target = free[0];
-        if (target.hasMaterial && !replace) {
-            unmatched.push({ title: entry.title, reason: 'this topic already has material' });
-            continue;
-        }
-        used.add(target.id);
-        matches.push({ nodeId: target.id, title: target.title, overview: entry.overview ?? null, material: entry.material, replacing: !!target.hasMaterial });
-    }
-
-    return { matches, unmatched };
-}

@@ -3100,48 +3100,6 @@ export interface ScheduleOverview {
     today: string;
 }
 
-/* --- Authoring a course with an external chat model ----------------------- *
- * Two prompts, because one chat reply cannot hold both a curriculum and its
- * teaching (see server/authoringBrief.js for the measurement). Pass one writes
- * the tree; pass two fills one phase with real material and is merged into the
- * project that already exists.
- * -------------------------------------------------------------------------- */
-
-export interface OutlineBriefFields {
-    subject?: string;
-    level?: string;
-    goal?: string;
-    depth?: string;
-    language?: string;
-    /** YYYY-MM-DD: the brief then says how many topics fit before it. */
-    deadline?: string;
-}
-
-export interface AuthoringPhase {
-    id: number;
-    title: string;
-    leaves: number;
-    withMaterial: number;
-}
-
-export interface AuthoringPhases {
-    project: { id: number; name: string };
-    phases: AuthoringPhase[];
-}
-
-export interface MaterialBrief {
-    prompt: string;
-    phase: { id: number; title: string } | null;
-    leaves: number;
-}
-
-export interface MaterialMergeResult {
-    added: number;
-    topics: { title: string; readings: number; replaced: boolean }[];
-    unmatched: { title: string; reason: string }[];
-    warnings: string[];
-}
-
 /** Identity of the running build. Served by `GET /api/version` — one source of
  *  truth, so a bug report and the update check can never disagree about what is
  *  running. `commit` is null on an unpacked copy with no `.git` and no build arg. */

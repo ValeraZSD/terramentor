@@ -15,9 +15,6 @@ import { useTranslation } from 'react-i18next';
  * with the same words. `onLeave` runs before Settings opens, for a surface that
  * would otherwise stay on top of it (the assistant as an overlay).
  *
- * `onChatbot` adds the way that needs no model at all, a course another chatbot
- * writes, as a third button of the same group (the New course form).
- *
  * Both connect buttons leave the page they are on (Settings, or OpenRouter's
  * own page). `confirmLeave` is asked first by a surface holding work it would
  * lose (a form with typed text): answered false, the press does nothing.
@@ -25,11 +22,10 @@ import { useTranslation } from 'react-i18next';
  * In the phone app OpenRouter is connected on the website: a line says so, and
  * the first button opens it in the browser, with this page left as it is.
  */
-export default function ConnectAIActions({ returnTo, onLeave, onChatbot, confirmLeave }: {
+export default function ConnectAIActions({ returnTo, onLeave, confirmLeave }: {
     /** Where OpenRouter's sign-in comes back to. */
     returnTo: string;
     onLeave?: () => void;
-    onChatbot?: () => void;
     confirmLeave?: () => Promise<boolean>;
 }) {
     const { t } = useTranslation();
@@ -55,13 +51,11 @@ export default function ConnectAIActions({ returnTo, onLeave, onChatbot, confirm
     // One row when the buttons fit the group's own width, else one even stack
     // (`useRowOrStack`).
     const rowRef = useRef<HTMLDivElement>(null);
-    const stacked = useRowOrStack(rowRef, [connectLabel, t("Other ways"), onChatbot ? t("Use your chatbot") : '']);
+    const stacked = useRowOrStack(rowRef, [connectLabel, t("Other ways")]);
 
-    // Beside the chatbot button "Other ways" is one of two alternatives, so
-    // both are outlined, and in a stack every button is framed (a quiet one
-    // there reads as a line of text); beside the primary alone in a row it
-    // stays quiet.
-    const alternative = onChatbot || stacked ? 'neutral' : 'quiet';
+    // In a stack every button is framed (a quiet one there reads as a line of
+    // text); beside the primary in a row it stays quiet.
+    const alternative = stacked ? 'neutral' : 'quiet';
     const buttons = (
         <div ref={rowRef} className={stacked ? 'flex flex-col gap-2' : 'flex flex-wrap items-center gap-2'}>
             {/* The arrow trails: it says the button leaves the app, so it is
@@ -78,11 +72,6 @@ export default function ConnectAIActions({ returnTo, onLeave, onChatbot, confirm
             <Button variant={alternative} block={stacked} onClick={() => void settings()}>
                 {t("Other ways")}
             </Button>
-            {onChatbot && (
-                <Button variant="neutral" block={stacked} onClick={onChatbot}>
-                    {t("Use your chatbot")}
-                </Button>
-            )}
         </div>
     );
     if (!inPhone) return buttons;

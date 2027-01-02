@@ -92,7 +92,7 @@ async function renderConnectGroup() {
                 import { createElement as h, act } from 'react';
                 import { createRoot } from 'react-dom/client';
                 import { MemoryRouter } from 'react-router-dom';
-                window.__gate = { mount: (el, chatbot = true) => { const r = createRoot(el); act(() => r.render(h(MemoryRouter, null, h(ConnectAIActions, { returnTo: '/', onChatbot: chatbot ? () => { } : undefined })))); return r; }, act };`,
+                window.__gate = { mount: (el) => { const r = createRoot(el); act(() => r.render(h(MemoryRouter, null, h(ConnectAIActions, { returnTo: '/' })))); return r; }, act };`,
             resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'tsx',
         },
         bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -113,7 +113,7 @@ async function renderConnectGroup() {
     const el = w.document.createElement('div');
     w.document.body.appendChild(el);
     const layout = () => {
-        const group = [...el.querySelectorAll('div')].find(d => d.querySelectorAll(':scope > button').length === 3);
+        const group = [...el.querySelectorAll('div')].find(d => d.querySelectorAll(':scope > button').length === 2);
         const buttons = group ? [...group.querySelectorAll(':scope > button')] : [];
         return { stacked: !!group && group.className.includes('flex-col') && buttons.every(b => b.className.includes('w-full')), buttons: buttons.map(b => b.textContent.trim()) };
     };
@@ -124,33 +124,26 @@ async function renderConnectGroup() {
         return group ? [...group.querySelectorAll(':scope > button')].map(b => /(^|\s)(border|bg-[a-z])/.test(b.className)) : [];
     };
     const seen = {};
-    // Room for the row (3 x 120 = 360 of 600), then not (300), then again.
+    // Room for the row (2 x 120 = 240 of 600), then not (200), then again.
+    // In a row "Other ways" is quiet beside the primary; stacked, it is framed.
     let r = mount(el); await settle();
-    seen.wide = layout();
-    await resize(300); seen.narrow = layout();
+    seen.wide = layout(); seen.pairRow = framed();
+    await resize(200); seen.narrow = layout(); seen.pairStack = framed();
     await resize(600); seen.wideAgain = layout();
     act(() => r.unmount());
     // Mounted hidden (no width anywhere), then shown in a narrow place.
-    hidden = true; groupPx = 300;
+    hidden = true; groupPx = 200;
     r = mount(el); await settle();
-    hidden = false; await resize(300);
+    hidden = false; await resize(200);
     seen.shownNarrow = layout();
     act(() => r.unmount());
-    // The row fits 400 at the base size; the text size goes up (16 -> 20 px:
-    // 3 x 150 = 450), so the same 400 no longer holds it.
-    r = mount(el); await resize(400);
+    // The row fits 280 at the base size; the text size goes up (16 -> 20 px:
+    // 2 x 150 = 300), so the same 280 no longer holds it.
+    r = mount(el); await resize(280);
     seen.beforeBigText = layout();
     await act(async () => { w.document.documentElement.style.fontSize = '20px'; });
-    await settle(); await resize(400);
+    await settle(); await resize(280);
     seen.bigText = layout();
-    act(() => r.unmount());
-    // The two-button group (home card, assistant): in a row "Other ways" is
-    // quiet beside the primary; stacked, it is framed like the primary.
-    w.document.documentElement.style.fontSize = '';
-    r = mount(el, false); await resize(600);
-    seen.pairRow = framed();
-    await resize(150);
-    seen.pairStack = framed();
     act(() => r.unmount());
     w.close();
     return seen;
@@ -409,16 +402,16 @@ try {
             shown.plain.text.startsWith(NO_MODEL) && !/send|kept|back in/i.test(shown.plain.text.replace(NO_MODEL, '')), shown.plain.text);
         check('a card given an action shows it and no "Try again"', shown.withAction.hasAction && !shown.withAction.retry, JSON.stringify(shown));
         check('…and without one it keeps "Try again"', shown.plain.retry, JSON.stringify(shown));
-        // The connect group, with the chatbot as its third way (the New course
-        // form): one row while the row fits, one even stack when it does not.
+        // The connect group: one row while the row fits, one even stack when it
+        // does not.
         const g = await renderConnectGroup();
         const says = JSON.stringify(g);
-        check('the three ways on stand in one row where they fit', g.wide.buttons.length === 3 && !g.wide.stacked, says);
+        check('the two ways on stand in one row where they fit', g.wide.buttons.length === 2 && !g.wide.stacked, says);
         check('…stack evenly where they do not', g.narrow.stacked, says);
         check('…and return to a row when the room comes back', !g.wideAgain.stacked, says);
         check('…a group mounted hidden measures once it is shown', g.shownNarrow.stacked, says);
         check('…and a larger text size re-measures them', !g.beforeBigText.stacked && g.bigText.stacked, says);
-        check('the two-button group keeps "Other ways" quiet in a row and frames it in a stack',
+        check('the group keeps "Other ways" quiet in a row and frames it in a stack',
             g.pairRow.length === 2 && g.pairRow[0] && !g.pairRow[1] && g.pairStack.length === 2 && g.pairStack.every(Boolean), says);
     }
 

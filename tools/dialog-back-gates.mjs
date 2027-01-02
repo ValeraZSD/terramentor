@@ -41,8 +41,6 @@
 //      it on the new page, the next Back returns to the old one;
 //   7b. a list (Select) open inside a dialog: Back closes the list, not the
 //      dialog; a list closed by a choice leaves no entry;
-//   and a chatbot's reply pasted into New course counts as typed work, and
-//   survives a step back and in again.
 //
 // Run with --root on a tree without this, some checks still hold, on
 // purpose: preconditions ("the form is showing") and the closes that already
@@ -153,8 +151,6 @@ const settle = async () => { for (let i = 0; i < 8; i++) await act(async () => {
 const path = () => w.location.pathname;
 const back = async () => { w.history.back(); await settle(); };
 const body = () => w.document.body;
-// Both names, so an older tree given with --root is still judged.
-const replyBox = () => body().querySelector('textarea[aria-label="The chatbot\'s reply"], textarea[aria-label="The model\'s reply"]');
 const dialogs = () => [...body().querySelectorAll('[role="dialog"]')];
 const titled = (t) => dialogs().find(d => d.textContent.includes(t));
 const buttons = () => [...body().querySelectorAll('button')];
@@ -445,16 +441,6 @@ await block(async () => {
 });
 await block(async () => {
     await set({ nc: true, draft: null }); await settle();
-    await click(buttons().find(b => b.textContent.includes('Import a course')));
-    await click(buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')));
-    const reply = replyBox();
-    check('the chatbot path shows its reply box', !!reply);
-    await fill(reply, '{ "project": { "name": "Knots" }, "nodes": [] }');
-    await press('Close dialog', titled('New course'));
-    check('with a chat reply pasted back, ✕ asks', !!asking() && !!titled('New course'));
-});
-await block(async () => {
-    await set({ nc: true, draft: null }); await settle();
     await create();
     const link = body().querySelector('#course-material-link');
     check('the form has its link box', !!link);
@@ -472,20 +458,6 @@ await block(async () => {
     check('and the typed link is still in its box on the way in again', body().querySelector('#course-material-link')?.value === 'https://example.org/knots');
     await back(); await back();
     check('Back at the first choice asks, the link being typed work', !!asking() && !!titled('New course'));
-});
-await block(async () => {
-    await set({ nc: true, draft: null }); await settle();
-    await click(buttons().find(b => b.textContent.includes('Import a course')));
-    await click(buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')));
-    await fill(replyBox(), '{ "nodes": [] }');
-    await back();
-    check('Back from the chatbot path steps back to the import view', !!titled('New course') && !replyBox() && !asking());
-    await click(buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')));
-    check('and the pasted reply is still there on the way in again', replyBox()?.value === '{ "nodes": [] }');
-    await back(); await back();
-    check('two more Backs reach the first choice, keeping the window', !!titled('New course') && !asking() && buttons().some(b => b.textContent.includes('Create a course')));
-    await back();
-    check('and Back there asks, the reply being typed work', !!asking() && !!titled('New course'));
 });
 await block(async () => {
     await openTyped();

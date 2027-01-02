@@ -49,7 +49,7 @@ export function ToolGrid({ children }: { children: ReactNode }) {
 /**
  * A door to a tool in the Tools section at the foot of the overview. The tools
  * are things a learner reaches for now and then (the saved quizzes, ask the
- * assistant, build material in bulk, add readings, take the placement after
+ * assistant, build material in bulk, take the placement after
  * putting it off), so they sit below the course, never between the learner
  * and it.
  */

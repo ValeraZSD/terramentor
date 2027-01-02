@@ -354,11 +354,10 @@ console.log('\n--- no screen offers one door without the other (source scan) ---
     // Every screen that imports a project from a FILE reaches the bundle door.
     const importers = offenders(/api\.importProject\(/, ['src/utils/projectFiles.ts']);
     const withoutBundle = importers.filter((f) => !/importBundle\(|importProjectFile\(/.test(read(f)));
-    // ExternalAuthoring takes a chat model's reply pasted into a box: text, not a
-    // file. samples/sampleCourse.ts adds the course the app ships with: no
-    // learner's file, so no format to choose.
-    const pasted = withoutBundle.filter((f) => !f.endsWith('ExternalAuthoring.tsx') && !f.endsWith('src/samples/sampleCourse.ts'));
-    check('no file import is JSON-only (the exceptions take pasted text or the bundled sample, not a file)', pasted.length === 0, pasted.join(', '));
+    // samples/sampleCourse.ts adds the course the app ships with: no learner's
+    // file, so no format to choose.
+    const jsonOnly = withoutBundle.filter((f) => !f.endsWith('src/samples/sampleCourse.ts'));
+    check('no file import is JSON-only (the exception is the bundled sample, not a file)', jsonOnly.length === 0, jsonOnly.join(', '));
 
     const data = read('src/components/settings/LibrarySettings.tsx');
     check('Settings no longer writes private notes without being asked', !/includeNotes:\s*true/.test(data));
