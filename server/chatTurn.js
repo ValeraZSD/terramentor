@@ -799,12 +799,15 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             if (!claimed) return;
             // The second pass is not the first one's conversation: without what its
             // lookups brought, it took back what the first answer rightly said of them.
+            // Others wrote that text: it stands above the app's own words, with its
+            // boundary, and never in the question the lookups are chosen from.
             const ran = toolCalls.slice(lookupsBefore.calls);
             const brought = !ran.length ? [] : [LOOKED_UP_NOTE, lateResultsBlock({
                 addedItems: ragItems.slice(lookupsBefore.items), lateContext: ragLooked.slice(lookupsBefore.context),
                 ownContext: ragOwn.slice(lookupsBefore.own), offset: lookupsBefore.items, failed: ran.some(c => c.failed),
-            })];
-            const note = [CLAIM_NOTE, ...(boxesIn(first).length ? [BOXES_KEPT_NOTE] : []), ...(marked.length ? [MARKS_KEPT_NOTE] : []), ...(marks.length ? [MARKS_SAID_NOTE] : []), ...brought].join('\n');
+            }), ''];
+            const told = [CLAIM_NOTE, ...(boxesIn(first).length ? [BOXES_KEPT_NOTE] : []), ...(marked.length ? [MARKS_KEPT_NOTE] : []), ...(marks.length ? [MARKS_SAID_NOTE] : [])].join('\n');
+            const note = [...brought, told].join('\n');
             const before = toolCalls.length;
             const thought = thinkingText.length;
             const hist = [...history, { role: 'user', content: user, ...(images.length ? { images } : {}) }, { role: 'assistant', content: first }];
@@ -828,7 +831,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             } else {
                 const ownBefore = ragOwn.length;
                 const opened = [];
-                await runToolRounds({ question: `${searchText}\n\n${note}`, tools: ragTools, pageContext: page.text || '', history, emit, signal,
+                await runToolRounds({ question: `${searchText}\n\n${told}`, tools: ragTools, pageContext: page.text || '', history, emit, signal,
                     begun: { items: ragItems, context: ragLooked, own: ragOwn, calls: toolCalls, images: opened, spent: spentBeforeRetry, at: { reasoning: 0, content: 0 } } });
                 // This pass is told what was done, not shown pictures.
                 if (opened.length) onLeftOut(opened);
