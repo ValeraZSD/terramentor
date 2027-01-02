@@ -1383,7 +1383,10 @@ const tenTopics = (name) => {
 const rowsIn = (id) => topicsOf(id).flatMap(n => photoRows(n.id));
 const foundIn = (id) => rowsIn(id).filter(r => r.status === 'found').length;
 const lastPhotoLog = () => db.prepare(`SELECT event, detail FROM activity_log WHERE event LIKE 'photos.%' ORDER BY id DESC LIMIT 1`).get();
-const owedOf = (id) => JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'photos_owed'`).get()?.value || '{}')[id];
+const owedOf = (id) => {
+    const mine = Object.entries(JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'photos_owed'`).get()?.value || '{}')).filter(([, o]) => o.p === id);
+    return mine.length ? { rows: mine.map(([row]) => Number(row)), tries: mine[0][1].tries, each: Object.fromEntries(mine) } : undefined;
+};
 const photosOf = (node) => fetch(`${base}/api/nodes/${node.id}/photos`).then(r => r.json());
 const look = async (id) => { await findCourse(id); return settle(); };
 
@@ -1448,7 +1451,7 @@ for (let i = 1; i <= 6; i++) {
     if (archive.requests.length > before) laterRuns++;
 }
 ok('it is looked for again three times, then no more', laterRuns === 3 && !owedOf(day), JSON.stringify({ laterRuns, owed: owedOf(day) }));
-ok('...a try nobody asked for that finds nothing asks nothing of the learner', photoTask()?.origin?.surface === 'app' && photoTask()?.failure?.final === true, JSON.stringify(photoTask()?.failure?.final));
+ok('...a try nobody asked for that finds nothing leaves the task list', photoTask()?.id === dayTask?.id && lastPhotoLog()?.event === 'photos.busy', JSON.stringify([photoTask()?.id, dayTask?.id, lastPhotoLog()]));
 ok('...and Look again on a topic still works, and starts the count anew', await (async () => {
     await lookAgain(topicsOf(day)[0]);
     await settle();
@@ -1461,6 +1464,90 @@ photos?.lookForOwed?.(Date.now() + 24 * 3_600_000);
 await settle();
 ok('a search the learner asked for goes on with the photo setting off', archive.requests.length > 0 && !owedOf(day), archive.requests.length);
 setSetting.run('creation_find_photos', 'true');
+
+// What is owed is kept by example: Look again on one topic leaves the others as they were.
+archive.refuse = (u) => wayOf(u) !== 'names';
+const mixed = tenTopics('Owed by the creation');
+await photos?.startPhotos(mixed)?.done;
+await lookAgain(topicsOf(mixed)[0]);
+await settle();
+const firstRow = photoRows(topicsOf(mixed)[0].id)[0].id;
+ok('Look again on one topic marks that one as asked for, and no other', owedOf(mixed)?.rows?.length === 10
+    && Object.entries(owedOf(mixed).each).every(([id, o]) => o.asked === (Number(id) === firstRow)), JSON.stringify(owedOf(mixed)));
+setSetting.run('creation_find_photos', 'false');
+archive.refuse = null;
+archive.requests = [];
+photos?.lookForOwed?.(Date.now() + 24 * 3_600_000);
+await settle();
+ok('...so with the setting off only that one is searched', !owedOf(mixed) && archive.requests.filter(r => searchOf(r.url)).every(r => searchOf(r.url).startsWith(TEN[0])) && foundIn(mixed) === 1,
+    JSON.stringify(archive.requests.map(r => searchOf(r.url))));
+setSetting.run('creation_find_photos', 'true');
+
+// The model fails once, on a topic whose other example was refused: the later round makes it good.
+const pair = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run('One model error').lastInsertRowid);
+const pairTopic = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, 1)').run(pair, 'Two roofs').lastInsertRowid);
+for (const [i, name] of TEN.slice(0, 2).entries()) {
+    db.prepare(`INSERT INTO node_photos (node_id, position, subject, search, shows, answer, status) VALUES (?, ?, ?, ?, 'Its roof.', ?, 'none')`).run(pairTopic, i, name, `${name} seen from outside`, name);
+}
+let refusals = 0;
+archive.refuse = (u) => searchOf(u).startsWith(TEN[1]) && refusals++ < 2;
+const goodReply = choiceReply;
+choiceReply = null;
+let waited = 0;
+photos?.setPhotoFetchForTest(fakeArchive, { wait: async () => { waited++; choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1] }, { example: 2, candidates: [1] }] }); } });
+await photos?.startPhotos(pair, { nodeIds: [pairTopic], origin: { surface: 'topic', nodeId: pairTopic } })?.done;
+ok('a model error made good in a later round is not a run that failed', waited > 0 && foundIn(pair) >= 1 && photoTask()?.status === 'done' && !/topics failed/.test(lastPhotoLog()?.detail), JSON.stringify({ waited, found: foundIn(pair), task: photoTask()?.status, log: lastPhotoLog() }));
+photos?.setPhotoFetchForTest(fakeArchive);
+choiceReply = goodReply;
+
+// A retry of the app's own that the model fails: said as what it is, and what is owed stays.
+archive.refuse = (u) => wayOf(u) !== 'names';
+const ill = tenTopics('The model fails later');
+await look(ill);
+archive.refuse = null;
+choiceReply = null;
+const before29 = photoTask()?.id;
+photos?.lookForOwed?.(LATER + 24 * 3_600_000);
+await settle();
+ok('a model that fails the app\'s own retry is no busy archive, and asks nothing of the learner', lastPhotoLog()?.event === 'photos.failed' && photoTask()?.id === before29
+    && owedOf(ill)?.rows?.length === 10 && owedOf(ill).tries === 1, JSON.stringify({ log: lastPhotoLog(), owed: owedOf(ill)?.tries }));
+choiceReply = goodReply;
+
+// What happens during a pause: a topic deleted is searched no more, and Look again ends the pause.
+archive.refuse = (u) => searchOf(u).startsWith(TEN[2]) || searchOf(u).startsWith(TEN[3]);
+const gone = tenTopics('Deleted in a pause');
+const [, , third, fourth] = topicsOf(gone);
+let atPause = 0;
+photos?.setPhotoFetchForTest(fakeArchive, { wait: async () => {
+    if (waited !== -1 && !archive.requests.some(r => searchOf(r.url).startsWith(TEN[9]))) return;
+    waited = -1;
+    if (atPause) return;
+    atPause = archive.requests.length;
+    db.prepare("UPDATE nodes SET deleted_at = ? WHERE id = ?").run(new Date().toISOString(), third.id);
+} });
+archive.requests = [];
+await look(gone);
+ok('a topic deleted during a pause is not searched for after it', atPause > 0 && archive.requests.slice(atPause).some(r => searchOf(r.url).startsWith(TEN[3]))
+    && !archive.requests.slice(atPause).some(r => searchOf(r.url).startsWith(TEN[2])) && photoRows(third.id).every(r => r.status === 'none'), JSON.stringify({ atPause, after: archive.requests.slice(atPause).map(r => searchOf(r.url)) }));
+ok('...nor kept for later', owedOf(gone)?.rows?.length === 1 && owedOf(gone).rows[0] === photoRows(fourth.id)[0].id, JSON.stringify(owedOf(gone)));
+const pressed = tenTopics('Look again in a pause');
+const ninth = topicsOf(pressed)[8];
+let pressedAt = 0;
+photos?.setPhotoFetchForTest(fakeArchive, { wait: (ms, signal) => {
+    if (pressedAt || !archive.requests.some(r => searchOf(r.url).startsWith(TEN[9]))) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('woken')), { once: true });
+        setTimeout(resolve, 3000);
+        void lookAgain(ninth).then(() => { pressedAt ||= archive.requests.length; });
+    });
+} });
+archive.requests = [];
+const t29 = Date.now();
+await look(pressed);
+await settle();
+ok('Look again during a pause ends it', pressedAt > 0 && Date.now() - t29 < 2500, JSON.stringify({ pressedAt, ms: Date.now() - t29 }));
+archive.refuse = null;
+photos?.setPhotoFetchForTest(fakeArchive);
 
 // A real "slow down" part of the way: stops at once, and says so only where nothing was found.
 archive.requests = [];
