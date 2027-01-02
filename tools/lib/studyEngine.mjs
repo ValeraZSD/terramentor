@@ -26,9 +26,9 @@ const ENGINE = join('src', 'offline', 'engine');
 
 /** Server modules the phone goes without: models, files, the network, tasks, sync, sign-in, uploads. */
 export const COMPUTER_ONLY = new Set([
-    'activityLog', 'ai', 'aiJobs', 'ankiImport', 'atlas', 'courseUpdate', 'creationCalls', 'documentAssets', 'embeddings',
-    'extract', 'feedGen', 'httpBody', 'linkReader', 'lookBack', 'netSafety', 'nodeEmbeddings', 'paths', 'photoMarks', 'searchBackends', 'searchWords', 'settingsTools', 'spokenLines', 'storageRoom',
-    'syncChanges', 'tasks', 'vaultBlobs', 'vaultStorage', 'version', 'visualAuthor',
+    'activityLog', 'ai', 'aiJobs', 'ankiImport', 'atlas', 'commonsArchive', 'courseUpdate', 'creationCalls', 'documentAssets', 'embeddings',
+    'feedGen', 'linkReader', 'lookBack', 'netSafety', 'nodeEmbeddings', 'paths', 'photoMarks', 'searchWords', 'settingsTools', 'spokenLines', 'storageRoom',
+    'syncChanges', 'tasks', 'vaultBlobs', 'vaultStorage', 'visualAuthor',
 ]);
 /** Packages that go into the engine, and those that are replaced (`engine/off/<name>.js`, or absent with these names). */
 const PACKAGES = new Set(['@sqlite.org/sqlite-wasm', 'json5', 'ts-fsrs', 'ts-fsrs/models/fsrs-7']);

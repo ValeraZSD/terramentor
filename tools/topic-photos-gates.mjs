@@ -9,75 +9,7 @@
 // credit, stores them in the library, and the lesson writer places them by
 // number. This asserts, against the REAL routes on a scratch library, a stub
 // model on loopback and a stub photo archive (nothing billed, nothing leaves
-// the machine), that:
-//
-//   1. the licence and shape filter keeps CC0, public domain, CC BY and
-//      CC BY-SA photos of a sensible size and shape, and drops non-commercial,
-//      no-derivatives, GFDL-only, non-free and restricted files, a CC BY file
-//      with no author, a drawing the archive has not rendered as a PNG, thin
-//      panoramas, tiny files and any address off the archive's two hosts;
-//   2. a course created with the setting on (its default) finds photos for
-//      the topics the model calls "by sight" and none for the rest: one
-//      request at a time, an identifying User-Agent, only the archive's two
-//      hosts, the standard 960 px width, never an address a model wrote;
-//   3. every kept photo carries its author, licence and source page from the
-//      archive, its file is in the library's media store for that course and
-//      is served by the app, and the topic route returns them;
-//   4. the activity log records the run with numbers only;
-//   5. the lesson writer is given the photos by number and no address, a
-//      topic with none is told not to point at pictures, any other topic's
-//      prompt is unchanged; `[[photo:N]]` is stored as the photo's id, a
-//      number not offered and an image the model wrote are dropped, and the
-//      lesson card carries the photos with their credit;
-//   7. both exports carry the credit, a bundle carries the files, and a
-//      bundle imported again has its photos back;
-//   8. a 429 is retried once and then the run stops, logged;
-//   9. with the setting off, creation asks the archive nothing and the model
-//      no photo question; the setting is in the client's registry;
-//  10. SECURITY.md names both hosts;
-//  13. a photo past the 4 MB cap is dropped and its stream is not read past
-//      the cap, with or without an announced length;
-//  14. a run whose task cannot be registered returns instead of throwing
-//      into course creation, and leaves nothing pending or marked running;
-//  15. a course file's licence link must be a creativecommons.org deed and
-//      its source a Commons file page (no other host, port, path, user name
-//      or a link over 600 characters);
-//  16. Look again on a topic while the course's run goes on is answered
-//      "pending" and searched by a run of its own right after;
-//  17. an imported photo naming a sound, a GIF or a file over 4 MB is not
-//      kept as a photo and carries no credit;
-//  23. a course made without photos gets them from its page (refused with
-//      AI off, one run at a time, whatever creation's setting says), and a
-//      sign comes as its drawing: only the archive's PNG rendering is
-//      fetched, never the SVG, and it is kept laid on white;
-//  24. a course longer than one plan call is asked about in slices to its
-//      last topic, and an example one slice listed is not listed again;
-//  25. a run where no search reached the archive ends failed and is offered
-//      again; pressed again, it searches what the first run planned;
-//  26. a lesson of several parts shows each photo in the part that teaches
-//      what it shows, placed once before part 1 is written (part 1 does not
-//      take them all; a photo found later goes to a part still to write; an
-//      unusable answer spreads them in order); a part written again keeps
-//      its photos, and a part's card shows none a later part waits for;
-//  27. a model that sees (the catalogue lists it as taking images) marks each
-//      photo with at most three boxes, ovals or arrows, each named, written in
-//      thousandths and kept in fractions; a second look is shown the photo with
-//      the marks drawn on it, and a mark it rejects or gives no verdict on is
-//      never kept, nor one named after the whole subject; an answer that
-//      cannot be read leaves the photo for the next run, which marks it
-//      without searching again; a run the archive stops marks nothing; a
-//      photo found again is marked afresh; the prompt names no subject and
-//      asks for the course's language; a model that reads text only, or one
-//      nothing is known about, is never asked; a course file carries the
-//      marks with the models that placed and checked them, and an imported
-//      one is held to the same shape; a photo whose call failed
-//      waits behind the ones not tried; one course's marks hold up no other
-//      course's search, and two courses' marks never run at once;
-//  28. the marks layer keeps every label inside the photo at phone and wide
-//      sizes, and draws the same in a page written right to left.
-// Along the way: a model the catalogue only LISTS as seeing images is never
-// sent a photo by an unattended run; a busy run's task reads failed; a kept
-// or imported photo's file carries the course's words as its description.
+// the machine), what the sections' titles and their checks say.
 //
 // `--server <dir>` runs the same cases against another copy of server/ (the
 // pre-change code, e.g. `git archive origin/main server src docs/SECURITY.md | tar -x -C temp/head`:
@@ -381,7 +313,7 @@ const drawingPage = (index, title, o = {}) => {
     if (o.thumb === undefined) ii.thumburl = `https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/${enc(title)}/960px-${enc(title)}.png?utm_source=commons.wikimedia.org`;
     return p;
 };
-const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {}, broken: false, full: false, onSearch: null };
+const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {}, broken: false, full: false, refuse: null, onSearch: null };
 const OVERSIZE = 32 * 1024 * 1024;
 async function fakeArchive(url, init = {}) {
     const u = new URL(url);
@@ -400,6 +332,8 @@ async function fakeArchive(url, init = {}) {
             if (archive.broken) return new Response('server error', { status: 500 });
             // `full`: only the lookup by a file's name answers, with a file that is something else.
             if (archive.full) return Response.json(u.searchParams.has('gpssearch') ? { query: { pages: archive.full } } : { error: { code: 'cirrussearch-too-busy-error' } });
+            // `refuse`: the searches it is too full for (section 29).
+            if (archive.refuse?.(u)) return Response.json({ error: { code: 'cirrussearch-too-busy-error' } });
             const q =(u.searchParams.get('gsrsearch') || '').replace(/ filetype:[a-z|]+$/, '');
             // `hold` keeps a search waiting, so a run is still going while the
             // gate asks for more; `later` answers a search asked a second time.
@@ -537,7 +471,7 @@ ok('...its size is the rendering\'s, not the nominal one', sign?.width === 960 &
 ok('kept: a tall sign (taller than a photo may be)', kept(drawingPage(1, 'tall sign.svg', { w: 240, h: 300 })));
 ok('a photo is not marked as a drawing', photos?.candidateOf(HALL)?.drawing === false);
 const credit = photos?.candidateOf(HALL);
-ok('the author is the archive\'s, as plain text', credit?.author === 'Ann Lee', JSON.stringify(credit?.author));
+ok('the author is the archive\'s, as plain text, unescaped once', credit?.author === 'Ann Lee' && photos.plainText('Ann &amp; Lee &amp;lt;b&amp;gt;') === 'Ann & Lee &lt;b&gt;', JSON.stringify(credit?.author));
 ok('the source is the file\'s page on the archive', /^https:\/\/commons\.wikimedia\.org\/wiki\/File:/.test(credit?.source || ''), credit?.source);
 const ASSUMED = 'No machine-readable author provided. <a href="//commons.wikimedia.org/wiki/User:Kev">Kev Lyfellow</a> assumed (based on copyright claims).';
 const assumed = photos?.candidateOf(page(1, 'm.jpg', { artist: ASSUMED }));
@@ -801,6 +735,7 @@ ok('a course file carries what each photo is named by, and brings it back', exHa
 
 // ---- 8. a busy archive -----------------------------------------------------------
 section('8. a 429 is retried once, then the run stops');
+const BUSY_LINE = 'The photo archive was too busy to answer. Your course is fine, and the app will look for its photos again by itself.';
 archive.requests = [];
 archive.busy = 2;
 const again = roofsTopic ? await fetch(`${base}/api/nodes/${roofsTopic.id}/photos/find`, { method: 'POST' }) : null;
@@ -812,7 +747,7 @@ ok('the search was asked twice and no more', archive.requests.length === 2, arch
 const busyLog = db.prepare(`SELECT event FROM activity_log WHERE event LIKE 'photos.%' ORDER BY id DESC LIMIT 1`).get();
 ok('the run is logged as stopped by the archive', busyLog?.event === 'photos.busy', busyLog?.event);
 const busyTask = photoTask();
-ok('...and its task says it failed, not finished', busyTask?.status === 'error' && /slow down/.test(busyTask?.error || ''),
+ok('...and its task says the archive is busy, not that it finished', busyTask?.status === 'error' && busyTask.errorKey === BUSY_LINE,
     JSON.stringify(busyTask && { status: busyTask.status, error: busyTask.error }));
 ok('nothing is left waiting', roofsTopic && photoRows(roofsTopic.id).every(r => r.status !== 'pending'));
 
@@ -820,7 +755,7 @@ archive.full = [HALL];
 choiceReply = JSON.stringify({ picks: [] });
 if (roofsTopic) await fetch(`${base}/api/nodes/${roofsTopic.id}/photos/find`, { method: 'POST' });
 await settle();
-ok('a full search answered by file names alone is no proof that no photo fits', photoTask()?.status === 'error' && /slow down/.test(photoTask()?.error || ''), JSON.stringify(photoTask()));
+ok('a full search answered by file names alone is no proof that no photo fits', photoTask()?.status === 'error' && photoTask().errorKey === BUSY_LINE, JSON.stringify(photoTask()));
 archive.full = false; choiceReply = undefined;
 
 // ---- 9. the setting off ----------------------------------------------------------
@@ -1359,6 +1294,71 @@ ok('...and only the topics it never planned are asked about', plans25.length ===
 planReply = null;
 choiceReply = undefined;
 
+// ---- 29. an archive whose search is often full ------------------------------------
+section('29. a search the archive is too full for costs that example its turn, not the run');
+const searchOf = (u) => (u.searchParams.get('gsrsearch') || '').replace(/ filetype:[a-z|]+$/, '');
+const TEN = ['Himeji Castle', 'Golden Pavilion', 'Supreme Harmony', 'Temple of Heaven', 'Gyeongbokgung', 'Bulguksa Hall', 'One Pillar Pagoda', 'Wat Arun', 'Angkor Wat', 'Borobudur'];
+for (const [i, name] of TEN.entries()) ARCHIVE[`${name} seen from outside`] = [page(1, `${name} 2020.jpg`, { lic: 'CC0', code: 'cc0', artist: `Author ${i}` })];
+planReply = (user) => ({ topics: [...user.matchAll(/^(\d+)\. (.+?)(?: — .*)?$/gm)].map(m => ({ topic: Number(m[1]), examples: [{ name: m[2], search: `${m[2]} seen from outside`, shows: 'Its roof.', answer: m[2] }] })) });
+choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1] }] });
+/** A course of the ten, searched while the archive refuses what `refuse` says: its id, its topics, its task. */
+const ten = async (name, refuse, find = (id) => findCourse(id)) => {
+    const id = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run(name).lastInsertRowid);
+    TEN.forEach((t, i) => db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, ?)').run(id, t, i + 1));
+    Object.assign(archive, { refuse, requests: [], maxInflight: 0 });
+    await find(id);
+    return { id, task: await settle(), topics: topicsOf(id) };
+};
+const rowsIn = (c) => c.topics.flatMap(n => photoRows(n.id));
+const foundIn = (c) => rowsIn(c).filter(r => r.status === 'found').length;
+const owedOf = (c) => Object.entries(JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'photos_owed'").get()?.value || '{}')).filter(([, o]) => o.p === c.id);
+const dueIn = async (hours) => { archive.requests = []; photos?.lookForOwed?.(Date.now() + hours * 3_600_000); await settle(); return archive.requests.map(r => searchOf(r.url)).filter(Boolean); };
+const allDay = (u) => !u.searchParams.has('gpssearch');
+let asked29 = 0, pausedAt = 0, gone = null, asks = 0;
+const half = await ten('Mostly refused', (u) => allDay(u) && (!u.searchParams.has('gsrqiprofile') || asked29++ % 3 === 0));
+ok('an archive that refuses most of the searches still gives a photo for every topic, one request at a time', foundIn(half) === 10 && half.task?.status === 'done' && archive.maxInflight === 1, [foundIn(half), half.task?.status]);
+
+const one = await ten('One never answered', (u) => searchOf(u).startsWith(TEN[3]));
+ok('a topic that got no answer leaves the other nine their photo, and nothing waiting', foundIn(one) === 9 && one.task?.status === 'done' && rowsIn(one).every(r => r.status !== 'pending'), foundIn(one));
+ok('...and says why it has none', (await (await fetch(`${base}/api/nodes/${one.topics[3].id}/photos`)).json()).refusal?.messageKey === BUSY_LINE);
+archive.refuse = null;
+ok('...it alone is looked for again by itself, and not before its time', (await dueIn(0)).length === 0 && (await dueIn(7)).every(q => q.startsWith(TEN[3])) && foundIn(one) === 10 && !owedOf(one).length, foundIn(one));
+
+const day = await ten('Full all day', allDay);
+ok('a run with no photo says the archive is busy, not that a model is to blame', day.task?.status === 'error' && day.task.errorKey === BUSY_LINE && archive.requests.length <= 240, day.task?.error);
+const tries = [];
+for (let i = 1; i <= 5; i++) tries.push((await dueIn(i * 24)).length > 0);
+ok('...it is looked for again three times and no more, outside the task list', tries.join() === 'true,true,true,false,false' && !owedOf(day).length && photoTask()?.id === day.task?.id, [...tries, owedOf(day).length, photoTask()?.status, photoTask()?.id, day.task?.id]);
+
+// Owed by example: Look again on one topic leaves what the others are owed as it was.
+const mixed = await ten('Owed by the creation', allDay, (id) => photos?.startPhotos(id)?.done);
+await lookAgain(mixed.topics[0]);
+photos?.lookForOwed?.(Date.now() + 24 * 3_600_000);
+tasks.cancelTask(photoTask()?.id);
+await settle();
+ok('a photo that comes due while it is searched for, and that search stopped, is still owed', owedOf(mixed).length === 10 && owedOf(mixed).every(([, o]) => o.tries === 0), owedOf(mixed));
+await lookAgain(mixed.topics[0]).then(() => settle());
+archive.refuse = null;
+setSetting.run('creation_find_photos', 'false');
+const withOff = await dueIn(26);
+setSetting.run('creation_find_photos', 'true');
+ok('with the setting off, only the topic Look again was pressed on is searched later', withOff.length > 0 && withOff.every(q => q.startsWith(TEN[0])) && !owedOf(mixed).length, withOff);
+
+photos?.setPhotoFetchForTest(fakeArchive, { wait: async () => {
+    if (pausedAt || !archive.requests.some(r => searchOf(r.url).startsWith(TEN[9]))) return;
+    pausedAt = archive.requests.length;
+    gone = topicsOf(Number(db.prepare('SELECT MAX(id) AS id FROM projects').get().id))[2];
+    db.prepare('UPDATE nodes SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), gone.id);
+} });
+await ten('Deleted in a pause', (u) => [TEN[2], TEN[3]].some(n => searchOf(u).startsWith(n)));
+const after = archive.requests.slice(pausedAt).map(r => searchOf(r.url));
+ok('a topic deleted during a pause is sent nowhere after it', pausedAt > 0 && after.some(q => q.startsWith(TEN[3])) && !after.some(q => q.startsWith(TEN[2])), after);
+photos?.setPhotoFetchForTest(fakeArchive);
+archive.onSearch = () => { if (++asks === 3) archive.busy = 2; };
+const cut = await ten('Cut by a 429', null);
+ok('a real 429 still stops the run at its second answer; what it found stands, the rest is for later', foundIn(cut) === 2 && archive.requests.length === 7 && cut.task?.status === 'done' && owedOf(cut).length === 8, [foundIn(cut), archive.requests.length, owedOf(cut).length]);
+Object.assign(archive, { onSearch: null, busy: 0 });
+[planReply, choiceReply] = [null, undefined];
 // ---- 26. the plan gives each part its own photos ---------------------------------
 section('26. a lesson of several parts: each part shows the photos the plan gives it');
 // A part's writer is offered only the photos the plan gives that part. The

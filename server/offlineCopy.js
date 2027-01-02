@@ -111,6 +111,7 @@ export const LEFT_SETTINGS = Object.freeze({
     placement_dismissed: 'a placement test needs a model',
     ai_enabled: 'a pasted link is opened, and a lesson written, here',
     photos_looked_for: 'photos are looked for here',
+    photos_owed: 'photos are looked for here',
     word_list_pending_: 'a model\'s work still to do',
     time_zone: 'the device has its own',
     paper_vision_model: 'a model reads the paper',

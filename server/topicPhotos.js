@@ -19,7 +19,8 @@
 // policy): an identifying User-Agent with a contact URL, one request at a
 // time, at least a second apart, `maxlag` on the API (this is background
 // work), a 429 or a lag answer honoured with its Retry-After and never retried
-// more than once, and only a standard thumbnail width (960) from the upload
+// more than once (a search that alone is full is asked again after the others,
+// with growing pauses), and only a standard thumbnail width (960) from the upload
 // host, so no new thumbnail is rendered for us.
 //
 // ## What reaches the learner
@@ -36,14 +37,10 @@ import { AI_PROMPTS, aiMayWork, aiProvenance, getAISettings, transcribeImageToTe
 import { firstChoice } from './aiJobs.js';
 import { parseCreationJson } from './agentic.js';
 import { structureCall } from './creationCalls.js';
-import { safeFetch } from './netSafety.js';
-import { boundedResponse, readCappedJson } from './httpBody.js';
-import { makeThrottledQueue } from './searchBackends.js';
 import { sha256 } from './vaultStorage.js';
 import { NoRoomError, keepFile, noRoomBody } from './storageRoom.js';
-import { sniffMediaType } from './ankiMedia.js';
-import { appVersion, REPO_URL } from './version.js';
 import { failureFacts, logActivity } from './activityLog.js';
+import { keyed } from './clientError.js';
 import * as tasks from './tasks.js';
 import { getSetting } from './settingsStore.js';
 import { getProjectLanguage } from './language.js';
@@ -54,23 +51,15 @@ import { storedMarks } from './photoMarkShapes.js';
 import { statementCache } from './statements.js';
 import { parseJsonText } from './jsonRepair.js';
 import { rewriteAskedFor } from './itemReports.js';
+import { ArchiveBusy, SEARCH_FULL, candidateLabel, downloadPhoto, searchCommons, waitFor } from './commonsArchive.js';
+
+// The archive's own half, for those who ask it for something else than a topic's photos.
+export * from './commonsArchive.js';
 
 // Every statement compiled once: some run per topic, per photo and per lesson.
 const stmt = statementCache();
 
 export const PHOTO_SETTING = 'creation_find_photos';
-export const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
-export const API_HOST = 'commons.wikimedia.org';
-/** The longest source address a course file may carry (curriculumSchema.js `httpsUrl`). */
-export const SOURCE_MAX = 600;
-/**
- * Where the archive serves a file: the upload host or the thumbnail host;
- * either may answer or redirect.
- */
-export const FILE_HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
-/** One of the thumbnail widths Wikimedia keeps rendered; any other width is
- *  a new rendering on their servers and is answered 429. */
-export const PHOTO_WIDTH = 960;
 /** At most this many topics of one course get photos, and this many examples
  *  each: the bound on requests to the archive and on calls to the model. */
 export const MAX_SIGHT_TOPICS = 12;
@@ -78,364 +67,16 @@ export const MAX_SIGHT_TOPICS = 12;
 const PLAN_SLICE = 60;
 const MAX_PLAN_CALLS = 4;
 export const MAX_EXAMPLES = 4;
-const SEARCH_RESULTS = 8;
-const CANDIDATES_SHOWN = 6;
 const PICKS_PER_EXAMPLE = 2;
 /** Photos a model looks at in one run, when the connection sees images. */
 const MAX_VISION_CHECKS = 24;
-const API_BODY_BYTES = 2 * 1024 * 1024;
-export const PHOTO_BYTES = 4 * 1024 * 1024;
-const REQUEST_GAP_MS = 1000;
-/** One request to the archive, answer included; a stalled socket would hold
- *  every course's photo run behind it. */
-const REQUEST_TIMEOUT_MS = 30_000;
-const RETRY_AFTER_CAP_S = 120;
-const MIN_WIDTH = 640;
-const MIN_HEIGHT = 400;
-/** Width / height. A thin panorama or a tall strip shows the subject too small
- *  to learn from at the size a lesson draws it. */
-const MIN_RATIO = 0.6;
-const MAX_RATIO = 2.0;
-export const PHOTO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-/** Drawings (road signs, symbols, flags): the archive keeps them as SVG and
- *  serves a PNG rendering at the thumbnail width. Only that PNG is fetched,
- *  never the SVG itself, and it is laid on white before it is kept. */
-const DRAWING_MIMES = new Set(['image/svg+xml']);
-/** The largest drawing the app lays on white: the archive renders at the
- *  thumbnail width, so anything bigger is not its rendering. */
-const DRAWING_MAX_SIDE = 2000;
-
-export function plainText(html, max = 300) {
-    return String(html ?? '')
-        .replace(/<[^>]*>/g, ' ')
-        .replace(/&nbsp;/g, ' ')
-        .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")
-        .replace(/&#(\d+);/g, (_, n) => { const c = Number(n); return c > 31 && c < 0x110000 ? String.fromCodePoint(c) : ' '; })
-        .replace(/[\u0000-\u001f\u007f]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, max);
-}
-
-const metaValue = (meta, key) => plainText(meta?.[key]?.value, 400);
-
-/** A licence's deed, kept only on creativecommons.org: a credit link labelled
- *  with a licence opens that licence, never another site. */
-export function licenceLink(raw) {
-    try {
-        const u = new URL(String(raw ?? '').trim().replace(/^http:/, 'https:'));
-        if (u.protocol !== 'https:' || u.username || u.password || u.host !== 'creativecommons.org') return null;
-        return u.toString().slice(0, 300);
-    } catch { return null; }
-}
-
-/**
- * The licence a file may be used under here, or null. Kept: CC0, public
- * domain, CC BY and CC BY-SA (any version, ported or not). Dropped: anything
- * non-commercial or no-derivatives, GFDL-only (it asks for its whole text to
- * travel with the copy), fair use, and anything the archive marks non-free or
- * restricted (personality rights, trademarks, insignia): a learning app is
- * not the place to decide those are fine.
- */
-export function licenceOf(meta) {
-    if (!meta || typeof meta !== 'object') return null;
-    if (/^true$/i.test(metaValue(meta, 'NonFree'))) return null;
-    if (metaValue(meta, 'Restrictions')) return null;
-    const code = metaValue(meta, 'License').toLowerCase();
-    const short = metaValue(meta, 'LicenseShortName');
-    if (/\b(nc|nd)\b/i.test(`${code} ${short}`.replace(/-/g, ' '))) return null;
-    let kind = null;
-    if (code === 'cc0' || /^cc0\b/i.test(short)) kind = 'cc0';
-    else if (code === 'pd' || code.startsWith('pd-') || /^public domain\b/i.test(short)) kind = 'pd';
-    else if (/^cc-by-sa-\d(\.\d)?(-[a-z]{2,3})?$/.test(code) || /^cc by-sa \d(\.\d)?\b/i.test(short)) kind = 'by-sa';
-    else if (/^cc-by-\d(\.\d)?(-[a-z]{2,3})?$/.test(code) || /^cc by \d(\.\d)?\b/i.test(short)) kind = 'by';
-    if (!kind) return null;
-    // A short name the course file importer would refuse ("CC-BY 4.0"), or
-    // none, gives way to one built from the code in the form it accepts
-    // ("CC BY-SA 4.0"), so the photo survives a round trip.
-    const fromCode = () => code.replace(/-[a-z]{2,3}$/, '').replace(/^cc-by-sa-/, 'CC BY-SA ').replace(/^cc-by-/, 'CC BY ');
-    const importable = /^(cc0\b|public domain\b|cc by(-sa)? \d(\.\d)?\b)/i.test(short);
-    return {
-        kind,
-        name: importable ? short : (kind === 'cc0' ? 'CC0' : kind === 'pd' ? 'Public domain' : fromCode()),
-        url: licenceLink(metaValue(meta, 'LicenseUrl')),
-    };
-}
-
-/** Who to credit: the archive's own attribution text when the file asks for
- *  one, else its author. A CC BY file with neither is not kept. A file with no
- *  author template carries the archive's own note around the uploader's name
- *  ("No machine-readable author provided. X assumed (based on copyright
- *  claims)."): the credit is the name. */
-export function authorOf(meta) {
-    const raw = metaValue(meta, 'Attribution') || metaValue(meta, 'Artist');
-    const assumed = raw.match(/^No machine-readable author provided\.\s*(.+?)\s+assumed\s*\(based on copyright claims\)\.?$/i);
-    if (/^No machine-readable author provided\b/i.test(raw) && !assumed) return null;
-    const name = (assumed ? assumed[1] : raw).slice(0, 200);
-    // Some uploads carry a script's empty value for a name.
-    return /^(undefined|null|nan)?$/i.test(name) ? null : name;
-}
-
-export const httpsOn = (raw, hosts) => {
-    try {
-        const u = new URL(String(raw).replace(/^\/\//, 'https://'));
-        // `host`, not `hostname`: an address with a port of its own is not
-        // the archive's.
-        if (u.protocol !== 'https:' || u.username || u.password
-            || !(typeof hosts === 'string' ? u.host === hosts : hosts.has(u.host))) return null;
-        // The archive tags addresses with campaign parameters; they are
-        // stripped.
-        for (const k of [...u.searchParams.keys()]) if (/^utm_/i.test(k)) u.searchParams.delete(k);
-        return u.toString();
-    } catch { return null; }
-};
-
-/**
- * One search result as a candidate, or null with nothing kept: the licence,
- * author, type, size and shape rules, and both addresses on the archive's own
- * hosts. Exported for the gate.
- */
-export function candidateOf(page) {
-    const ii = page?.imageinfo?.[0];
-    const title = String(page?.title || '');
-    if (!ii || !title.startsWith('File:')) return null;
-    const drawing = DRAWING_MIMES.has(ii.mime);
-    if (!drawing && !PHOTO_MIMES.has(ii.mime)) return null;
-    // A drawing has no size of its own: its rendering's is the one shown. One
-    // the archive did not render is not kept, since the SVG is never fetched.
-    if (drawing && (!ii.thumburl || ii.thumburl === ii.url)) return null;
-    const w = Number(drawing ? ii.thumbwidth : ii.width), h = Number(drawing ? ii.thumbheight : ii.height);
-    // A sign is often taller than wide or square: a drawing is judged by its
-    // longer side, and its shape only against the strips no lesson can show.
-    if (drawing ? !(Math.max(w, h) >= MIN_WIDTH && Math.min(w, h) >= MIN_HEIGHT / 2) : !(w >= MIN_WIDTH && h >= MIN_HEIGHT)) return null;
-    const ratio = w / h;
-    if (ratio < (drawing ? 1 / MAX_RATIO : MIN_RATIO) || ratio > MAX_RATIO) return null;
-    const meta = ii.extmetadata || {};
-    const licence = licenceOf(meta);
-    if (!licence) return null;
-    const author = authorOf(meta);
-    if (!author && (licence.kind === 'by' || licence.kind === 'by-sa')) return null;
-    const thumb = httpsOn(drawing ? ii.thumburl : (ii.thumburl || ii.url), FILE_HOSTS);
-    if (!thumb) return null;
-    const source = httpsOn(ii.descriptionurl, API_HOST)
-        || httpsOn(`https://${API_HOST}/wiki/${encodeURIComponent(title.replace(/ /g, '_')).replace(/^File%3A/i, 'File:')}`, API_HOST);
-    // Only a source the course file importer takes back (curriculumSchema.js
-    // `httpsUrl`): a long title in another script escapes to more than its
-    // limit, and that photo would be kept here and dropped on import.
-    if (!source || source.length > SOURCE_MAX || !new URL(source).pathname.startsWith('/wiki/File:')) return null;
-    return {
-        title: title.slice(0, 300),
-        thumb,
-        source,
-        width: Number(ii.thumbwidth) || Math.min(w, PHOTO_WIDTH),
-        height: Number(ii.thumbheight) || Math.round(Math.min(w, PHOTO_WIDTH) / ratio),
-        licence,
-        author,
-        description: metaValue(meta, 'ImageDescription').slice(0, 160),
-        categories: metaValue(meta, 'Categories').split('|').map(s => s.trim()).filter(Boolean).slice(0, 6),
-        order: Number(page.index) || 0,
-        drawing,
-    };
-}
-
-/** How a candidate is shown to the model that picks: words only. */
-const candidateLabel = (c) => {
-    const name = c.title.replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' ');
-    const bits = [c.drawing ? `${name} (drawing)` : name];
-    if (c.description) bits.push(`description: ${c.description}`);
-    if (c.categories.length) bits.push(`categories: ${c.categories.join('; ')}`);
-    bits.push(`${c.width}x${c.height}`);
-    return bits.join(' | ').slice(0, 420);
-};
-
-/** Wikimedia refuses generic agents; this one names the app and where to
- *  reach its maintainers, and nothing about the person using it. */
-export function commonsUserAgent() {
-    let version = '0';
-    try { version = appVersion().version || '0'; } catch { }
-    return `Terramentor/${version} (${REPO_URL}; photo search for course topics) Node.js/${process.versions.node}`;
-}
-
-let fetchImpl = safeFetch;
-let queue = makeThrottledQueue(REQUEST_GAP_MS);
-/** Files a learner is looking at on the screen: one at a time, with no pause. With the queue above
- *  that is two at once, the most the archive allows (wikitech.wikimedia.org/wiki/Robot_policy). */
-const shownLane = makeThrottledQueue(0);
-let waitFor = (ms, signal) => new Promise((resolve, reject) => {
-    const stop = () => reject(signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
-    if (signal?.aborted) return stop();
-    const onAbort = () => { clearTimeout(t); stop(); };
-    const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-});
-
-/** For the gate: answer the archive's requests from a stub, with no gap. */
-export function setPhotoFetchForTest(fn, { gapMs = 0 } = {}) {
-    fetchImpl = fn || safeFetch;
-    queue = makeThrottledQueue(fn ? gapMs : REQUEST_GAP_MS);
-    waitFor = fn ? (() => Promise.resolve()) : waitFor;
-}
-
-/** The search's own "I am full", which it gives to one search and not to the next. */
-const SEARCH_FULL = 'cirrussearch-too-busy-error';
-class ArchiveBusy extends Error {
-    /** @param {string} msg @param {boolean} [searchFull] only the search is full, not the archive */
-    constructor(msg, searchFull = false) { super(msg); this.name = 'ArchiveBusy'; this.searchFull = searchFull; }
-}
-class ArchiveOff extends Error {
-    constructor() { super('web search was turned off'); this.name = 'ArchiveOff'; }
-}
-
-/**
- * A queued request's wait ends with its signal: a Stop never waits out the
- * other jobs' requests ahead of it (a course finding photos for a dozen topics).
- * The queued task still checks the signal when its turn comes and does nothing.
- */
-export function untilAborted(signal, pending) {
-    if (!signal) return pending;
-    return new Promise((resolve, reject) => {
-        const stop = () => reject(signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
-        if (signal.aborted) { pending.catch(() => { }); return stop(); }
-        signal.addEventListener('abort', stop, { once: true });
-        pending.then(
-            (v) => { signal.removeEventListener('abort', stop); resolve(v); },
-            (e) => { signal.removeEventListener('abort', stop); reject(e); },
-        );
-    });
-}
-
-const onArchive = (next) => next.protocol === 'https:' && !next.username && !next.password
-    && (next.host === API_HOST || FILE_HOSTS.has(next.host));
-
-/**
- * One request, in the queue. A 429, a 503 or a lag answer is waited out once
- * for its Retry-After; a second one stops the run (`ArchiveBusy`), so the app
- * never hammers a server that asked it to slow down. `mayAsk()` is asked when
- * the request's turn comes, not when it is queued, and again before each
- * connection (after the name lookup, and at a redirect): a permission taken back
- * by then sends nothing more (`ArchiveOff`). `patient: false` stops at the first
- * "slow down", for a caller with another way to ask; `patient: 'archive'` only
- * where the search alone is full.
- * @param {string} url
- * @param {{ signal?: AbortSignal, read: string, stats: any, maxBytes?: number, mayAsk?: () => boolean, patient?: boolean | string, lane?: (task: () => Promise<any>) => Promise<any> }} how
- */
-export async function archiveRequest(url, { signal, read, stats, maxBytes = PHOTO_BYTES, mayAsk, patient = true, lane = queue }) {
-    const attempts = patient ? 2 : 1;
-    for (let attempt = 0; attempt < attempts; attempt++) {
-        // Stopped already: take no place in the queue, which would hold the next job up.
-        if (signal?.aborted) throw signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' });
-        const out = await untilAborted(signal, lane(async () => {
-            if (signal?.aborted) throw signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' });
-            if (mayAsk && !mayAsk()) throw new ArchiveOff();
-            stats.requests++;
-            let connected = false;
-            const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-            const res = await fetchImpl(url, {
-                headers: { 'User-Agent': commonsUserAgent(), 'Api-User-Agent': commonsUserAgent(), Accept: read === 'json' ? 'application/json' : read === 'audio' ? 'audio/*' : 'image/*' },
-                allowRedirect: onArchive,
-                beforeConnect: () => {
-                    if (mayAsk && !mayAsk()) {
-                        if (!connected) stats.requests--; // counted, but never sent
-                        throw new ArchiveOff();
-                    }
-                    connected = true;
-                },
-                signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-            });
-            const retryAfter = Math.min(Math.max(Number(res.headers.get('retry-after')) || 5, 1), RETRY_AFTER_CAP_S);
-            if (res.status === 429 || res.status === 503) {
-                await res.body?.cancel?.().catch(() => { });
-                return { busy: retryAfter, status: res.status };
-            }
-            if (!res.ok) {
-                await res.body?.cancel?.().catch(() => { });
-                throw Object.assign(new Error(`the photo archive answered ${res.status}`), { status: res.status });
-            }
-            if (read === 'json') {
-                const json = await readCappedJson(res, API_BODY_BYTES);
-                // The search has a queue of its own and says so with a 200 when it is full.
-                if (json?.error?.code === 'maxlag' || json?.error?.code === SEARCH_FULL) return { busy: retryAfter, status: json.error.code };
-                if (json?.error) throw Object.assign(new Error(`the photo archive refused the search (${plainText(json.error.code, 40)})`), { refused: true });
-                return { json };
-            }
-            const len = Number(res.headers.get('content-length'));
-            if (len > maxBytes) {
-                await res.body?.cancel?.().catch(() => { });
-                throw new Error('the file is larger than the app keeps');
-            }
-            // Bounded while it streams: a body with no length is cut off at
-            // the cap instead of being read whole first.
-            const buf = Buffer.from(await boundedResponse(res, { bodyBytes: maxBytes }).arrayBuffer());
-            if (buf.length > maxBytes) throw new Error('the file is larger than the app keeps');
-            return { buf };
-        }));
-        if (!out.busy) return out;
-        stats.waited++;
-        const searchFull = out.status === SEARCH_FULL;
-        if (attempt === attempts - 1 || (searchFull && patient === 'archive')) throw new ArchiveBusy(`the photo archive asked to slow down (${out.status})`, searchFull);
-        await waitFor(out.busy * 1000, signal);
-    }
-    throw new ArchiveBusy('the photo archive asked to slow down');
-}
-
-/**
- * The archive's photos for one search, filtered; best search match first.
- * `results` are asked for and at most `shown` come back. `titles: true` finds
- * only files whose name starts with the words, through the lookup behind the
- * archive's search box: it still answers when the full search is too busy to.
- * `byText: true` ranks by the words alone. The archive's own ranking of files is
- * dear, and it lets few programs use that at once; this one is answered more often.
- */
-export async function searchCommons(search, { signal, stats, mayAsk, patient, titles = false, byText = false, results = SEARCH_RESULTS, shown = CANDIDATES_SHOWN }) {
-    const url = new URL(COMMONS_API);
-    const params = {
-        action: 'query', format: 'json', formatversion: '2', maxlag: '5',
-        ...(titles
-            ? { generator: 'prefixsearch', gpssearch: search, gpsnamespace: '6', gpslimit: String(results) }
-            : { generator: 'search', gsrsearch: `${search} filetype:bitmap|drawing`, gsrnamespace: '6', gsrlimit: String(results), ...(byText ? { gsrqiprofile: 'classic_noboostlinks' } : {}) }),
-        prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: String(PHOTO_WIDTH),
-        iiextmetadatafilter: 'LicenseShortName|License|LicenseUrl|Artist|Attribution|NonFree|Restrictions|ImageDescription|Categories',
-        iiextmetadatalanguage: 'en',
-    };
-    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-    const { json } = await archiveRequest(url.toString(), { signal, read: 'json', stats, mayAsk, patient });
-    const pages = Array.isArray(json?.query?.pages) ? json.query.pages : [];
-    return pages.map(candidateOf).filter(Boolean).sort((a, b) => a.order - b.order).slice(0, shown);
-}
-
-/**
- * A drawing's rendering laid on white, as a PNG. Its corners are see-through
- * (a round sign), and on a dark theme a black symbol on nothing would vanish.
- * The size is read off the header before anything is decoded.
- */
-async function onWhite(buf) {
-    const width = buf.readUInt32BE(16), height = buf.readUInt32BE(20);
-    if (!(width > 0 && height > 0 && width <= DRAWING_MAX_SIDE && height <= DRAWING_MAX_SIDE)) {
-        throw new Error('the drawing is larger than the app keeps');
-    }
-    const { createCanvas, loadImage } = await import('@napi-rs/canvas');
-    const img = await loadImage(buf);
-    const canvas = createCanvas(width, height);
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
-    return canvas.toBuffer('image/png');
-}
-
-export async function downloadPhoto(candidate, { signal, stats, mayAsk, onScreen = false }) {
-    let { buf } = await archiveRequest(candidate.thumb, { signal, read: 'bytes', stats, mayAsk, ...(onScreen ? { lane: shownLane } : {}) });
-    let type = sniffMediaType(buf);
-    if (!type || !PHOTO_MIMES.has(type.mime)) throw new Error('the archive sent something that is not a photo');
-    if (candidate.drawing) {
-        // The archive renders a drawing as PNG; anything else is not that.
-        if (type.mime !== 'image/png') throw new Error('the archive sent something that is not a drawing\'s rendering');
-        buf = await onWhite(buf);
-        type = sniffMediaType(buf);
-    }
-    return { buf, type };
-}
+/** What the full search refused is asked again in the same run, after each of these pauses. */
+const ROUND_PAUSES_MS = [10_000, 30_000, 60_000];
+/** No further search in a run past this many requests, nor in a round begun this long after the first. */
+const MAX_RUN_REQUESTS = 240;
+const MAX_ROUNDS_MS = 15 * 60_000;
+/** What is missing after that is looked for by itself this much later: as many tries as there are times. */
+const LATER_MS = [10 * 60_000, 60 * 60_000, 6 * 60 * 60_000];
 
 const cleanLine = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 /** A model's words about an example, without any address in them: a name is
@@ -613,6 +254,9 @@ function keepPhoto(projectId, row, candidate, buf, type, checkedBy) {
         candidate.licence.name, candidate.licence.url, candidate.source, checkedBy, row.id);
 }
 
+/** The examples still to be searched for, of a topic that was not deleted meanwhile. */
+const pendingOf = (nodeId) => stmt(`SELECT p.* FROM node_photos p JOIN live_nodes n ON n.id = p.node_id JOIN live_projects c ON c.id = n.project_id
+    WHERE p.node_id = ? AND p.status = 'pending' ORDER BY p.position, p.id`).all(nodeId);
 const rowsOf = (nodeId) => stmt('SELECT * FROM node_photos WHERE node_id = ? ORDER BY position, id').all(nodeId);
 
 /** Runs in progress, by project: `{ controller, nodes: Set<nodeId> }`. */
@@ -651,9 +295,93 @@ export const photosRunning = (projectId) => running.has(Number(projectId));
  * outcome, topics, found }`.
  */
 const lastRuns = new Map();
-export const lastPhotoRun = (projectId) => lastRuns.get(Number(projectId)) ?? null;
+export function lastPhotoRun(projectId) {
+    const run = lastRuns.get(Number(projectId)) ?? null;
+    // Its promise to look again ends with the last search the app makes by itself.
+    if (run?.refusal?.messageKey !== BUSY.messageKey || Object.keys(owedIn(Number(projectId))).length) return run;
+    const { refusal: _, ...rest } = run;
+    return rest;
+}
 /** Topics whose last search ended for want of room, since the server started: id -> what the learner reads. */
 const noRoomFor = new Map();
+
+/** What the learner reads where a busy archive left photos for later. */
+const BUSY = keyed("The photo archive was too busy to answer. Your course is fine, and the app will look for its photos again by itself.");
+
+/** Examples a busy archive gave no answer for: ONE settings row, `{ [example id]:
+ *  { p, tries, at, asked } }`: the course, the tries made by itself, when the next
+ *  is due, and whether the learner had asked for that search. */
+const OWED_KEY = 'photos_owed';
+function owedPhotos() {
+    try {
+        const all = JSON.parse(stmt('SELECT value FROM settings WHERE key = ?').get(OWED_KEY)?.value || '{}');
+        // An entry with no time or course could never come due, and would keep the timer going.
+        return Object.fromEntries(Object.entries(all).filter(([, o]) => [o?.p, o?.tries, o?.at].every(Number.isFinite)));
+    } catch { return {}; }
+}
+const owedIn = (projectId) => Object.fromEntries(Object.entries(owedPhotos()).filter(([, o]) => o?.p === projectId));
+/** Still without a photo, also while it is being searched for; found or deleted is not. */
+const isOwed = (projectId, id) => !!stmt(`SELECT 1 FROM node_photos p
+    JOIN live_nodes n ON n.id = p.node_id JOIN live_projects c ON c.id = n.project_id
+    WHERE p.id = ? AND n.project_id = ? AND p.status IN ('none', 'pending')`).get(Number(id), projectId);
+/** `mine`: all that is owed to this course from now on. */
+function keepOwed(projectId, mine) {
+    const all = Object.entries(owedPhotos());
+    const others = all.filter(([, o]) => o?.p !== projectId);
+    const kept = Object.entries(mine).filter(([id]) => isOwed(projectId, id));
+    if (!kept.length && others.length === all.length) return;
+    stmt('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        .run(OWED_KEY, JSON.stringify(Object.fromEntries([...others, ...kept])));
+}
+/** A run is over: what it leaves for later. What an earlier run left on topics
+ *  this one did not search stays as it was. A run the app made itself (`auto`, its
+ *  examples) has its try counted already; stopped by the learner, it was the last. */
+function settleOwed(projectId, { outcome, owed = [], searched = [] }, { auto, asked }) {
+    const mine = owedIn(projectId);
+    if (auto) { for (const id of auto) if (!owed.includes(id)) delete mine[id]; }
+    else if (outcome !== 'cancelled') {
+        const nodeOf = stmt('SELECT node_id FROM node_photos WHERE id = ?');
+        if (outcome !== 'failed') for (const id of Object.keys(mine)) if (searched.includes(nodeOf.get(Number(id))?.node_id)) delete mine[id];
+        for (const id of owed) mine[id] = { p: projectId, tries: 0, at: Date.now() + LATER_MS[0], asked };
+    }
+    keepOwed(projectId, mine);
+    resumeOwedPhotos();
+}
+let laterTimer = null;
+/** No search by itself in the server's first minute. Counted from the start, so
+ *  runs that end one after another never push back one that is due. */
+const FIRST_LATER = Date.now() + 60_000;
+/** Wait for the next search that is due; also as the server starts. */
+export function resumeOwedPhotos() {
+    clearTimeout(laterTimer);
+    const due = Object.values(owedPhotos()).map(o => Number(o?.at) || 0);
+    if (!due.length) return;
+    laterTimer = setTimeout(() => { try { lookForOwed(); } catch { /* looked for at the next start */ } }, Math.min(Math.max(Math.min(...due), FIRST_LATER, Date.now() + 1000) - Date.now(), 24 * 60 * 60_000));
+    laterTimer.unref();
+}
+/** Search again, in the background, for the photos that are due. */
+export function lookForOwed(now = Date.now()) {
+    const aiOff = !getAISettings().enabled || !aiMayWork();
+    const due = Object.entries(owedPhotos()).filter(([, o]) => o?.at <= now);
+    for (const projectId of new Set(due.map(([, o]) => o.p))) {
+        const mine = owedIn(projectId);
+        const rows = [];
+        // Not now, and no try spent on it.
+        const wait = aiOff || running.has(projectId);
+        for (const [id, o] of due.filter(([, o]) => o.p === projectId)) {
+            if (wait) { mine[id] = { ...o, at: now + LATER_MS[1] }; continue; }
+            // The setting turned off meanwhile ends what creation began, not what the learner asked for.
+            if ((o.asked || photosWanted()) && isOwed(projectId, id)) rows.push(Number(id));
+            // Counted before it starts, so one cut off with the app is not made without end.
+            const tries = o.tries + 1;
+            if (rows.includes(Number(id)) && tries < LATER_MS.length) mine[id] = { ...o, tries, at: now + LATER_MS[tries] };
+            else delete mine[id];
+        }
+        keepOwed(projectId, mine);
+        if (rows.length) startPhotos(projectId, { rows });
+    }
+    resumeOwedPhotos();
+}
 
 /** Courses a whole-course run went through to the end: ONE settings row
  *  holding their ids (as `placement_dismissed`). Their page stops offering
@@ -720,24 +448,34 @@ async function firstGoodPhoto({ about, candidates, picks }, run, used) {
     return null;
 }
 
+/** The words a file's name would start with: "The heart diagram" to "heart diagram". */
+export const titleWords = (words) => words.replace(/^(?:the|an?|de|het|een|der|die|das|le|la|les|el|los|las|il)\s+(?=\S)|^l['’]/iu, '') || words;
+
 /**
  * One search, asked another way each time the archive says its search is full:
- * by the words alone, then by the start of a file's name. `byTitle`: only that
- * last way answered, so nothing found is no proof that there is nothing.
+ * by the words alone, then by the start of a file's name, which the example's
+ * own name is likelier to be than the longer words of its search. `byTitle`:
+ * only that last way answered, so nothing found is no proof that there is nothing.
+ * `e.named`: this run looked the names up already, and a minute later they say
+ * the same; a later run starts afresh.
  */
-async function searchAnyWay(search, run) {
+async function searchAnyWay(e, run) {
     for (const how of [{}, { byText: true }]) {
-        try { return { candidates: await searchCommons(search, { ...run, ...how, patient: 'archive' }), byTitle: false }; }
+        try { return { candidates: await searchCommons(e.search, { ...run, ...how, patient: 'archive' }), byTitle: false }; }
         catch (err) { if (!(err instanceof ArchiveBusy && err.searchFull)) throw err; }
     }
-    const candidates = await searchCommons(search, { ...run, titles: true, patient: 'archive' });
-    if (!candidates.length) throw new ArchiveBusy(`the photo archive asked to slow down (${SEARCH_FULL})`, true);
-    return { candidates, byTitle: true };
+    const names = e.named ? [] : [...new Set([e.search, e.name ?? e.subject].map(titleWords))];
+    for (const name of names) {
+        const candidates = await searchCommons(name, { ...run, titles: true, patient: 'archive' });
+        if (candidates.length) return { candidates, byTitle: true, named: true };
+    }
+    e.named = true;
+    throw new ArchiveBusy(`the photo archive asked to slow down (${SEARCH_FULL})`, true);
 }
 
 /**
  * Search the archive for each example; `failed` counts searches with no answer.
- * `run.eachAlone`: a search the archive was too full for costs that example only.
+ * A search the archive was too full for costs that example only (`busy`).
  */
 async function searchEach(examples, run) {
     let failed = 0;
@@ -745,10 +483,12 @@ async function searchEach(examples, run) {
     for (const e of examples) {
         e.candidates = [];
         e.picks = [];
-        try { Object.assign(e, await searchAnyWay(e.search, run)); }
+        if (run.spent?.()) { e.failed = e.busy = true; failed++; continue; }
+        try { Object.assign(e, await searchAnyWay(e, run)); }
         catch (err) {
-            if ((err instanceof ArchiveBusy && !(run.eachAlone && err.searchFull)) || err?.name === 'AbortError') throw err;
+            if ((err instanceof ArchiveBusy && !err.searchFull) || err?.name === 'AbortError') throw err;
             e.failed = true;
+            e.busy = err instanceof ArchiveBusy;
             failed++;
             error = err;
         }
@@ -762,40 +502,42 @@ async function pickFor(title, examples, run) {
     if (!withCandidates.length) return;
     const chosen = await choosePhotos(title, withCandidates, { signal: run.signal });
     // An answer nobody can read picked nothing: a deck asks again, a course goes on without.
-    withCandidates.forEach((e, i) => { e.picks = chosen?.[i] ?? []; if (!chosen && run.eachAlone) e.failed = true; });
+    withCandidates.forEach((e, i) => { e.picks = chosen?.[i] ?? []; if (!chosen) e.failed = true; });
 }
 
-/** Search, pick, look and keep, for one topic's pending examples. */
+/** Search, pick, look and keep, for one topic's pending examples. One the archive was
+ *  too full for stays pending and goes on `run.owed`, to be asked for again. */
 async function findForTopic(projectId, node, run) {
-    const rows = rowsOf(node.id).filter(r => r.status === 'pending');
+    const rows = pendingOf(node.id);
     if (!rows.length) return;
-    const examples = rows.map(r => ({ row: r, about: r, subject: r.subject, shows: r.shows, search: r.search || r.subject }));
+    const examples = rows.map(r => ({ row: r, about: r, subject: r.subject, shows: r.shows, search: r.search || r.subject, named: run.named.has(r.id) }));
     const searched = await searchEach(examples, run);
+    const busy = examples.filter(e => e.busy);
+    for (const e of busy) run.owed.add(e.row.id);
+    for (const e of examples) if (e.named) run.named.add(e.row.id);
     // Not one search reached the archive (offline, the archive failing): the
     // topic failed, which the run counts, so a run where every topic did ends
     // failed instead of saying no photo fit.
-    if (searched.failed === rows.length) throw searched.error;
-    run.stats.failed += searched.failed;
+    if (searched.failed === rows.length && !busy.length) throw searched.error;
+    run.stats.failed += searched.failed - busy.length;
     await pickFor(node.title, examples, run);
     // One picture is kept once in a course: practice and cards ask it once,
     // so a second copy under another topic would only take an example's place.
     const inCourse = stmt(`SELECT p.hash, p.file_title FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
         WHERE n.project_id = ? AND p.hash IS NOT NULL`).all(projectId);
     const used = { hashes: new Set(inCourse.map(r => r.hash)), files: new Set(inCourse.map(r => r.file_title).filter(Boolean)) };
-    let unsure = false;
     for (const e of examples) {
         const photo = await firstGoodPhoto(e, run, used);
-        if (!photo && e.byTitle) { unsure = true; continue; }
+        // Looked up by file name alone: that nothing fits is not known.
+        if (!photo && e.byTitle) run.owed.add(e.row.id);
         if (photo) {
             keepPhoto(projectId, e.row, photo.candidate, photo.buf, photo.type, photo.checkedBy);
             run.stats.found++;
-        } else {
+        } else if (!run.owed.has(e.row.id) || !(e.failed || e.byTitle)) {
             stmt(`UPDATE node_photos SET status = 'none' WHERE id = ? AND status = 'pending'`).run(e.row.id);
             run.stats.none++;
         }
     }
-    // Looked up by file name alone: that nothing fits is not known, so the run ends as the archive being busy.
-    if (unsure) throw new ArchiveBusy(`the photo archive asked to slow down (${SEARCH_FULL})`, true);
 }
 
 const folded = (s) => String(s ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
@@ -827,11 +569,11 @@ export function archiveNames(candidate, names) {
  * @returns {Promise<{ out: { photo?: FoundPhoto, none?: boolean, failed?: boolean }[], down: boolean, error?: any, stats: object }>}
  */
 export async function photosForThings(title, things, used, { signal } = {}) {
-    const run = { signal, stats: { requests: 0, waited: 0, failed: 0, looked: 0, refusedByLook: 0 }, vision: await visionReady({ signal, listed: true }), listed: true, maxLooks: Infinity, eachAlone: true };
+    const run = { signal, stats: { requests: 0, waited: 0, failed: 0, looked: 0, refusedByLook: 0 }, vision: await visionReady({ signal, listed: true }), listed: true, maxLooks: Infinity };
     const out = things.map(() => ({ failed: true }));
     const examples = things.map(t => {
         const both = t.search && folded(t.search) !== folded(t.name) ? `${t.name} (${t.search})` : t.name;
-        return { names: [t.name, t.search].filter(Boolean), about: { subject: both }, subject: both, search: t.search || t.name };
+        return { name: t.name, names: [t.name, t.search].filter(Boolean), about: { subject: both }, subject: both, search: t.search || t.name };
     });
     try {
         const { failed, error } = await searchEach(examples, run);
@@ -864,16 +606,26 @@ export const creditOf = (candidate) => ({
  * run re-searches the examples it already has. Resolves with the run's
  * numbers; never throws (a failure is logged and leaves no row pending).
  * `searched` is called once the run needs the archive no more, so the next
- * course's search starts while this one's photos are marked.
+ * course's search starts while this one's photos are marked, or while it waits
+ * to ask again. `owed`: the examples a busy archive gave no answer for.
  */
-async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller, handle, searched } = {}) {
+async function runPhotos(projectId, { nodeIds = null, rows = null, markNodes = [], controller, handle, searched } = {}) {
     const started = performance.now();
     const project = stmt('SELECT id, name, description FROM live_projects projects WHERE id = ?').get(projectId);
     const run = {
         signal: controller.signal,
         stats: { requests: 0, waited: 0, failed: 0, found: 0, none: 0, looked: 0, refusedByLook: 0, marked: 0, marksKept: 0, marksRefused: 0, markFailed: 0 },
         vision: false,
+        // Examples the archive gave no answer for (all of them, in a run that looks for
+        // those again: no connection is no answer either), and those whose file names were looked up.
+        owed: new Set(rows),
+        named: new Set(),
+        until: Infinity,
+        spent: () => run.stats.requests >= MAX_RUN_REQUESTS || Date.now() > run.until,
     };
+    const waitsIn = (nodeId) => pendingOf(nodeId).filter(r => run.owed.has(r.id));
+    let owed = [];
+    let searchedIds = [];
     // Whether the photos kept are marked after the search (server/photoMarks.js):
     // the search then takes the first 80% of the task's bar.
     let marking = false;
@@ -882,6 +634,7 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
     let outcome = 'done';
     let reason = null;
     let facts = null;
+    let full = false;
     try {
         // A run stopped while it waited behind another says so, even when
         // its course went to Recently deleted meanwhile.
@@ -964,41 +717,64 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
             nodes = ordered.filter(n => again.has(n.id) || planned.has(n.id));
         }
         topics = nodes.length;
+        searchedIds = nodes.map(n => n.id);
         for (const n of nodes) { state?.nodes.add(n.id); noRoomFor.delete(n.id); }
-        let done = 0;
-        let topicsFailed = 0;
-        let lastFailure = null;
-        let full = false;
-        for (const n of nodes) {
-            if (run.signal.aborted) break;
-            try {
-                await findForTopic(projectId, n, run);
-            } catch (err) {
-                if (err instanceof ArchiveBusy) { outcome = 'busy'; reason = err.message; break; }
-                // The next photo would not fit either.
-                if (err instanceof NoRoomError) {
-                    outcome = 'failed'; reason = noRoomBody(err); facts = 'no room'; full = true;
-                    // Said now, not after the marks: these topics are searched no more.
-                    for (const left of nodes.slice(nodes.indexOf(n))) {
-                        state?.nodes.delete(left.id);
-                        // Asked for again meanwhile: the next run answers for it.
-                        if (state?.followUp?.ids.has(left.id)) continue;
-                        noRoomFor.set(left.id, reason);
-                        stmt(`UPDATE node_photos SET status = 'none' WHERE node_id = ? AND status = 'pending'`).run(left.id);
+        const done = new Set();
+        // Topics whose last try failed (the chooser threw, no connection), with why.
+        const broke = new Map();
+        let round = nodes;
+        const searchRound = async () => {
+            for (const n of round) {
+                if (run.signal.aborted) break;
+                try {
+                    await findForTopic(projectId, n, run);
+                    if (broke.delete(n.id)) run.stats.failed--;
+                } catch (err) {
+                    // The archive itself, not its search alone: everything still waiting is for later.
+                    if (err instanceof ArchiveBusy) {
+                        outcome = 'busy';
+                        for (const r of nodes.flatMap(left => pendingOf(left.id))) run.owed.add(r.id);
+                        break;
                     }
-                    break;
+                    // The next photo would not fit either.
+                    if (err instanceof NoRoomError) {
+                        outcome = 'failed'; reason = noRoomBody(err); facts = 'no room'; full = true;
+                        // Said now, not after the marks: these topics are searched no more.
+                        for (const left of round.slice(round.indexOf(n))) {
+                            state?.nodes.delete(left.id);
+                            // Asked for again meanwhile: the next run answers for it.
+                            if (state?.followUp?.ids.has(left.id)) continue;
+                            noRoomFor.set(left.id, reason);
+                            stmt(`UPDATE node_photos SET status = 'none' WHERE node_id = ? AND status = 'pending'`).run(left.id);
+                        }
+                        break;
+                    }
+                    if (err?.name === 'AbortError' || run.signal.aborted) break;
+                    if (!broke.has(n.id)) run.stats.failed++;
+                    broke.set(n.id, err);
+                } finally {
+                    state?.nodes.delete(n.id);
                 }
-                if (err?.name === 'AbortError' || run.signal.aborted) break;
-                run.stats.failed++;
-                topicsFailed++;
-                lastFailure = err;
-            } finally {
-                state?.nodes.delete(n.id);
+                if (!waitsIn(n.id).length) done.add(n.id);
+                const pct = Math.round((done.size / nodes.length) * (marking ? 80 : 100));
+                handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found`, messageKey: '{{count}} photos found', params: { count: run.stats.found } });
+                await new Promise(r => setImmediate(r));
             }
-            done++;
-            const pct = Math.round((done / nodes.length) * (marking ? 80 : 100));
-            handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found`, messageKey: '{{count}} photos found', params: { count: run.stats.found } });
-            await new Promise(r => setImmediate(r));
+        };
+        await searchRound();
+        run.until = Date.now() + MAX_ROUNDS_MS;
+        // The topics whose search was refused, once the others had their turn.
+        for (const pause of ROUND_PAUSES_MS) {
+            round = nodes.filter(n => !done.has(n.id));
+            // Look again was pressed on a topic: that search goes first, and these are for later.
+            if (!round.length || outcome !== 'done' || run.spent() || state?.followUp || run.signal.aborted) break;
+            // The next course's search need not wait for this one's pause.
+            searched?.();
+            // ...also when it is pressed during the pause, which it ends.
+            const asked = new AbortController();
+            if (state) state.onFollowUp = () => asked.abort();
+            try { await waitFor(pause, AbortSignal.any([run.signal, asked.signal])); } catch { break; }
+            await searchRound();
         }
         // The archive is free for the next course's search.
         searched?.();
@@ -1071,11 +847,12 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
         if (run.signal.aborted) outcome = 'cancelled';
         // Every topic failed (the chooser threw each time): the task says
         // failed, not finished. A search where nothing fit is not a failure.
-        else if (outcome === 'done' && nodes.length && topicsFailed === nodes.length) {
+        else if (outcome === 'done' && nodes.length && broke.size === nodes.length) {
             outcome = 'failed';
             reason = 'Finding photos failed';
-            facts = failureFacts(lastFailure);
-        }
+            facts = failureFacts([...broke.values()].at(-1));
+        } else if (outcome === 'done' && nodes.some(n => waitsIn(n.id).length)) outcome = 'busy';
+        if (outcome === 'busy') reason = BUSY;
     } catch (err) {
         outcome = err?.name === 'AbortError' || run.signal.aborted ? 'cancelled' : 'failed';
         if (outcome === 'failed') {
@@ -1088,6 +865,11 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
         // A topic asked for again while this run went on stays pending: the
         // run after this one searches it.
         const next = state?.followUp?.ids || new Set();
+        if (outcome === 'busy' || (outcome === 'failed' && !full)) {
+            owed = stmt(`SELECT p.id, p.node_id FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
+                WHERE n.project_id = ? AND p.status = 'pending' ORDER BY p.id`).all(projectId)
+                .filter(r => run.owed.has(r.id) && !next.has(r.node_id)).map(r => r.id);
+        }
         for (const { node_id: id } of stmt(`SELECT DISTINCT node_id FROM node_photos WHERE status = 'pending'
             AND node_id IN (SELECT id FROM nodes WHERE project_id = ? /* with deleted */)`).all(projectId)) {
             if (!next.has(id)) stmt(`UPDATE node_photos SET status = 'none' WHERE node_id = ? AND status = 'pending'`).run(id);
@@ -1099,10 +881,10 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
     const s = run.stats;
     logActivity({
         area: 'project', event: `photos.${outcome}`, level: outcome === 'done' || outcome === 'cancelled' ? 'info' : 'warn',
-        detail: `${topics} topics · ${s.found} found · ${s.none} none · ${s.requests} requests${s.failed ? ` · ${s.failed} topics failed` : ''}${s.waited ? ` · ${s.waited} waits` : ''}${s.looked ? ` · ${s.looked} looked at` : ''}${s.marked ? ` · ${s.marked} marked · ${s.marksKept} marks kept · ${s.marksRefused} marks refused` : ''}${s.markFailed ? ` · ${s.markFailed} not marked (a call failed)` : ''}${facts ? ` · ${facts}` : ''}`,
+        detail: `${topics} topics · ${s.found} found · ${s.none} none · ${s.requests} requests${owed.length ? ` · ${owed.length} left for later` : ''}${s.failed ? ` · ${s.failed} topics failed` : ''}${s.waited ? ` · ${s.waited} waits` : ''}${s.looked ? ` · ${s.looked} looked at` : ''}${s.marked ? ` · ${s.marked} marked · ${s.marksKept} marks kept · ${s.marksRefused} marks refused` : ''}${s.markFailed ? ` · ${s.markFailed} not marked (a call failed)` : ''}${facts ? ` · ${facts}` : ''}`,
         ms: performance.now() - started, projectId,
     });
-    return { outcome, reason, topics, ...s };
+    return { outcome, reason, topics, owed, searched: searchedIds, ...s };
 }
 
 /**
@@ -1110,10 +892,12 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
  * with a run already going gets `{ started: false }`. The run is a task the
  * learner sees and can stop; their searches queue behind each other, because
  * the archive asks for one request at a time from each user. A run marking its
- * photos holds up no search but its own course's.
+ * photos holds up no search but its own course's. `rows`: the examples the app
+ * looks for again by itself, and no others of their topics (`lookForOwed`).
  */
-export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin } = {}) {
+export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin, rows = null } = {}) {
     projectId = Number(projectId);
+    if (rows) nodeIds = [...new Set(rows.map(id => stmt('SELECT node_id FROM node_photos WHERE id = ?').get(id)?.node_id).filter(Boolean))];
     if (!getAISettings().enabled || !aiMayWork()) return { started: false, reason: 'ai_off' };
     // Asked again, so what the last search said is over, even if this one is stopped before it starts.
     for (const id of nodeIds ?? []) noRoomFor.delete(Number(id));
@@ -1126,6 +910,7 @@ export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin 
         const mark = stmt(`UPDATE node_photos SET status = 'pending' WHERE node_id = ? AND status = 'none'
             AND node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)`);
         for (const id of nodeIds) { current.followUp.ids.add(Number(id)); mark.run(id, projectId); }
+        current.onFollowUp?.();
         return { started: true, queued: true };
     }
     const controller = new AbortController();
@@ -1153,27 +938,31 @@ export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin 
     // Marked before the run starts, so the answer to "look again" already
     // says pending and the screen keeps checking until the run is over.
     if (nodeIds) {
-        const mark = stmt(`UPDATE node_photos SET status = 'pending' WHERE node_id = ? AND status = 'none'
+        const mark = stmt(`UPDATE node_photos SET status = 'pending' WHERE ${rows ? 'id' : 'node_id'} = ? AND status = 'none'
             AND node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)`);
-        for (const id of nodeIds) mark.run(id, projectId);
+        for (const id of rows ?? nodeIds) mark.run(id, projectId);
     }
     let searched;
     const searchOver = new Promise((r) => { searched = r; });
-    const p = chain.then(() => runPhotos(projectId, { nodeIds, markNodes, controller, handle, searched }))
+    const p = chain.then(() => runPhotos(projectId, { nodeIds, rows, markNodes, controller, handle, searched }))
         .then((result) => {
             if (!nodeIds && result) {
                 lastRuns.set(projectId, {
                     outcome: result.outcome, topics: result.topics, found: result.found,
                     // Kept for the button that asked: with no photo kept it can be pressed again,
                     // else each topic left out says so itself and has its own Look again.
-                    ...(result.reason?.reason === 'no_room' ? { refusal: result.reason } : {}),
+                    ...(result.reason?.messageKey ? { refusal: result.reason } : {}),
                 });
                 if (result.outcome === 'done') { try { markLookedFor(projectId); } catch { /* offered again: harmless */ } }
             }
-            // A run the archive stopped, or one that failed, says so in the
-            // task list instead of reading as finished.
+            if (result) { try { settleOwed(projectId, result, { auto: rows, asked: !!origin }); } catch { /* its topics offer Look again */ } }
+            // A run that failed, or got no photo from a busy archive, says so in
+            // the task list instead of reading as finished. One the app made by
+            // itself leaves the list: the topic says it, and there is nothing to press.
             if (result?.outcome === 'cancelled') { try { handle.cancelled?.(); } catch { } }
-            else if (result?.outcome === 'failed' || result?.outcome === 'busy') { try { handle.fail(result.reason); } catch { } }
+            else if (result?.outcome === 'failed' || (result?.outcome === 'busy' && !result.found)) {
+                try { if (rows) handle.withdraw(); else handle.fail(result.reason); } catch { }
+            }
             else try { handle.finish(); } catch { }
             return result;
         })
@@ -1251,12 +1040,14 @@ export function photoView(r) {
  *  by sight, so a topic with no examples may still get some. `marking`: the
  *  run may mark, will mark or is marking photos, and some of this topic's
  *  have no marks yet. Either way the screen checks back. `refusal`: none,
- *  because a photo found for it did not fit. */
+ *  because a photo found for it did not fit, or the archive was too busy and
+ *  the app will look again. */
 export function topicPhotos(nodeId) {
     const rows = rowsOf(nodeId);
     const state = photoState(nodeId, rows);
-    const refusal = state === 'none' ? noRoomFor.get(Number(nodeId)) : undefined;
     const row = stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    const owed = state === 'none' && rows.length ? owedPhotos() : null;
+    const refusal = state === 'none' ? noRoomFor.get(Number(nodeId)) ?? (owed && rows.some(r => owed[r.id]) ? BUSY : undefined) : undefined;
     const run = row ? running.get(row.project_id) : null;
     const shown = rows.filter(r => r.status === 'found' && r.hash);
     return {
