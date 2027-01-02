@@ -27,6 +27,9 @@
 //  10. the same upgrade again                              -> a fresh copy after
 //      it finished, the first copy kept after it failed
 //  11. a column whose ledger row cannot be written         -> not added either
+//  12. a library whose schema a newer version made         -> not opened, not one
+//      byte changed, unless that version's update went back to this one
+//  13. a reader, a scanner or a disk error in the way       -> the copy is whole
 // plus the pure parts (which copy a start takes, the refusal's words, the
 // fingerprint, the room check).
 import { mkdtempSync, mkdirSync, rmSync, existsSync, readdirSync, writeFileSync, readFileSync, utimesSync } from 'node:fs';
@@ -63,6 +66,14 @@ function library() {
         `process.env.VAULT_ROOT = ${JSON.stringify(join(dir, 'vault'))};`,
         'if (process.argv[2] === "override") process.env.MIGRATE_WITHOUT_BACKUP = "1";',
         'else delete process.env.MIGRATE_WITHOUT_BACKUP;',
+        'if (process.argv[2].startsWith("back:")) process.env.TERRAMENTOR_WENT_BACK_FROM = process.argv[2].slice(5);',
+        // A scanner holds the new file, or the disk fails the checkpoint: patched before the module binds its imports.
+        "const { createRequire, syncBuiltinESMExports } = await import('node:module');",
+        `const need = createRequire(${JSON.stringify(join(root, 'server', 'database.js'))}), fs = need('node:fs'), { copyFileSync } = fs;`,
+        'if (process.argv[2] === "copy fails") fs.copyFileSync = (from, to, ...rest) => { if (String(to).endsWith(".partial")) throw Object.assign(new Error("held by another program"), { code: "EBUSY" }); return copyFileSync(from, to, ...rest); };',
+        'syncBuiltinESMExports();',
+        'const proto = need("better-sqlite3").prototype, { pragma } = proto;',
+        'if (process.argv[2] === "checkpoint fails") proto.pragma = function (source, ...rest) { if (/wal_checkpoint/i.test(source)) throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" }); return pragma.call(this, source, ...rest); };',
         // GATE_DB_MODULE names another copy of the module (the pre-fix one, for the control run).
         // The error a failed start throws is printed as its own line, read below:
         // the words the launcher shows are that error's, not the crash dump's.
@@ -433,6 +444,60 @@ console.log('\n--- 11. a column whose ledger row cannot be written ---');
     try {
         check('and records it in the ledger', !!db.prepare('SELECT 1 FROM schema_ledger WHERE name = ?').get(step));
     } finally { db.close(); }
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 12. a library a newer version made ---');
+{
+    const NEWER = '99.1.0';
+    const lib = currentLibrary();
+    check('a library says which version last changed its schema', lib.setting('schema_version') === VERSION, String(lib.setting('schema_version')));
+    // A newer version that changed nothing in the schema opened it: nothing this one cannot read.
+    lib.edit((db) => db.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(NEWER));
+    check('one a newer version only opened still opens here', lib.boot().status === 0 && lib.setting('schema_version') === VERSION);
+    // What a newer version leaves: its column, its stamps, and a key an older library still holds.
+    lib.edit((db) => {
+        db.exec('ALTER TABLE projects ADD COLUMN from_the_future TEXT');
+        const put = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+        for (const [key, value] of Object.entries({ app_version: NEWER, schema_version: NEWER, ui_language: 'en', ai_openai_api_key: 'gate-key' })) put.run(key, value);
+    });
+    const before = sha(lib.dbPath), files = readdirSync(lib.dir).filter(f => !/-(wal|shm)$/.test(f)).sort().join();
+    const r = lib.boot();
+    const msg = r.error?.message || '';
+    check('the start is refused', r.status !== 0 && r.error?.code === 'LIBRARY_TOO_NEW' && !!r.error.messageKey, JSON.stringify(r.error) || tail(r.out));
+    check('the message names both versions, what to install and where the library is',
+        [`updated by Terramentor ${NEWER}`, `This is Terramentor ${VERSION}`, `install Terramentor ${NEWER}`, lib.dir].every(s => msg.includes(s)), msg);
+    check('not a byte of the library changed, and no copy or other file was made',
+        sha(lib.dbPath) === before && readdirSync(lib.dir).filter(f => !/-(wal|shm)$/.test(f)).sort().join() === files);
+    check('an update that went back from another version does not open it', lib.boot('back:99.0.0').status !== 0);
+    // The update to that version did not start, and this one was put back: the learner keeps an app.
+    check('an update that went back from that version does', lib.boot(`back:${NEWER}`).status === 0);
+    check('...and from then on every start does', lib.boot().status === 0 && lib.setting('schema_version') === VERSION, String(lib.setting('schema_version')));
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 13. how the copy is made ---');
+for (const [how, mode, by] of [['the checkpoint finishes', '', 'copy'], ['a reader holds the log open', 'reader', 'vacuum'],
+    ['the file copy fails', 'copy fails', 'vacuum'], ['the checkpoint fails', 'checkpoint fails', 'vacuum']]) {
+    const lib = currentLibrary();
+    const snap = `${lib.dbPath}.pre-${OLD}.bak`;
+    // The last write is still in the log when the start comes.
+    const keep = lib.open();
+    keep.pragma('wal_autocheckpoint = 0');
+    keep.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(OLD);
+    keep.prepare("INSERT INTO projects (name) VALUES ('Still in the log')").run();
+    if (mode === 'reader') { keep.exec('BEGIN'); keep.prepare('SELECT count(*) FROM projects').get(); }
+    // What a start that crashed mid-copy leaves, which a fresh copy must not be read together with.
+    for (const side of ['-wal', '-shm', '-journal']) writeFileSync(`${snap}.partial${side}`, 'stale');
+    const r = lib.boot(mode);
+    if (mode === 'reader') keep.exec('COMMIT');
+    keep.close();
+    check(`${how}: the start succeeds, the copy made by ${by}`, r.status === 0 && r.out.includes(`(${by})`), tail(r.out));
+    // A copied file carries the library's WAL mark (header bytes 18-19 = 2) until it is set back.
+    const mark = existsSync(snap) && [...readFileSync(snap).subarray(18, 20)].join();
+    const beside = readdirSync(lib.dir).filter(f => f.includes('.partial') || /\.bak-/.test(f));
+    check(`${how}: the copy holds what was still in the log, a plain file with nothing half-made beside it`,
+        mark === '1,1' && beside.length === 0 && courseNames(snap).includes('Still in the log'), `${mark} ${beside}`);
 }
 
 // ---------------------------------------------------------------------------

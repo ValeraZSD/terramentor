@@ -22,7 +22,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { NEW_LINE } from './syncTables.js';
 import { settingTravels } from './extension.js';
-import { quietly, syncIsOn } from './syncChanges.js';
+import { clearMarks, quietly, syncIsOn } from './syncChanges.js';
 import { forgetFileMarks } from './syncFiles.js';
 import { FILE_ROWS, keyOf, namedFiles } from './storedFiles.js';
 import { WIRE_TABLES } from './syncWire.js';
@@ -223,7 +223,8 @@ export function emptyLibrary(db) {
 /**
  * Forget everything this desktop knew about a master: the numbers rows had
  * there, the rows waiting to be written, the change list of travelling
- * tables, the counts and file marks. The versions kept on this computer stay.
+ * tables and its marks for a compare (there is nothing left to compare with),
+ * the counts and file marks. The versions kept on this computer stay.
  * The next round starts from nothing: it pulls the whole master, and sends
  * only what is then queued.
  */
@@ -237,6 +238,7 @@ export function forgetMaster(db) {
         if (hasTable.get('sync_inbox')) db.prepare('DELETE FROM sync_inbox').run();
         if (hasTable.get('sync_counts')) db.prepare('DELETE FROM sync_counts').run();
         db.prepare("DELETE FROM sync_meta WHERE name IN ('known', 'master', 'pulled', 'last_round_at', 'first_copy', 'first_total')").run();
+        clearMarks(db, WIRE_TABLES);
         forgetFileMarks(db);
     })();
 }

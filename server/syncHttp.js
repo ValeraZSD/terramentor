@@ -23,7 +23,7 @@
 // (507) holds every line, as `over_plan` does: nothing is lost, they go later.
 
 import { randomUUID } from 'node:crypto';
-import { MAX_PUSH_BYTES } from './syncProtocol.js';
+import { FILE_PART_BYTES, MAX_PUSH_BYTES } from './syncProtocol.js';
 import { DECLARATION_DIGESTS, WIRE_PROTOCOL } from './syncWire.js';
 
 export class SyncHttpError extends Error {
@@ -38,6 +38,14 @@ export class SyncHttpError extends Error {
 
 const LATER = new Set([408, 429, 502, 503, 504]);
 const TIMEOUT_MS = 60_000;
+/**
+ * The most bytes an answer may have, unpacked: a server gone wrong must not
+ * fill this computer's memory. Rows (a push's or a pull's) come 2 MB a page,
+ * but one row may be larger, up to a document's 50 million characters
+ * (syncWire.js); everything else is a few numbers or names.
+ */
+const MAX_ROWS_ANSWER = 256 * 1_048_576;
+const MAX_ANSWER = 4 * 1_048_576;
 
 /** The master's address as the app keeps it: an origin, https unless it is this computer. */
 export function masterOrigin(input) {
@@ -71,7 +79,7 @@ export function httpMaster({ url, key = null, fetch: fetchImpl = globalThis.fetc
     const origin = masterOrigin(url);
     if (!origin) throw new SyncHttpError('failed', 'not a master address');
 
-    async function call(method, path, { json = undefined, bytes = undefined, query = null, auth = true, raw = false } = {}) {
+    async function call(method, path, { json = undefined, bytes = undefined, query = null, auth = true, raw = false, most = MAX_ANSWER } = {}) {
         const stopped = () => stop() || !!signal?.aborted;
         if (stopped()) throw new SyncHttpError('stopped', 'sync was stopped');
         const u = new URL(path, origin);
@@ -102,12 +110,26 @@ export function httpMaster({ url, key = null, fetch: fetchImpl = globalThis.fetc
                 throw new SyncHttpError('offline', `the answer from ${origin} broke off: ${err?.cause?.code || err?.name || err?.message || 'unknown'}`);
             }
         };
-        const readJson = async () => {
-            const text = await finish(() => res.text());
-            try { return JSON.parse(text); } catch { return null; }
+        const readBody = async (max) => {
+            const parts = [];
+            let size = 0;
+            // Leaving the loop ends the answer on the way too.
+            for await (const part of res.body ?? []) {
+                size += part.byteLength;
+                if (size > max) return null;
+                parts.push(part);
+            }
+            return Buffer.concat(parts, size);
         };
+        const whole = async (max) => {
+            const body = await finish(() => readBody(max));
+            if (!body) throw new SyncHttpError('failed', `an answer larger than ${max} bytes`, { status: res.status });
+            return body;
+        };
+        // As `res.text()` reads it: UTF-8, without the mark a file may begin with.
+        const parsed = (bytes) => { try { return JSON.parse(new TextDecoder().decode(bytes)); } catch { return null; } };
         // A refusal's body only names it; one that broke off still is that refusal.
-        const refusalBody = async () => { try { return await res.json(); } catch { return null; } };
+        const refusalBody = async () => { try { return parsed(await readBody(MAX_ANSWER)); } catch { return null; } };
         if (res.status === 401) throw new SyncHttpError('not_connected', 'this computer is no longer connected', { status: 401 });
         if (LATER.has(res.status)) throw new SyncHttpError('later', `the master asked to come back later (${res.status})`, { status: res.status, retryAfterMs: retryAfterOf(res) });
         if (res.status === 413) {
@@ -120,9 +142,9 @@ export function httpMaster({ url, key = null, fetch: fetchImpl = globalThis.fetc
         }
         if (raw && res.ok && !type.includes('application/json')) {
             const size = Number(res.headers.get('x-sync-size'));
-            return { size: Number.isSafeInteger(size) ? size : null, data: Buffer.from(await finish(() => res.arrayBuffer())) };
+            return { size: Number.isSafeInteger(size) ? size : null, data: await whole(FILE_PART_BYTES) };
         }
-        const b = await readJson();
+        const b = parsed(await whole(most));
         if (res.status === 204) return {};
         if (!res.ok) {
             throw new SyncHttpError('failed', b?.error || b?.detail || `the master answered ${res.status}`, { status: res.status, refused: b?.refused ?? null });
@@ -138,7 +160,7 @@ export function httpMaster({ url, key = null, fetch: fetchImpl = globalThis.fetc
         const alone = Array.isArray(req.lines) && req.lines.length === 1 && Buffer.byteLength(JSON.stringify(req.lines[0]), 'utf8') > MAX_PUSH_BYTES;
         for (let tries = 1; ; tries++) {
             try {
-                return await call('POST', '/api/sync/push', { json: body, query: alone ? { alone: 1 } : null });
+                return await call('POST', '/api/sync/push', { json: body, query: alone ? { alone: 1 } : null, most: MAX_ROWS_ANSWER });
             } catch (err) {
                 if (err.kind === 'too_large' && req.lines.length === 1) {
                     return { answers: [{ s: 'refused', reason: 'too_large', seq: null, row: null, detail: 'larger than the master takes' }] };
@@ -157,7 +179,7 @@ export function httpMaster({ url, key = null, fetch: fetchImpl = globalThis.fetc
         origin,
         hello: (req) => call('POST', '/api/sync/hello', { json: req }),
         push,
-        pull: (req) => call('POST', '/api/sync/pull', { json: req }),
+        pull: (req) => call('POST', '/api/sync/pull', { json: req, most: MAX_ROWS_ANSWER }),
         files: (req) => call('POST', '/api/sync/files', { json: req }),
         async put(req, data) {
             try {

@@ -154,12 +154,15 @@ export class LocalDiskDriver {
         return readAt(this._partFor(hash), offset, length);
     }
 
-    /** Move a whole, checked part under its name. */
+    /** Move a whole, checked part under its name. False: the part is gone (another program took it), nothing was stored. */
     adoptPart(hash) {
+        const size = sizeOf(this._partFor(hash));
+        if (size === null) return false;
         const dest = this._pathFor(hash);
         makePrivateDir(path.dirname(dest));
-        if (sizeOf(dest) === sizeOf(this._partFor(hash))) this.dropPart(hash);
+        if (sizeOf(dest) === size) this.dropPart(hash);
         else fs.renameSync(this._partFor(hash), dest);
+        return true;
     }
 
     dropPart(hash) {

@@ -190,6 +190,11 @@ NewerInstalled=Terramentor %1 is already installed, and this setup holds an olde
 #emit Msg("zhhant", "ChineseTraditional", "FileTypeName", "Terramentor 課程")
 #emit Msg("zhhant", "ChineseTraditional", "NewerInstalled", "已安裝 Terramentor %1，而此安裝程式包含較舊的版本 (%2)。較舊的版本可能無法開啟新版本已更新的課程庫，因此未做任何變更。")
 
+; An update that was cut short is over once every file is this version's: the
+; app must not undo it at its next start.
+[InstallDelete]
+Type: files; Name: "{app}\.update\swap.json"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

@@ -217,10 +217,10 @@ app.post('/api/sync/pull', syncAccess, json, (req, res) => {
     answer(res, masterPull(db, req.body));
 });
 
-app.post('/api/sync/files', syncAccess, json, (req, res) => {
+app.post('/api/sync/files', syncAccess, json, wrap(async (req, res) => {
     if (!sameDevice(req, res, req.body?.device) || !asMaster(res)) return;
-    answer(res, masterFiles(db, stores, req.body, { allow: roomFor(req) }));
-});
+    answer(res, await masterFiles(db, stores, req.body, { allow: roomFor(req) }));
+}));
 
 const num = (v) => (v === undefined || v === '' ? undefined : Number(v));
 const fileAsk = (q) => ({

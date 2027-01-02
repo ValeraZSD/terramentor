@@ -26,18 +26,13 @@ process.env.SECRETS_PATH = join(scratch, 'secrets.json');
 
 const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
 const { createSyncDriver, CONNECTION_SECRET } = await import(B + 'syncDriver.js');
-const { deviceId, enableSync, syncIsOn } = await import(B + 'syncChanges.js');
+const { deviceId, enableSync, liftChangeTriggers, restoreChangeTriggers, syncIsOn } = await import(B + 'syncChanges.js');
 const { enableMaster, isMaster, masterHello, masterPull, masterPush, restartMaster } = await import(B + 'syncMaster.js');
 const { lsofAnswer, lsofArgs, sameAccount } = await import(B + 'callerAccount.js');
 const { masterFiles } = await import(B + 'syncFiles.js');
 const { backupName, emptyLibrary, libraryBytes, librarySummary, takeBackup } = await import(B + 'syncLibrary.js');
 
-let pass = 0, fail = 0;
-const check = (name, got, want) => {
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (ok) pass++; else fail++;
-    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
-};
+const { check, leave, summary } = await import('./lib/syncGate.mjs');
 
 const DAY = 86_400_000;
 const template = S.bootTemplate();
@@ -63,7 +58,7 @@ function master() {
         if (path === '/api/sync/hello') return json(masterHello(db, body, { now: m.now() }));
         if (path === '/api/sync/push') return json(masterPush(db, body, { now: m.now() }));
         if (path === '/api/sync/pull') return json(masterPull(db, body, { now: m.now() }));
-        if (path === '/api/sync/files') return json(masterFiles(db, stores, body, { allow: () => null }));
+        if (path === '/api/sync/files') return json(await masterFiles(db, stores, body, { allow: () => null }));
         if (path === '/api/sync/summary') return json({ ...librarySummary(db), master: deviceId(db) });
         if (path === '/api/sync/replace') {
             db.transaction(() => { emptyLibrary(db); restartMaster(db); })();
@@ -616,17 +611,22 @@ console.log('--- a server put back from an older copy during a first copy down -
     course(m.db, 'Account course');
     m.db.prepare("INSERT INTO settings (key, value) VALUES ('mastery_threshold', '0.7') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
     c.db.prepare("INSERT INTO settings (key, value) VALUES ('mastery_threshold', '0.85') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    c.db.prepare("INSERT INTO settings (key, value) VALUES ('feed_practice', 'false')").run();
     // The first round stops at the rows; by the next the server's log is another one.
     m.hook = (path) => (path === '/api/sync/pull' ? lost() : null);
     await c.sync();
     check('(the first copy down was cut short)', c.status().firstCopy?.way, 'down');
     c.db.prepare("INSERT INTO sync_meta (name, value) VALUES ('known', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value")
         .run(JSON.stringify({ seq: 9_999, change: '00000000-0000-4000-8000-000000000009' }));
+    // A start of the app that broke off meanwhile.
+    liftChangeTriggers(c.db); liftChangeTriggers(c.db); restoreChangeTriggers(c.db);
     m.hook = null;
     clock += 60_000;
     await c.sync();
     const threshold = (db) => db.prepare("SELECT value FROM settings WHERE key = 'mastery_threshold'").pluck().get();
     check('the account\'s settings are taken, not written over by this computer\'s', [threshold(m.db), threshold(c.db), names(c.db)], ['0.7', '0.7', ['Account course']]);
+    clock += 60_000; await c.sync(); clock += 60_000; await c.sync();
+    check('…nor given one only this computer had, in the rounds after', [c.status().firstCopy, m.db.prepare("SELECT value FROM settings WHERE key = 'feed_practice'").get()], [null, undefined]);
 }
 
 // ============================================================================
@@ -663,6 +663,6 @@ console.log('--- whose program came back from the browser ---');
 }
 
 check('no master here was a computer', isMaster(open()), false);
-console.log(`\n${pass} passed, ${fail} failed`);
+summary();
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows holds a database open */ }
-process.exit(fail ? 1 : 0);
+leave();

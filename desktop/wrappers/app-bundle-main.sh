@@ -7,6 +7,13 @@
 # never this file, so it stays this small.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$(cd "$HERE/../Resources/app" 2>/dev/null && pwd)"
+# An update that was cut short is undone first: the app may be without its
+# runtime. 3: an update is at work, and it opens the window.
+RUNNER="$APP/.update/runner"
+if [ -n "$APP" ] && [ -f "$APP/.update/swap.json" ] && [ -x "$RUNNER/runtime/node" ] && [ -f "$RUNNER/desktop/recover.js" ]; then
+    "$RUNNER/runtime/node" "$RUNNER/desktop/recover.js"
+    if [ $? -eq 3 ]; then exit 0; fi
+fi
 # Said on stderr, which a Terminal shows; opened from Finder it reaches no one.
 if [ -z "$APP" ]; then why="there is no app folder at $HERE/../Resources/app"
 elif [ ! -x "$APP/runtime/node" ]; then why="$APP/runtime/node is missing or cannot be run"

@@ -5224,6 +5224,7 @@
   "This launch did not record a library to restore": "This launch did not record a library to restore",
   "This library is empty, and the note that named your library's location is gone. Terramentor last used a library at:": "This library is empty, and the note that named your library's location is gone. Terramentor last used a library at:",
   "This library is itself synced with another Terramentor server, so computers cannot connect to it. Connect your computer to that server instead.": "This library is itself synced with another Terramentor server, so computers cannot connect to it. Connect your computer to that server instead.",
+  "This library was last updated by Terramentor {{newer}}. This is Terramentor {{version}}, an older version that could damage it, so the library was not opened and nothing in it was changed. To open it, install Terramentor {{newer}} or a later version. The library is in {{folder}}.": "This library was last updated by Terramentor {{newer}}. This is Terramentor {{version}}, an older version that could damage it, so the library was not opened and nothing in it was changed. To open it, install Terramentor {{newer}} or a later version. The library is in {{folder}}.",
   "This link holds a newer edition of a course you have.": "This link holds a newer edition of a course you have.",
   "This link holds no course.": "This link holds no course.",
   "This link is incomplete. Open it again from the message it came in, or copy all of it.": "This link is incomplete. Open it again from the message it came in, or copy all of it.",

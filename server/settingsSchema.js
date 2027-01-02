@@ -426,6 +426,8 @@ export const SETTINGS = {
     // The migration code and the schema the last finished start left (database.js).
     schema_code: server('internal'),
     schema_fingerprint: server('internal'),
+    // The version whose start last changed the schema: an older one does not open it.
+    schema_version: server('internal'),
     // The snapshot a start that has not finished migrating belongs to (database.js).
     migration_attempt: server('internal'),
     openai_address_migration_done: server('internal'),
@@ -494,7 +496,7 @@ export const SETTING_SCOPES = Object.freeze({
         'update_latest', 'update_last_check', 'update_last_error', 'update_answer_channel', 'update_channel',
         'update_check', 'update_check_asked',
         'inbox_project_id', 'node_roles_backfilled', 'time_zone', 'today_briefing', 'app_version',
-        'schema_code', 'schema_fingerprint', 'migration_attempt',
+        'schema_code', 'schema_fingerprint', 'schema_version', 'migration_attempt',
         // Lists of integer project ids, which name other projects in another
         // copy: device until they hold uuids.
         'placement_dismissed', 'celebrated_projects', 'reopened_projects', 'photos_looked_for',

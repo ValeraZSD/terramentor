@@ -4884,6 +4884,7 @@
   "This launch did not record a library to restore": "この起動では、復元するライブラリが記録されませんでした",
   "This library is empty, and the note that named your library's location is gone. Terramentor last used a library at:": "このライブラリは空で、ライブラリの場所を示していた記録が見つかりません。前に使っていたライブラリの場所:",
   "This library is itself synced with another Terramentor server, so computers cannot connect to it. Connect your computer to that server instead.": "このライブラリ自体が別の Terramentor サーバーと同期しているため、コンピューターを接続できません。代わりにそのサーバーにコンピューターを接続してください。",
+  "This library was last updated by Terramentor {{newer}}. This is Terramentor {{version}}, an older version that could damage it, so the library was not opened and nothing in it was changed. To open it, install Terramentor {{newer}} or a later version. The library is in {{folder}}.": "このライブラリを最後に更新したのは Terramentor {{newer}} です。これは Terramentor {{version}} で、ライブラリを壊すおそれのある古いバージョンです。そのためライブラリは開かれず、中身は何も変更されていません。開くには、Terramentor {{newer}} 以降をインストールしてください。ライブラリの場所は {{folder}} です。",
   "This link holds a newer edition of a course you have.": "このリンクには、お持ちのコースの新しい版が入っています。",
   "This link holds no course.": "このリンクにはコースが入っていません。",
   "This link is incomplete. Open it again from the message it came in, or copy all of it.": "このリンクは不完全です。届いたメッセージからもう一度開くか、リンク全体をコピーしてください。",

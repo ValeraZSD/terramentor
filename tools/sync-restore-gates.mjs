@@ -41,12 +41,7 @@ const { masterFiles } = await import(B + 'syncFiles.js');
 const { librarySummary } = await import(B + 'syncLibrary.js');
 const { keepVersion, ensureKept } = await import(B + 'syncProtocol.js');
 
-let pass = 0, fail = 0;
-const check = (name, got, want) => {
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (ok) pass++; else fail++;
-    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
-};
+const { check, finish } = await import('./lib/syncGate.mjs');
 
 const DAY = 86_400_000;
 const template = S.bootTemplate();
@@ -72,7 +67,7 @@ function master() {
         const hooked = await m.hook?.(url.pathname, o, url);
         if (hooked) return hooked;
         const answer = routes[url.pathname];
-        return answer ? json(answer(o.body ? JSON.parse(o.body) : null)) : json({ error: 'no such route here' }, 404);
+        return answer ? json(await answer(o.body ? JSON.parse(o.body) : null)) : json({ error: 'no such route here' }, 404);
     };
     m.json = json;
     return m;
@@ -602,5 +597,4 @@ console.log('--- a setting ---');
 } finally {
     try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a temp dir */ }
 }
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+finish();

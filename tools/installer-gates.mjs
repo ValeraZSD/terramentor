@@ -104,6 +104,7 @@ check('the Start menu entry is the user\'s', entries('Icons').map((e) => e.Name.
 check('…and starts the program the zip starts', entries('Icons').map((e) => e.Filename), [`{app}\\${APP_NAME}.exe`]);
 check('the files are the packaged app folder, whole', entries('Files').map((e) => [e.Source, e.DestDir, e.Flags?.split(/\s+/).sort()]),
     [['{#SourceDir}\\*', '{app}', ['createallsubdirs', 'ignoreversion', 'recursesubdirs']]]);
+check('an update cut short before is not undone over them', entries('InstallDelete'), [{ Type: 'files', Name: '{app}\\.update\\swap.json' }]);
 
 // ---------------------------------------------------------------------------
 console.log('\n--- the registry: the user\'s own file types, removed on uninstall ---');

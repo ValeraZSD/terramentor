@@ -802,7 +802,7 @@ ok('a tag that is already published is refused, and nothing is deleted',
 // desktop/updateCore.js is on the list for a second reason: the desktop
 // updater runs it from a bare copy with nothing else beside it.
 // server/appPlacement.js names where a macOS package keeps its app.
-const NO_INSTALL = ['tools/release.mjs', 'tools/lib/releaseChannel.mjs', 'tools/lib/releaseReview.mjs', 'server/version.js', 'desktop/updateCore.js', 'server/appPlacement.js'];
+const NO_INSTALL = ['tools/release.mjs', 'tools/lib/releaseChannel.mjs', 'tools/lib/releaseReview.mjs', 'server/version.js', 'server/versionOrder.js', 'desktop/updateCore.js', 'server/appPlacement.js'];
 const importsOf = (file) => [...readFileSync(join(repoRoot, file), 'utf8').matchAll(/^\s*import\s[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1]);
 const foreign = NO_INSTALL.flatMap((file) => importsOf(file)
     .filter((spec) => !spec.startsWith('node:'))
