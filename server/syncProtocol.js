@@ -29,6 +29,8 @@ import { WIRE, cached } from './syncWire.js';
 export const MAX_PUSH_LINES = 500;
 /** Bytes of lines in one push; a single larger row goes alone (a document's text). */
 export const MAX_PUSH_BYTES = 2 * 1_048_576;
+/** Bytes of one part of a stored file (syncFiles.js): a request stays inside the sync path's 2 MB. */
+export const FILE_PART_BYTES = 2 * 1_048_576;
 /** Rows and bytes in one page of a pull. */
 export const MAX_PULL_ROWS = 500;
 export const MAX_PULL_BYTES = 2 * 1_048_576;

@@ -36,14 +36,13 @@ import { createHash } from 'node:crypto';
 import { deviceId, syncIsOn } from './syncChanges.js';
 import { checkRequest } from './syncMaster.js';
 import { SyncHttpError } from './syncHttp.js';
+import { FILE_PART_BYTES } from './syncProtocol.js';
 import { WIRE_PROTOCOL, cached } from './syncWire.js';
 import { originalKind, sniffMediaType } from './fileKinds.js';
 import { FILE_HOLDERS, HASH, keyOf, namedFiles } from './storedFiles.js';
 
-export { FILE_HOLDERS, namedFiles };
+export { FILE_HOLDERS, FILE_PART_BYTES, namedFiles };
 
-/** Bytes of one part: a request stays inside the sync path's 2 MB. */
-export const FILE_PART_BYTES = 2 * 1_048_576;
 /** Files named in one "which do you lack?". */
 export const MAX_FILE_ASK = 500;
 /**
@@ -102,16 +101,22 @@ function turnsFor(stopped) {
     };
 }
 
-/** SHA-256 of `size` bytes read through `read(offset, length)`, a part at a time. */
-function digestOf(read, size) {
+/** SHA-256 of `size` bytes read through `read(offset, length)`, a part at a time; each step of it is one part. */
+function* digestSteps(read, size) {
     const h = createHash('sha256');
     for (let at = 0; at < size;) {
         const buf = read(at, Math.min(FILE_PART_BYTES, size - at));
         if (!buf.length) break;
         h.update(buf);
         at += buf.length;
+        yield;
     }
     return h.digest('hex');
+}
+/** The same in one go. */
+function digestOf(read, size) {
+    const steps = digestSteps(read, size);
+    for (;;) { const s = steps.next(); if (s.done) return s.value; }
 }
 
 /**
@@ -149,6 +154,22 @@ function wholeHere(store, hash, size) {
     return here === size || (!!here && digestOf((at, n) => store.readRange(hash, at, n), here) === hash);
 }
 
+/**
+ * The same with turns for other work between two parts: one ask can name 500
+ * files at other lengths, and read in one go the app answered nobody meanwhile.
+ */
+async function wholeHereInTurns(store, hash, size, turns) {
+    const here = store.size(hash);
+    if (here === size || !here) return here === size;
+    const steps = digestSteps((at, n) => store.readRange(hash, at, n), here);
+    for (;;) {
+        const s = steps.next();
+        // Removed during a turn, it is not here after all.
+        if (s.done) return s.value === hash && store.size(hash) === here;
+        if (turns.due()) await turns.give();
+    }
+}
+
 const sizeOk = (n) => Number.isSafeInteger(n) && n > 0;
 
 /**
@@ -158,14 +179,15 @@ const sizeOk = (n) => Number.isSafeInteger(n) && n > 0;
  * or was refused), or what `allow` answers (the site's plan, `over_plan`).
  * @param {{ allow?: (file: { store: string, hash: string, size: number, device: string }) => string | null }} opts
  */
-export function masterFiles(db, stores, req, { allow = null, now = Date.now() } = {}) {
+export async function masterFiles(db, stores, req, { allow = null, now = Date.now() } = {}) {
     const bad = checkRequest(db, req);
     if (bad) return bad;
     if (!Array.isArray(req.files) || req.files.length > MAX_FILE_ASK) {
         return { refused: 'bad_value', detail: `an ask names at most ${MAX_FILE_ASK} files` };
     }
     for (const s of STORES) stores?.[s]?.dropStaleParts?.(STALE_PART_MS, now);
-    const answers = req.files.map((f) => {
+    const turns = turnsFor(() => false);
+    const answerTo = async (f) => {
         if (!isPlainObject(f)) return { refused: 'bad_value' };
         const wrong = fileOf(stores, f);
         if (wrong) return wrong;
@@ -176,12 +198,14 @@ export function masterFiles(db, stores, req, { allow = null, now = Date.now() } 
         // desktop's mark on a file the master may clear, and tell any device
         // what is stored here.
         if (!namedHere(db, f.store, f.hash)) return { refused: 'not_named' };
-        if (wholeHere(store, f.hash, f.size)) return { have: true };
+        if (await wholeHereInTurns(store, f.hash, f.size, turns)) return { have: true };
         const room = allow?.({ store: f.store, hash: f.hash, size: f.size, device: req.device });
         if (room) return { refused: room };
         const from = settlePart(store, f.store, f.hash, f.size);
         return from == null ? { have: true } : { lack: true, from };
-    });
+    };
+    const answers = [];
+    for (const f of req.files) answers.push(await answerTo(f));
     return { answers };
 }
 
@@ -190,13 +214,13 @@ export function masterFiles(db, stores, req, { allow = null, now = Date.now() } 
  * never put under its name (a rename that failed, a master stopped in
  * between): judged now and stored, or dropped. A longer part, or a whole
  * part that fails, is dropped and the file starts again. Null: stored.
+ * One gone by then starts again too.
  */
 function settlePart(store, s, hash, size) {
     const have = store.partSize(hash);
     if (have < size) return have;
     if (have === size && !judgeBytes(s, hash, size, (at, n) => store.readPartRange(hash, at, n))) {
-        store.adoptPart(hash);
-        return null;
+        return store.adoptPart(hash) === false ? 0 : null;
     }
     store.dropPart(hash);
     return 0;
@@ -241,8 +265,7 @@ export function masterFilePut(db, stores, req, bytes, { allow = null } = {}) {
         store.dropPart(hash);
         return { refused: reason };
     }
-    store.adoptPart(hash);
-    return { stored: true };
+    return store.adoptPart(hash) === false ? { from: 0 } : { stored: true };
 }
 
 function storeWhole(store, s, hash, bytes) {
@@ -478,7 +501,8 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
             tally.waiting++;
             return;
         }
-        store.adoptPart(f.hash);
+        // Gone by now (another program took it): fetched again next round.
+        if (store.adoptPart(f.hash) === false) { tally.waiting++; return; }
         mark(db, f, 'both', null, at);
         tally.fetched++;
         return;
