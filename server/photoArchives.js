@@ -121,7 +121,7 @@ export function commonsPageId(raw) {
  */
 export async function searchOpenverse(words, run) {
     const id = key();
-    if (!id || Date.now() < restUntil) return [];
+    if (!id || !words.trim() || Date.now() < restUntil) return [];
     const { signal, stats, mayAsk } = run;
     let ids;
     try {

@@ -574,7 +574,7 @@ async function findForTopic(projectId, node, run) {
     const used = { hashes: new Set(inCourse.map(r => r.hash)), files: new Set(inCourse.map(r => r.file_title).filter(Boolean)) };
     for (const e of examples) {
         let photo = await firstGoodPhoto(e, run, used);
-        if (!photo && e.known.length) {
+        if (!photo && e.known?.length) {
             // What another course kept does not show this one's example: now it is searched for.
             e.known = null;
             const again = await searchEach([e], run);
