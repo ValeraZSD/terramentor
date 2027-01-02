@@ -322,8 +322,8 @@ function WordsFace({ front, back, extra, extraFront, flipped, media, say, autoPl
                 </div>
             ))}
             {/* A clip a computer made says so, in the same place. */}
-            {flipped && !inList && [...media.front, ...media.back].some(isVoiceClip) && (
-                <p data-read-skip className="text-caption text-muted">{t("Read by a computer voice")}</p>
+            {flipped && !inList && [...media.front, ...media.back].some(c => c.kind === 'audio' && isVoiceClip(c)) && (
+                <p data-read-skip lang={i18n.language} dir={i18n.dir()} className="text-caption text-muted">{t("Read by a computer voice")}</p>
             )}
         </div>
         </CardAudioProvider>
