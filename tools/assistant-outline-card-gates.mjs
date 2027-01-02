@@ -159,6 +159,15 @@ console.log('--- 0. a course the assistant drafted ---');
     act(() => host.querySelector('button').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     check('the form gets the drafted course', takeDraft()?.name === 'Tides');
     check('...and the failed one keeps what was typed for it', useCreationRuns.getState().runs.old?.input === input);
+    // Made since: the card opens that course, and no press makes a second one.
+    const before = globalThis.__st.state.projects, opened = [];
+    act(() => globalThis.__setState({ projects: [...before, { id: 7, name: 'tides ' }] }));
+    check('a course made from the draft is named as one the learner has, with no second way to make it',
+        /Already one of your courses/.test(host.textContent) && !/Nothing is created until|Open in New course/.test(host.textContent), host.textContent);
+    act(() => root.render(h(CourseDraftProposals, { courses: [{ name: 'Tides', goal: 'The sea', language: null }], onOpen() { opened.push('dialog'); }, onOpenCourse(id) { opened.push(id); } })));
+    await press(host, 'Open');
+    check('...and its button opens it', opened.join() === '7', opened.join());
+    act(() => globalThis.__setState({ projects: before }));
     act(() => root.unmount()); host.remove();
 }
 

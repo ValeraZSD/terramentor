@@ -451,6 +451,8 @@ try {
     ok('the lookup row is in words, not the tool\'s name', /wing bar/.test(rowOf(1)) && !/mark_photo|1 \|/.test(rowOf(1)), rowOf(1));
     ok('one part marked is no count: the photo below shows it', !/1 marked/.test(rowOf(1)), rowOf(1));
     ok('one that marked nothing says so', /not marked/i.test(rowOf(0)), rowOf(0));
+    const unsearched = renderToStaticMarkup(React.createElement(client.AiActions, { actions: [{ tool: 'find_photos', arg: 'Hue', label: 'Hue', state: 'done', count: 0, summary: 'not run' }] }));
+    ok('a photo lookup that was never run does not say it found nothing, and has no tick', /not searched/.test(unsearched) && !/nothing|Looked for|lucide-check/.test(unsearched), unsearched);
     ok('and the reasoning panel\'s header is in words too', !/mark_photo/.test(client.describeLookups([{ tool: 'mark_photo', arg: 'x', state: 'done' }], (k) => k).join('')));
 } catch (e) { ok('the client half builds', false, e.message); }
 rmSync(outDir, { recursive: true, force: true });

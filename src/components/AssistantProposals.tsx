@@ -1628,10 +1628,12 @@ function displayLanguage(code: string, fallback: string) {
 /**
  * A new course the assistant drafted. Nothing is written from here: the button
  * opens the New course dialog filled in, where the learner can change any of
- * it, add their files, and press Create.
+ * it, add their files, and press Create. Once a course of that name is there,
+ * the card opens it: pressed again, the button would make a second one.
  */
-export function CourseDraftProposals({ courses, onOpen }: { courses: CourseDraftProposal[]; onOpen: () => void }) {
+export function CourseDraftProposals({ courses, onOpen, onOpenCourse }: { courses: CourseDraftProposal[]; onOpen: () => void; onOpenCourse: (projectId: number) => void }) {
     const { t } = useTranslation();
+    const projects = useStore(s => s.projects);
     const languages = useLanguages(courses.some(c => !!c.language));
     if (!courses.length) return null;
     const languageOf = (raw: string | null) => {
@@ -1643,6 +1645,8 @@ export function CourseDraftProposals({ courses, onOpen }: { courses: CourseDraft
         <div className="space-y-2">
             {courses.map((c, i) => {
                 const lang = languageOf(c.language);
+                const name = c.name.trim().toLowerCase();
+                const made = name ? projects.find(p => p.name.trim().toLowerCase() === name) : undefined;
                 const open = () => {
                     useCreationRuns.setState({
                         draft: { name: c.name, description: c.goal, color: c.color ?? '', icon: c.icon ?? '', language: lang?.code ?? '', documents: [] },
@@ -1655,16 +1659,18 @@ export function CourseDraftProposals({ courses, onOpen }: { courses: CourseDraft
                     <ActionBlock key={i} icon={Plus} heading={t("A new course")}>
                         <div className="px-3 py-2 space-y-2">
                             <div className="flex items-center gap-2.5">
-                                <CourseTile icon={c.icon} color={c.color} />
+                                <CourseTile icon={made?.icon ?? c.icon} color={made?.color ?? c.color} />
                                 <p className="min-w-0 text-help font-medium text-strong break-words">{c.name || t("Untitled course")}</p>
                             </div>
                             {c.goal && <p className="text-help leading-6 text-normal whitespace-pre-line break-words">{c.goal}</p>}
                             {lang && <p className="text-help text-muted">{t("Lessons written in {{language}}", { language: displayLanguage(lang.code, lang.name) })}</p>}
                             {/* The dialog's own button, named as it is labelled there. */}
-                            <p className="text-help text-muted">{t("Nothing is created until you press “{{create}}” in the dialog, which then writes the course.", { create: t("Create with AI") })}</p>
+                            {!made && <p className="text-help text-muted">{t("Nothing is created until you press “{{create}}” in the dialog, which then writes the course.", { create: t("Create with AI") })}</p>}
                         </div>
-                        <ActionFoot>
-                            <Button size="sm" variant="neutral" icon={<Plus className="w-3.5 h-3.5" aria-hidden="true" />} onClick={open}>{t("Open in New course")}</Button>
+                        <ActionFoot state={made ? <ActionState>{t("Already one of your courses")}</ActionState> : null}>
+                            {made
+                                ? <Button size="sm" variant="neutral" icon={<ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => onOpenCourse(made.id)}>{t("Open")}</Button>
+                                : <Button size="sm" variant="neutral" icon={<Plus className="w-3.5 h-3.5" aria-hidden="true" />} onClick={open}>{t("Open in New course")}</Button>}
                         </ActionFoot>
                     </ActionBlock>
                 );
