@@ -3017,6 +3017,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                             <CourseDraftProposals
                                                 courses={writes.courses}
                                                 onOpen={() => { navigate('/projects', { state: { create: true } }); if (!docked) onClose(); }}
+                                                onOpenCourse={(projectId) => { navigate(`/project/${projectId}`); if (!docked) onClose(); }}
                                             />
                                             <ShortCourseProposals
                                                 shorts={writes.shorts}

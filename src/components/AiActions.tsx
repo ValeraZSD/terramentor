@@ -82,6 +82,9 @@ export default function AiActions({ actions, className = '', compact = false }: 
                 // word and mark. `failed` is set by server/aiTools.js; the
                 // summary test reads web rows stored before the flag existed.
                 const failed = !running && (a.failed === true || a.summary === 'the search failed');
+                // Past the photo lookups one answer has (server/chatPhotos.js):
+                // nothing was looked for, so the row never says that it was.
+                const notRun = !running && a.tool === 'find_photos' && a.summary === 'not run';
                 // The verb says which machine was asked, because that is the
                 // difference the learner cares about: one of these opened a
                 // socket and the others read their own database.
@@ -89,6 +92,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                     : a.tool === 'find_in_library' ? tr("Looked through your library")
                     : a.tool === 'find_in_course' ? tr("Looked through this course")
                     : a.tool === 'find_in_chats' ? tr("Looked through your old chats")
+                    : notRun ? tr("Photos")
                     : a.tool === 'find_photos' ? tr("Looked for photos of")
                     : a.tool === 'mark_photo' ? tr("Looked on the photo for")
                         // A label, not a verb: "Read the state of" before a
@@ -123,6 +127,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                 const waiting = changing && (a.change?.state === 'waiting' || a.summary === 'already prepared');
                 const outcome = running ? ''
                     : failed ? tr("failed")
+                    : notRun ? tr("not searched")
                     : waiting ? tr("prepared")
                     : changing ? (a.change ? tr("saved") : a.count === 0 ? tr("not changed") : tr("already so"))
                     : typeof a.count !== 'number' ? ''
@@ -143,7 +148,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                     : failed
                         ? <X className={`${markCls} dark:text-slate-500`} aria-hidden="true" />
                         // Nothing was done: no tick to say it was.
-                        : waiting || (changing && a.count === 0) ? null
+                        : waiting || notRun || (changing && a.count === 0) ? null
                         : <Check className={`${markCls} dark:text-slate-500`} aria-hidden="true" />;
                 // read_settings is asked by id ("text-size, theme"): the row waits
                 // for the names the lookup sends back, and never shows the ids.

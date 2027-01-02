@@ -7,23 +7,9 @@
  *   node tools/assistant-outline-card-gates.mjs
  *
  * Mounts the real card in jsdom; only `../api`, the store, i18n and the
- * Markdown renderer are stubbed. No model, no network. Asserts that:
- *   1. the preview draws every step the server judged, a refused one with its
- *      reason, a skip with what the topic holds, and one Apply;
- *   2. Apply sends the preview's stamp and the block's source, then shows
- *      Applied with Undo and reloads the course;
- *   3. a 409 redraws the card from the plan it carries, says nothing changed,
- *      and the next Apply sends the NEW stamp;
- *   4. Undo undoes the recorded change, says it is back (or names what it
- *      kept), and reads a fresh plan so Apply can be pressed again; when that
- *      plan cannot be read, the card stays with what Undo kept, and no Apply;
- *   5. after a reload the card shows the change on record, not a new plan;
- *   6. a course that is gone draws nothing;
- *   7. a word list says what will be made, makes nothing on "Not now", sends
- *      one request on "Make the deck", and shows its deck as the server says
- *      it stands: being made, made, failed (with Try again), or gone;
- *   8. that deck's page says what it waits for and counts its cards as they come;
- *   9. the page of a project that is gone closes, one not listed yet does not.
+ * Markdown renderer are stubbed. No model, no network. Asserts
+ * what each section below names, with the preview's stamp sent by Apply, a 409
+ * redrawn from the plan it carries, and an Undo that reads a fresh plan.
  */
 import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync } from 'node:fs';
@@ -159,6 +145,15 @@ console.log('--- 0. a course the assistant drafted ---');
     act(() => host.querySelector('button').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     check('the form gets the drafted course', takeDraft()?.name === 'Tides');
     check('...and the failed one keeps what was typed for it', useCreationRuns.getState().runs.old?.input === input);
+    // Made since: the card opens that course, and no press makes a second one.
+    const before = globalThis.__st.state.projects, opened = [];
+    act(() => globalThis.__setState({ projects: [...before, { id: 7, name: 'tides ' }] }));
+    check('a course made from the draft is named as one the learner has, with no second way to make it',
+        /Already one of your courses/.test(host.textContent) && !/Nothing is created until|Open in New course/.test(host.textContent), host.textContent);
+    act(() => root.render(h(CourseDraftProposals, { courses: [{ name: 'Tides', goal: 'The sea', language: null }], onOpen() { opened.push('dialog'); }, onOpenCourse(id) { opened.push(id); } })));
+    await press(host, 'Open');
+    check('...and its button opens it', opened.join() === '7', opened.join());
+    act(() => globalThis.__setState({ projects: before }));
     act(() => root.unmount()); host.remove();
 }
 
