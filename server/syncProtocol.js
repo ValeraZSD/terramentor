@@ -34,6 +34,8 @@ export const FILE_PART_BYTES = 2 * 1_048_576;
 /** Rows and bytes in one page of a pull. */
 export const MAX_PULL_ROWS = 500;
 export const MAX_PULL_BYTES = 2 * 1_048_576;
+/** Bytes of the master's own rows in the answer to a push; the row that passes it is the last. */
+export const MAX_ANSWER_ROWS_BYTES = 32 * 1_048_576;
 /** A desktop clock further than this from the master's gets a warning. */
 export const CLOCK_WARN_MS = 5 * 60_000;
 

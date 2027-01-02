@@ -53,7 +53,7 @@ import {
 } from './syncWire.js';
 import { ensureUnnamed, namesFiles, notingUnnamed } from './syncFreed.js';
 import {
-    MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_BYTES, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
+    MAX_ANSWER_ROWS_BYTES, MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_BYTES, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
 } from './syncProtocol.js';
 
 // The last schedule line of each copy's each card taken here, by the time the
@@ -361,17 +361,27 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
         }
         numberOwnChanges(ctx, now);
         const answers = new Array(req.lines.length);
+        // A line that loses gets the master's whole row back, so a small push can
+        // ask for a very large answer. Once the rows fill one, the lines left are
+        // not judged and go again, by a reason every desktop keeps a line for.
+        let rows = 0;
+        const judged = (line, final) => {
+            if (rows >= MAX_ANSWER_ROWS_BYTES) return { s: 'refused', reason: 'library_full', seq: null, detail: 'the answer is full, the line goes again' };
+            const a = judge(ctx, req.device, line, now, final);
+            if (a?.row) rows += Buffer.byteLength(JSON.stringify(a.row));
+            return a;
+        };
         const judgeAll = () => {
             let pending = req.lines.map((_, i) => i);
             for (;;) {
                 const again = [];
                 for (const i of pending) {
-                    const a = judge(ctx, req.device, req.lines[i], now, false);
+                    const a = judged(req.lines[i], false);
                     if (a) answers[i] = a; else again.push(i);
                 }
                 if (!again.length) break;
                 if (again.length === pending.length) {
-                    for (const i of again) answers[i] = judge(ctx, req.device, req.lines[i], now, true);
+                    for (const i of again) answers[i] = judged(req.lines[i], true);
                     break;
                 }
                 pending = again;

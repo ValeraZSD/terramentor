@@ -64,7 +64,7 @@ const { emptyLibrary, forgetMaster } = await import(B + 'syncLibrary.js');
 const { loadExtension } = await import(B + 'extension.js');
 const { enableSync, disableSync, liftChangeTriggers, restoreChangeTriggers } = await import(B + 'syncChanges.js');
 const { DECLARATION_DIGESTS, WIRE_PROTOCOL, cachedCount, wireContext, writeRow } = await import(B + 'syncWire.js');
-const { MAX_PUSH_BYTES } = await import(B + 'syncProtocol.js');
+const { HELD_REASONS, MAX_PUSH_BYTES } = await import(B + 'syncProtocol.js');
 
 const { check, finish, leave, summary, sizeRunOn } = await import('./lib/syncGate.mjs');
 
@@ -929,9 +929,9 @@ console.log('--- hostile requests ---');
     check('a declaration the master does not know: update_needed',
         masterHello(w.master.db, { ...base, digest: 'f'.repeat(64) }, now).refused, 'update_needed');
     check('a protocol out of reach: update_needed', masterHello(w.master.db, { ...base, protocol: 99, digest: 'x' }, now).refused, 'update_needed');
-    check('a device not named by a uuid is refused', masterPull(w.master.db, { ...base, device: 'me' }, now).refused, 'bad_value');
-    check('the master\'s own name is refused',
-        masterPull(w.master.db, { ...base, device: w.master.one("SELECT value FROM sync_meta WHERE name = 'device'").value }, now).refused, 'bad_value');
+    const pullAs = (device) => masterPull(w.master.db, { ...base, device }, now).refused;
+    check('a device not named by a uuid is refused, and so is the master\'s own name',
+        [pullAs('me'), pullAs(w.master.one("SELECT value FROM sync_meta WHERE name = 'device'").value)], ['bad_value', 'bad_value']);
     check('a desktop library asked as a master: not_master', masterPull(d1.db, base, now).refused, 'not_master');
     const many = Array.from({ length: 501 }, () => ({ t: 'nodes', k: w.sim.rng.uuid(), g: 'gone', at: S.isoOf(w.sim.now) }));
     check('a push of more than 500 lines is refused whole', masterPush(w.master.db, { ...base, lines: many }, now).refused, 'bad_value');
@@ -963,8 +963,8 @@ console.log('--- hostile requests ---');
     check('a delete for good of a row the master never saw is recorded; an older copy of it is then refused',
         [tomb.s, older.s, older.reason, w.master.one('SELECT COUNT(*) AS n FROM projects WHERE uuid = ?', unseen).n], ['accepted', 'refused', 'gone', 0]);
     const k = w.sim.rng.uuid(), at = S.isoOf(w.sim.now);
-    const answers = masterPush(w.master.db, {
-        ...base, lines: [
+    const answers = masterPush(w.master.db, { ...base,
+        lines: [
             { t: 'sqlite_master', k, g: 'new', at, v: {} },
             { t: 'nodes', k: 'not-a-uuid', g: 'new', at, v: {} },
             { t: 'nodes', k, g: 'weird', at, v: {} },
@@ -972,9 +972,7 @@ console.log('--- hostile requests ---');
             { t: 'nodes', k, g: 'row', at, v: { title: 'x', project_id: k } },
             { t: 'nodes', k, g: 'row', at: 'yesterday', v: { title: 'x' } },
             { t: 'nodes', k, g: 'row', at, v: { title: 'x' }, extra: 1 },
-            { t: 'nodes', k, g: 'row', at, v: { title: 'x' } },
-            null,
-        ],
+            { t: 'nodes', k, g: 'row', at, v: { title: 'x' } }, null],
     }, now).answers;
     check('each hostile line is refused with its reason, nothing written',
         [answers.map(a => [a.s, a.reason]), w.master.one('SELECT COUNT(*) AS n FROM nodes').n],
@@ -995,6 +993,10 @@ console.log('--- hostile requests ---');
     check('...one valid line over the byte limit goes alone, wins and is written',
         [taken?.length, taken?.[0]?.s, taken?.[0]?.lost, w.master.one('SELECT length(content) AS n FROM lessons WHERE uuid = ?', L)?.n],
         [1, 'merged', false, huge.length]);
+    const older20 = Array.from({ length: 20 }, () => ({ t: 'lessons', k: L, g: 'row', at: S.isoOf(w.sim.now), v: { content: 'older' } }));
+    const full = masterPush(w.master.db, { ...base, device: w.sim.rng.uuid(), lines: older20 }, later).answers, sent = full.filter(a => a.row).length;
+    check('...an answer full of the master\'s rows leaves the lines after it unjudged, to go again',
+        [sent > 1 && sent < 20, full.slice(sent).every(a => a.s === 'refused' && HELD_REASONS.includes(a.reason))], [true, true]);
     const alone = one({ t: 'nodes', k: held, v: { title: huge } });
     check('...and one over its column\'s limit is refused for that column',
         [alone?.length, alone?.[0]?.s, alone?.[0]?.reason, alone?.[0]?.column], [1, 'refused', 'bad_value', 'title']);
