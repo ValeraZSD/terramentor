@@ -61,7 +61,9 @@ export const recallPhotos = (name) => quietly((db) => db.prepare(`SELECT file FR
 
 /** @param {string} name @param {{ title: string, author?: string | null, licence: { name: string, url?: string | null }, source: string }} c */
 export const rememberPhoto = (name, c) => quietly((db) => {
-    db.prepare('INSERT OR REPLACE INTO known_photos (name, file, author, licence, licence_url, source_url, checked_on) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    db.prepare(`INSERT INTO known_photos (name, file, author, licence, licence_url, source_url, checked_on) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (name, file) DO UPDATE SET author = excluded.author, licence = excluded.licence, licence_url = excluded.licence_url,
+            source_url = excluded.source_url, checked_on = excluded.checked_on`)
         .run(name, c.title, c.author ?? null, c.licence.name, c.licence.url ?? null, c.source, today());
 }, undefined);
 
