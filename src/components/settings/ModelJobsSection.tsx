@@ -313,6 +313,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                 <p className="text-sm text-muted">
                                     {tr("When a course is created, the model marks the topics you learn by looking and names examples. The app searches Wikimedia Commons for each one, keeps only photos under CC0, public domain, CC BY or CC BY-SA, and stores them with their credit in the course so they show offline. From your course it sends Commons only the search words. The model picks by each file’s title and description; when your vision model can see images, it also looks at the photo it picked.")}
                                 </p>
+                                <p className="mt-2 text-sm text-muted">
+                                    {tr("When Commons is busy or has nothing, the search words also go to Wikipedia and, on a server that uses it, to Openverse.")}{' '}
+                                    {tr("This app was made using Openverse but is not endorsed or certified by Openverse.")}
+                                </p>
                             </div>
                             <Switch
                                 id="creation-find-photos"

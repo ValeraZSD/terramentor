@@ -10,6 +10,7 @@ import { boundedResponse, readCappedJson } from './httpBody.js';
 import { makeThrottledQueue } from './searchBackends.js';
 import { sniffMediaType } from './ankiMedia.js';
 import { appVersion, REPO_URL } from './version.js';
+import { isRemoved, removedFiles } from './removedPhotos.js';
 
 export const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 export const API_HOST = 'commons.wikimedia.org';
@@ -341,20 +342,49 @@ export async function archiveRequest(url, { signal, read, stats, maxBytes = PHOT
  * @param {{ signal?: AbortSignal, stats: any, mayAsk?: () => boolean, patient?: boolean | string, titles?: boolean, byText?: boolean, results?: number, shown?: number }} how
  */
 export async function searchCommons(search, { signal, stats, mayAsk, patient, titles = false, byText = false, results = SEARCH_RESULTS, shown = CANDIDATES_SHOWN }) {
-    const url = new URL(COMMONS_API);
-    const params = {
-        action: 'query', format: 'json', formatversion: '2', maxlag: '5',
-        ...(titles
-            ? { generator: 'prefixsearch', gpssearch: search, gpsnamespace: '6', gpslimit: String(results) }
-            : { generator: 'search', gsrsearch: `${search} filetype:bitmap|drawing`, gsrnamespace: '6', gsrlimit: String(results), ...(byText ? { gsrqiprofile: 'classic_noboostlinks' } : {}) }),
-        prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: String(PHOTO_WIDTH),
+    const pages = await filePages(titles
+        ? { generator: 'prefixsearch', gpssearch: search, gpsnamespace: '6', gpslimit: String(results) }
+        : { generator: 'search', gsrsearch: `${search} filetype:bitmap|drawing`, gsrnamespace: '6', gsrlimit: String(results), ...(byText ? { gsrqiprofile: 'classic_noboostlinks' } : {}) },
+    { signal, stats, mayAsk, patient });
+    return kept(pages).sort((/** @type {any} */ a, /** @type {any} */ b) => a.order - b.order).slice(0, shown);
+}
+
+/**
+ * One question to a Wikimedia wiki's API, in the archive's queue.
+ * @param {string} api @param {Record<string, string>} params
+ * @param {{ signal?: AbortSignal, stats: any, mayAsk?: () => boolean, patient?: boolean | string }} how
+ */
+export async function wikiJson(api, params, { signal, stats, mayAsk, patient }) {
+    const url = new URL(api);
+    for (const [k, v] of Object.entries({ action: 'query', format: 'json', formatversion: '2', maxlag: '5', ...params })) url.searchParams.set(k, v);
+    return (await archiveRequest(url.toString(), { signal, read: 'json', stats, mayAsk, patient })).json;
+}
+/** @param {Record<string, string>} which @param {Parameters<typeof wikiJson>[2]} ask @returns {Promise<any[]>} */
+async function filePages(which, ask) {
+    const json = await wikiJson(COMMONS_API, {
+        ...which, prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: String(PHOTO_WIDTH),
         iiextmetadatafilter: 'LicenseShortName|License|LicenseUrl|Artist|Attribution|NonFree|Restrictions|ImageDescription|Categories',
         iiextmetadatalanguage: 'en',
-    };
-    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-    const { json } = await archiveRequest(url.toString(), { signal, read: 'json', stats, mayAsk, patient });
-    const pages = Array.isArray(json?.query?.pages) ? json.query.pages : [];
-    return pages.map(candidateOf).filter(Boolean).sort((/** @type {any} */ a, /** @type {any} */ b) => a.order - b.order).slice(0, shown);
+    }, ask);
+    return Array.isArray(json?.query?.pages) ? json.query.pages : [];
+}
+/** The pages a photo may be taken from: the archive's rules above, and not a file taken out on request.
+ *  @param {any[]} pages */
+function kept(pages) {
+    const removed = removedFiles();
+    return pages.map(candidateOf).filter(c => c && !isRemoved(c.title, removed));
+}
+
+/**
+ * Files named already (`titles`, or `pageids` of their pages), as the archive has them now, in the order given. No search.
+ * @param {{ titles?: string[], pageids?: string[] }} which
+ * @param {{ signal?: AbortSignal, stats: any, mayAsk?: () => boolean }} how
+ */
+export async function commonsFiles({ titles = [], pageids = [] }, { signal, stats, mayAsk }) {
+    const pages = await filePages(titles.length ? { titles: titles.join('|') } : { pageids: pageids.join('|') }, { signal, stats, mayAsk, patient: 'archive' });
+    const named = titles.length ? titles : pageids;
+    const at = (/** @type {any} */ p) => { const i = named.indexOf(String(titles.length ? p.title : p.pageid)); return i < 0 ? 99 : i; };
+    return kept(pages.sort((a, b) => at(a) - at(b))).slice(0, CANDIDATES_SHOWN);
 }
 
 /**

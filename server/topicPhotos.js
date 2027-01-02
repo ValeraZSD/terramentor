@@ -15,6 +15,10 @@
 // - Wikimedia asks reusers to download rather than hotlink, which is also what
 //   makes a course work offline.
 //
+// Its SEARCH is not the only way to a file there: when it is full or finds
+// nothing, server/photoArchives.js names files two other ways, and a server of
+// many libraries remembers what one of them found (server/photoMemory.js).
+//
 // ## The archive's rules this follows (Wikimedia's API etiquette and robot
 // policy): an identifying User-Agent with a contact URL, one request at a
 // time, at least a second apart, `maxlag` on the API (this is background
@@ -51,7 +55,9 @@ import { storedMarks } from './photoMarkShapes.js';
 import { statementCache } from './statements.js';
 import { parseJsonText } from './jsonRepair.js';
 import { rewriteAskedFor } from './itemReports.js';
-import { ArchiveBusy, SEARCH_FULL, candidateLabel, downloadPhoto, searchCommons, waitFor } from './commonsArchive.js';
+import { ArchiveBusy, ArchiveOff, candidateLabel, commonsFiles, downloadPhoto, searchCommons, waitFor } from './commonsArchive.js';
+import { leadPictures, searchOpenverse } from './photoArchives.js';
+import { forgetPhoto, recallPhotos, rememberPhoto } from './photoMemory.js';
 
 // The archive's own half, for those who ask it for something else than a topic's photos.
 export * from './commonsArchive.js';
@@ -451,26 +457,64 @@ async function firstGoodPhoto({ about, candidates, picks }, run, used) {
 /** The words a file's name would start with: "The heart diagram" to "heart diagram". */
 export const titleWords = (words) => words.replace(/^(?:the|an?|de|het|een|der|die|das|le|la|les|el|los|las|il)\s+(?=\S)|^l['’]/iu, '') || words;
 
+/** A thing's name as the shared memory keeps it: its words, folded, without an article. */
+const nameKey = (e) => wordsOf(titleWords(e.name ?? e.subject)).join(' ');
+
+/** The files the shared memory knows for an example, as the archive has them now; one that is gone is forgotten. */
+async function remembered(e, run) {
+    const titles = recallPhotos(nameKey(e));
+    if (!titles.length) return [];
+    let candidates;
+    try { candidates = await commonsFiles({ titles }, run); }
+    catch (err) {
+        if (err instanceof ArchiveBusy || err instanceof ArchiveOff || err?.name === 'AbortError') throw err;
+        return [];
+    }
+    for (const t of titles) if (!candidates.some(c => c.title === t)) forgetPhoto(t);
+    return candidates;
+}
+
 /**
  * One search, asked another way each time the archive says its search is full:
- * by the words alone, then by the start of a file's name, which the example's
- * own name is likelier to be than the longer words of its search. `byTitle`:
- * only that last way answered, so nothing found is no proof that there is nothing.
- * `e.named`: this run looked the names up already, and a minute later they say
- * the same; a later run starts afresh.
+ * by the words alone, then, as when it finds nothing, the lead picture of the
+ * thing's Wikipedia article and Openverse (server/photoArchives.js), and last by
+ * the start of a file's name, which the example's own name is likelier to be
+ * than the longer words of its search. `byTitle`: the search itself did not
+ * answer, so nothing found is no proof that there is nothing. `e.named`: this
+ * run asked the other ways already, and a minute later they say the same; a
+ * later run starts afresh. `run.onlyCommons`: a deck's words are the learner's,
+ * and its proposal names Commons alone.
  */
 async function searchAnyWay(e, run) {
+    let full = null;
     for (const how of [{}, { byText: true }]) {
-        try { return { candidates: await searchCommons(e.search, { ...run, ...how, patient: 'archive' }), byTitle: false }; }
-        catch (err) { if (!(err instanceof ArchiveBusy && err.searchFull)) throw err; }
+        try {
+            const candidates = await searchCommons(e.search, { ...run, ...how, patient: 'archive' });
+            if (candidates.length) return { candidates, byTitle: false };
+            full = null;
+            break;
+        } catch (err) {
+            if (!(err instanceof ArchiveBusy && err.searchFull)) throw err;
+            full = err;
+        }
     }
-    const names = e.named ? [] : [...new Set([e.search, e.name ?? e.subject].map(titleWords))];
-    for (const name of names) {
-        const candidates = await searchCommons(name, { ...run, titles: true, patient: 'archive' });
-        if (candidates.length) return { candidates, byTitle: true, named: true };
+    const names = [...new Set([e.name ?? e.subject, e.search].map(titleWords))];
+    const ways = e.named ? [] : [...(run.onlyCommons ? [] : [() => leadPictures(names, run), () => searchOpenverse(e.search, run)]),
+        ...(full ? names.toReversed().map(n => () => searchCommons(n, { ...run, titles: true, patient: 'archive' })) : [])];
+    const candidates = [];
+    for (const ask of ways) {
+        try { candidates.push(...(await ask()).filter(c => !candidates.some(had => had.title === c.title))); }
+        catch (err) {
+            // One way that fails leaves the others; asked to slow down or stopped, the run ends.
+            if (err?.name === 'AbortError' || err instanceof ArchiveOff || (err instanceof ArchiveBusy && !err.searchFull)) throw err;
+        }
+        // One picture is not much to choose from: the next way may add to it.
+        if (candidates.length > 1) break;
     }
+    if (candidates.length) return { candidates, byTitle: !!full, named: true };
     e.named = true;
-    throw new ArchiveBusy(`the photo archive asked to slow down (${SEARCH_FULL})`, true);
+    if (full) throw full;
+    return { candidates: [], byTitle: false };
 }
 
 /**
@@ -484,7 +528,7 @@ async function searchEach(examples, run) {
         e.candidates = [];
         e.picks = [];
         if (run.spent?.()) { e.failed = e.busy = true; failed++; continue; }
-        try { Object.assign(e, await searchAnyWay(e, run)); }
+        try { Object.assign(e, e.known?.length ? { candidates: e.known } : await searchAnyWay(e, run)); }
         catch (err) {
             if ((err instanceof ArchiveBusy && !err.searchFull) || err?.name === 'AbortError') throw err;
             e.failed = true;
@@ -511,6 +555,7 @@ async function findForTopic(projectId, node, run) {
     const rows = pendingOf(node.id);
     if (!rows.length) return;
     const examples = rows.map(r => ({ row: r, about: r, subject: r.subject, shows: r.shows, search: r.search || r.subject, named: run.named.has(r.id) }));
+    for (const e of examples) e.known = await remembered(e, run);
     const searched = await searchEach(examples, run);
     const busy = examples.filter(e => e.busy);
     for (const e of busy) run.owed.add(e.row.id);
@@ -519,7 +564,8 @@ async function findForTopic(projectId, node, run) {
     // topic failed, which the run counts, so a run where every topic did ends
     // failed instead of saying no photo fit.
     if (searched.failed === rows.length && !busy.length) throw searched.error;
-    run.stats.failed += searched.failed - busy.length;
+    let failed = searched.failed - busy.length;
+    run.stats.failed += failed;
     await pickFor(node.title, examples, run);
     // One picture is kept once in a course: practice and cards ask it once,
     // so a second copy under another topic would only take an example's place.
@@ -527,7 +573,21 @@ async function findForTopic(projectId, node, run) {
         WHERE n.project_id = ? AND p.hash IS NOT NULL`).all(projectId);
     const used = { hashes: new Set(inCourse.map(r => r.hash)), files: new Set(inCourse.map(r => r.file_title).filter(Boolean)) };
     for (const e of examples) {
-        const photo = await firstGoodPhoto(e, run, used);
+        let photo = await firstGoodPhoto(e, run, used);
+        if (!photo && e.known.length) {
+            // What another course kept does not show this one's example: now it is searched for.
+            e.known = null;
+            const again = await searchEach([e], run);
+            if (e.busy) run.owed.add(e.row.id);
+            else if (again.failed) {
+                if (++failed === rows.length) throw again.error;
+                run.stats.failed++;
+            }
+            await pickFor(node.title, [e], run);
+            photo = await firstGoodPhoto(e, run, used);
+        }
+        // The next course need not search for what a look passed here and the archive's own words name.
+        if (photo?.checkedBy && archiveNames(photo.candidate, [nameKey(e)])) rememberPhoto(nameKey(e), photo.candidate);
         // Looked up by file name alone: that nothing fits is not known.
         if (!photo && e.byTitle) run.owed.add(e.row.id);
         if (photo) {
@@ -554,7 +614,7 @@ export function archiveNames(candidate, names) {
     return names.some(n => { const w = wordsOf(n); return w.length > 0 && w.every(holds); });
 }
 
-/** @typedef {{ candidate: NonNullable<ReturnType<typeof candidateOf>>, buf: Buffer, type: { mime: string, ext: string }, checkedBy: string | null }} FoundPhoto */
+/** @typedef {{ candidate: NonNullable<ReturnType<typeof import('./commonsArchive.js').candidateOf>>, buf: Buffer, type: { mime: string, ext: string }, checkedBy: string | null }} FoundPhoto */
 
 /**
  * One photo for each thing on a deck's cards, or none (server/deckSubject.js).
@@ -569,7 +629,7 @@ export function archiveNames(candidate, names) {
  * @returns {Promise<{ out: { photo?: FoundPhoto, none?: boolean, failed?: boolean }[], down: boolean, error?: any, stats: object }>}
  */
 export async function photosForThings(title, things, used, { signal } = {}) {
-    const run = { signal, stats: { requests: 0, waited: 0, failed: 0, looked: 0, refusedByLook: 0 }, vision: await visionReady({ signal, listed: true }), listed: true, maxLooks: Infinity };
+    const run = { signal, stats: { requests: 0, waited: 0, failed: 0, looked: 0, refusedByLook: 0 }, vision: await visionReady({ signal, listed: true }), listed: true, maxLooks: Infinity, onlyCommons: true };
     const out = things.map(() => ({ failed: true }));
     const examples = things.map(t => {
         const both = t.search && folded(t.search) !== folded(t.name) ? `${t.name} (${t.search})` : t.name;
