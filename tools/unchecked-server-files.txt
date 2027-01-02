@@ -44,7 +44,6 @@ server/assistantWrites.js
 server/atlas.js
 server/auth.js
 server/authSessions.js
-server/authoringBrief.js
 server/bktOptimizer.js
 server/blobStore.js
 server/bootReport.js
@@ -231,7 +230,6 @@ server/routes/assistantWrites.js
 server/routes/atlas.js
 server/routes/attachments.js
 server/routes/auth.js
-server/routes/authoring.js
 server/routes/breaks.js
 server/routes/bulkGeneration.js
 server/routes/bundle.js

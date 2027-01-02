@@ -55,7 +55,6 @@ const SCOPE = [
     // reason the colour picker drifted into two versions of itself unseen.
     'src/components/ProjectFormFields.tsx',
     'src/components/IconPicker.tsx',
-    'src/components/ExternalAuthoring.tsx',
     // New code, so there is no conversion debt to grandfather: the
     // finished-project screen is built out of the vocabulary from the start.
     'src/components/completion/*.tsx',

@@ -1,8 +1,8 @@
 // src/components/NewProjectModal.tsx
 // The New course window, the ONE place a course is started. It opens on a
-// choice: create a course, or import one (a course file, a deck, or a course
-// another chatbot wrote). What is typed in it lives in the form below, which
-// exists only while the window is open, so every way of closing it (Cancel,
+// choice: create a course, or import one (a course file, a deck or a word
+// list). What is typed in it lives in the form below, which exists only while
+// the window is open, so every way of closing it (Cancel,
 // Escape, the backdrop, a finished import) also clears it. An AI creation is
 // STARTED here and then lives in creation/creationRuns.ts — its screen, its
 // stream and its ETA — so the form stays a form while any number of runs go on.
@@ -21,7 +21,7 @@
 // box of fixed size (`COURSE_DIALOG_SIZE`). Appearance is a single tile rather
 // than a set of open controls beside the form.
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
-import { Bot, FileInput, Link2, ListPlus, MessageSquare, PenLine } from 'lucide-react';
+import { Bot, FileInput, Link2, ListPlus, PenLine } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import ConnectAIActions from './ConnectAIActions';
 import { isAINotConnected } from '../utils/aiStatus';
@@ -33,8 +33,6 @@ import { holdReload } from '../utils/freshness';
 import Modal from './Modal';
 import { StudyLanguageField } from './ProjectFormFields';
 import { freeColour } from '../utils/freeColour';
-import { OutlineBriefPanel } from './ExternalAuthoring';
-import type { BriefKept } from './ExternalAuthoring';
 import ProjectImportZone from './ProjectImportZone';
 import { scanLeft } from './ScanReader';
 import SourceFiles, { MAX_SOURCE_FILES, hostOf, linksIn, onlyLinks, usableSource, type SourceFile } from './creation/SourceFiles';
@@ -178,10 +176,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // A plain open asks first: create or import. A form handed back (a run's
     // Back, the assistant's "Open in New course") opens on the form itself, and
     // a course link the app was opened with opens on Import.
-    const [createMode, setCreateMode] = useState<'choose' | 'ai' | 'external' | 'import'>(draft || toForm ? 'ai' : courseLink ? 'import' : 'choose');
-    // The chatbot path's own fields and the reply pasted back, kept here so a
-    // step back (its ←, the system's Back) does not drop them.
-    const [brief, setBrief] = useState<BriefKept>({ level: '', goal: '', reply: '' });
+    const [createMode, setCreateMode] = useState<'choose' | 'ai' | 'import'>(draft || toForm ? 'ai' : courseLink ? 'import' : 'choose');
     // A link typed into the source box but not yet added.
     const [linkDraft, setLinkDraft] = useState('');
     // Before paint, so a reopened dialog never shows the old height first.
@@ -225,8 +220,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const filesRef = useRef(files);
     filesRef.current = files;
     // A row the learner added counts even when its read failed: it was theirs.
-    const hasWork = !!newName.trim() || !!newDescription.trim() || files.length > 0
-        || !!brief.level.trim() || !!brief.goal.trim() || !!brief.reply.trim() || !!linkDraft.trim();
+    const hasWork = !!newName.trim() || !!newDescription.trim() || files.length > 0 || !!linkDraft.trim();
     holdsWork.current = hasWork;
     useEffect(() => (hasWork ? holdReload('new-course') : undefined), [hasWork]);
     // The links being read, by row: removing a row, or closing the window,
@@ -480,8 +474,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     });
 
     // ONE way to create here, with AI. A course is not built by hand, so the
-    // dialog offers no empty-project button. The other doors are Import and
-    // another chatbot.
+    // dialog offers no empty-project button. The other door is Import.
     //
     // Start a creation and hand it to the run store. The run's own screen comes
     // in over this form, which closes once it is covered
@@ -512,21 +505,16 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // view that replaced it, the way the dialog's own open does
     // (`useDialogFocus`), or a keyboard or a screen reader is left on the page.
     const moved = useRef(false);
-    // The view the chatbot view was opened from: the import view, or the form
-    // when no model is connected.
-    const externalFrom = useRef<'import' | 'ai'>('import');
     const go = (mode: typeof createMode) => {
         moved.current = true;
-        if (mode === 'external') externalFrom.current = createMode === 'ai' ? 'ai' : 'import';
         setCreateMode(mode);
     };
     const takeGiven = useEffectEvent((given: File[]) => { go('ai'); addFiles(given, true); });
     useEffect(() => onFormFiles((given) => takeGiven(given)), []);
-    // Past the first choice, the title's ← says how to come back. The chatbot
-    // view's ← goes back to the view it was opened from. Before paint,
+    // Past the first choice, the title's ← goes back to it. Before paint,
     // with the height (`onChoosing`), so the head never shows the old step's.
     useLayoutEffect(() => {
-        onBack(createMode === 'choose' ? null : () => go(createMode === 'external' ? externalFrom.current : 'choose'));
+        onBack(createMode === 'choose' ? null : () => go('choose'));
         // Gone with the step: a closed window opens again without the last one's ←.
         return () => onBack(null);
         // `go` only sets state and a ref.
@@ -644,15 +632,6 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                 there is more (at 1280x800 the file list runs under the foot). */}
             <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
             <ScrollShade frameClassName="flex min-h-0 flex-1 flex-col" className="min-h-0 flex-1 px-6 py-4">
-                {/* The chatbot view names itself; the import view's own zone
-                    already says what it takes, and a heading over it said the
-                    same thing twice. */}
-                {createMode === 'external' && (
-                    <h3 className="mb-4 text-base font-semibold text-slate-900 dark:text-white">
-                        {t("Make a course with an external chatbot")}
-                    </h3>
-                )}
-
                 <div>
                     {createMode === 'choose' ? (
                         // Two doors, the one most people want first. Creating
@@ -668,57 +647,27 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                             <ChoiceTile
                                 icon={<FileInput className="h-5 w-5" />}
                                 title={t("Import a course")}
-                                line={t("A course file, an Anki deck, a word list, or a course another chatbot wrote.")}
+                                line={t("A course file, an Anki deck, or a word list.")}
                                 onClick={() => go('import')}
                             />
                         </div>
-                    ) : createMode === 'external' ? (
-                        <OutlineBriefPanel
-                            subject={newName}
-                            setSubject={setNewName}
-                            language={newLanguage}
-                            deadline={badDate ? '' : deadline}
-                            deadlineField={<CourseDeadlineField deadline={deadline} setDeadline={setDeadline} byDate={byDate} setByDate={setByDate} today={today} fit={wide} explain />}
-                            onImported={(id) => { onCancel(); openProject(id); }}
-                            kept={brief}
-                            onKeep={setBrief}
-                        />
                     ) : createMode === 'import' ? (
-                        <div className="space-y-4">
-                            <ProjectImportZone onDone={onCancel} link={courseLink ?? ''} />
-                            {/* A course another chatbot wrote is an import too,
-                                so it is offered HERE rather than from a menu
-                                beside the import button, whose first item would
-                                only repeat that button's words. It says what the
-                                learner DOES there — has a chatbot make the
-                                course — rather than "Paste…", the last step of
-                                it. */}
-                            {/* `wrap`: on a phone (and in most languages) the
-                                label takes two lines. Not beside a course a
-                                link brought: that screen has one thing to do. */}
-                            {!courseLink && (
-                                <Button variant="subtle" wrap icon={<MessageSquare className="h-4 w-4 shrink-0" />} onClick={() => go('external')}>
-                                    {t("Or make a course with an external chatbot")}
-                                </Button>
-                            )}
-                        </div>
+                        <ProjectImportZone onDone={onCancel} link={courseLink ?? ''} />
                     ) : (
                         <div className="space-y-4">
                             {/* Nothing connected: say so before anything is typed,
-                                with every way on in one group: the home card's
-                                and the assistant's connect buttons, and the
-                                import view's chatbot route, which needs no
-                                model at all. */}
+                                with the home card's and the assistant's connect
+                                buttons. */}
                             {noModel && (
                                 <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-800/50 dark:bg-amber-900/20">
                                     <Bot className="mt-px h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                                     <div className="min-w-0 flex-1">
                                         <p className="text-sm font-medium text-amber-900 dark:text-amber-200">{t("Writing a course needs an AI model")}</p>
                                         <p className="mt-0.5 text-sm text-amber-800 dark:text-amber-300">
-                                            {t("Connect one, or have a chatbot you already use write the course and import it here.")}
+                                            {t("Connect one, or go back and import a course file, an Anki deck or a word list.")}
                                         </p>
                                         <div className="mt-3">
-                                            <ConnectAIActions returnTo={window.location.pathname} confirmLeave={mayLeave} onLeave={onCancel} onChatbot={() => go('external')} />
+                                            <ConnectAIActions returnTo={window.location.pathname} confirmLeave={mayLeave} onLeave={onCancel} />
                                         </div>
                                     </div>
                                 </div>

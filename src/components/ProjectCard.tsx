@@ -240,8 +240,6 @@ export default function ProjectCard({ project, away = false }: { project: Projec
                         {hasWindow ? t("Open plan") : t("Set dates")}
                     </MenuItem>
                 )}
-                {/* No "Add material": the menu manages the course, and its content
-                    is added inside it (the Dashboard's "Add teaching material"). */}
                 <MenuItem disabled={down} onSelect={handleExport} icon={<Upload className="w-4 h-4" />}>
                     {t("Export")}
                 </MenuItem>

@@ -177,7 +177,7 @@ const SAME_IN = {
 const SAME_BY_DESIGN = {
     // "Zeichen", "Kapitel", "Vorkommen" and "Mal" do not inflect
     de: ['{{value}} chars', 'At most {{count}} characters', 'New password must be at least', 'Password must be at least', '{{count}} chapters',
-        'Longer than {{count}} characters', 'Read it first ({{fmt}} characters)', 'looked through your past answers {{count}} times'],
+        'Longer than {{count}} characters', 'looked through your past answers {{count}} times'],
     // "cours", "mois" and "fois" are plural already
     fr: ['{{count}} courses$', '{{count}} courses, {{size}}$', 'Writing search words for {{count}} courses', '{{count}} months'],
     // a loanword (le flashcard, i file) is invariable

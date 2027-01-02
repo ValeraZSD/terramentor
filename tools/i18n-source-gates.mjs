@@ -566,7 +566,7 @@ console.log('--- what a screen says when something failed ---');
     // a sandboxed sketch) is a source of messages like api.ts, and the screen
     // that catches it decides what the learner reads.
     // Also the sentence handed straight to an error setter or an `error:` field
-    // with no `||` in front (`setError('Paste the reply first.')`), and a
+    // with no `||` in front (`setError('Choose a file first.')`), and a
     // fallback after `errorMessage` / `errMsg`.
     const BARE_FALLBACK = /(?:\b\w*(?:[Mm]essage|[Ee]rror|[Rr]eason|[Dd]etail|[Mm]sg)\s*(?:\|\||\?\?)|\.message\s*:|\bset\w*Error\(|\berror:)\s*(['"`])((?:(?!\1)[^\\\n])*[A-Za-z](?:(?!\1)[^\\\n])* (?:(?!\1)[^\\\n])*)\1/g;
     // Words outside `${…}`: `${t(hint)} (${reason})` is built from keys.

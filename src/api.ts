@@ -29,7 +29,7 @@ import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonRating, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasArrivals, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, InstallCountStatus, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep, CourseParts, CoursePartsPlan, PartsQuestion } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasArrivals, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, AppVersion, InstallCountStatus, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep, CourseParts, CoursePartsPlan, PartsQuestion } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
@@ -352,7 +352,7 @@ function noteEvidenceWrite(url: string, options?: RequestInit) {
 
 /** The writes that tell who counts what is due (`dueChanged`): a course's status or schedule, a course, topic or card deleted or brought back, a topic added or moved, a check, an import, an update, a report, days off and how the reviews after them are shared out.
  *  A review and a change of a topic say it themselves (store.ts, `updateNode`): most of them move nothing. */
-const DUE_WRITE = /^(PUT|DELETE) \/projects\/\d+$|^(POST|DELETE) \/projects\/\d+\/schedule$|^POST \/projects\/\d+\/(authoring\/material|mastery\/mastery-check)$|^DELETE \/(nodes|ai\/flashcards|item-reports)\/\d+$|^PUT \/nodes\/(reorder|\d+\/move)$|^POST \/(nodes|nodes\/\d+\/(wrap|undo-move)|deleted\/.+\/restore|import(\/bundle|\/anki\/commit)?|item-reports|course-updates\/(commit|\d+\/undo)|assistant\/edits(\/\d+\/undo)?|breaks(\/\d+\/(end|study)|\/spread(\/undo)?|\/more)?)$|^DELETE \/breaks\/\d+(\?whole=1)?$|^(PUT|DELETE) \/covered-pictures\/\d+$/;
+const DUE_WRITE = /^(PUT|DELETE) \/projects\/\d+$|^(POST|DELETE) \/projects\/\d+\/schedule$|^POST \/projects\/\d+\/mastery\/mastery-check$|^DELETE \/(nodes|ai\/flashcards|item-reports)\/\d+$|^PUT \/nodes\/(reorder|\d+\/move)$|^POST \/(nodes|nodes\/\d+\/(wrap|undo-move)|deleted\/.+\/restore|import(\/bundle|\/anki\/commit)?|item-reports|course-updates\/(commit|\d+\/undo)|assistant\/edits(\/\d+\/undo)?|breaks(\/\d+\/(end|study)|\/spread(\/undo)?|\/more)?)$|^DELETE \/breaks\/\d+(\?whole=1)?$|^(PUT|DELETE) \/covered-pictures\/\d+$/;
 /** What of a topic decides whether, and on which day, the plan has it. */
 const PLANNED_BY = ['status', 'is_note', 'estimated_weight', 'position', 'parent_id'] as const;
 
@@ -1475,9 +1475,6 @@ export const api = {
     },
     importProject: (exportData: ExportData) => request<ImportResult>('/import', { method: 'POST', body: JSON.stringify(exportData) }),
 
-    // Authoring with an external chat model. Nothing here calls a model: the
-    // server only assembles the prompt text and, later, merges the reply the
-    // learner brings back.
     /** The study week and pace a new course with a deadline is sized with. */
     newCoursePace: () => request<{ today: string; studyDays: number[]; perWeek: number | null; daysOff: { first: string; last: string }[] }>('/pace/new-course'),
 
@@ -1496,20 +1493,6 @@ export const api = {
     /** Back to the plan stored before (`to`), while `from` is still the one in force. */
     undoSpread: (from: string, to: string) => request<BreaksData>('/breaks/spread/undo', { method: 'POST', body: JSON.stringify({ from, to }) }),
     reviewMoreToday: () => request<BreaksData>('/breaks/more', { method: 'POST' }),
-    outlineBrief: (fields: OutlineBriefFields) =>
-        request<{ prompt: string }>('/authoring/outline-brief', { method: 'POST', body: JSON.stringify(fields) }),
-    authoringPhases: (projectId: number) =>
-        request<AuthoringPhases>(`/projects/${projectId}/authoring/phases`),
-    materialBrief: (projectId: number, phaseId?: number) =>
-        request<MaterialBrief>(`/projects/${projectId}/authoring/material-brief${phaseId ? `?phaseId=${phaseId}` : ''}`),
-    // A big phase of material is a large body and a slow parse on the server, so
-    // this one does not run on the default 30s request timeout.
-    mergeMaterial: (projectId: number, payload: unknown, replace = false) =>
-        request<MaterialMergeResult>(`/projects/${projectId}/authoring/material`, {
-            method: 'POST',
-            body: JSON.stringify({ ...(payload as object), replace }),
-            timeout: 120000,
-        }),
 
     // Vault-aware bundle (.studyvault zip = manifest + original files).
     // Private notes and progress are opt-in here exactly as they are for the

@@ -2,23 +2,14 @@
 //
 // Run:  node tools/import-gates.mjs
 //
-// Two things are asserted here, and they fail in different ways.
+// Two things are asserted here.
 //
 // 1. The normalizer both import paths share. A course file is something you were
-//    GIVEN — by a cloud model, by a classmate, by a future marketplace — and its
+//    GIVEN — by a classmate, by a future marketplace — and its
 //    resource URLs end up in an `href`. The two importers had drifted into
 //    different opinions about the same file, and neither looked at a URL at all.
 //
-// 2. That the OUTLINE BRIEF the app hands out still describes the importer that
-//    exists. That text is hand-maintained against a validator buried in a
-//    3000-line file, and it promises "any field not listed here is discarded
-//    silently" — a promise nothing was checking. Field drift is silent: a
-//    documented field the importer ignores means a cloud model spends its output
-//    budget writing something that is thrown away on import. It is the string
-//    the app itself serves, so there is one copy to check — not a
-//    PromptToGenerateProjectJSON.md duplicating the field tables.
-//
-// 3. The `questions` a node may carry. Without the field, practice items
+// 2. The `questions` a node may carry. Without the field, practice items
 //    arrive as markdown prose with the key folded into a `<details>`: ungraded, invisible
 //    to BKT, and chopped into "part 1/2/3" by the 10,000-character prose cap.
 //    A question that arrives here becomes a REAL quiz, so everything that makes
@@ -42,15 +33,10 @@ const B = new URL('../server/', import.meta.url).href;
 const { sanitizeUrl, MAX_URL_LENGTH } = await import(B + 'urlSafety.js');
 const {
     normalizeImportProject, normalizeImportTree, ImportError,
-    normalizeMaterialPayload, matchMaterialToLeaves,
-    MAX_MATERIAL_LEAVES, MAX_MATERIAL_PER_LEAF,
-    MATERIAL_MIN_CHARS, leafHasMaterial,
     VALID_NODE_STATUSES, VALID_RESOURCE_TYPES,
     MAX_IMPORT_DEPTH, MAX_IMPORT_NODES, MAX_WARNINGS, LIMITS,
     MAX_QUESTIONS_PER_NODE, MAX_IMPORT_QUESTIONS,
     MAX_CARDS_PER_NODE, MAX_IMPORT_CARDS,
-    READ_PROJECT_FIELDS, READ_NODE_FIELDS, READ_RESOURCE_FIELDS,
-    ROUND_TRIP_PROJECT_FIELDS, ROUND_TRIP_NODE_FIELDS,
     isValidUuid,
 } = await import(B + 'curriculumSchema.js');
 const { normalizeQuestionFormat } = await import(B + 'answerFormats.js');
@@ -255,199 +241,6 @@ check('absent means the app decides (no value, no warning)',
     [normalizeImportProject({ name: 'X' }, deps).project.teaches ?? null, normalizeImportProject({ name: 'X' }, deps).warnings.length], [null, 0]);
 const oddTeach = normalizeImportProject({ name: 'X', teaches: 'maybe' }, deps);
 check('a teaches that is not a boolean is ignored, and says so', [oddTeach.project.teaches ?? null, oddTeach.warnings.length], [null, 1]);
-check('the round-trip fields are named, and are not brief fields',
-    [ROUND_TRIP_PROJECT_FIELDS, ROUND_TRIP_NODE_FIELDS,
-        [...(ROUND_TRIP_PROJECT_FIELDS || []), ...(ROUND_TRIP_NODE_FIELDS || [])].some(f => READ_PROJECT_FIELDS.includes(f) || READ_NODE_FIELDS.includes(f))],
-    [['teaches', 'learning_language', 'search_words'], ['role', 'generated_by', 'photos'], false]);
-
-console.log('\n--- the authoring brief still describes the importer that exists ---');
-const { OUTLINE_BRIEF, MATERIAL_BRIEF, buildOutlineBrief, buildMaterialBrief } = await import(B + 'authoringBrief.js');
-const doc = OUTLINE_BRIEF;
-
-const section = (heading) => {
-    const start = doc.indexOf(heading);
-    if (start < 0) return '';
-    const next = doc.indexOf('\n## ', start + heading.length);
-    return doc.slice(start, next < 0 ? doc.length : next);
-};
-const tableFields = (heading) => [...section(heading).matchAll(/^\|\s*`(\w+)`\s*\|/gm)].map(m => m[1]);
-const jsonKeys = (block) => [...block.matchAll(/^\s*"(\w+)":/gm)].map(m => m[1]);
-
-// The §1 output contract block, project object only.
-const contract = section('## 1. Output contract');
-const projectBlock = contract.slice(contract.indexOf('"project": {') + 12, contract.indexOf('"nodes"'));
-const documentedProject = jsonKeys(projectBlock);
-const documentedNode = tableFields('## 2. The Node object');
-const documentedResource = tableFields('## 5. Resources');
-
-const missing = (documented, read) => read.filter(f => !documented.includes(f)).sort();
-const phantom = (documented, read) => documented.filter(f => !read.includes(f)).sort();
-
-check('every project field the importer reads is documented', missing(documentedProject, READ_PROJECT_FIELDS), []);
-check('...and every documented project field is read', phantom(documentedProject, READ_PROJECT_FIELDS), []);
-check('every node field the importer reads is documented', missing(documentedNode, READ_NODE_FIELDS), []);
-check('...and every documented node field is read', phantom(documentedNode, READ_NODE_FIELDS), []);
-check('every resource field the importer reads is documented', missing(documentedResource, READ_RESOURCE_FIELDS), []);
-check('...and every documented resource field is read', phantom(documentedResource, READ_RESOURCE_FIELDS), []);
-
-// The doc used to advertise a top-level parser version. It was never read.
-check('the brief no longer advertises a top-level parser version',
-    /^\s*"version":/m.test(contract.slice(0, contract.indexOf('"project"'))), false);
-
-// Pass one must FORBID material, not merely omit mentioning it: a model offered
-// the choice between writing a tree and writing lessons always takes the tree,
-// which is the measured failure this split exists to design out.
-check('the outline brief forbids is_note outright', /No `is_note` field appears anywhere/.test(doc), true);
-
-console.log('\n--- and the brief\u2019s worked example actually imports ---');
-const example = section('## 9. Worked example');
-const json = example.slice(example.indexOf('```json') + 7, example.lastIndexOf('```'));
-let parsed = null;
-try { parsed = JSON.parse(json); check('the worked example is strict-parseable JSON', true, true); }
-catch (e) { fail++; console.log(` FAIL  the worked example is strict-parseable JSON  (${e.message})`); }
-
-if (parsed) {
-    const header = normalizeImportProject(parsed.project, { isSupportedLanguage: () => true });
-    const body = normalizeImportTree(parsed.nodes);
-    check('...and normalizes with no repairs needed', [...header.warnings, ...body.warnings], []);
-
-    // Pass one's example must PRACTISE what section 4 forbids. An example that
-    // shows material bodies as parenthetical placeholders — "*(600-2000 words:
-    // state it, ...)*" — gets that exact shape reproduced by the model. An
-    // example is copied harder than a rule, so it is checked here.
-    const every = (list, fn) => list.every(n => fn(n) && every(n.children, fn));
-    check('the outline example contains no material at all', every(body.nodes, n => n.is_note === 0), true);
-    check('...and no placeholder-shaped description',
-        every(body.nodes, n => !/\*\(\d{3}/.test(n.description)), true);
-
-    const leafRes = [];
-    const walkRes = (list) => list.forEach(n => {
-        const isLeaf = n.children.filter(c => !c.is_note).length === 0;
-        if (n.resources.length) leafRes.push(isLeaf);
-        walkRes(n.children);
-    });
-    walkRes(body.nodes);
-    check('...and puts resources only on leaf topics', leafRes.length > 0 && leafRes.every(Boolean), true);
-}
-
-console.log('\n--- pass two: the material brief and the merge it feeds ---');
-
-const mSection = (heading) => {
-    const start = MATERIAL_BRIEF.indexOf(heading);
-    const next = MATERIAL_BRIEF.indexOf('\n## ', start + heading.length);
-    return MATERIAL_BRIEF.slice(start, next < 0 ? MATERIAL_BRIEF.length : next);
-};
-const mExample = mSection('## 7. Worked example');
-const mJson = mExample.slice(mExample.indexOf('```json') + 7, mExample.lastIndexOf('```'));
-let mParsed = null;
-try { mParsed = JSON.parse(mJson); check('the material example is strict-parseable JSON', true, true); }
-catch (e) { fail++; console.log(` FAIL  the material example is strict-parseable JSON  (${e.message})`); }
-
-if (mParsed) {
-    const normalized = normalizeMaterialPayload(mParsed);
-    check('...and normalizes with no repairs needed', normalized.warnings, []);
-    // The reading is the leaf's Overview now — one lesson per topic, the shape
-    // the app's own generator and the hand-built courses use — and the example
-    // must show that shape, because an example is copied harder than a rule.
-    check('...and the example writes the reading as the leaf\'s overview', typeof normalized.leaves[0].overview, 'string');
-    check('...with no separate material entries', normalized.leaves[0].material, []);
-    const body = normalized.leaves[0].overview;
-    const wordCount = (body.match(/\S+/g) || []).length;
-    // The number the whole split exists to protect. An example below the floor
-    // teaches the model that the floor is decorative.
-    check('...and its one worked reading clears the 600-word floor it asks for', wordCount >= 600, true);
-    check('...and does not self-certify', /you (can|should) now|congratulations/i.test(body), false);
-}
-
-// The two hard rules pass two rests on, asserted against the text itself: an
-// echoed title is what the merge matches on, and "stop cleanly" is what stops a
-// model thinning twelve lessons into twelve summaries to fit them all in.
-check('the material brief demands the title be echoed exactly', /[Ee]cho each title back exactly/.test(MATERIAL_BRIEF), true);
-check('...and forbids thinning to fit',
-    /Do not thin the material to/.test(MATERIAL_BRIEF)
-    && /make it fit\./.test(MATERIAL_BRIEF), true);
-
-console.log('\n--- pass two: what the merge accepts ---');
-
-const mat = (title, ...bodies) => ({ title, material: bodies.map((d, i) => ({ title: `r${i}`, description: d })) });
-const LONG = 'word '.repeat(700);
-
-throws('a reply with no leaves array is refused', () => normalizeMaterialPayload({}), 'leaves');
-throws('...and an empty one', () => normalizeMaterialPayload({ leaves: [] }), 'no topics');
-throws('...and a leaf with no title', () => normalizeMaterialPayload({ leaves: [{ material: [] }] }), 'title');
-throws('...and more leaves than the cap',
-    () => normalizeMaterialPayload({ leaves: Array.from({ length: MAX_MATERIAL_LEAVES + 1 }, (_, i) => mat(`t${i}`, LONG)) }),
-    'malformed');
-
-const okPayload = normalizeMaterialPayload({ leaves: [mat('Snell’s law', LONG, LONG)] });
-check('a well-formed reply normalizes clean', [okPayload.leaves.length, okPayload.leaves[0].material.length, okPayload.warnings], [1, 2, []]);
-
-// An empty body is the stub the whole two-pass split exists to prevent. It is
-// dropped rather than stored, so the topic stays visibly unwritten and can be
-// asked for again — an empty reading would look done forever.
-const withEmpty = normalizeMaterialPayload({ leaves: [{ title: 'A', material: [{ title: 'x', description: '   ' }, { title: 'y', description: LONG }] }] });
-check('an empty reading is dropped, not stored', withEmpty.leaves[0].material.length, 1);
-check('...and the drop is reported', withEmpty.warnings.length, 1);
-throws('a reply that is ALL empty readings is refused', () => normalizeMaterialPayload({ leaves: [{ title: 'A', material: [{ description: '' }] }] }), 'No usable material');
-
-const over = normalizeMaterialPayload({ leaves: [{ title: 'A', material: Array.from({ length: MAX_MATERIAL_PER_LEAF + 3 }, () => ({ description: LONG })) }] });
-check('more readings than the per-leaf cap are trimmed', over.leaves[0].material.length, MAX_MATERIAL_PER_LEAF);
-check('...and the trim is reported', over.warnings.length, 1);
-
-// `is_note` is applied by the merge, never trusted from the reply: the shape the
-// brief asks for cannot express anything else, which is the point of not reusing
-// the node shape here.
-check('the payload shape carries no is_note to trust', Object.keys(okPayload.leaves[0].material[0]).sort(), ['description', 'title']);
-
-// The overview route: the common case now. A leaf may carry the reading in
-// `overview`, the rare extra in `material`, or both; an entry with neither is
-// skipped rather than stored blank, like an empty reading.
-const withOverview = normalizeMaterialPayload({ leaves: [{ title: 'A', overview: LONG }, { title: 'B', overview: LONG, material: [{ title: 'table', description: LONG }] }, { title: 'C', overview: '   ' }] });
-check('an overview alone is a usable entry', withOverview.leaves.map(l => [l.title, typeof l.overview, l.material.length]), [['A', 'string', 0], ['B', 'string', 1]]);
-check('...a blank overview with no material is skipped with a reason', withOverview.warnings.some(w => /"C" had no usable material/.test(w)), true);
-throws('a non-string overview is refused', () => normalizeMaterialPayload({ leaves: [{ title: 'A', overview: 42 }] }), 'overview');
-check('the overview rides through to the match', matchMaterialToLeaves(withOverview.leaves, [{ id: 9, title: 'A' }]).matches[0].overview === LONG.trim(), true);
-
-// "Already has material" has two routes and one rule, shared by the brief
-// (which leaves to list) and the merge (which to skip): an attached reading,
-// or an Overview longer than the signpost pass one writes.
-check('a leaf with an attached reading has material', leafHasMaterial({ hasNotes: 1, descriptionLength: 0 }), true);
-check('a leaf whose overview is a signpost does not', leafHasMaterial({ hasNotes: 0, descriptionLength: 400 }), false);
-check('...but one whose overview is a reading does', leafHasMaterial({ hasNotes: 0, descriptionLength: MATERIAL_MIN_CHARS }), true);
-check('the worked reading is well past the threshold', mParsed ? mParsed.leaves[0].overview.length > MATERIAL_MIN_CHARS * 2 : true, true);
-
-console.log('\n--- pass two: what the merge matches against ---');
-
-const course = [
-    { id: 1, title: 'Huygens’ principle' },
-    { id: 2, title: '3.2 Deriving Snell’s law' },
-    { id: 3, title: 'Total internal reflection', hasMaterial: true },
-    { id: 4, title: 'Introduction' },
-    { id: 5, title: 'Introduction' },
-];
-const m = (titles, opts) => matchMaterialToLeaves(titles.map(t => mat(t, LONG)), course, opts);
-
-check('an exact title matches', m(['Huygens’ principle']).matches.map(x => x.nodeId), [1]);
-check('...case-insensitively', m(['huygens’ PRINCIPLE']).matches.map(x => x.nodeId), [1]);
-
-// Adding or dropping curriculum numbering is the one thing a model reliably does
-// to a title it was told to echo, so it is the one fallback the matcher has.
-check('numbering the model dropped still matches', m(['Deriving Snell’s law']).matches.map(x => x.nodeId), [2]);
-
-// Everything else is reported, never guessed.
-check('an unknown title is reported, not guessed', m(['Fourier series']).unmatched, [{ title: 'Fourier series', reason: 'no topic with this title' }]);
-check('an ambiguous title is reported, not guessed', m(['Introduction']).unmatched, [{ title: 'Introduction', reason: 'more than one topic has this title' }]);
-check('...and nothing is written for it', m(['Introduction']).matches, []);
-
-// Running the same file twice must do nothing the second time: this endpoint is
-// meant to be used repeatedly against one project.
-check('a topic that already has material is skipped', m(['Total internal reflection']).unmatched[0].reason, 'this topic already has material');
-check('...unless replace was asked for', m(['Total internal reflection'], { replace: true }).matches.map(x => [x.nodeId, x.replacing]), [[3, true]]);
-
-// One file listing the same topic twice must not stack two sets of readings on it.
-const twice = m(['Huygens’ principle', 'huygens’ principle']);
-check('the same topic twice in one file fills once', twice.matches.length, 1);
-check('...and the duplicate says why', twice.unmatched[0].reason, 'already filled from this file');
 
 console.log('\n--- a topic may carry GRADED questions, and a bad one costs only itself ---');
 
@@ -749,21 +542,6 @@ console.log('\n--- a resource’s completed flag is read strictly ---');
     const warned = r.warnings.filter(w => /completed .* imported as not completed/.test(w));
     check('...any other value is warned about, as is_note\'s are', warned.length, 5);
     check('...and the warning says what the flag must be', warned.some(w => /^completed "true" at .* must be the boolean true or 1 /.test(w)), true);
-}
-
-// Learner text goes into the brief as written. A string replacement reads "$$",
-// "$&" and "$'" as patterns, and a second pass would scan text just inserted.
-console.log('\n--- learner text reaches the brief unchanged ---');
-{
-    const subject = 'Special variables: $$ and $? then $& and $` and $\' end';
-    const outline = buildOutlineBrief({ subject });
-    check('the outline brief keeps "$" patterns in the subject as written', outline.includes(`- **Subject:** ${subject}`), true);
-    check('...and leaves no placeholder behind', outline.includes('{{BRIEF}}'), false);
-    const material = buildMaterialBrief({ project: { name: 'Shell $& course', description: '{{LEAVES}} $$' }, phaseTitle: 'P', leaves: ['Special variables: $$ and $?', 'Tail $\''] });
-    check('the material brief keeps "$" patterns in titles as written',
-        material.includes('1. Special variables: $$ and $?') && material.includes('2. Tail $\'') && material.includes('Shell $& course'), true);
-    check('...and a placeholder typed by the learner is not filled a second time',
-        material.includes('{{LEAVES}} $$') && material.split('Special variables: $$ and $?').length === 2, true);
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the database handle is still open on Windows; swept by the OS */ }

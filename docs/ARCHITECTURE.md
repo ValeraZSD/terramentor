@@ -438,7 +438,7 @@ list, `ls tools/*-gates.mjs` is:
 | `node-embedding-gates` | topic vectors: reconcile, both sweeps, degrade to nothing |
 | `atlas-gates` | the map is stable, bounded, finite, and its labels are placeable |
 | `deck-gates` / `anki-gates` / `anki-export-gates` | deck structure, the five format traps, the export round trip |
-| `import-gates` | the course-import boundary, and doc/validator field parity |
+| `import-gates` | the course-import boundary |
 | `provenance-gates` | every AI-written row names the model that wrote it |
 | `search-provider-gates` | the search-provider URL validator |
 | `dep-gates` | package.json describes what the code imports, in both directions |

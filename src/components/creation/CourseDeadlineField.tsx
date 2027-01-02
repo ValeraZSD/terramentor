@@ -2,7 +2,6 @@
 // today, or a date. Whatever is picked is ONE date, the course's own deadline
 // (`projects.deadline`): a length only fills it in, and the date stays on show
 // beside it, so "in 2 months" is never a promise about an unseen day.
-import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n';
 import { Field, TextInput } from '../ui/Field';
@@ -31,7 +30,7 @@ export function deadlineProblem(deadline: string, today: string, byDate = false)
     return null;
 }
 
-export default function CourseDeadlineField({ deadline, setDeadline, byDate, setByDate, today, fit = false, explain = false }: {
+export default function CourseDeadlineField({ deadline, setDeadline, byDate, setByDate, today, fit = false }: {
     deadline: string;
     setDeadline: (d: string) => void;
     /** "On a date…" was picked, or the date was edited by hand. Otherwise the
@@ -41,14 +40,9 @@ export default function CourseDeadlineField({ deadline, setDeadline, byDate, set
     today: string;
     /** The select as wide as its longest option, for a form with room beside it. */
     fit?: boolean;
-    /** Say under the field what is wrong with the date, where the form has no
-     *  other line for it. */
-    explain?: boolean;
 }) {
     const { t } = useTranslation();
     const problem = deadlineProblem(deadline, today, byDate);
-    const problemId = useId();
-    const said = explain && !!problem?.said;
     const length = LENGTHS.find(l => l.from(today) === deadline)?.key;
     const value = byDate || (deadline && !length) ? 'date' : length ?? '';
     const pick = (v: string) => {
@@ -56,7 +50,7 @@ export default function CourseDeadlineField({ deadline, setDeadline, byDate, set
         if (v !== 'date') setDeadline(LENGTHS.find(l => l.key === v)?.from(today) ?? '');
     };
     return (
-        <Field label={<>{t("Deadline")} <span className="font-normal text-muted">{t("(optional)")}</span></>} hint={said ? <span id={problemId} role="alert">{t(problem.text)}</span> : undefined}>
+        <Field label={<>{t("Deadline")} <span className="font-normal text-muted">{t("(optional)")}</span></>}>
             {id => (
                 // The date shares the select's row, so picking one moves nothing
                 // below; with large text on a phone it takes a row of its own,
@@ -74,7 +68,6 @@ export default function CourseDeadlineField({ deadline, setDeadline, byDate, set
                             <TextInput
                                 type="date"
                                 aria-label={t("Choose a date")}
-                                aria-describedby={said ? problemId : undefined}
                                 value={deadline}
                                 min={today}
                                 aria-invalid={(!!deadline && !!problem) || undefined}

@@ -4,7 +4,7 @@ import CardsPanel from './deck/CardsPanel';
 import {
     CheckCircle2, Zap, Loader2,
     MessageSquare, SearchX, Play,
-    Layers, FileText, LayoutGrid, Wrench, ShieldCheck, Compass, History, Timer, Images
+    Layers, LayoutGrid, Wrench, ShieldCheck, Compass, History, Timer, Images
 } from 'lucide-react';
 import { useCoursePhotos } from '../hooks/usePhotoPractice';
 import { FindPhotosTool } from './dashboard/FindPhotosTool';
@@ -14,8 +14,6 @@ import { useRootFontSize } from '../hooks/useRootFontSize';
 import { Button } from './ui/Button';
 import { WrittenByAi } from './ui/ReportItem';
 import BulkGenerateModal from './BulkGenerateModal';
-import Modal from './Modal';
-import { MaterialPassPanel } from './ExternalAuthoring';
 import { PlacementOffer, PlacementTool, usePlacementStatus } from './PlacementCard';
 import { DashboardSection, ToolGrid, ToolRow } from './dashboard/DashboardSection';
 import { CourseStanding } from './dashboard/CourseStanding';
@@ -59,7 +57,6 @@ export default function StudyDashboard() {
     const openMasteryCheck = useOpenMasteryCheck();
 
     const [showBulk, setShowBulk] = useState(false);
-    const [showMaterial, setShowMaterial] = useState(false);
 
     const project = projects.find(p => p.id === currentProjectId);
     const placement = usePlacementStatus(currentProjectId);
@@ -390,12 +387,6 @@ export default function StudyDashboard() {
                     hint={tr("Mastery checks and flashcards for many topics at once")}
                     onClick={() => setShowBulk(true)}
                 />
-                <ToolRow
-                    icon={FileText}
-                    title={tr("Add teaching material")}
-                    hint={tr("A chatbot you already use writes the lessons, one phase at a time")}
-                    onClick={() => setShowMaterial(true)}
-                />
                 {currentProjectId != null && (
                     <PlacementTool projectId={currentProjectId} projectName={project.name} status={placement.status} underWay={underWay} />
                 )}
@@ -494,22 +485,6 @@ export default function StudyDashboard() {
                         void useStore.getState().loadDashboard(currentProjectId);
                     }}
                 />
-            )}
-
-            {/* Pass two of the chat-model authoring route, reached from the
-                project it belongs to. */}
-            {currentProjectId && (
-                <Modal
-                    isOpen={showMaterial}
-                    onClose={() => {
-                        setShowMaterial(false);
-                        void useStore.getState().loadDashboard(currentProjectId);
-                    }}
-                    title={tr("Add material — {{name}}", { name: project.name })}
-                    maxWidth="max-w-xl"
-                >
-                    <MaterialPassPanel projectId={currentProjectId} />
-                </Modal>
             )}
         </div>
     );

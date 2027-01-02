@@ -101,8 +101,8 @@ export function topicWeight(row) {
 }
 
 /**
- * SQL for "this node has something to teach": `leafHasMaterial`'s test (an overview
- * of `MATERIAL_MIN_CHARS`, or a note child) plus a question bank. `n` is the nodes
+ * SQL for "this node has something to teach": an overview of
+ * `MATERIAL_MIN_CHARS`, a note child or a question bank. `n` is the nodes
  * alias.
  */
 export const TAUGHT_SQL = `(

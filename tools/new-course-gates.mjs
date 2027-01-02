@@ -43,7 +43,7 @@
 //      late answer go, and many links are read four at a time up to the cap; the
 //      Deadline row asks for nothing unless it is used, a length becomes a date,
 //      the size line says what fits, a past date is said and holds Create, and the
-//      date goes to the creation and into the chatbot's prompt;
+//      date goes to the creation;
 //   5b. a look for the title: the model is offered only the hues no course wears,
 //      an answer it was not offered is no look; the window asks once the title is
 //      left, never while it is typed, and never touches a look the learner chose;
@@ -496,7 +496,6 @@ let shortRows = [];
 const reads = [];      // { body, answer(r) }
 const discarded = [];  // staged ids let go
 const sent = [];       // creation bodies
-const briefs = [];     // outline-brief bodies
 const dates = [];      // { url, body } of each course update
 const looks = [];      // { about, signal, answer(look) }: the looks asked for
 let createStream = null; // set by a case: what the create route answers, else never
@@ -507,13 +506,11 @@ w.fetch = (url, init = {}) => {
     const method = (init.method || 'GET').toUpperCase();
     if (/\/api\/ai\/openrouter\/start(\?|$)/.test(u)) { openRouterStarts.push(u); return new Promise(() => { }); }
     if (/\/api\/ai\/status(\?|$)/.test(u) && aiStatus) return Promise.resolve(json(aiStatus));
-    if (/\/api\/import(\?|$)/.test(u)) return Promise.resolve(json({ id: 77, name: 'From a reply' }));
     if (/\/api\/projects\/\d+$/.test(u) && method === 'PUT') { dates.push({ url: u, body: JSON.parse(String(init.body || '{}')) }); return Promise.resolve(json({ id: 77 })); }
     if (/\/api\/projects(\?|$)/.test(u)) return Promise.resolve(json(library));
     if (/\/api\/short-courses(\?|$)/.test(u) && method === 'GET') return Promise.resolve(json({ courses: shortRows }));
     if (/\/api\/settings(\?|$)/.test(u)) return Promise.resolve(json({}));
     if (/\/api\/pace\/new-course(\?|$)/.test(u)) return Promise.resolve(json({ today: localDay(0), studyDays: [1, 2, 3, 4, 5, 6, 7], perWeek: null }));
-    if (/\/api\/authoring\/outline-brief(\?|$)/.test(u)) { briefs.push(JSON.parse(String(init.body || '{}'))); return Promise.resolve(json({ prompt: 'the prompt' })); }
     const del = u.match(/\/api\/(?:short-courses\/read|documents\/staged)\/([^/?]+)/);
     if (del && method === 'DELETE') { discarded.push(decodeURIComponent(del[1])); return Promise.resolve(json({ ok: true, removed: true })); }
     if (/\/api\/short-courses\/read(\?|$)/.test(u)) {
@@ -587,10 +584,8 @@ const linkField = () => [...all().querySelectorAll('input')].find(i => /Paste a 
 section('5. the New course window');
 let r = null;
 try {
-    // No model connected: the form's notice holds every way on as ONE group,
-    // the chatbot route beside the two connect buttons, not a lone button
-    // under the notice. The notice is found by its title, the buttons by
-    // their words.
+    // No model connected: the form's notice holds the two connect buttons.
+    // It is found by its title, the buttons by their words.
     aiStatus = { enabled: true, connected: false, chatReady: false, coursesReady: false, available: false, provider: 'ollama', model: '' };
     await act(async () => { r = mountModal(el, null); });
     await settle();
@@ -601,16 +596,8 @@ try {
     const named = (re) => buttons().filter(b => re.test(b.textContent.trim()));
     const connectBtn = named(/^Connect OpenRouter$/).find(b => notice?.contains(b));
     const otherBtn = named(/^Other ways$/).find(b => notice?.contains(b));
-    const chatBtn = named(/chatbot/i).find(b => notice?.contains(b));
-    ok('with no model, the notice\'s three ways on stand in one group: Connect OpenRouter, Other ways, the chatbot',
-        !!notice && !!connectBtn && !!otherBtn && !!chatBtn && connectBtn.parentElement === otherBtn.parentElement && chatBtn.parentElement === connectBtn.parentElement,
-        notice ? named(/chatbot|Connect OpenRouter|Other ways/i).map(b => `${b.textContent.trim()}${notice.contains(b) ? '' : ' (outside)'}`) : 'no notice');
-    ok('…and no second chatbot button stands outside it', !!notice && named(/chatbot/i).every(b => notice.contains(b)),
-        named(/chatbot/i).map(b => b.textContent.trim()));
-    if (chatBtn) await click(chatBtn);
-    const onBrief = all().textContent.includes('Make a course with an external chatbot');
-    await press('Back');
-    ok('…the chatbot one opens the chatbot path, and its ← comes back to the form', onBrief && !!nameField() && !!noticeTitle(), all().textContent.slice(0, 200));
+    ok('with no model, the notice says the ways on, its two connect buttons in one group and no chatbot button',
+        !!connectBtn && connectBtn.parentElement === otherBtn?.parentElement && /go back and import a course file/.test(notice?.textContent) && named(/chatbot/i).length === 0, notice?.textContent ?? 'no notice');
     act(() => r.unmount());
 
     // The two connect buttons leave the form for another page, so with
@@ -686,16 +673,6 @@ try {
     ok('past the choice, Back is a ← before the title', backHead?.querySelector('h2')?.textContent === 'New course' && !!head && !head.contains(nameField()) && !buttonNamed('Back').textContent.trim(), backHead?.outerHTML?.slice(0, 160));
     await press('Back');
     ok('Back puts the focus on the first choice', !!focused()?.hasAttribute?.('data-tile') && focused().textContent.includes('Create a course'), focused()?.outerHTML?.slice(0, 120));
-    // The chatbot view is reached from Import, so its ← goes back there, then
-    // to the choice.
-    const imp = buttons().find(b => b.textContent.includes('Import a course'));
-    if (imp) await click(imp);
-    const chatbot = buttons().find(b => b.textContent.includes('Or make a course with an external chatbot'));
-    if (chatbot) await click(chatbot);
-    const onChatbot = all().textContent.includes('Make a course with an external chatbot');
-    await press('Back');
-    ok('the chatbot view\'s ← goes to Import, not to the choice', onChatbot && !!buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')) && !!buttonNamed('Back'), all().textContent.slice(0, 200));
-    await press('Back');
     const again = buttons().find(b => b.textContent.includes('Create a course'));
     if (again) await click(again);
 
@@ -893,24 +870,6 @@ try {
     ok('control: with AI at hand it does', asksForName());
     act(() => r.unmount());
 
-    // The chatbot path has the same row, and says a bad date in its own place.
-    await act(async () => { r = mountModal(el, null); });
-    await settle();
-    await click(buttons().find(b => b.textContent.includes('Import a course')));
-    await click(buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')));
-    await choose('In 2 weeks');
-    const typed = () => act(async () => { await new Promise(done => setTimeout(done, 400)); });   // the brief's debounce
-    await typed();
-    ok('the chatbot\'s prompt is asked for with the date', briefs.at(-1)?.deadline === localDay(14), briefs.at(-1));
-    await fill(dateField(), localDay(-1));
-    await typed();
-    ok('…a day that has passed is said there too, and left out of the prompt', /This date has passed/.test(all().textContent) && briefs.at(-1)?.deadline === '', briefs.at(-1));
-    await choose('In 2 weeks');
-    await fill(all().querySelector('textarea[aria-label="The chatbot\'s reply"]'), '{"project":{"name":"From a reply"},"nodes":[]}');
-    await click(buttons().find(b => /^Add this reply$/.test(b.textContent.trim())));
-    await settle();
-    ok('the course made from the reply gets the date, from today, on the learner\'s study week',
-        dates.length === 1 && /\/projects\/77$/.test(dates[0].url) && JSON.stringify(dates[0].body) === JSON.stringify({ start_date: localDay(0), deadline: localDay(14), study_days: '[1,2,3,4,5,6,7]' }), dates);
 } catch (e) {
     ok('the window\'s cases ran to their end', false, e.stack || e.message);
 }
@@ -992,17 +951,6 @@ try {
     await type('Greek history');
     await leave();
     ok('a colour alone makes the look the learner\'s too', looks.length === 0, looks.map(l => l.about));
-    act(() => r.unmount());
-
-    // The other chatbot's path shows no tile and sends no title of its own.
-    looks.length = 0;
-    await act(async () => { r = mountModal(el, null); });
-    await settle();
-    await click(buttons().find(b => b.textContent.includes('Import a course')));
-    await click(buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')));
-    const subjects = [...all().querySelectorAll('input[type="text"], input:not([type])')];
-    await fill(subjects[0], 'Greek plays');
-    ok('a subject typed for another chatbot asks for no look', subjects[0]?.value === 'Greek plays' && looks.length === 0, [subjects.map(i => i.placeholder), looks.map(l => l.about)]);
     act(() => r.unmount());
 
     // Back from a run that made no course: what the app picked is not asked for twice.

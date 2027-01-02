@@ -83,7 +83,6 @@ try {
     await esbuild.build({
         stdin: {
             contents: Object.entries(PARTS).map(([name, file]) => `export { default as ${name} } from './src/components/${file}';`).join('\n')
-                + `\nexport { MaterialPassPanel, OutlineBriefPanel } from './src/components/ExternalAuthoring';`
                 + `\nexport { completionCaption } from './src/components/completion/summary';`
                 + `\nexport { useEmbeddingStatus } from './src/components/settings/useEmbeddingStatus';`,
             resolveDir: root, loader: 'tsx',
@@ -711,35 +710,6 @@ section('making study material: the panel in the dialog is the answer');
         check('starting says so in the dialog, and is heard', toasts.length === 0 && /0\/2/.test(el.textContent) && /Running/.test(await heard()), `${said()} / ${await heard()}`);
         await press(byName(el, 'Stop'));
         check('stopping stops it, and is heard', toasts.length === 0 && job.status === 'cancelled' && /stopped/.test(await heard()), `${said()} / ${await heard()}`);
-    });
-}
-
-section('a pasted reply answers on its own page');
-{
-    const reply = { added: 6, topics: ['a', 'b'], unmatched: [{ title: 'Orbits', reason: 'no such topic' }], warnings: [] };
-    const payload = { leaves: [{ title: 'Orbits', overview: 'Write `{x}`:\n```json\n{"a": 1}\n```\nDone.' }] };
-    const json = JSON.stringify(payload, null, 2), example = '{"leaves": [{"title": "Example"}]}';
-    const given = [];
-    world({ api: { authoringPhases: async () => ({ phases: [{ id: 1, title: 'Sky', leaves: 2, withMaterial: 0 }] }), materialBrief: async () => ({ prompt: 'Write', leaves: 2 }), mergeMaterial: async (...args) => { given.push(JSON.stringify(args)); return reply; } } });
-    await mounted('MaterialPassPanel', h(bundled.MaterialPassPanel, { projectId: 1 }), async (el) => {
-        const send = async (text) => { given.length = 0; await type([...el.querySelectorAll('textarea')].at(-1), text); await press(buttons(el).find((b) => /Add this reply/.test(b.textContent))); };
-        await send(json);
-        check('what was added, and what was not, stands in the box below, and both are heard', toasts.length === 0 && /Added 6 readings/.test(el.textContent) && /no such topic/.test(el.textContent) && /Added 6 readings.*Not added \(1\): Orbits/.test(await heard()), `${said()} / ${await heard()}`);
-        // A chat's Copy button takes the whole message, the model's own words included.
-        for (const [what, text] of [
-            ['in a fence', '```json\n' + json + '```'],
-            ['in a fence, with braces in the words around it', 'I used {title}.\n\n```json\n' + json + '\n```\n\nIs {overview} too short?'],
-            ['with no fence, between two lines', 'Here is the phase:\n' + json + '\nEnjoy!'],
-        ]) { await send(text); check(`the JSON is read ${what}`, given.length === 1 && given[0].includes(JSON.stringify(payload)), el.textContent.slice(-200)); }
-        // Of two in one reply, either could be the example, or half of the phase.
-        for (const [what, text] of [
-            ['no JSON', 'Sure! What level should it be?'],
-            ['a phase that was cut off', 'Here it is:\n```json\n' + json.slice(0, -4)],
-            ['an example and the phase, each in a fence', '```json\n' + example + '\n```\nThe phase:\n```json\n' + json + '\n```'],
-            ['an example, and a phase cut off early', 'The shape: ' + example + '\n{"leaves": [{"title": "Orb'],
-            ['a phase whose bracket closes too early', 'Here:\n{"leaves": []}, "more": 1}'],
-            ['a phase without its first bracket', '"leaves": [{"title": "Orbits"}]}'],
-        ]) { await send(text); check(`refused: ${what}`, given.length === 0 && /not valid JSON/.test(el.textContent), given.join()); }
     });
 }
 

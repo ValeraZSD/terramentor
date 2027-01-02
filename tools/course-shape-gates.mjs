@@ -424,9 +424,9 @@ try {
             e.status === 200 && e.json?.removes == null && d.status === 200 && !isLive(t) && isLive(p) && d.json?.removed == null,
             `${e.status} ${e.text.slice(0, 100)} / ${d.status} ${d.text.slice(0, 100)}`);
     }
-    // A two-line summary is not material: the phase still goes.
+    // A short summary (here 403 characters) is not material: the phase still goes.
     const summed = node(c4, null, 'Phase with a short summary');
-    db.prepare("UPDATE nodes SET description = 'Waves on strings and in pipes.' WHERE id = ?").run(summed);
+    db.prepare('UPDATE nodes SET description = ? WHERE id = ?').run('Waves on strings and in pipes. '.repeat(13), summed);
     const summedT = node(c4, summed, 'Its one topic');
     const sd = await call('DELETE', `/api/nodes/${summedT}`);
     ok('a phase with only a short summary goes with its last topic', sd.status === 200 && !isLive(summed) && sd.json?.removed?.id === summed,

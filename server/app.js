@@ -68,7 +68,6 @@ import * as atlasApi from './routes/atlas.js';
 import * as studyTimeApi from './routes/studyTime.js';
 import * as offlineApi from './routes/offline.js';
 import * as importExportApi from './routes/importExport.js';
-import * as authoringApi from './routes/authoring.js';
 import * as mediaApi from './routes/media.js';
 import * as photosApi from './routes/photos.js';
 import * as coveredPicturesApi from './routes/coveredPictures.js';
@@ -500,7 +499,6 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(studyTimeApi.routes);
     mount(offlineApi.routes);
     mount(importExportApi.routes);
-    mount(authoringApi.routes);
     mount(mediaApi.routes);
     mount(photosApi.routes);
     mount(coveredPicturesApi.routes);

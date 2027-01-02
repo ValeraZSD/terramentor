@@ -110,11 +110,6 @@
   "raw": 6,
   "dark": 4
  },
- "src/components/ExternalAuthoring.tsx": {
-  "raw": 53,
-  "dark": 36,
-  "tiny": 1
- },
  "src/components/FlashcardEditor.tsx": {
   "raw": 14,
   "dark": 7
@@ -164,8 +159,8 @@
   "tiny": 2
  },
  "src/components/NewProjectModal.tsx": {
-  "raw": 10,
-  "dark": 10
+  "raw": 8,
+  "dark": 9
  },
  "src/components/NodeTree.tsx": {
   "raw": 19,

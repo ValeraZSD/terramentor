@@ -207,12 +207,9 @@ goes by keywords. On OpenRouter the app picks one for you, on Ollama it uses `no
 and on another endpoint you choose one it offers under Settings → AI & Models. A ChatGPT plan and
 Anthropic serve none, so with those the embeddings can run on Ollama.
 
-Without a model you can import a course file or an Anki deck and study its saved lessons,
-questions and flashcards. To get a course with no key at all, open **New course → Import a
-course → Or make a course with an external chatbot**: copy the prompt into a chatbot you already
-use and paste its reply back. The course arrives with its outline, an overview of each topic and
-links to read, and a second prompt per phase writes a reading for each topic. Writing questions,
-flashcards, lessons and visuals, and the assistant, take a connected model.
+Without a model you can import a course file, an Anki deck or a word list and study its saved
+lessons, questions and flashcards. Writing a course and its questions, flashcards, lessons and
+visuals needs a connected model, and so does the assistant.
 
 ## Your data
 
