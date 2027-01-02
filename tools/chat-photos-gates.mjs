@@ -2,49 +2,12 @@
 //
 // Run:  node tools/chat-photos-gates.mjs
 //
-// The assistant could only link to a picture: a road sign, a part of a
-// machine, a species or a building was described in words. Now it has a
-// `find_photos` lookup (server/chatPhotos.js): the photos a course already
-// keeps (no network), and, with web search on, freely licensed photos from
-// Wikimedia Commons through the same licence filter, download and credit the
-// course photos use (server/topicPhotos.js). Results are numbered for the
-// turn; a model that sees is shown them; the answer places one by NUMBER
-// (`[[photo:N]]`) and the server turns that into a photo the conversation
-// keeps, with its credit. This asserts, against the REAL routes on a scratch
-// library, a stub model on loopback and a stub photo archive (nothing billed,
-// nothing leaves the machine), that:
-//
-//   1. placing: a number on the turn's list becomes the photo's id on a line
-//      of its own; a number not offered, a second use, one past the cap and
-//      an id the model copied are dropped; a lookup row after a photo keeps
-//      its place in the stored text;
-//   2. a turn has the lookup only where it can find something: web search on,
-//      or a library that keeps photos; never in a library with neither;
-//   3. with web search on: only the archive's hosts, a named User-Agent, one
-//      request at a time, the standard 960 px width; the licence filter drops
-//      non-commercial, no-author and off-host files; the model is told the
-//      photos by number with no address, and a model that sees is shown them;
-//   4. the photo the answer places is kept with its credit (author, licence
-//      and its deed, the archive's page), its bytes in the library, served by
-//      the app; the stored answer and the conversation carry it, and the
-//      finished turn hands it to the screen at once;
-//   5. with web search off the archive is asked nothing, even when the model
-//      calls the lookup: it searches the library's kept photos and says why;
-//   6. a topic's kept photos are offered on its page with no lookup and no
-//      network, and placed with the course's credit;
-//   7. a model that cannot see is sent no photo, only their descriptions;
-//   8. a deleted conversation takes its photos and their bytes with it;
-//   9. the client: Copy and Read aloud drop the markers, a number still
-//      arriving never shows, and a photo is drawn with the parts the answer boxed;
-//  8b. an archive that breaks keeps the library's photos and lists nothing
-//      the model was not shown; two lookups never list one photo twice; no
-//      search operator reaches the archive; a marker cut off by Stop goes;
-//      the route serves only an image type, cached for a day; a course
-//      removed for good takes its chats' photos at once;
-//  10. SECURITY.md names the assistant's photo lookup and its switch.
-//
-// Red on origin/main: there is no `find_photos`, no `server/chatPhotos.js`,
-// no photo route and no `[[photo:N]]` in a chat answer.
+// The `find_photos` lookup (server/chatPhotos.js): the photos a course keeps
+// and, with web search on, free ones from Wikimedia Commons, numbered for the
+// turn; the answer places one by NUMBER (`[[photo:N]]`) and the server turns
+// that into a photo the conversation keeps, with its credit. Runs the REAL
+// routes on a scratch library, a stub model on loopback and a stub archive:
+// nothing is billed, nothing leaves the machine. Each section names what it holds.
 
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Writable } from 'node:stream';
