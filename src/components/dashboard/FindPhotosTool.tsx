@@ -40,7 +40,7 @@ export function FindPhotosTool({ photos }: { photos: ReturnType<typeof useCourse
     function tell(run: NonNullable<PhotoPracticeState['lastRun']>) {
         if (run.outcome === 'cancelled') return;
         if (run.outcome === 'failed') return addToast('error', t("Could not look for photos"), serverText(run.refusal));
-        if (run.outcome === 'busy') return addToast('info', t("Wikimedia Commons asked for a pause. Try again in a few minutes."));
+        if (run.outcome === 'busy' && !run.found) return addToast('info', serverText(run.refusal) ?? t("Could not look for photos"));
         if (run.found > 0) return addToast('success', t("Found {{count}} photos", { count: run.found }));
         if (run.topics === 0) return addToast('info', t("No topic in this course is learned by looking, so it needs no photos."));
         addToast('info', t("No freely licensed photo fit these topics."));

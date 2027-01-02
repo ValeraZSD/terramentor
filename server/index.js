@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { lookThroughLibrary } from './scannedPages.js';
 import { resumePendingRecovery } from './pdfRecovery.js';
 import { scheduleWordListResume } from './wordListDeck.js';
-import { settleStalePhotos } from './topicPhotos.js';
+import { resumeOwedPhotos, settleStalePhotos } from './topicPhotos.js';
 import { sweepChatPhotos } from './chatPhotos.js';
 import { startEventLoopMonitor } from './slowLog.js';
 import { isDesktop } from './desktop.js';
@@ -317,6 +317,8 @@ if (startsModelWork) scheduleWordListResume({ delay: 9000 });
 // Topic photos a stopped process left waiting: no run survives a restart
 // (server/topicPhotos.js), so they read as none and offer Look again.
 try { settleStalePhotos(); } catch { /* never fatal */ }
+// Photos a busy archive gave no answer for are looked for again when they are due.
+if (startsModelWork) { try { resumeOwedPhotos(); } catch { /* never fatal */ } }
 // Photos of answers whose message is gone (a topic's chat removed with it).
 try { sweepChatPhotos(); } catch { /* never fatal */ }
 

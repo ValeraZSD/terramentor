@@ -154,7 +154,7 @@ other limits.
     unless you had turned it on.
   - **(f) Photos, and recordings of words**: photos for a topic learned by sight, from Wikimedia Commons, while a course is
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
-    course that has none, and when you press **Look again** on such a topic, described under
+    course that has none, and when you press **Look again** on such a topic, and, for the examples the archive was too busy to answer for, up to three times later by itself, described under
     "Photos for topics learned by sight"; and, only while (e) is on, when the assistant's photo lookup (`find_photos`) looks for photos for an answer, described under "Photos in the assistant's answers".
     Also when you press **Search** for a picture to make cards from, described under "Pictures
     found for covered cards", and when you press **Make the deck** on a deck with photos the
@@ -1359,7 +1359,9 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   photos** among its tools: pressed, it runs the same search creation would, for that course.
   On a topic that has examples, **Look again** runs the same search for that topic only. Both
   run when you press them, with the switch on or off (like **Find resources**: a press is the
-  request). No connection for photos starts when the app
+  request). Examples the archive was too busy to answer for are looked for again by themselves
+  about 10 minutes, 1 hour and 6 hours later, at most three times and only those examples, also
+  after a restart; with the switch off, only where you had pressed for the search. No other connection for photos starts when the app
   starts, with one exception: a deck with photos you asked for that was cut off goes on ("Photos
   for a deck"; a list of words goes on the same way, "Recordings for a deck of words"). Otherwise it only makes, from photos already kept, the cards that have none yet.
 - **Where it connects.** `commons.wikimedia.org` (the archive's search) and the archive's file
@@ -1381,7 +1383,10 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
 - **How often, and how much.** One request at a time, at least a second apart, each given up
   after 30 seconds. A "slow down" answer (429, 503 or a lag notice) is waited out once, for as
   long as its `Retry-After` asks between 1 and 120 seconds (5 when it names none); the same
-  request answered so a second time stops the run. A search answer is read up to 2 MB and a photo up to 4 MB, and a larger one is
+  request answered so a second time stops the run. When only the archive's search says it is full,
+  the example is asked for by the words alone and by the start of a file's name, and then again
+  after the other topics, at most three rounds with pauses of 10, 30 and 60 seconds; a run begins
+  no search past 240 requests. A search answer is read up to 2 MB and a photo up to 4 MB, and a larger one is
   dropped. At most 12 topics a course and 4 examples a topic are searched.
 - **Which topics.** The course's model is shown at most its first 60 topics and picks at most
   12 of them; a larger course gets photos only among those.

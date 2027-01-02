@@ -376,7 +376,7 @@ on sync, and the architecture has to make that claim *checkable* (see [SECURITY.
   from its topic's links (setting `lesson_reads_links`), the web lookups an answer
   makes when that switch is on (plus any hosted search engine you saved a key
   for), Wikimedia Commons for photos of a topic learned by sight (while a course is
-  created, setting `creation_find_photos`, and when you press Find photos or Look again; when you press Search for a picture
+  created, setting `creation_find_photos`, when you press Find photos or Look again, and up to three times later for what a busy archive left out; when you press Search for a picture
   to make cards from; for
   an assistant answer's photo lookup while the web lookups switch is on; and, when you
   press Make the deck on a deck the assistant proposed, its photos or the recordings of
