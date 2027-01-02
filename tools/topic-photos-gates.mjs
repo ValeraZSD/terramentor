@@ -1314,7 +1314,6 @@ const foundIn = (c) => rowsIn(c).filter(r => r.status === 'found').length;
 const owedOf = (c) => Object.entries(JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'photos_owed'").get()?.value || '{}')).filter(([, o]) => o.p === c.id);
 const dueIn = async (hours) => { archive.requests = []; photos?.lookForOwed?.(Date.now() + hours * 3_600_000); await settle(); return archive.requests.map(r => searchOf(r.url)).filter(Boolean); };
 const allDay = (u) => !u.searchParams.has('gpssearch');
-
 let asked29 = 0, pausedAt = 0, gone = null, asks = 0;
 const half = await ten('Mostly refused', (u) => allDay(u) && (!u.searchParams.has('gsrqiprofile') || asked29++ % 3 === 0));
 ok('an archive that refuses most of the searches still gives a photo for every topic, one request at a time', foundIn(half) === 10 && half.task?.status === 'done' && archive.maxInflight === 1, [foundIn(half), half.task?.status]);
@@ -1329,15 +1328,19 @@ const day = await ten('Full all day', allDay);
 ok('a run with no photo says the archive is busy, not that a model is to blame', day.task?.status === 'error' && day.task.errorKey === BUSY_LINE && archive.requests.length <= 240, day.task?.error);
 const tries = [];
 for (let i = 1; i <= 5; i++) tries.push((await dueIn(i * 24)).length > 0);
-ok('...it is looked for again three times and no more, outside the task list', tries.join() === 'true,true,true,false,false' && !owedOf(day).length && photoTask()?.id === day.task?.id, tries);
+ok('...it is looked for again three times and no more, outside the task list', tries.join() === 'true,true,true,false,false' && !owedOf(day).length && photoTask()?.id === day.task?.id, [...tries, owedOf(day).length, photoTask()?.status, photoTask()?.id, day.task?.id]);
 
 // Owed by example: Look again on one topic leaves what the others are owed as it was.
 const mixed = await ten('Owed by the creation', allDay, (id) => photos?.startPhotos(id)?.done);
 await lookAgain(mixed.topics[0]);
+photos?.lookForOwed?.(Date.now() + 24 * 3_600_000);
+tasks.cancelTask(photoTask()?.id);
 await settle();
+ok('a photo that comes due while it is searched for, and that search stopped, is still owed', owedOf(mixed).length === 10 && owedOf(mixed).every(([, o]) => o.tries === 0), owedOf(mixed));
+await lookAgain(mixed.topics[0]).then(() => settle());
 archive.refuse = null;
 setSetting.run('creation_find_photos', 'false');
-const withOff = await dueIn(24);
+const withOff = await dueIn(26);
 setSetting.run('creation_find_photos', 'true');
 ok('with the setting off, only the topic Look again was pressed on is searched later', withOff.length > 0 && withOff.every(q => q.startsWith(TEN[0])) && !owedOf(mixed).length, withOff);
 
@@ -1351,14 +1354,11 @@ await ten('Deleted in a pause', (u) => [TEN[2], TEN[3]].some(n => searchOf(u).st
 const after = archive.requests.slice(pausedAt).map(r => searchOf(r.url));
 ok('a topic deleted during a pause is sent nowhere after it', pausedAt > 0 && after.some(q => q.startsWith(TEN[3])) && !after.some(q => q.startsWith(TEN[2])), after);
 photos?.setPhotoFetchForTest(fakeArchive);
-
 archive.onSearch = () => { if (++asks === 3) archive.busy = 2; };
 const cut = await ten('Cut by a 429', null);
-Object.assign(archive, { onSearch: null, busy: 0 });
 ok('a real 429 still stops the run at its second answer; what it found stands, the rest is for later', foundIn(cut) === 2 && archive.requests.length === 7 && cut.task?.status === 'done' && owedOf(cut).length === 8, [foundIn(cut), archive.requests.length, owedOf(cut).length]);
-planReply = null;
-choiceReply = undefined;
-
+Object.assign(archive, { onSearch: null, busy: 0 });
+[planReply, choiceReply] = [null, undefined];
 // ---- 26. the plan gives each part its own photos ---------------------------------
 section('26. a lesson of several parts: each part shows the photos the plan gives it');
 // A part's writer is offered only the photos the plan gives that part. The

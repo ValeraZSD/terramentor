@@ -663,7 +663,13 @@ export const photosRunning = (projectId) => running.has(Number(projectId));
  * outcome, topics, found }`.
  */
 const lastRuns = new Map();
-export const lastPhotoRun = (projectId) => lastRuns.get(Number(projectId)) ?? null;
+export function lastPhotoRun(projectId) {
+    const run = lastRuns.get(Number(projectId)) ?? null;
+    // Its promise to look again ends with the last search the app makes by itself.
+    if (run?.refusal?.messageKey !== BUSY.messageKey || Object.keys(owedIn(Number(projectId))).length) return run;
+    const { refusal: _, ...rest } = run;
+    return rest;
+}
 /** Topics whose last search ended for want of room, since the server started: id -> what the learner reads. */
 const noRoomFor = new Map();
 
@@ -677,14 +683,15 @@ const OWED_KEY = 'photos_owed';
 function owedPhotos() {
     try {
         const all = JSON.parse(stmt('SELECT value FROM settings WHERE key = ?').get(OWED_KEY)?.value || '{}');
-        return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+        // An entry with no time or course could never come due, and would keep the timer going.
+        return Object.fromEntries(Object.entries(all).filter(([, o]) => [o?.p, o?.tries, o?.at].every(Number.isFinite)));
     } catch { return {}; }
 }
 const owedIn = (projectId) => Object.fromEntries(Object.entries(owedPhotos()).filter(([, o]) => o?.p === projectId));
-/** Still without a photo; found, searched right now or deleted is not. */
+/** Still without a photo, also while it is being searched for; found or deleted is not. */
 const isOwed = (projectId, id) => !!stmt(`SELECT 1 FROM node_photos p
     JOIN live_nodes n ON n.id = p.node_id JOIN live_projects c ON c.id = n.project_id
-    WHERE p.id = ? AND n.project_id = ? AND p.status = 'none'`).get(Number(id), projectId);
+    WHERE p.id = ? AND n.project_id = ? AND p.status IN ('none', 'pending')`).get(Number(id), projectId);
 /** `mine`: all that is owed to this course from now on. */
 function keepOwed(projectId, mine) {
     const all = Object.entries(owedPhotos());
@@ -814,7 +821,8 @@ export const titleWords = (words) => words.replace(/^(?:the|an?|de|het|een|der|d
  * by the words alone, then by the start of a file's name, which the example's
  * own name is likelier to be than the longer words of its search. `byTitle`:
  * only that last way answered, so nothing found is no proof that there is nothing.
- * `e.named`: the names were looked up already, and they say the same again.
+ * `e.named`: this run looked the names up already, and a minute later they say
+ * the same; a later run starts afresh.
  */
 async function searchAnyWay(e, run) {
     for (const how of [{}, { byText: true }]) {
