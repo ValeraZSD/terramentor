@@ -748,6 +748,36 @@ section('a pasted reply answers on its own page');
     });
 }
 
+// A chat's Copy button takes the whole message: the model's own words around the
+// course, and often an example or a second block beside it.
+section('a reply copied whole, with the chat\'s own words around it, is read');
+{
+    const payload = { leaves: [{ title: 'Orbits', overview: 'Write `{x}`:\n```json\n{"a": 1}\n```\nDone.' }] };
+    const json = JSON.stringify(payload, null, 2);
+    const given = [];
+    world({ api: { authoringPhases: async () => ({ phases: [{ id: 1, title: 'Sky', leaves: 2, withMaterial: 0 }] }), materialBrief: async () => ({ prompt: 'Write', leaves: 2 }),
+        mergeMaterial: async (...args) => { given.push(args); return { added: 1, topics: ['a'], unmatched: [], warnings: [] }; } } });
+    await mounted('MaterialPassPanel replies', h(bundled.MaterialPassPanel, { projectId: 1 }), async (el) => {
+        const send = async (text) => {
+            given.length = 0;
+            await type([...el.querySelectorAll('textarea')].at(-1), text);
+            await press(buttons(el).find((b) => /Add this reply/.test(b.textContent)));
+            return JSON.stringify(given).includes(JSON.stringify(payload));
+        };
+        const refused = async (text) => !(await send(text)) && given.length === 0 && /not valid JSON/.test(el.textContent);
+        check('the JSON alone', await send(json));
+        check('...in a fence', await send('```json\n' + json + '\n```'));
+        check('...in a fence, with a line before and after it', await send('Here is the phase:\n\n```json\n' + json + '\n```\n\nShall I write the next one?'));
+        check('...in a fence that ends on the last line of the JSON', await send('```json\n' + json + '```') && await send('Here you go:\n```json\n' + json + '```\nEnjoy!'));
+        check('...with no fence, between two lines', await send('Here is the phase:\n' + json + '\nEnjoy!'));
+        check('...with braces in the words around it', await send('I used {title} as you asked.\n```json\n' + json + '\n```\nTell me if {overview} is too short.'));
+        check('...after a short example in a fence of its own', await send('The shape is:\n```json\n{"leaves": []}\n```\nThe phase:\n```json\n' + json + '\n```'));
+        check('a reply that was cut off is still refused, never half read', await refused('Here it is:\n```json\n' + json.slice(0, -4)));
+        check('...also when a whole block came before it', await refused('The shape is:\n```json\n{"leaves": []}\n```\nThe phase:\n```json\n' + json.slice(0, -4)));
+        check('a reply with no course in it is refused', await refused('Sure! What level should it be?'));
+    });
+}
+
 // ---------------------------------------------------------------------------
 section('a deck section says how much of it is met and what is due');
 {
