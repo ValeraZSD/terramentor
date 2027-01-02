@@ -563,21 +563,21 @@ res = await turn.tool.run('Dutch give way sign').then(r => r, e => ({ threw: e.m
 ok('after the archive asks to slow down, a second lookup this turn sends nothing', archive.requests.length === 0 && !!res.threw, JSON.stringify({ sent: archive.requests.length, res }));
 topicPhotos.setPhotoFetchForTest(fakeArchive);
 // An answer retried without pictures numbers its photos afresh, but its
-// lookups stay spent: the same searches send nothing, and no third one runs.
+// lookups stay spent: the same searches send nothing, and no fifth one runs.
 turn = chatPhotos.createPhotoTurn(noSight);
 {
     const start = turn.mark();
     await turn.tool.run('Dutch give way sign');
-    await turn.tool.run('great tit');
+    for (const q of ['great tit', 'Dutch stop sign', 'Dutch yield']) await turn.tool.run(q);
     const firstSent = archive.requests.length;
     turn.rewind(start);
     archive.requests.length = 0;
     const again = await turn.tool.run('Dutch give way sign');
-    const third = await turn.tool.run('Dutch stop sign');
+    const fifth = await turn.tool.run('Dutch road');
     ok('a retried answer\'s lookups send the archive nothing, its photos numbered from 1 again',
         firstSent > 0 && archive.requests.length === 0 && /Photo 1:/.test(again.context) && !/Already listed/.test(again.context) && turn.list[0]?.n === 1,
         JSON.stringify({ firstSent, sent: archive.requests.length, context: again.context.slice(0, 160) }));
-    ok('and a new search on the retry is past the turn\'s two lookups', third.summary === 'not run', JSON.stringify(third));
+    ok('and a new search on the retry is past the turn\'s four lookups, and is told it was not searched', fifth.summary === 'not run' && /NOT searched/.test(fifth.context), JSON.stringify(fifth));
 }
 // Two searches find the same photo: retried, the second still has it, with no request.
 ARCHIVE.Haaientanden = ARCHIVE['Dutch give way sign'];
@@ -592,6 +592,32 @@ turn = chatPhotos.createPhotoTurn(noSight);
     ok('a search whose photos another listed still has them when the answer is retried',
         /Already listed/.test(second.context) && /Photo 1:/.test(again.context) && !/No photo was found/.test(again.context) && archive.requests.length === 0,
         JSON.stringify({ second: second.context.slice(0, 120), again: again.context.slice(0, 160), sent: archive.requests.length }));
+}
+// The archive's search is full for the first three asks, as it is for every second one: the
+// lookup asks again and finds its photos, and the one beside it is not stopped.
+{
+    let full = 0;
+    const waits = [];
+    topicPhotos.setPhotoFetchForTest(async (url, init) => {
+        const q = new URL(url).searchParams;
+        if (/^Full words/.test(q.get('gsrsearch') || '') && ++full <= 3) return Response.json({ error: { code: 'cirrussearch-too-busy-error' } });
+        return fakeArchive(url, init);
+    }, { wait: async (ms) => { waits.push(ms); } });
+    ARCHIVE['Full words'] = [page(1, 'Full words.jpg')];
+    turn = chatPhotos.createPhotoTurn(noSight);
+    const [busy, beside] = await Promise.all(['Full words', 'Dutch give way sign'].map(q => turn.tool.run(q).catch(e => ({ threw: e.message }))));
+    ok('a search that is only full is asked again after a pause, and stops no other lookup', busy.count === 1 && beside.count > 0 && waits.join() === '2000', JSON.stringify({ busy, beside, waits }));
+    full = -Infinity;
+    waits.length = 0;
+    turn = chatPhotos.createPhotoTurn(noSight);
+    res = await turn.tool.run('Full words').catch(e => ({ threw: e.message }));
+    const after = await turn.tool.run('great tit');
+    ok('one that stays full is given up after four pauses, as not searched, and the next lookup still runs',
+        !!res.threw && waits.join() === '2000,4000,8000,12000' && after.count > 0, JSON.stringify({ res, waits, after: after.summary }));
+    full = 3;
+    res = await chatPhotos.createPhotoTurn(noSight).tool.run('Full words nobody filed');
+    ok('words that find nothing are tried once more as the name they begin with', res.count === 0 && archive.requests.at(-1).url.searchParams.get('gsrsearch')?.startsWith('Full words nobody filetype'), archive.requests.at(-1)?.url.search);
+    topicPhotos.setPhotoFetchForTest(fakeArchive);
 }
 // The archive says "wait" twice to one lookup: the other, already running, sends nothing more.
 {

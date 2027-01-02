@@ -10,7 +10,7 @@
 //     (matched by their words, no network), and, only while web search is on
 //     (`ai_web_search`, read by `webSearchEnabled`), freely licensed photos
 //     from Wikimedia Commons through the course photos' own licence filter,
-//     download and credit (`searchCommons`, `downloadPhoto`). The model's
+//     download and credit (`searchAnyWay`, `downloadPhoto`). The model's
 //     search words go to the archive, which is why the web switch governs it.
 //
 // A model that sees is shown what a lookup found, attached after the tool
@@ -37,7 +37,7 @@ import db from './database.js';
 import vaultStorage, { mediaStorage } from './vaultStorage.js';
 import { NoRoomError, keepFile } from './storageRoom.js';
 import { freeVaultBlobs } from './vaultBlobs.js';
-import { downloadPhoto, inVisionTurn, plainText, searchCommons, untilAborted } from './topicPhotos.js';
+import { downloadPhoto, inVisionTurn, plainText, searchAnyWay, untilAborted, waitFor } from './topicPhotos.js';
 import { markAsked } from './photoMarks.js';
 import { MAX_MARKS, askedParts, storedMarks } from './photoMarkShapes.js';
 import { webSearchEnabled, webSearchLeave } from './webContext.js';
@@ -55,8 +55,15 @@ export const MARKS_PER_PHOTO = 3;
 const PHOTO_NAME_MAX = 80;
 /** The longest words beside a box. */
 const MARK_LABEL_MAX = 40;
-/** Photo lookups one turn may run: each is up to five requests to the archive. */
-export const PHOTO_LOOKUPS_PER_TURN = 2;
+/** Photo lookups one turn may run: a question that compares four things needs one for each. */
+export const PHOTO_LOOKUPS_PER_TURN = 4;
+/** Photos a turn's lookups share when they run side by side; each may still fetch two. */
+const PHOTOS_SHARED = 8;
+/** The archive's search refuses about every second request and answers the next:
+ *  how long a lookup waits before it asks again (ms). */
+const SEARCH_PAUSES = [2000, 4000, 8000, 12000];
+/** Words of a search that found nothing which are tried once more by themselves: the thing's name stands first. */
+const NAME_WORDS = 3;
 /** Photos one turn may have parts marked on: each is two looks by the vision model. */
 export const MARK_ASKS_PER_TURN = 3;
 /** Earlier answers' photos, and sent ones, a turn names as in reach. */
@@ -82,6 +89,26 @@ function searchWords(raw) {
         .replace(/(^|\s)-+/g, '$1')
         .replace(/\s+/g, ' ').trim()
         .slice(0, QUERY_MAX);
+}
+
+/**
+ * The archive's photos for a lookup's words. A search that is only full is asked
+ * again after a pause, and costs this lookup alone; a real "slow down" (429, 503)
+ * is thrown at once. Words that find nothing are tried once more as the name they begin with.
+ */
+async function askArchive(query, run) {
+    const words = query.split(' ');
+    const look = { search: query, subject: query, name: words.slice(0, NAME_WORDS).join(' ') };
+    for (let round = 0; ; round++) {
+        try {
+            const { candidates } = await searchAnyWay(look, run);
+            if (candidates.length || look.search === look.name) return candidates;
+            look.search = look.name;
+        } catch (err) {
+            if (!err?.searchFull || round >= SEARCH_PAUSES.length) throw err;
+            await waitFor(SEARCH_PAUSES[round], run.signal);
+        }
+    }
 }
 
 /** An archive file's name as a reader says it: "Nederlands verkeersbord B6". */
@@ -249,15 +276,16 @@ export function createPhotoTurn({ nodeId = null, conversationId = null, question
     const markBusy = (err) => { archiveBusy = true; if (!busyStop.signal.aborted) busyStop.abort(err); };
     // What each search found on the archive this turn, by its words: asked
     // again (an answer retried without pictures), it is answered from here,
-    // with no request and no lookup spent (SECURITY.md: 2 lookups an answer).
+    // with no request and no lookup spent (SECURITY.md: 4 lookups an answer).
     const fetched = new Map();
+    const many = `. At most ${PHOTO_LOOKUPS_PER_TURN} of these lookups an answer, one thing each: for more things, choose the ones that matter most`;
     const tool = (webAtStart || libraryKeepsPhotos()) ? {
         name: 'find_photos',
         param: 'query',
-        arg: 'what the photo should show, in a few words, as you would search a picture archive: the thing\'s own name, and its kind or country where that tells it apart; never the learner\'s own question or anything about them',
-        why: webAtStart
+        arg: 'what the photo should show, in a few words, as you would search a picture archive: the thing\'s own name, and its kind or country where that tells it apart; two to four words, the name first ("Gyeongbokgung throne hall"), since every word has to match; never the learner\'s own question or anything about them',
+        why: (webAtStart
             ? 'real photos of a thing whose look matters (a sign, a part, a tool, a species, a building, a work of art, a person, a place): first the photos the learner\'s courses keep, then freely licensed photos from Wikimedia Commons, numbered so you can place one in the answer'
-            : 'real photos of a thing whose look matters (a sign, a part, a tool, a species, a building, a work of art, a person, a place) among the photos the learner\'s courses keep in their library, numbered so you can place one in the answer',
+            : 'real photos of a thing whose look matters (a sign, a part, a tool, a species, a building, a work of art, a person, a place) among the photos the learner\'s courses keep in their library, numbered so you can place one in the answer') + many,
         note: (q) => `Finding photos of “${q}”`,
         async run(raw) {
             // The switch as it stands now: one turned off while the answer is
@@ -272,7 +300,7 @@ export function createPhotoTurn({ nodeId = null, conversationId = null, question
             const cutBefore = before?.cutShort && web && lookups < PHOTO_LOOKUPS_PER_TURN ? before : null;
             if (cutBefore) before = undefined;
             if (!before && lookups >= PHOTO_LOOKUPS_PER_TURN) {
-                return { context: `This turn has already run its ${PHOTO_LOOKUPS_PER_TURN} photo lookups. Use the photos already listed, or say plainly that you found none.`, count: 0, summary: 'not run' };
+                return { context: `This turn has already run its ${PHOTO_LOOKUPS_PER_TURN} photo lookups. This one was NOT searched, so never say that nothing was found for it: use the photos already listed, and say that the learner can ask for this one next.`, count: 0, summary: 'not run' };
             }
             if (!before) lookups++;
             // Found photos are numbered only when the result that names them is
@@ -323,12 +351,13 @@ export function createPhotoTurn({ nodeId = null, conversationId = null, question
                 const record = { found: [...(cutBefore?.found ?? [])], archiveDown: false, error: null, asked: true };
                 let candidates = [];
                 try {
-                    candidates = await searchCommons(query, { signal: archiveSignal, stats, mayAsk });
+                    candidates = await askArchive(query, { signal: archiveSignal, stats, mayAsk });
                 } catch (err) {
                     if (err?.name === 'AbortError' || signal?.aborted) throw err;
                     if (err?.name === 'ArchiveOff') { web = false; turnedOff = true; cutShort = stats.requests > 0; if (!cutShort) lookups--; }
                     else {
-                        if (err?.name === 'ArchiveBusy') markBusy(err);
+                        // Only its search being full leaves the other lookups theirs.
+                        if (err?.name === 'ArchiveBusy' && !err.searchFull) markBusy(err);
                         record.archiveDown = true;
                         record.error = err;
                         fetched.set(query, record);
@@ -337,10 +366,11 @@ export function createPhotoTurn({ nodeId = null, conversationId = null, question
                         archiveDown = true;
                     }
                 }
-                // At most PHOTOS_PER_LOOKUP downloads, a failed one included (SECURITY.md).
+                // A failed download counts too (SECURITY.md).
+                const most = Math.min(PHOTOS_PER_LOOKUP, Math.max(2, Math.floor(PHOTOS_SHARED / lookups)));
                 let tries = 0, got = 0;
                 for (const c of candidates) {
-                    if (staged.length >= PHOTOS_PER_LOOKUP || tries >= PHOTOS_PER_LOOKUP) break;
+                    if (staged.length >= PHOTOS_PER_LOOKUP || tries >= most) break;
                     if (archiveBusy) { archiveDown = true; break; }
                     // One an earlier search listed is kept by reference: retried
                     // first, this search still names it (no request, no lookup spent).
