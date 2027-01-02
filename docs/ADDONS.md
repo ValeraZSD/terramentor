@@ -245,9 +245,9 @@ All four are formats the app already reads. A course template is the plain-JSON 
 importer takes (`normalizeImportProject` / `normalizeImportTree`, with the same repairs and the
 same `warnings[]`), a deck is a `.studyvault` or `.apkg`, a drill bank is a list of `DrillSpec`
 item banks keyed by topic title, a question bank is the quiz shape `finalizeQuiz` writes. A part
-of these kinds **creates a course** (or attaches drills/questions to topics matched by title,
-the way the material merge matches) and is otherwise inert: no code, no capability, and undo is
-the delete the learner already has. Progress never ships; the export contract is unchanged.
+of these kinds **creates a course** (or attaches drills/questions to topics matched by
+title, where a title that fits two topics is reported and skipped) and is otherwise inert: no code,
+no capability, and undo is the delete the learner already has. Progress never ships; the export contract is unchanged.
 
 A **tutor voice** is the one content-pack part that touches a prompt, and it is bounded on
 purpose: a ≤1,500-character block appended to the *learner profile* slot of `buildNodeContext`

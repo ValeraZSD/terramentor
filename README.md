@@ -208,8 +208,8 @@ and on another endpoint you choose one it offers under Settings → AI & Models.
 Anthropic serve none, so with those the embeddings can run on Ollama.
 
 Without a model you can import a course file, an Anki deck or a word list and study its saved
-lessons, questions and flashcards. Writing a course, its questions, flashcards, lessons and visuals,
-and the assistant, take a connected model.
+lessons, questions and flashcards. Writing a course and its questions, flashcards, lessons and
+visuals needs a connected model, and so does the assistant.
 
 ## Your data
 

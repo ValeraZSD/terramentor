@@ -77,7 +77,7 @@ async function renderTurnError() {
     return { withAction, plain };
 }
 
-// The REAL connect group (jsdom) with the three buttons, laid out in a group
+// The REAL connect group (jsdom) with its two buttons, laid out in a group
 // whose width the case sets. jsdom lays nothing out, so widths are given: each
 // button is 7.5 rem wide (120 px at the base text size, 0 while hidden) and
 // the group's width is `groupPx`, announced by a window resize as the hook
