@@ -4758,7 +4758,7 @@ topic: PROJECT_ID:NODE_ID
 url: https://the exact address
 title: what the page is
 \`\`\`
-- A NEW COURSE, when they want to start learning something new. The app opens its New course dialog filled in with your block; they read it, may add their own files, and press Create there — nothing exists until they do. At most 1 per message:
+- A NEW COURSE, when they want to start learning something new. Under your message stands a button, Open in New course: it opens the New course dialog filled in with your block; they read it, may add their own files, and press Create with AI there — nothing exists until they do. At most 1 per message:
 \`\`\`course
 name: a short name
 goal: what they want to be able to do, in their words

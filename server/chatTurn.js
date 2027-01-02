@@ -23,7 +23,7 @@ import { findInChatsTool } from './chatSearch.js';
 import { settingsTools } from './settingsTools.js';
 import { changesDoneNote, changesInHistory, markersAskedFor, settingActionTools } from './settingActions.js';
 import { typedMessages } from './askedFor.js';
-import { CLAIM_NOTE, NOT_CHANGED_ROW, BOXES_KEPT_NOTE, MARKS_KEPT_NOTE, MARKS_SAID_NOTE, boxesIn, changedSomething, claimsChange, mayClaimChange, withBoxesOf } from './changeClaims.js';
+import { CLAIM_NOTE, NOT_CHANGED_ROW, BOXES_KEPT_NOTE, MARKS_KEPT_NOTE, MARKS_SAID_NOTE, LOOKED_UP_NOTE, boxesIn, changedSomething, claimsChange, mayClaimChange, withBoxesOf } from './changeClaims.js';
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, changedFrom, markersUnclear, readSettable, readSettingsBefore, settingKeysIn, settingMarkersIn, settingsBefore } from './assistantSettings.js';
 import {
@@ -797,7 +797,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         try {
             claimed = await claims();
             if (!claimed) return;
-            const note = [CLAIM_NOTE, ...(boxesIn(first).length ? [BOXES_KEPT_NOTE] : []), ...(marked.length ? [MARKS_KEPT_NOTE] : []), ...(marks.length ? [MARKS_SAID_NOTE] : [])].join('\n');
+            // The second pass is not the first one's conversation: without what its
+            // lookups brought, it took back what the first answer rightly said of them.
+            const ran = toolCalls.slice(lookupsBefore.calls);
+            const brought = !ran.length ? [] : [LOOKED_UP_NOTE, lateResultsBlock({
+                addedItems: ragItems.slice(lookupsBefore.items), lateContext: ragLooked.slice(lookupsBefore.context),
+                ownContext: ragOwn.slice(lookupsBefore.own), offset: lookupsBefore.items, failed: ran.some(c => c.failed),
+            })];
+            const note = [CLAIM_NOTE, ...(boxesIn(first).length ? [BOXES_KEPT_NOTE] : []), ...(marked.length ? [MARKS_KEPT_NOTE] : []), ...(marks.length ? [MARKS_SAID_NOTE] : []), ...brought].join('\n');
             const before = toolCalls.length;
             const thought = thinkingText.length;
             const hist = [...history, { role: 'user', content: user, ...(images.length ? { images } : {}) }, { role: 'assistant', content: first }];

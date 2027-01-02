@@ -271,7 +271,7 @@ let queue = makeThrottledQueue(REQUEST_GAP_MS);
 /** Files a learner is looking at on the screen: one at a time, with no pause. With the queue above
  *  that is two at once, the most the archive allows (wikitech.wikimedia.org/wiki/Robot_policy). */
 const shownLane = makeThrottledQueue(0);
-let waitFor = (ms, signal) => new Promise((resolve, reject) => {
+export let waitFor = (ms, signal) => new Promise((resolve, reject) => {
     const stop = () => reject(signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
     if (signal?.aborted) return stop();
     const onAbort = () => { clearTimeout(t); stop(); };
@@ -827,7 +827,7 @@ export const titleWords = (words) => words.replace(/^(?:the|an?|de|het|een|der|d
  * `e.named`: this run looked the names up already, and a minute later they say
  * the same; a later run starts afresh.
  */
-async function searchAnyWay(e, run) {
+export async function searchAnyWay(e, run) {
     for (const how of [{}, { byText: true }]) {
         try { return { candidates: await searchCommons(e.search, { ...run, ...how, patient: 'archive' }), byTitle: false }; }
         catch (err) { if (!(err instanceof ArchiveBusy && err.searchFull)) throw err; }
