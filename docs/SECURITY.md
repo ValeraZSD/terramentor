@@ -1470,7 +1470,8 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   example's search words go to this search engine for free pictures, which is asked for files of
   Wikimedia Commons alone. It only names them: each is read on Commons before it is used, so the
   licence, the author and the picture never come from Openverse. An answer that is not one leaves
-  it alone for ten minutes. The app was made using Openverse but is not endorsed or certified by it.
+  it alone for ten minutes. That part of the search was made using
+  Openverse; the app is not endorsed or certified by it.
 - **A memory shared by the libraries of one server, off unless its operator sets one**
   (`TERRAMENTOR_PHOTO_MEMORY`, `server/photoMemory.js`). It keeps a place's name, the Commons file
   that showed it, that file's author, licence and source page, and the day they were read. Nothing

@@ -315,7 +315,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                 </p>
                                 <p className="mt-2 text-sm text-muted">
                                     {tr("When Commons is busy or has nothing, the search words also go to Wikipedia and, on a server that uses it, to Openverse.")}{' '}
-                                    {tr("This app was made using Openverse but is not endorsed or certified by Openverse.")}
+                                    {tr("Part of the online photo search was made using Openverse, but this app is not endorsed or certified by Openverse.")}
                                 </p>
                             </div>
                             <Switch

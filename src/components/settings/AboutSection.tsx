@@ -299,7 +299,7 @@ export default function AboutSection() {
                     <SettingRow
                         id={settingTargetId('licences')}
                         label={tr("Open-source software")}
-                        detail={`${tr("What the app is built from, with each licence.")} ${tr("This app was made using Openverse but is not endorsed or certified by Openverse.")}`}
+                        detail={`${tr("What the app is built from, with each licence.")} ${tr("Part of the online photo search was made using Openverse, but this app is not endorsed or certified by Openverse.")}`}
                         control={<Button onClick={() => setLicensesOpen(true)}>{tr("Show licences")}</Button>}
                     />
                 </Panel>
