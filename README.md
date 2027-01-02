@@ -277,6 +277,8 @@ npm ci
 npm run standalone
 ```
 
+Then open <http://127.0.0.1:3001>.
+
 Updates, the Docker password and phone access are in [docs/INSTALL.md](docs/INSTALL.md). The
 interface comes in twenty languages, Arabic and Persian right to left; the nightly builds have five
 more, Hebrew among them ([docs/I18N.md](docs/I18N.md)).

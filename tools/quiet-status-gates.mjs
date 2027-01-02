@@ -242,58 +242,48 @@ function vaultServer({ refuses = () => false, holds = () => false, rowForRefused
         },
     };
 }
-{
-    const server = vaultServer();
+/** The panel of one course, on a server of its own. */
+async function vault(label, options, body) {
+    const server = vaultServer(options);
     world({ api: server.api });
-    await mounted('VaultPanel, 12 files', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
-        await choose(el, pick(12));
-        check('12 files go in without a question', asked.length === 0 && server.kept.length === 13, `${asked.length} asked, ${server.kept.length} kept`);
-        const undo = toasts.filter((x) => x.action);
-        check('one notice says what landed, with one Undo', toasts.length === 1 && undo.length === 1 && /12/.test(undo[0]?.message ?? '') && undo[0]?.action.label === 'Undo', said());
-        await act(async () => { await undo[0]?.action.run(); });
-        await flush();
-        check('Undo takes out those 12 and leaves the file that was there', server.kept.length === 1 && server.kept[0].id === 900, `${server.kept.length} kept`);
-        check('…and the list shows it', el.querySelectorAll('li').length === 1, `${el.querySelectorAll('li').length} rows`);
-    });
+    await mounted(label, h(bundled.VaultPanel, { projectId: 1 }), (el) => body(el, server));
 }
-{
-    const server = vaultServer();
-    world({ api: server.api });
-    await mounted('VaultPanel, an Undo whose list cannot be read', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
-        await choose(el, pick(12));
-        server.api.getDocuments = async () => { throw new Error('offline'); };
-        await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
-        await flush();
-        check('files Undo took out leave the list though it cannot be read again', el.querySelectorAll('li').length === 1, `${el.querySelectorAll('li').length} rows`);
-    });
-}
-{
-    const server = vaultServer({ holds: (id) => id === 103 });
-    world({ api: server.api });
-    await mounted('VaultPanel, an Undo that half works', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
-        await choose(el, pick(12));
-        await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
-        await flush();
-        check('a file Undo could not take out is said and stays on the list', bad().length === 1 && el.querySelectorAll('li').length === 2 && /New 4\.md/.test(el.textContent), `${said()} ${el.querySelectorAll('li').length} rows`);
-    });
-}
-{
-    const server = vaultServer({ refuses: (n) => n === 'New 2.md' });
-    world({ api: server.api });
-    await mounted('VaultPanel, 3 files', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
-        await choose(el, pick(3));
-        check('a few files make no success notice: they are on the list', good().length === 0 && toasts.every((x) => x.type === 'error'), said());
-        check('…a screen reader still hears how many landed', /Added 2 files/.test(await heard()), await heard());
-        check('the one that could not be read is said, by name', toasts.length === 1 && /New 2\.md/.test(bad()[0]?.message ?? ''), said());
-        toasts = [];
-        doc.querySelector('[data-announcer]').textContent = '';
-        await choose(el, pick(3, 1).map((f, i) => i === 1 ? f : new window.File(['x'], `Again ${i}.md`)));
-        check('…and hears it again when the next upload is as big', /Added 2 files/.test(await heard()), await heard());
-        check('…and so is the one of the next upload, once', toasts.length === 1 && /New 2\.md/.test(bad()[0]?.message ?? ''), said());
-        check('the new rows are the ones marked', [...el.querySelectorAll('li[data-just-added]')].map((li) => li.textContent.match(/(New|Again) \d+\.md/)?.[0]).join() === 'Again 0.md,Again 2.md',
-            [...el.querySelectorAll('li[data-just-added]')].length + ' marked');
-    });
-}
+await vault('VaultPanel, 12 files', {}, async (el, server) => {
+    await choose(el, pick(12));
+    check('12 files go in without a question', asked.length === 0 && server.kept.length === 13, `${asked.length} asked, ${server.kept.length} kept`);
+    const undo = toasts.filter((x) => x.action);
+    check('one notice says what landed, with one Undo', toasts.length === 1 && undo.length === 1 && /12/.test(undo[0]?.message ?? '') && undo[0]?.action.label === 'Undo', said());
+    await act(async () => { await undo[0]?.action.run(); });
+    await flush();
+    check('Undo takes out those 12 and leaves the file that was there', server.kept.length === 1 && server.kept[0].id === 900, `${server.kept.length} kept`);
+    check('…and the list shows it', el.querySelectorAll('li').length === 1, `${el.querySelectorAll('li').length} rows`);
+});
+await vault('VaultPanel, an Undo whose list cannot be read', {}, async (el, server) => {
+    await choose(el, pick(12));
+    server.api.getDocuments = async () => { throw new Error('offline'); };
+    await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
+    await flush();
+    check('files Undo took out leave the list though it cannot be read again', el.querySelectorAll('li').length === 1, `${el.querySelectorAll('li').length} rows`);
+});
+await vault('VaultPanel, an Undo that half works', { holds: (id) => id === 103 }, async (el) => {
+    await choose(el, pick(12));
+    await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
+    await flush();
+    check('a file Undo could not take out is said and stays on the list', bad().length === 1 && el.querySelectorAll('li').length === 2 && /New 4\.md/.test(el.textContent), `${said()} ${el.querySelectorAll('li').length} rows`);
+});
+await vault('VaultPanel, 3 files', { refuses: (n) => n === 'New 2.md' }, async (el) => {
+    await choose(el, pick(3));
+    check('a few files make no success notice: they are on the list', good().length === 0 && toasts.every((x) => x.type === 'error'), said());
+    check('…a screen reader still hears how many landed', /Added 2 files/.test(await heard()), await heard());
+    check('the one that could not be read is said, by name', toasts.length === 1 && /New 2\.md/.test(bad()[0]?.message ?? ''), said());
+    toasts = [];
+    doc.querySelector('[data-announcer]').textContent = '';
+    await choose(el, pick(3, 1).map((f, i) => i === 1 ? f : new window.File(['x'], `Again ${i}.md`)));
+    check('…and hears it again when the next upload is as big', /Added 2 files/.test(await heard()), await heard());
+    check('…and so is the one of the next upload, once', toasts.length === 1 && /New 2\.md/.test(bad()[0]?.message ?? ''), said());
+    check('the new rows are the ones marked', [...el.querySelectorAll('li[data-just-added]')].map((li) => li.textContent.match(/(New|Again) \d+\.md/)?.[0]).join() === 'Again 0.md,Again 2.md',
+        [...el.querySelectorAll('li[data-just-added]')].length + ' marked');
+});
 {
     // A folder with files nobody can read: the server keeps a failed row for each.
     const server = vaultServer({ refuses: (n) => /[2468]\.md$/.test(n), rowForRefused: true });
@@ -311,17 +301,13 @@ function vaultServer({ refuses = () => false, holds = () => false, rowForRefused
         check('Undo takes the failed rows too, on whichever vault is open by then', before === 13 && el.querySelectorAll('li').length === 1, `${before} then ${el.querySelectorAll('li').length} rows`);
     });
 }
-{
-    const server = vaultServer({ refuses: () => true, rowForRefused: true });
-    world({ api: server.api });
-    await mounted('VaultPanel, 12 files nobody can read', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
-        await choose(el, pick(12));
-        check('a drop that added nothing does not say "Added 0"', !toasts.some((x) => /Added/.test(x.message)) && bad().length > 0, said());
-        const before = el.querySelectorAll('li').length;
-        await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
-        check('…and its rows still go with one press', before === 13 && el.querySelectorAll('li').length === 1, `${before} then ${el.querySelectorAll('li').length} rows, ${said()}`);
-    });
-}
+await vault('VaultPanel, 12 files nobody can read', { refuses: () => true, rowForRefused: true }, async (el) => {
+    await choose(el, pick(12));
+    check('a drop that added nothing does not say "Added 0"', !toasts.some((x) => /Added/.test(x.message)) && bad().length > 0, said());
+    const before = el.querySelectorAll('li').length;
+    await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
+    check('…and its rows still go with one press', before === 13 && el.querySelectorAll('li').length === 1, `${before} then ${el.querySelectorAll('li').length} rows, ${said()}`);
+});
 {
     const server = vaultServer();
     let go;
@@ -551,7 +537,14 @@ await pressBoth('Learning', 'the learner profile', () => h(bundled.LearningSetti
     await act(async () => box.blur());
 });
 
+const openFiles = async (el) => { await flush(); await openRow(el, 'Vault semantic search'); await openRow(el, 'Advanced'); };
 section('a job started from Settings is watched there, so no notice says it started');
+let handle;
+function Host() {
+    handle = bundled.useEmbeddingStatus();
+    React.useEffect(() => { void handle.loadEmbStatus(); }, []);
+    return h(bundled.ModelJobsSection, { active: true, snapshot: snapshot({}), currentModel: 'm', models: [], visionModels: [], emb: handle });
+}
 {
     let indexed = 8, since = 0;
     const asks = [];
@@ -560,21 +553,13 @@ section('a job started from Settings is watched there, so no notice says it star
         config: { enabled: true, vecAvailable: true, model: 'embed', provider: 'ollama' }, probe: opts.probe === false ? null : { ok: true, dim: 768 },
         stats: { indexed, pending: 8 - indexed, unavailable: 0, error: 0, total: 8, vectors: indexed * 4 },
     });
-    let handle;
-    function Host() {
-        handle = bundled.useEmbeddingStatus();
-        React.useEffect(() => { void handle.loadEmbStatus(); }, []);
-        return h(bundled.ModelJobsSection, { active: true, snapshot: snapshot({}), currentModel: 'm', models: [], visionModels: [], emb: handle });
-    }
     world({ api: {
         getEmbeddingStatus: async (opts) => { asks.push(opts); if (opts?.probe === false && since++) indexed = Math.min(8, indexed + 4); return status(opts); },
         reindexEmbeddings: async () => { indexed = 0; since = 0; return { queued: 8 }; },
         getEmbeddingModels: async () => ({ provider: 'ollama', available: true, models: ['embed'] }),
     } });
     await mounted('Model jobs, re-index', h(Host), async (el) => {
-        await flush();
-        await openRow(el, 'Vault semantic search');
-        await openRow(el, 'Advanced');
+        await openFiles(el);
         const files = () => /(\d+)\s*\/ 8 files indexed/.exec(el.textContent)?.[1];
         await press(byName(el, 'Re-index all'));
         check('Re-index all starts without a notice, and is heard', toasts.length === 0 && /Re-indexing started/.test(await heard()), `${said()} / ${await heard()}`);
@@ -602,12 +587,6 @@ section('a job started from Settings is watched there, so no notice says it star
         probe: opts.probe === false ? null : up ? { ok: true, dim: 768 } : { ok: false, reason: 'connection refused' },
         stats: { indexed: up ? 8 : 0, pending: waits, unavailable: up ? 0 : 8 - waits, error: 0, total: 8, vectors: 0 },
     });
-    let handle;
-    function Host() {
-        handle = bundled.useEmbeddingStatus();
-        React.useEffect(() => { void handle.loadEmbStatus(); }, []);
-        return h(bundled.ModelJobsSection, { active: true, snapshot: snapshot({}), currentModel: 'm', models: [], visionModels: [], emb: handle });
-    }
     world({ api: {
         getEmbeddingStatus: async (opts) => {
             const answer = status(opts);
@@ -620,9 +599,7 @@ section('a job started from Settings is watched there, so no notice says it star
         getEmbeddingModels: async () => ({ provider: 'ollama', available: true, models: ['embed'] }),
     } });
     await mounted('Model jobs, re-index with no model', h(Host), async (el) => {
-        await flush();
-        await openRow(el, 'Vault semantic search');
-        await openRow(el, 'Advanced');
+        await openFiles(el);
         await press(byName(el, 'Re-index all'));
         await act(async () => { handle.setEmbModelInput('nomic-em'); });
         await flush(80);
@@ -740,11 +717,29 @@ section('making study material: the panel in the dialog is the answer');
 section('a pasted reply answers on its own page');
 {
     const reply = { added: 6, topics: ['a', 'b'], unmatched: [{ title: 'Orbits', reason: 'no such topic' }], warnings: [] };
-    world({ api: { authoringPhases: async () => ({ phases: [{ id: 1, title: 'Sky', leaves: 2, withMaterial: 0 }] }), materialBrief: async () => ({ prompt: 'Write', leaves: 2 }), mergeMaterial: async () => reply } });
+    const payload = { leaves: [{ title: 'Orbits', overview: 'Write `{x}`:\n```json\n{"a": 1}\n```\nDone.' }] };
+    const json = JSON.stringify(payload, null, 2), example = '{"leaves": [{"title": "Example"}]}';
+    const given = [];
+    world({ api: { authoringPhases: async () => ({ phases: [{ id: 1, title: 'Sky', leaves: 2, withMaterial: 0 }] }), materialBrief: async () => ({ prompt: 'Write', leaves: 2 }), mergeMaterial: async (...args) => { given.push(JSON.stringify(args)); return reply; } } });
     await mounted('MaterialPassPanel', h(bundled.MaterialPassPanel, { projectId: 1 }), async (el) => {
-        await type([...el.querySelectorAll('textarea')].at(-1), '{"leaves":[]}');
-        await press(buttons(el).find((b) => /Add this reply/.test(b.textContent)));
+        const send = async (text) => { given.length = 0; await type([...el.querySelectorAll('textarea')].at(-1), text); await press(buttons(el).find((b) => /Add this reply/.test(b.textContent))); };
+        await send(json);
         check('what was added, and what was not, stands in the box below, and both are heard', toasts.length === 0 && /Added 6 readings/.test(el.textContent) && /no such topic/.test(el.textContent) && /Added 6 readings.*Not added \(1\): Orbits/.test(await heard()), `${said()} / ${await heard()}`);
+        // A chat's Copy button takes the whole message, the model's own words included.
+        for (const [what, text] of [
+            ['in a fence', '```json\n' + json + '```'],
+            ['in a fence, with braces in the words around it', 'I used {title}.\n\n```json\n' + json + '\n```\n\nIs {overview} too short?'],
+            ['with no fence, between two lines', 'Here is the phase:\n' + json + '\nEnjoy!'],
+        ]) { await send(text); check(`the JSON is read ${what}`, given.length === 1 && given[0].includes(JSON.stringify(payload)), el.textContent.slice(-200)); }
+        // Of two in one reply, either could be the example, or half of the phase.
+        for (const [what, text] of [
+            ['no JSON', 'Sure! What level should it be?'],
+            ['a phase that was cut off', 'Here it is:\n```json\n' + json.slice(0, -4)],
+            ['an example and the phase, each in a fence', '```json\n' + example + '\n```\nThe phase:\n```json\n' + json + '\n```'],
+            ['an example, and a phase cut off early', 'The shape: ' + example + '\n{"leaves": [{"title": "Orb'],
+            ['a phase whose bracket closes too early', 'Here:\n{"leaves": []}, "more": 1}'],
+            ['a phase without its first bracket', '"leaves": [{"title": "Orbits"}]}'],
+        ]) { await send(text); check(`refused: ${what}`, given.length === 0 && /not valid JSON/.test(el.textContent), given.join()); }
     });
 }
 
