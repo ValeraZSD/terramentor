@@ -1,25 +1,33 @@
-/** A fence on a line of its own, or straight after the last bracket. One inside a JSON string is
- *  neither: a line break there is written `\n`. */
-const FENCE = /^[ \t]*```[^`\n]*$|[}\]][ \t]*```[ \t]*$/gm;
+/** Where a JSON object, or a list of them, begins. Brackets in prose, `{title}` or `[1]`, do not. */
+const START = /\{\s*"|\[\s*\{/;
+
+/** The index just past the value that opens at `start`, or the end of the text if it never closes. */
+function endOfValue(text: string, start: number): number {
+    let depth = 0, quoted = false;
+    for (let i = start; i < text.length; i++) {
+        const c = text[i];
+        if (quoted) {
+            if (c === '\\') i++;
+            else if (c === '"') quoted = false;
+        } else if (c === '"') quoted = true;
+        else if (c === '{' || c === '[') depth++;
+        else if ((c === '}' || c === ']') && --depth === 0) return i + 1;
+    }
+    return text.length;
+}
 
 /**
- * The JSON in a chat reply that was copied whole. The model's own words often stand before and
- * after it, and sometimes a short example in a block of its own, so the longest block is the one
- * meant. Only that one is read: with another in its place, a reply that was cut off or is broken
- * would add the example and say nothing. Throws `JSON.parse`'s error when it is not whole.
+ * The JSON in a chat reply that was copied whole, with the model's own words before and after it.
+ * It must be the only JSON there: beside an example, a second part or a loose end, reading one of
+ * them would add the wrong course, or half of it, and say nothing. Throws `JSON.parse`'s error.
  */
 export function parseChatReply(reply: string): unknown {
     const text = reply.trim();
-    for (const alone of [text, text.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '')]) {
-        try { return JSON.parse(alone); } catch { /* there is something around it */ }
-    }
-    const fences = [...text.matchAll(FENCE)].map(m => ({ from: m.index + m[0].indexOf('```'), to: m.index + m[0].length }));
-    const blocks: string[] = [];
-    for (let i = 0; i < fences.length; i += 2) blocks.push(text.slice(fences[i].to, fences[i + 1]?.from).trim());
-    // A last one with no end: the reply was cut off there.
-    if (fences.length % 2 === 1) return JSON.parse(blocks[blocks.length - 1]);
-    const longest = blocks.filter(b => /^[{[]/.test(b)).sort((a, b) => b.length - a.length)[0];
-    if (longest) return JSON.parse(longest);
-    const start = text.indexOf('{'), end = text.lastIndexOf('}');
-    return JSON.parse(start >= 0 && end > start ? text.slice(start, end + 1) : text);
+    try { return JSON.parse(text); } catch { /* there is something around it */ }
+    const start = text.search(START);
+    if (start < 0) return JSON.parse(text);
+    const end = endOfValue(text, start);
+    const rest = text.slice(end);
+    const alone = !START.test(rest) && !/^\s*[,:"}\]]/.test(rest);
+    return JSON.parse(text.slice(start, alone ? end : undefined));
 }

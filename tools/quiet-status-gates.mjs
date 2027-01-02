@@ -771,9 +771,20 @@ section('a reply copied whole, with the chat\'s own words around it, is read');
         check('...in a fence that ends on the last line of the JSON', await send('```json\n' + json + '```') && await send('Here you go:\n```json\n' + json + '```\nEnjoy!'));
         check('...with no fence, between two lines', await send('Here is the phase:\n' + json + '\nEnjoy!'));
         check('...with braces in the words around it', await send('I used {title} as you asked.\n```json\n' + json + '\n```\nTell me if {overview} is too short.'));
-        check('...after a short example in a fence of its own', await send('The shape is:\n```json\n{"leaves": []}\n```\nThe phase:\n```json\n' + json + '\n```'));
         check('a reply that was cut off is still refused, never half read', await refused('Here it is:\n```json\n' + json.slice(0, -4)));
-        check('...also when a whole block came before it', await refused('The shape is:\n```json\n{"leaves": []}\n```\nThe phase:\n```json\n' + json.slice(0, -4)));
+        // With two in one reply, taking either would add an example, or half of it, and say nothing.
+        const example = '{"leaves": [{"title": "Example"}]}';
+        const broken = json.replace(/\}$/, ',}');
+        for (const [what, text] of [
+            ['an example and the phase, each in a fence', 'The shape is:\n```json\n' + example + '\n```\nThe phase:\n```json\n' + json + '\n```'],
+            ['an example in a fence, the phase with none', '```json\n' + example + '\n```\nThe phase:\n' + json],
+            ['an example, and a phase that was cut off', 'The shape: ' + example + '\nThe phase:\n' + json.slice(0, -4)],
+            ['an example, and a phase cut off before its first bracket closes', 'The shape: ' + example + '\n{"leaves": [{"title": "Orb'],
+            ['an example, and a broken phase', '```json\n' + example + '\n```\n```json\n' + broken + '\n```'],
+            ['the phase, and then a second part', '```json\n' + json + '\n```\nPart 2:\n```json\n' + example + '\n```'],
+            ['a phase whose bracket closes too early', 'Here:\n{"leaves": []}, "more": 1}'],
+            ['a phase copied without its first bracket', '"leaves": [{"title": "Orbits"}]}'],
+        ]) check(`refused: ${what}`, await refused(text));
         check('a reply with no course in it is refused', await refused('Sure! What level should it be?'));
     });
 }
