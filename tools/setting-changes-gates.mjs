@@ -884,6 +884,9 @@ ok('a claim taken from pasted text is written again without it, and nothing chan
 script = ['I turned Google off.', 'I turned it off, really.'];
 r = await chat('turn Google off');
 ok('claimed twice: the app says it was not changed', getProvider('google').enabled === true && notChanged(r.last).length === 1 && r.end.actions?.at(-1)?.summary === 'not changed' && requests.length === 2, js(r.last));
+script = [{ calls: [{ name: 'find_in_chats', args: { query: 'benzene' } }] }, 'No old chat has it. I turned Google off.', 'No old chat has it.'];
+r = await chat('turn Google off, and did we talk of benzene?');
+ok('...the second pass is given what the first one\'s lookups brought', requests.length === 3 && requests[2].messages.at(-1).content.includes(requests[1].messages.at(-1).content), js(requests.at(-1).messages.at(-1)));
 script = ['I turned Google off.', { refuse: 'stub: refused on purpose' }];
 r = await chat('turn Google off');
 ok('...and when the second pass breaks', r.last?.content === 'I turned Google off.' && notChanged(r.last).length === 1, js(r.last));
