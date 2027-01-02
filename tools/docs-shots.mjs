@@ -438,7 +438,7 @@ export const STATES = {
             const undrawn = () => [...document.querySelectorAll('.visual-block')].some((v) => !v.querySelector('.visual-block-stage svg, .visual-block-stage iframe'));
             for (let i = 0; i < 50 && undrawn(); i++) await new Promise((r) => setTimeout(r, 200));
             for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(() => r()));
-            for (const b of document.querySelectorAll('button[aria-label="Play the animation"], button[aria-label="Play the simulation"]')) b.click();
+            for (const b of document.querySelectorAll('button.vb-play')) b.click();
             // Play hands focus to the strip's pause button; a reader who
             // clicked sees no ring there, so the picture shows none either.
             if (document.activeElement instanceof HTMLElement) document.activeElement.blur();

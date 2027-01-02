@@ -76,7 +76,7 @@ function splitPendingVisual(
     return { body: content.slice(0, openIdx).replace(/\s+$/, ''), pending: { kind, language } };
 }
 
-/** Header-only placeholder shown while a visual block is still streaming in. */
+/** The placeholder shown while a visual block is still streaming in. */
 const PendingVisual = memo(({ kind, language }: { kind: string; language: string }) => {
     const { t } = useTranslation();
     const english = PENDING_KIND_LABELS[kind] ?? kind;
@@ -85,12 +85,8 @@ const PendingVisual = memo(({ kind, language }: { kind: string; language: string
         // `relative`, as the drawn card (VisualBlock): nothing absolute sits
         // inside today, but one added later is placed against this clipping
         // card, never past the list it sits in.
-        <div className="visual-block relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
-            <div className="flex items-center justify-between px-4 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs font-mono border-b border-slate-200 dark:border-slate-700">
-                <span>{label}</span>
-                <span className="lowercase">{language}</span>
-            </div>
-            <div className="flex items-center gap-2 px-4 py-6 text-sm text-slate-500 dark:text-slate-400 justify-center">
+        <div className="visual-block relative my-4 rounded-xl border border-line bg-field" role="group" aria-label={label}>
+            <div className="flex items-center gap-2 px-4 py-6 text-sm text-muted justify-center">
                 <Loader2 size={14} className="animate-spin" />
                 {t("Generating…")}
             </div>

@@ -296,30 +296,28 @@
         "fps": 25
       },
       "screen": [
+        "Animation · bottom-centre",
         "Animation · middle-centre",
-        "Animation · top-left",
         "Ask the assistant (a) · top-right",
         "Assistant · top-right",
         "Course views · top-centre",
         "Dashboard · top-left",
-        "Fix · top-centre",
+        "Fix · bottom-left",
         "Go back · top-left",
-        "More · top-right",
+        "More · bottom-right",
         "Open plan · top-right",
         "Outline · top-left",
         "Pause the animation · bottom-centre",
-        "Restart the animation · bottom-right",
-        "Save as GIF · top-right",
-        "Save · top-right",
+        "Restart the animation · bottom-centre",
+        "Save as GIF · bottom-centre",
+        "Save · bottom-centre",
         "Search… · top-centre",
         "Settings · top-right",
         "Skip to content · top-left",
         "Study · top-left",
-        "Tell the AI what is wrong with this and rebuild it · top-centre",
+        "Tell the AI what is wrong with this and rebuild it · bottom-left",
         "Too early to tell · top-right",
-        "Vault · top-left",
-        "pause · bottom-centre",
-        "replay · bottom-right"
+        "Vault · top-left"
       ]
     },
     {

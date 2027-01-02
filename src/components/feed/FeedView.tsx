@@ -8,12 +8,13 @@ import ChapterGroup, { ChapterSection, lessonParts } from './ChapterGroup';
 import { CheckpointCard, FlashcardFeedCard, LessonCard, MockSittingScreen, PracticeCard, QuestionCard } from './feedCards';
 import BuildingFeed from './BuildingFeed';
 import RevisitCard from './RevisitCard';
+import ExternalSearchButton from '../ExternalSearchButton';
 import NoticeCard from './NoticeCard';
 import { useTopicCardsRun, type TopicCardsRun } from './topicCardsRun';
 import LookBackCard from './LookBackCard';
 import StreamRoundHeader from './StreamRoundHeader';
 import LessonsEnd from './LessonsEnd';
-import { STREAM_SCROLL_MARGIN as CARD_SCROLL_MARGIN, StandaloneHeading, StreamCourse } from './streamCourse';
+import { STREAM_SCROLL_MARGIN as CARD_SCROLL_MARGIN, StandaloneHeading, StreamCourse, StreamTopic } from './streamCourse';
 import OnboardingCard from './OnboardingCard';
 import { stepTargets } from './onboardingSteps';
 import LibraryNoticeCard from './LibraryNoticeCard';
@@ -510,7 +511,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
         // Drawn on the page like the home feed's strip (FeedHeader): it
         // scrolls away with the page, so a fill would only hide the pattern.
         <div className="w-full max-w-2xl mx-auto px-4">
-            <div className="py-2.5 flex items-center gap-2 border-b border-slate-200 dark:border-slate-700">
+            <div className="py-2.5 flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-700">
                 <Button
                     size="sm"
                     variant="quiet"
@@ -525,24 +526,29 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                         every topic of this course". */}
                     <span className="hidden sm:inline">{tr("Back to the whole course")}</span>
                 </Button>
-                <div className="min-w-0 flex-1">
+                {/* Keeps room for its words: at a large text size the two buttons after it take a line of their own. */}
+                <div className="min-w-[6rem] flex-1">
                     <p className="text-caption font-medium text-slate-500 dark:text-slate-400 truncate">
                         <OwnLine>{[studyProject?.name, ...studyPath.map(n => n.title)].filter(Boolean).join(' › ')}</OwnLine>
                     </p>
-                    <h1 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white truncate">
-                        {studyNode ? <OwnLine>{studyNode.title}</OwnLine> : tr("Study")}
+                    {/* Whole on a phone too, over two lines: no card under it says the title again. */}
+                    <h1 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white line-clamp-2 break-words">
+                        {studyNode ? <bdi>{studyNode.title}</bdi> : tr("Study")}
                     </h1>
                 </div>
-                <Button
-                    size="sm"
-                    variant="quiet"
-                    onClick={() => openProjectNode(currentProjectId ?? 0, studyNodeId)}
-                    className="shrink-0"
-                    title={tr("Open this topic's details and notes")}
-                    icon={<ListTree className="w-4 h-4" aria-hidden="true" />}
-                >
-                    {tr("Details")}
-                </Button>
+                <div className="ms-auto flex shrink-0 items-center gap-2">
+                    {studyNode && <ExternalSearchButton title={studyNode.title} context={studyProject?.name} variant="icon" />}
+                    <Button
+                        size="sm"
+                        variant="quiet"
+                        onClick={() => openProjectNode(currentProjectId ?? 0, studyNodeId)}
+                        className="shrink-0"
+                        title={tr("Open this topic's details and notes")}
+                        icon={<ListTree className="w-4 h-4" aria-hidden="true" />}
+                    >
+                        {tr("Details")}
+                    </Button>
+                </div>
             </div>
         </div>
     ) : practising ? <PracticeHeader section={weakest?.title} /> : null;
@@ -831,6 +837,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
         // under it do not repeat that line (streamCourse.ts). On Today each
         // course block names its course in its own header (CourseBlock).
         <StreamCourse.Provider value={scoped ? studyProject?.name ?? null : null}>
+        <StreamTopic.Provider value={studying && studyNode ? studyNode.id : null}>
         <div
             ref={scrollerRef}
             className={`h-full overflow-y-auto page-canvas ${resting ? 'flex flex-col' : ''}`}
@@ -970,6 +977,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                 )}
             </div>
         </div>
+        </StreamTopic.Provider>
         </StreamCourse.Provider>
     );
 }
