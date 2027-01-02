@@ -2071,7 +2071,8 @@ about ten minutes:
    With the "Photos" model job on, a creation also reaches `commons.wikimedia.org`, `thumb.wikimedia.org`
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
-   topic only, with the job on or off, like **Find resources**.
+   topic only, with the job on or off, like **Find resources**. When Commons is busy or has nothing,
+   each of these also reaches `en.wikipedia.org` and, on a server given a key for it, `api.openverse.org`.
    Pressing **Search** where you make cards from a picture reaches the same three hosts, for the
    words in the field only.
    Pressing **Make the deck** on a proposed deck with photos, or on a proposed list of words in a

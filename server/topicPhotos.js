@@ -555,7 +555,7 @@ async function findForTopic(projectId, node, run) {
     const rows = pendingOf(node.id);
     if (!rows.length) return;
     const examples = rows.map(r => ({ row: r, about: r, subject: r.subject, shows: r.shows, search: r.search || r.subject, named: run.named.has(r.id) }));
-    for (const e of examples) e.known = await remembered(e, run);
+    for (const e of examples) e.known = run.spent?.() ? [] : await remembered(e, run);
     const searched = await searchEach(examples, run);
     const busy = examples.filter(e => e.busy);
     for (const e of busy) run.owed.add(e.row.id);

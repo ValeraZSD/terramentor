@@ -36,14 +36,20 @@ export const removedFiles = () => new Set([...shippedList(), ...removedHere()]);
 /** @param {unknown} title @param {Set<string>} [removed] */
 export const isRemoved = (title, removed = removedFiles()) => removed.size > 0 && removed.has(fileName(title));
 
+/** The file a page on Commons is of, by either form of its address. Empty: no such page. @param {unknown} address */
+export function fileOfPage(address) {
+    try {
+        const u = new URL(String(address));
+        const title = u.pathname === '/w/index.php' ? u.searchParams.get('title') ?? '' : decodeURIComponent(u.pathname.replace(/^\/wiki\//, ''));
+        return u.host === 'commons.wikimedia.org' && /^File:/i.test(title) ? fileName(title) : '';
+    } catch { return ''; }
+}
+
 /** What the command is given: a file's name, or the address of its page on Commons. Empty: neither. @param {unknown} raw */
 export function namedFile(raw) {
     const text = String(raw ?? '').trim();
     if (!/^[a-z]+:\/\//i.test(text)) return /\.[a-z0-9]{2,5}$/i.test(text) ? fileName(text) : '';
-    try {
-        const u = new URL(text);
-        return u.host === 'commons.wikimedia.org' && u.pathname.startsWith('/wiki/File:') ? fileName(decodeURIComponent(u.pathname.slice(6))) : '';
-    } catch { return ''; }
+    return fileOfPage(text);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

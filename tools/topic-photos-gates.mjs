@@ -33,6 +33,8 @@ const scratch = mkdtempSync(join(tmpdir(), 'topic-photos-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.DATA_DIR = scratch;
+const PHOTO_ENV = ['OPENVERSE_CLIENT_ID', 'OPENVERSE_CLIENT_SECRET', 'TERRAMENTOR_OPENVERSE', 'TERRAMENTOR_PHOTO_MEMORY'];
+for (const k of PHOTO_ENV) delete process.env[k];
 
 let pass = 0, fail = 0;
 const ok = (label, cond, extra = '') => {
@@ -2432,7 +2434,7 @@ if (hasMarkCol && photos?.startPhotos) {
     ok('the next course gets them with no search; a file gone from the archive is forgotten', foundIn(next) === 8 && !archive.requests.some(r => [TEN[1], TEN[7]].some(n => searchOf(r.url).startsWith(n)))
         && !kept.prepare("SELECT 1 FROM known_photos WHERE name = 'borobudur'").get(), foundIn(next));
     ok('an Openverse that says slow down is left alone for the rest of the run', searches().length === 1, searches().length);
-    removal?.removePhoto?.(inOpenverse[7].title);
+    removal?.removePhoto?.(removal.namedFile(`https://commons.wikimedia.org/w/index.php?title=${encodeURIComponent(inOpenverse[7].title)}`));
     const [answered, used] = [both, next].map(c => rowsIn(c)[7]).map(r => ({ ...db.prepare('SELECT * FROM flashcards WHERE photo_uuid = ?').get(r?.uuid), hash: r?.hash, topic: r?.node_id }));
     if (answered.id) db.prepare("INSERT INTO review_log (card_id, reviewed_at, rating) VALUES (?, '2026-12-01T10:00:00.000Z', 3)").run(answered.id);
     const own = db.prepare("INSERT INTO flashcards (node_id, front, back, media) VALUES (?, 'Mine', 'My own copy', ?)").run(used.topic ?? topicIds[0], JSON.stringify({ front: [{ type: 'image', hash: used.hash }], back: [] })).lastInsertRowid;
@@ -2458,7 +2460,7 @@ if (hasMarkCol && photos?.startPhotos) {
     ok('a remembered photo that does not fit is searched past; that search failing is a failure, not "nothing fits"', foundIn(unfit) === 10 && rowsIn(unfit).every(r => r.file_title.includes('2020'))
         && foundIn(lost) === 0 && lost.task?.status === 'error', [foundIn(unfit), foundIn(lost), lost.task?.status]);
     kept.close();
-    for (const k of ['OPENVERSE_CLIENT_ID', 'OPENVERSE_CLIENT_SECRET', 'TERRAMENTOR_OPENVERSE', 'TERRAMENTOR_PHOTO_MEMORY']) delete process.env[k];
+    for (const k of PHOTO_ENV) delete process.env[k];
     Object.assign(archive, { refuse: null, lead: {}, files: [] });
     process.env.AI_PROVIDER = 'openai';
     delete process.env.AI_OLLAMA_URL;

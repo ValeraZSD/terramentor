@@ -11,19 +11,11 @@
 
 import db from './database.js';
 import { freeMediaFiles, freeVaultBlobs } from './vaultBlobs.js';
-import { isRemoved, removedFiles } from './removedPhotos.js';
+import { fileOfPage, isRemoved, removedFiles } from './removedPhotos.js';
 import { BY_APP, purge, softDelete } from './softDelete.js';
 import { statementCache } from './statements.js';
 
 const stmt = statementCache();
-
-/** The file a credit's source page on Commons is of, by either form of its address. @param {any} source */
-function titleOf(source) {
-    try {
-        const u = new URL(source);
-        return u.host === 'commons.wikimedia.org' ? u.searchParams.get('title') ?? decodeURIComponent(u.pathname.replace(/^\/wiki\//, '')) : '';
-    } catch { return ''; }
-}
 
 /** Still named in the course of this `media_files` row: by a card or a question, a deleted one too, or a topic's photo. */
 const NAMED = `EXISTS (SELECT 1 FROM nodes n /* with deleted */ JOIN flashcards f /* with deleted */ ON f.node_id = n.id
@@ -36,7 +28,7 @@ const NAMED = `EXISTS (SELECT 1 FROM nodes n /* with deleted */ JOIN flashcards 
 /** Returns how many places held one. @param {Set<string>} [removed] */
 export function dropRemovedPhotos(removed = removedFiles()) {
     if (!removed.size) return 0;
-    const gone = (/** @type {unknown} */ source) => isRemoved(titleOf(source), removed);
+    const gone = (/** @type {unknown} */ source) => isRemoved(fileOfPage(source), removed);
     /** @type {any[]} */
     const photos = stmt('SELECT id, uuid, hash, file_title FROM node_photos WHERE file_title IS NOT NULL').all().filter((/** @type {any} */ r) => isRemoved(r.file_title, removed));
     /** @type {any[]} */
@@ -45,10 +37,10 @@ export function dropRemovedPhotos(removed = removedFiles()) {
     /** @type {any[]} */
     const cards = [];
     for (const r of /** @type {Iterable<any>} */ (stmt(`SELECT id, front, back, media, photo_uuid, cover_set FROM flashcards /* with deleted */
-        WHERE media LIKE '%commons.wikimedia.org%'`).iterate())) {
+        WHERE photo_uuid IS NOT NULL OR media LIKE '%commons.wikimedia.org%'`).iterate())) {
         /** @type {any} */
         let media;
-        try { media = JSON.parse(r.media); } catch { continue; }
+        try { media = JSON.parse(r.media || 'null'); } catch { continue; }
         const side = (/** @type {string} */ name) => (Array.isArray(media?.[name]) ? media[name] : []);
         const hashes = new Set([...side('front'), ...side('back')].filter(m => gone(m?.credit?.sourceUrl)).map(m => m.hash));
         if (ofPhoto.has(r.photo_uuid)) hashes.add(ofPhoto.get(r.photo_uuid));
