@@ -29,20 +29,9 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const B = new URL('../server/', import.meta.url).href;
-
-// Open a library in its own process: the migrations run when database.js is
-// first imported, so that is the only honest way to exercise them.
-if (process.argv[2] === '--boot-only') {
-    process.env.DB_PATH = process.argv[3];
-    process.env.VAULT_ROOT = process.argv[4];
-    const { default: bootDb } = await import(B + 'database.js');
-    bootDb.close();
-    process.exit(0);
-}
 
 const scratch = mkdtempSync(join(tmpdir(), 'sync-identity-gates-'));
 const DB_PATH = join(scratch, 'test.db');
@@ -63,12 +52,7 @@ const { getNewPerDay, setNewPerDay } = await import(B + 'decks.js');
 const Database = db.constructor;
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
-let pass = 0, fail = 0;
-const check = (name, got, want) => {
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (ok) pass++; else fail++;
-    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)}\n        want ${JSON.stringify(want)}`}`);
-};
+const { check, finish, boot } = await import('./lib/syncGate.mjs');
 const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const V5 = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -334,9 +318,8 @@ const SHIFTED = ['review_log', 'quiz_attempts', 'paper_attempts', 'question_log'
     for (const t of SHIFTED) c.prepare(`UPDATE ${t} SET id = id + 1000`).run();
     c.close();
 }
-const boot = (file) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--boot-only', file, join(scratch, 'vault-boot')], { encoding: 'utf8' });
 for (const f of [OLD, COPY]) {
-    const r = boot(f);
+    const r = boot(f, join(scratch, 'vault-boot'));
     check(`opening ${f === OLD ? 'the old library' : 'its copy'} succeeds`, r.status, 0);
     if (r.status !== 0) console.log(r.stderr.slice(0, 2000));
 }
@@ -370,7 +353,7 @@ check('...every old row is this device\'s', (() => { const c = new Database(OLD,
 const settingsAfter = (() => { const c = new Database(OLD, { readonly: true }); const r = c.prepare("SELECT key, value FROM settings WHERE key GLOB 'teach_topics_*' OR key GLOB 'deck_new_per_day_*' ORDER BY key").all(); c.close(); return r; })();
 check('per-project rows moved to the uuid key, the orphan dropped', settingsAfter,
     [{ key: `deck_new_per_day_${pUuid}`, value: '7' }, { key: `teach_topics_${pUuid}`, value: '0' }].sort((a, b) => a.key.localeCompare(b.key)));
-const second = boot(OLD);
+const second = boot(OLD, join(scratch, 'vault-boot'));
 check('a second boot succeeds', second.status, 0);
 check('...and renames nothing', UUID_TABLES.filter(t => JSON.stringify(uuidsOf(OLD)[t]) !== JSON.stringify(uA[t])), []);
 // Back to an older build, which writes the id key beside the uuid key this build
@@ -380,11 +363,10 @@ check('...and renames nothing', UUID_TABLES.filter(t => JSON.stringify(uuidsOf(O
     c.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(`deck_new_per_day_${fx.p}`, '12');
     c.close();
 }
-check('a boot after going back to an older build succeeds', boot(OLD).status, 0);
+check('a boot after going back to an older build succeeds', boot(OLD, join(scratch, 'vault-boot')).status, 0);
 const reUpgraded = (() => { const c = new Database(OLD, { readonly: true }); const r = c.prepare("SELECT key, value FROM settings WHERE key GLOB 'deck_new_per_day_*' ORDER BY key").all(); c.close(); return r; })();
 check('...and keeps what the older build set, under the uuid', reUpgraded, [{ key: `deck_new_per_day_${pUuid}`, value: '12' }]);
 
 db.close();
 rmSync(scratch, { recursive: true, force: true });
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+finish();

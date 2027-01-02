@@ -68,12 +68,7 @@ const { setSecret, deleteSecrets } = await import(B + 'secrets.js');
 const { startSync, returnPage } = await import(B + 'routes/sync.js');
 const { NEWS_FILE_NAME } = await import(B + 'syncNews.js');
 
-let pass = 0, fail = 0;
-const check = (name, got, want) => {
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (ok) pass++; else fail++;
-    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
-};
+const { check, leave, summary } = await import('./lib/syncGate.mjs');
 
 // ---- the master: this app, listening ---------------------------------------------------
 
@@ -1182,6 +1177,23 @@ console.log('--- an answer that breaks off after its headers ---');
     let kind = null;
     try { await once.hello({}); } catch (err) { kind = err.kind; }
     check('…an answer that broke off is no answer (offline), not an unreadable one', kind, 'offline');
+
+    // A server that never stops sending, and an honest row larger than a page.
+    const MB = 1_048_576;
+    let sent = 0;
+    const sends = (mb, type, head = '', tail = '') => async () => {
+        sent = 0;
+        return new Response(new ReadableStream({ pull(c) {
+            if (sent === 0 && head) c.enqueue(Buffer.from(head));
+            if (sent++ < mb) c.enqueue(Buffer.alloc(MB, 'x')); else { if (tail) c.enqueue(Buffer.from(tail)); c.close(); }
+        } }), { status: 200, headers: { 'content-type': type, 'x-sync-size': '1' } });
+    };
+    const from = (fetch) => httpMaster({ url: MASTER, key: 'k'.repeat(43), fetch });
+    const ended = async (p) => p.then(() => 'taken', err => err.kind);
+    check('an answer that does not end is given up on, long before it fills the memory',
+        [await ended(from(sends(100, 'application/json')).hello({})), sent < 10, await ended(from(sends(100, 'application/octet-stream')).get({ hash: 'a' })), sent < 10], ['failed', true, 'failed', true]);
+    const page = await from(sends(20, 'application/json', '{"rows":[{"v":"', '"}]}')).pull({});
+    check('…a page whose one row is 20 MB is read', page.rows[0].v.length, 20 * MB);
 }
 
 // ============================================================================
@@ -1462,6 +1474,6 @@ console.log('--- a sign-up that takes a while, a reloaded tab, a busy server ---
 // ============================================================================
 for (const d of desktops) await d.driver.stop();
 server.close();
-console.log(`\n${pass} passed, ${fail} failed`);
+summary();
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows holds the database open */ }
-process.exit(fail ? 1 : 0);
+leave();

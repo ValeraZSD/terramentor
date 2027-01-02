@@ -240,7 +240,7 @@ export class MemoryStore {
     partSize(hash) { return this.parts.get(hash)?.length ?? 0; }
     appendPart(hash, buf) { this.parts.set(hash, Buffer.concat([this.parts.get(hash) ?? Buffer.alloc(0), buf])); }
     readPartRange(hash, offset, length) { return (this.parts.get(hash) ?? Buffer.alloc(0)).subarray(offset, offset + length); }
-    adoptPart(hash) { if (!this.files.has(hash)) this.files.set(hash, this.parts.get(hash)); this.parts.delete(hash); }
+    adoptPart(hash) { if (!this.parts.has(hash)) return false; if (!this.files.has(hash)) this.files.set(hash, this.parts.get(hash)); this.parts.delete(hash); return true; }
     dropPart(hash) { this.parts.delete(hash); }
 }
 

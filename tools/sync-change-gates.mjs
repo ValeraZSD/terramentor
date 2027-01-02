@@ -44,21 +44,10 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const B = new URL('../server/', import.meta.url).href;
 const SERVER_DIR = fileURLToPath(B);
-
-// Open a library in its own process: the migrations run when database.js is
-// first imported, so that is the only honest way to exercise them.
-if (process.argv[2] === '--boot-only') {
-    process.env.DB_PATH = process.argv[3];
-    process.env.VAULT_ROOT = process.argv[4];
-    const { default: bootDb } = await import(B + 'database.js');
-    bootDb.close();
-    process.exit(0);
-}
 
 const scratch = mkdtempSync(join(tmpdir(), 'sync-change-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
@@ -77,12 +66,7 @@ const { recordStudyTime, MAX_ROW_MS } = await import(B + 'studyTime.js');
 
 const Database = db.constructor;
 
-let pass = 0, fail = 0;
-const check = (name, got, want) => {
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (ok) pass++; else fail++;
-    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)}\n        want ${JSON.stringify(want)}`}`);
-};
+const { check, finish, boot, passed } = await import('./lib/syncGate.mjs');
 const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const V5 = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -233,7 +217,7 @@ function expectOracle(name, fn) {
     fn();
     const want = oracle(before, snapshot());
     const got = lines();
-    if (JSON.stringify(got) === JSON.stringify(want) && !malformed().length) { pass++; return got; }
+    if (JSON.stringify(got) === JSON.stringify(want) && !malformed().length) { passed(); return got; }
     check(name, { got, malformed: malformed() }, { got: want, malformed: [] });
     return got;
 }
@@ -326,7 +310,7 @@ for (const t of UUID_TRAVELLING) {
         const mine = got.filter(l => l.startsWith(`${t}|${uuid}|`));
         const ok = JSON.stringify(got) === JSON.stringify(want)
             && JSON.stringify(mine) === JSON.stringify(group ? [`${t}|${uuid}|${group}`] : []);
-        if (ok) pass++;
+        if (ok) passed();
         else check(`${t}.${c.name}: changing it leaves exactly one line, in group ${group}`, got, want);
     }
     check(`${t}: every column could be changed by the gate`, unchanged, []);
@@ -487,7 +471,6 @@ console.log('--- the flag row: applied changes are not edits ---');
 
 // ============================================================================
 console.log('--- a start: the migrations leave no line ---');
-const boot = (file) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--boot-only', file, join(scratch, 'vault-boot')], { encoding: 'utf8' });
 {
     const FILE = join(scratch, 'synced.db');
     db.prepare('VACUUM INTO ?').run(FILE);
@@ -507,7 +490,7 @@ const boot = (file) => spawnSync(process.execPath, [fileURLToPath(import.meta.ur
     clear(raw);
     raw.close();
 
-    const r = boot(FILE);
+    const r = boot(FILE, join(scratch, 'vault-boot'));
     check('a library with sync on opens', r.status, 0);
     if (r.status !== 0) console.log(r.stderr.slice(0, 3000));
     const after = new Database(FILE);
@@ -541,7 +524,7 @@ const boot = (file) => spawnSync(process.execPath, [fileURLToPath(import.meta.ur
 
     // A second start of the same file: still nothing recorded, nothing marked anew.
     const again = new Database(FILE); clear(again); again.prepare("DELETE FROM sync_meta WHERE name LIKE 'compare:%'").run(); again.close();
-    check('a second start succeeds', boot(FILE).status, 0);
+    check('a second start succeeds', boot(FILE, join(scratch, 'vault-boot')).status, 0);
     const second = new Database(FILE, { readonly: true });
     check('...leaves no line and marks nothing', [lines(second), second.prepare("SELECT COUNT(*) FROM sync_meta WHERE name LIKE 'compare:%'").pluck().get()], [[], 0]);
     second.close();
@@ -551,7 +534,7 @@ const boot = (file) => spawnSync(process.execPath, [fileURLToPath(import.meta.ur
     const died = new Database(FILE);
     sync.liftChangeTriggers(died);
     died.close();
-    check('a start after one that died half-way succeeds', boot(FILE).status, 0);
+    check('a start after one that died half-way succeeds', boot(FILE, join(scratch, 'vault-boot')).status, 0);
     const third = new Database(FILE, { readonly: true });
     check('...marks every travelling table for a compare',
         third.prepare("SELECT substr(name, 9) FROM sync_meta WHERE name LIKE 'compare:%' ORDER BY 1").pluck().all(), [...TRAVELLING_TABLES].sort());
@@ -597,7 +580,7 @@ check('...writes after it make none', syncObjects(db), []);
 {
     const FILE = join(scratch, 'unsynced.db');
     db.prepare('VACUUM INTO ?').run(FILE);
-    check('a library with sync off opens', boot(FILE).status, 0);
+    check('a library with sync off opens', boot(FILE, join(scratch, 'vault-boot')).status, 0);
     const c = new Database(FILE, { readonly: true });
     check('...and a start makes no sync table or trigger', syncObjects(c), []);
     c.close();
@@ -605,5 +588,4 @@ check('...writes after it make none', syncObjects(db), []);
 
 db.close();
 rmSync(scratch, { recursive: true, force: true });
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+finish();

@@ -47,11 +47,12 @@
 // No model calls, no network. Libraries made by the app's own start in a child
 // process, copied in memory.
 
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import Database from 'better-sqlite3';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -59,23 +60,18 @@ const B = new URL('../server/', import.meta.url).href;
 const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
 const { masterHello, masterPull, masterPush, TAKES } = await import(B + 'syncMaster.js');
 const { replaceRound, syncRound, queueWholeLibrary, roundState } = await import(B + 'syncDevice.js');
-const { emptyLibrary } = await import(B + 'syncLibrary.js');
+const { emptyLibrary, forgetMaster } = await import(B + 'syncLibrary.js');
 const { loadExtension } = await import(B + 'extension.js');
 const { enableSync, disableSync, liftChangeTriggers, restoreChangeTriggers } = await import(B + 'syncChanges.js');
 const { DECLARATION_DIGESTS, WIRE_PROTOCOL, cachedCount, wireContext, writeRow } = await import(B + 'syncWire.js');
 const { MAX_PUSH_BYTES } = await import(B + 'syncProtocol.js');
 
-let pass = 0, fail = 0;
-const check = (name, got, want) => {
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (ok) pass++; else fail++;
-    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
-};
+const { check, finish, leave, summary, sizeRunOn } = await import('./lib/syncGate.mjs');
 
 // ---- the size run, in its own process -------------------------------------------------
 if (process.argv[2] === '--size-run') {
     await sizeRun(process.argv[3], process.argv[4]);
-    process.exit(fail ? 1 : 0);
+    leave();
 }
 
 const template = S.bootTemplate();
@@ -144,6 +140,9 @@ function course(c, name = 'Course') {
 const rename = (c, uuid, title) => c.stamp(() => c.run('UPDATE nodes SET title = ?, updated_at = ? WHERE uuid = ?', title, c.iso(), uuid));
 const move = (c, uuid, under) => c.stamp(() => c.run('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE uuid = ?', under ? idOf(c, 'nodes', under) : null, c.iso(), uuid));
 const titleOn = (c, uuid) => c.one('SELECT title FROM nodes WHERE uuid = ?', uuid)?.title;
+/** The tables marked for a compare. Those of chats and reports wait until they travel. */
+const marks = (c) => c.all("SELECT substr(name, 9) AS t FROM sync_meta WHERE name LIKE 'compare:%' ORDER BY name").map(m => m.t);
+const LATER_MARKS = ['assistant_edits', 'chat_attachments', 'chat_conversations', 'chat_messages', 'chat_photos', 'item_reports'];
 /** `edit` made on `c` while its change triggers were off; the start after it marks every table for a compare. */
 const unrecorded = (c, edit = () => {}) => { liftChangeTriggers(c.db); edit(); liftChangeTriggers(c.db); restoreChangeTriggers(c.db); };
 
@@ -166,11 +165,57 @@ console.log('--- the round ---');
         [true, 'Unrecorded', 'Topic X', 2]);
     check('...an edit the other computer recorded stands, and what was here is kept', [d1.one('SELECT front FROM flashcards WHERE uuid = ?', C).front, w.same(), kept(d1).map(k => k.data.front), kept(d2)], ['From the other one', [0, 0], ['Front'], []]);
     // The topic, the card, and the five rows of the course.
-    check('...only the rows that differ get a new number, and the marks are gone', [logCount(w) - before, d1.one("SELECT COUNT(*) AS n FROM sync_meta WHERE name LIKE 'compare:%'").n], [7, 0]);
+    check('...only the rows that differ get a new number, and only what does not travel yet stays marked', [logCount(w) - before, marks(d1)], [7, LATER_MARKS]);
     // The same edit once more, after the other computer took it back.
     w.later(); d2.stamp(() => d2.run('UPDATE flashcards SET review_count = 0 WHERE uuid = ?', C)); await w.settle();
     unrecorded(d1, () => d1.run('UPDATE flashcards SET review_count = 2 WHERE uuid = ?', C));
     check('...and a second compare is no resend of the first', [await w.settle(), d2.one('SELECT review_count FROM flashcards WHERE uuid = ?', C).review_count, w.same()], [true, 2, [0, 0]]);
+    // Removed for good with a line written, then put back with none: the removal is what was recorded.
+    w.later(); d1.stamp(() => { S.softDeleteRow(d1, 'flashcards', idOf(d1, 'flashcards', C)); S.purgeRow(d1, 'flashcards', idOf(d1, 'flashcards', C)); });
+    unrecorded(d1, () => d1.run('INSERT INTO flashcards (uuid, node_id, front, back) VALUES (?, ?, ?, ?)', C, idOf(d1, 'nodes', X), 'Old', 'Old'));
+    w.pushes.length = 0; await w.settle();
+    check('...a removal waiting to go up is sent alone, no old row with it',
+        [w.pushes.flatMap(p => p.lines).filter(l => l.k === C).map(l => l.g), w.same(), d1.one('SELECT COUNT(*) AS n FROM flashcards WHERE uuid = ?', C).n], [['gone'], [0, 0], 0]);
+    for (const [how, forget] of [['the whole library queued', () => queueWholeLibrary(d1.db)], ['the master forgotten', () => forgetMaster(d1.db)]]) {
+        unrecorded(d1); forget();
+        check(`...${how}: nothing that travels stays marked, what waits to travel does`, marks(d1), LATER_MARKS);
+    }
+    w.close();
+}
+{
+    // The same on the master: no computer hears of an edit it has no number for.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X, Y, C } = course(d1);
+    await w.settle(); w.later();
+    d2.stamp(() => d2.run("UPDATE flashcards SET front = 'An old edit' WHERE uuid = ?", C)); w.later();
+    unrecorded(w.master, () => { rename(w.master, X, 'Unrecorded there'); w.master.run('DELETE FROM flashcards WHERE uuid = ?', C); });
+    const added = course(w.master, 'Made there').X;
+    w.later(); rename(d1, Y, 'Recorded here');
+    check('edits the master wrote no line for reach every computer', [await w.settle(), titleOn(d1, X), titleOn(d2, X), titleOn(d2, added), titleOn(w.master, Y), w.same()],
+        [true, 'Unrecorded there', 'Unrecorded there', 'Topic X', 'Recorded here', [0, 0]]);
+    check('...a row removed there stays removed, whatever older edit of it comes', [w.master, d1, d2].map(c => c.one('SELECT COUNT(*) AS n FROM flashcards WHERE uuid = ?', C).n), [0, 0, 0]);
+    const numbered = logCount(w); w.later(); await w.settle();
+    check('...once', [logCount(w) - numbered, marks(w.master)], [0, LATER_MARKS]);
+    w.close();
+}
+{
+    // A large library goes up a request at a time: the heap never holds all its rows at once.
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc');
+    const heap = () => { gc(); return process.memoryUsage().heapUsed / 1_048_576; };
+    const w = world({ desktops: 1 });
+    const [d1] = w.ds;
+    const { X } = course(d1);
+    d1.stamp(() => { for (let i = 0; i < 40; i++) d1.run('INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, ?, ?, ?)', idOf(d1, 'nodes', X), i, `${i} `.repeat(350_000), d1.iso()); });
+    const before = heap(), push = w.net.push, outbox = () => d1.one('SELECT COUNT(*) AS n FROM temp.sync_outbox').n;
+    let most = 0, cut = true;
+    w.net.push = (req) => { most = Math.max(most, heap() - before); if (cut) throw new S.Fault('cut'); const a = push(req); w.pushes.length = 0; return a; };
+    const stopped = await w.sync(d1).catch(e => e instanceof S.Fault);
+    check('a round cut short leaves no copy of the rows it was sending', [stopped, outbox()], [true, 0]);
+    cut = false;
+    const sent = await w.sync(d1);
+    check('40 MB of lessons go up with less than 15 MB of them in memory at a time', [sent.sent, sent.refused, most < 15 || most, w.same(), outbox()], [45, 0, true, [0], 0]);
     w.close();
 }
 {
@@ -1588,6 +1633,17 @@ for (const fractions of [['.1236Z'], ['.1236Z', '.1244Z'], ['.1244Z', '.1236Z']]
     check('...withdrawn while no line was written: withdrawn everywhere', [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [null, 0, [0, 0]]);
     const numbered = logCount(w); w.later(); unrecorded(d2, () => d2.run("UPDATE node_mastery SET placement_at = replace(placement_at, 'Z', '6Z') WHERE placement_prior IS NULL")); await w.settle();
     check('...and a compare with nothing to say about it, its time kept finer than a millisecond, numbers nothing', logCount(w) - numbered, 0);
+    for (const time of ['2026-09-01', '1969-12-31 23:59:59', '12:00']) {
+        w.later(); unrecorded(d2, () => d2.run('UPDATE node_mastery SET placement_at = ? WHERE placement_prior IS NULL', time));
+        const sent = await w.sync(d2);
+        check(`...nor is a withdrawal whose time is "${time}" sent to be refused`, [sent.refused, kept(d2).map(k => k.detail)], [0, []]);
+    }
+    w.later(); await w.sync(d1);
+    unrecorded(d2, () => d2.run('UPDATE node_mastery SET placement_prior = 0.3, placement_at = NULL')); await w.settle();
+    check('a head start with no time does not undo a dated withdrawal', [estimateOn(w.master, X).placement_prior, w.same()], [null, [0, 0]]);
+    w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.5)); await w.settle();
+    unrecorded(d2, () => d2.run('UPDATE node_mastery SET placement_prior = 0.3, placement_at = NULL')); await w.settle();
+    check('...nor take the place of a dated head start', [estimateOn(w.master, X).placement_prior, estimateOn(d1, X).mastery_score, w.same()], [0.5, 0.5, [0, 0]]);
     // Within one second: withdrawn at .100 on one copy, placed again at .200 on
     // the other, the withdrawal arriving first. The later head start stands.
     w.later(); d1.stamp(() => S.seedHere(d1, idOf(d1, 'nodes', X), 0.4));
@@ -1855,7 +1911,7 @@ console.log('--- settings the deployment keeps for itself ---');
     d2.run("UPDATE sync_meta SET value = '0' WHERE name = 'pulled'");
     d2.run("INSERT INTO sync_meta (name, value) VALUES ('compare:nodes', '1')");
     const swap = await replaceRound(d2.db, w.net, { now: d2.time(), pageRows: 5 });
-    check('...and a mark to compare the library it replaced goes with that library', d2.one("SELECT COUNT(*) AS n FROM sync_meta WHERE name LIKE 'compare:%'").n, 0);
+    check('...and a mark to compare the library it replaced goes with that library', marks(d2), []);
     check('taking the account\'s library in place of this one keeps the computer\'s own value of such a setting, and no other',
         [swap.swapped, get(d2, EFFORT), get(d2, 'feed_practice'), get(d2, 'decay_days')], [true, 'high', null, '50']);
 
@@ -1893,27 +1949,9 @@ console.log('--- the simulator, a short seeded run ---');
 
 // ---- the size run ---------------------------------------------------------------------
 const libraryArg = process.argv.indexOf('--library');
-if (libraryArg > 0) {
-    const source = process.argv[libraryArg + 1];
-    const dir = mkdtempSync(join(tmpdir(), 'sync-master-gates-'));
-    try {
-        const copy = join(dir, 'library.db');
-        const src = new Database(source, { readonly: true, fileMustExist: true });
-        src.prepare('VACUUM INTO ?').run(copy);
-        src.close();
-        console.log(`--- a library file of ${(statSync(copy).size / 1e6).toFixed(1)} MB through a master ---`);
-        const r = spawnSync(process.execPath, ['--max-old-space-size=256', SELF, '--size-run', copy, dir], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-        if (r.error) { fail++; console.log(' FAIL  the size run did not start:', r.error.message); }
-        else if (r.stdout) process.stdout.write(r.stdout);
-        if (r.error) { /* counted */ } else if (r.status !== 0) { fail++; console.log(' FAIL  the size run ended with status', r.status); }
-        else pass += Number(/(\d+) passed/.exec(r.stdout)?.[1] ?? 0);
-    } finally {
-        rmSync(dir, { recursive: true, force: true });
-    }
-}
+if (libraryArg > 0) sizeRunOn(process.argv[libraryArg + 1], SELF, 'through a master');
 
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+finish();
 
 // ---- the size run, its body -----------------------------------------------------------
 async function sizeRun(copy, dir) {
@@ -1957,5 +1995,5 @@ async function sizeRun(copy, dir) {
         + `an empty desktop pulls it in ${(downMs / 1000).toFixed(1)} s. Peak memory of the one process holding all three libraries: `
         + `${mb(startPeak)} before, ${mb(upPeak)} after the push, ${mb(downPeak)} after the pull (heap limit 256 MB)`);
     for (const c of [desk, master, empty]) c.close();
-    console.log(`\n${pass} passed, ${fail} failed`);
+    summary();
 }
