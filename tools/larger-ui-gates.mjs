@@ -221,6 +221,7 @@ const LESSON_END = `(() => {
     const text = document.createRange();
     text.selectNodeContents(group.firstElementChild);
     return { words: x(text), thumbs: x(group.lastElementChild), next: x(next),
+        titleRem: Math.min(...[...document.querySelectorAll('h1')].map((h) => h.clientWidth)) / parseFloat(getComputedStyle(document.documentElement).fontSize),
         icons: [...chapter.querySelectorAll('header button:last-child, button:has(svg.lucide-flag)')].map((b) => x(b).right) };
 })()`;
 
@@ -849,6 +850,7 @@ for (const [state, m] of Object.entries(seen)) {
                 && Math.abs(thumbs.top >= words.bottom ? thumbs.left - next.left : thumbs.right - next.right) <= 1, JSON.stringify(m.end));
         check(`${state}: the chapter's icons end where its button does (${m.end.icons.length})`,
             !!next && m.end.icons.length >= 2 && m.end.icons.every((right) => Math.abs(right - next.right) <= 1), JSON.stringify(m.end));
+        check(`${state}: the topic's title has room for its words, and the buttons beside it do not squeeze it`, m.end.titleRem >= 6, `${m.end.titleRem}rem`);
         check(`${state}: the words of the question stay clear of its thumbs`,
             words.right <= thumbs.left || words.bottom <= thumbs.top, JSON.stringify(m.end));
     }
