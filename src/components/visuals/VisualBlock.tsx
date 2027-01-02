@@ -5,7 +5,7 @@ import { hasKnownGood, rendererIsBroken } from './rendererHealth';
 import { isVisualBrief, isUndrawnError, type UndrawnReason, isConnectionFailure, waitsForPermission } from './resolveBrief';
 import { buildSignal, buildWatchChange, NOTHING_WATCHED, type BuildWatched } from './buildWatch';
 import { visualOrigin } from '../../utils/taskPlace';
-import { paperUnder, readVisualPalette } from './palette';
+import { readVisualPalette } from './palette';
 import { stampArrivalOrder, settleArrival, ARRIVAL_STAGE_MS } from './arrival';
 import ExportVisualModal from './ExportVisualModal';
 import { textTwinFor, twinHasBody, type TextTwin } from './textTwin';
@@ -91,8 +91,8 @@ function TwinText({ id, twin }: { id: string; twin: TextTwin }) {
  */
 const TOOL = { size: 'sm', variant: 'quiet' } as const;
 
-/** One thin line and one set of corners, on whatever ground it stands on. */
-const FIGURE = 'rounded-xl border border-line';
+/** One thin line, one set of corners, and the ground `readVisualPalette` colours a drawing for. */
+const FIGURE = 'rounded-xl border border-line bg-field';
 
 /** The strip's two ends: its outer icons stand as far in as the drawing does. */
 const ROW_ENDS = 'px-0.5 touch:px-0';
@@ -297,14 +297,10 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // every diagram kept the colour it was first drawn with. Visible the moment
     // the two disagree, and invisible for as long as nobody changes it.
     const accentColor = useStore(s => s.accentColor);
-    // The colour the figure stands on, which the drawing is drawn on: any other
-    // would show in it as a box.
-    const [paper, setPaper] = useState<string | null>(null);
-    useLayoutEffect(() => setPaper(paperUnder(wrapperRef.current)), [themeKey]);
     // Read once per theme+accent, not per render: `readVisualPalette` calls
     // getComputedStyle, which forces style resolution.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    const palette = useMemo(() => readVisualPalette(themeKey, paper), [themeKey, accentColor, paper]);
+    const palette = useMemo(() => readVisualPalette(themeKey), [themeKey, accentColor]);
     // Held in a ref as well, so a self-theming kind can still be HANDED the
     // current palette at first render without the palette being a dependency
     // that tears its iframe down every time the theme changes.
@@ -314,7 +310,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // that themselves. `palette` derives from it, so listing that separately
     // would tear a widget's iframe down on the very switch it was built to
     // survive.
-    const themeDep = SELF_THEMING_KINDS.has(kind) ? null : `${themeKey}:${accentColor}:${paper}`;
+    const themeDep = SELF_THEMING_KINDS.has(kind) ? null : `${themeKey}:${accentColor}`;
     const [renderWidth, setRenderWidth] = useState(0);
     // The same for width: a widget lays itself out, so a resize never redraws it.
     const widthDep = WIDTH_FREE_KINDS.has(kind) ? null : renderWidth;
@@ -1255,8 +1251,6 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // the icons alone; and "Copied!" in words only where it has room too.
     const toolWords = showSave ? [tr("Fix"), tr("Save")] : [tr("Fix")];
     const hasValues = kind === 'plot' && !isQuestionSurface(surface);
-    // Pause and replay, or Values, stand a little off the menu: one is the drawing's, the other the app's.
-    const ownGap = (kind === 'animation' || hasValues) && <span className="w-3 shrink-0" />;
     const rowGhostRef = useRef<HTMLDivElement>(null);
     const toolsGhostRef = useRef<HTMLDivElement>(null);
     const rowFits = useWordsFit(rowGhostRef, `${tr("Copied!")}|${toolWords.join('|')}|${showFull}`);
@@ -1267,7 +1261,6 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 {/* An animation's pause and replay. */}
                 {kind === 'animation' && <><span className={ICON_ROOM} /><span className={ICON_ROOM} /></>}
                 {hasValues && <span className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="shrink-0" style={{ width: 14 }} />{tr("Values")}</span>}
-                {ownGap}
                 {said && <span className="flex shrink-0 gap-1.5 px-2.5"><span className="shrink-0" style={{ width: 14 }} />{said}</span>}
                 {/* The least room between the row's two ends. */}
                 <span className="w-3 shrink-0" />
@@ -1292,16 +1285,15 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     return (<>
         {reportedCard}
         {full && <div aria-hidden="true" className="my-4" style={{ height: fullFrom }} />}
-        {/* One figure, exactly as wide as the text: the drawing on the card's
-            own ground, its buttons in a strip at the foot, one line round both
-            and no box inside. `relative`: the text twin
-            is `sr-only` (absolute) and must be placed against this block;
+        {/* One figure, exactly as wide as the text: the drawing on a field's
+            ground (white, the page's own dark), its buttons in a strip at the
+            foot, one line round both and no box inside. `relative`: the text
+            twin is `sr-only` (absolute) and must be placed against this block;
             otherwise it lands at the foot of whatever scrolls it and makes the
             page taller than the window. */}
         <div
             ref={wrapperRef}
-            className={`visual-block ${reportedCard ? 'hidden' : ''} ${full ? 'visual-block-full outline-none' : `relative my-4 overflow-hidden ${FIGURE}`}`}
-            style={{ '--vb-paper': palette.bg } as CSSProperties}
+            className={`visual-block ${reportedCard ? 'hidden' : ''} ${full ? 'visual-block-full bg-field outline-none' : `relative my-4 overflow-hidden ${FIGURE}`}`}
             {...(full ? { role: 'dialog', tabIndex: -1, 'aria-modal': true, 'aria-label': twin.title || label } : {})}
         >
             {ghost(rowGhostRef, tr("Copied!"))}
@@ -1487,9 +1479,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 </div>
             )}
             {/* The figure's foot: Fix and Save at its start, the same place under
-                every drawing, and at its end what this drawing has of its own
-                (pause and replay, a graph's Values) and the menu, so neither
-                half stands empty. One line at every text size: icons too wide
+                every drawing, then what this drawing has of its own (pause and
+                replay, a graph's Values), all with one gap; only what is the
+                app's, full screen and the menu, stands at the end. One line at every text size: icons too wide
                 for it narrow, or, with larger buttons on, wrap. In full screen it
                 stays in view under a widget taller than the screen: the way out
                 is in it. */}
@@ -1497,7 +1489,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 role="group"
                 aria-label={label}
                 style={{ '--icons': toolWords.length + (kind === 'animation' ? 2 : 0) + Number(hasValues) + Number(showFull) + Number(!full) } as CSSProperties}
-                className={cx('flex items-center justify-between text-secondary text-xs', toolsFit ? 'gap-x-3 touch:ps-1' : 'visual-block-icons', ROW_ENDS, full ? 'sticky bottom-0 bg-inherit' : 'bg-inset')}
+                className={cx('flex items-center justify-between text-secondary text-xs', toolsFit ? 'gap-x-3 touch:ps-1' : 'visual-block-icons', ROW_ENDS, full ? 'sticky bottom-0 bg-inherit' : 'bg-raised')}
             >
                 <div className="flex items-center shrink-0">
                     {/* SAME BUTTON, FIRST IN THE ROW, EVERY VISUAL.
@@ -1533,12 +1525,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                             <span className={cx(!toolsFit && 'sr-only')}>{tr("Save")}</span>
                         </Button>
                     )}
+                    <span ref={controlsRef} className={cx('contents', status !== 'ok' && '!hidden')} />
                 </div>
                 <div className="flex items-center shrink-0 ms-auto">
                     {/* Copied from the menu, which has shut: said here for a moment, in the free middle, so no button moves. */}
                     {copied && toolsFit && <span className="flex items-center gap-1.5 px-2.5"><Check size={14} className="text-success" aria-hidden="true" /><span className={cx(!rowFits && 'sr-only')}>{tr("Copied!")}</span></span>}
-                    <span ref={controlsRef} className={cx('contents', status !== 'ok' && '!hidden')} />
-                    {toolsFit && ownGap}
                     {showFull && (
                         <IconButton
                             {...TOOL}

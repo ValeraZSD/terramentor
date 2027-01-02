@@ -462,7 +462,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     };
     chart.on('after:draw', onDraw);
 
-    // The Values button: the block puts it at the end of its strip, before the menu.
+    // The Values button: the block puts it in its strip, after Save.
     const strip = document.createElement('div');
     strip.dataset.visualControls = '';
     strip.className = 'flex items-center';

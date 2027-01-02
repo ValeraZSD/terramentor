@@ -1,5 +1,5 @@
 import type { VisualContext, VisualRenderer } from './registry';
-import { paperUnder, readVisualPalette, type VisualPalette } from './palette';
+import { readVisualPalette, type VisualPalette } from './palette';
 import {
     widgetThemeCss, widgetThemePrelude, widgetPalette, widgetRootFontCss, WIDGET_THEME_TAIL,
 } from './widgetTheme';
@@ -397,11 +397,9 @@ type ThemeState = Pick<ReturnType<typeof useStore.getState>, 'theme' | 'pageTint
 // What a widget's colours follow: the mode, the tint (a lavender page and a
 // cream one are both `light`) and the accent.
 const widgetThemeKey = (s: ThemeState) => `${themeKeyOf(s.theme, s.pageTint)}|${s.accentColor}`;
-/** The palette of the moment, on the paper `at` stands on, or on the one it is drawn for while it is off the page. */
-const currentPalette = (at: HTMLElement, drawnFor: VisualPalette) => {
+const currentPalette = () => {
     const s = useStore.getState();
-    const key = themeKeyOf(s.theme, s.pageTint);
-    return readVisualPalette(key, at.isConnected ? paperUnder(at.parentElement) : drawnFor.theme === key ? drawnFor.bg : null);
+    return readVisualPalette(themeKeyOf(s.theme, s.pageTint));
 };
 
 /** The version an improved widget was made from (or, gone back to that one, the improved one). */
@@ -459,7 +457,7 @@ function mountWidget(
         stopShowing();
         running = false;
         builtKey = widgetThemeKey(useStore.getState());
-        stopShowing = showInSandbox(frame, buildWidgetDoc(html, token, { probe: false, palette: currentPalette(frame, ctx.palette) }));
+        stopShowing = showInSandbox(frame, buildWidgetDoc(html, token, { probe: false, palette: currentPalette() }));
     };
     show();
     let gone = false;
@@ -519,7 +517,7 @@ function mountWidget(
     // races the write and re-themes to the colour being replaced.
     const sendTheme = () => requestAnimationFrame(() => {
         if (gone) return;
-        const next = currentPalette(frame, ctx.palette);
+        const next = currentPalette();
         // A page that paints by script and does not listen is opened again: a
         // dark picture on a light page is worse than a slider back at its start.
         // In the same frame: a better version may be on its way to this place.
@@ -581,9 +579,9 @@ function mountWidget(
         try {
             say(i18n.t("Improving the widget…"));
             const seen = isStageBuild(html)
-                ? await probeWidget(html, currentPalette(frame, ctx.palette), 'picture', ctx.signal).catch(() => ({ picture: '' }))
+                ? await probeWidget(html, currentPalette(), 'picture', ctx.signal).catch(() => ({ picture: '' }))
                 : null;
-            const better = await compileVerified(spec, { ...ctx, requested: true, palette: currentPalette(frame, ctx.palette), onProgress: say }, {
+            const better = await compileVerified(spec, { ...ctx, requested: true, palette: currentPalette(), onProgress: say }, {
                 force: true,
                 ...(seen ? { improve: true, previousHtml: html, ...(seen.picture ? { picture: seen.picture } : {}) } : {}),
             }, made);

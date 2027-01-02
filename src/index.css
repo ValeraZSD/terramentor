@@ -1722,7 +1722,6 @@ pre:has(> .visual-block) {
   border: 0;
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   color: inherit;
-  background: var(--vb-paper, rgb(var(--c-white)));
   overflow-y: auto;
   overscroll-behavior: contain;
   z-index: 100; /* for a browser without the top layer */

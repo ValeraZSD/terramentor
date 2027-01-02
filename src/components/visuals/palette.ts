@@ -367,15 +367,11 @@ function slate(step: number, fallback: string): string {
  * CHANGE when they do, and since a theme became a colour the mode alone no
  * longer does: switching from a lavender page to a cream one is the same mode
  * and an entirely different palette.
- *
- * `paper` is the surface the drawing stands on, when the caller has measured it
- * (`paperUnder`): any colour that is not its surroundings' shows as a box.
  */
-export function readVisualPalette(themeKey: string, paper?: string | null): VisualPalette {
+export function readVisualPalette(themeKey: string): VisualPalette {
     const dark = themeKey.split(':')[0] === 'dark';
     const white = parseColor(cssVar('--c-white', '')) ;
-    const page = dark ? slate(900, '#0f172a') : (white ? rgbToHex(white) : '#ffffff');
-    const bg = paper || page;
+    const bg = dark ? slate(900, '#0f172a') : (white ? rgbToHex(white) : '#ffffff');
     const bgRgb = parseColor(bg) ?? { r: 1, g: 1, b: 1 };
 
     const accentRgb = parseColor(cssVar('--accent-rgb', '3 105 161')) ?? { r: 0.01, g: 0.41, b: 0.63 };
@@ -387,8 +383,7 @@ export function readVisualPalette(themeKey: string, paper?: string | null): Visu
         bg,
         fg: dark ? slate(100, '#f1f5f9') : slate(800, '#1e293b'),
         muted: dark ? slate(400, '#94a3b8') : slate(500, '#64748b'),
-        // A dark card is a step lighter than the dark page: its faint lines are too.
-        border: dark ? slate(bg === page ? 700 : 600, '#334155') : slate(200, '#e2e8f0'),
+        border: dark ? slate(700, '#334155') : slate(200, '#e2e8f0'),
         accent: rgbToHex(ensureContrast(accentRgb, bgRgb)),
         accentFg: rgbToHex(ensureContrast(accentFgRgb, bgRgb, 4.5)),
         accent2: dark ? '#fbbf24' : '#b45309',
@@ -405,24 +400,6 @@ const COLOR_ATTRS: Array<[string, 'fill' | 'stroke' | 'text']> = [
     ['lighting-color', 'fill'],
     ['color', 'text'],
 ];
-
-/**
- * The colour behind an element: the surfaces it stands on, laid over each other
- * up to the first solid one. Null where none is, so the caller keeps its own.
- * A block in full screen is passed over: its ground is the paper read here before.
- */
-export function paperUnder(el: Element | null): string | null {
-    const veils: Array<{ rgb: Rgb; alpha: number }> = [];
-    for (let at = el; at; at = at.parentElement) {
-        const raw = getComputedStyle(at).backgroundColor;
-        const rgb = parseColor(raw);
-        const alpha = colorAlpha(raw);
-        if (!rgb || alpha === 0 || at.classList.contains('visual-block-full')) continue;
-        if (alpha < 1) { veils.unshift({ rgb, alpha }); continue; }
-        return veils.reduce((under, veil) => mixColors(under, rgbToHex(veil.rgb), veil.alpha), rgbToHex(rgb));
-    }
-    return null;
-}
 
 /** The viewBox as four numbers, or null where the drawing states none. */
 function frameOf(svg: SVGSVGElement): [number, number, number, number] | null {
