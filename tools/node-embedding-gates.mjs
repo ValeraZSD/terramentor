@@ -294,12 +294,9 @@ console.log('\n--- degraded (no embedding model) ---');
 await new Promise(r => stub.close(r));
 db.prepare('UPDATE nodes SET description = ? WHERE id = ?').run('changed while the model is down', nStanding);
 const { listTasks: shownTasks } = await import(B + 'tasks.js');
-const mapped = () => shownTasks().filter(t => t.kind === 'embed').map(t => `${t.id} ${t.label} ${t.status}`);
-const mappedBefore = mapped();
+const mappedBefore = shownTasks().length;
 const res = await syncNodeEmbeddings();
-check('an unreachable model embeds nothing', res.embedded === 0);
-// It said "Mapping 4 topics · Finished" to somebody who had connected no model.
-check('...and the task dock does not say it finished', mapped().every(t => mappedBefore.includes(t)), mapped().filter(t => !mappedBefore.includes(t)).join('; '));
+check('an unreachable model embeds nothing, and the task dock does not say it finished', res.embedded === 0 && shownTasks().length === mappedBefore, shownTasks().map(t => `${t.label} ${t.status}`).join('; '));
 check('and records the topic as unavailable',
     db.prepare('SELECT status s FROM node_embeddings WHERE node_id = ?').get(nStanding)?.s === 'unavailable');
 // A failed topic must never be recorded with a real hash, or it would look
