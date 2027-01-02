@@ -161,8 +161,10 @@ The app updates itself, in two presses:
 If the new version does not start, the updater puts the previous one back,
 starts it, and the app says so. The same happens when the computer loses power
 while an update goes in: open the app as always, and it starts as the version
-you had. (On a Mac this needs a copy downloaded after 2.0.1 once, since an
-update never replaces the part of the app that macOS starts.) The previous version is kept in `.update/previous`
+you had. That holds for updates made by a version after 2.0.1: up to there,
+download the app again if it does not open after such a cut. (On a Mac it needs
+a copy downloaded after 2.0.1 once, since an update never replaces the part of
+the app that macOS starts.) The previous version is kept in `.update/previous`
 inside the app's folder until the next update.
 
 *Channel* in the same panel picks Stable (tested releases) or Nightly (a build
