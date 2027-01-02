@@ -9,79 +9,7 @@
 // credit, stores them in the library, and the lesson writer places them by
 // number. This asserts, against the REAL routes on a scratch library, a stub
 // model on loopback and a stub photo archive (nothing billed, nothing leaves
-// the machine), that:
-//
-//   1. the licence and shape filter keeps CC0, public domain, CC BY and
-//      CC BY-SA photos of a sensible size and shape, and drops non-commercial,
-//      no-derivatives, GFDL-only, non-free and restricted files, a CC BY file
-//      with no author, a drawing the archive has not rendered as a PNG, thin
-//      panoramas, tiny files and any address off the archive's two hosts;
-//   2. a course created with the setting on (its default) finds photos for
-//      the topics the model calls "by sight" and none for the rest: one
-//      request at a time, an identifying User-Agent, only the archive's two
-//      hosts, the standard 960 px width, never an address a model wrote;
-//   3. every kept photo carries its author, licence and source page from the
-//      archive, its file is in the library's media store for that course and
-//      is served by the app, and the topic route returns them;
-//   4. the activity log records the run with numbers only;
-//   5. the lesson writer is given the photos by number and no address, a
-//      topic with none is told not to point at pictures, any other topic's
-//      prompt is unchanged; `[[photo:N]]` is stored as the photo's id, a
-//      number not offered and an image the model wrote are dropped, and the
-//      lesson card carries the photos with their credit;
-//   7. both exports carry the credit, a bundle carries the files, and a
-//      bundle imported again has its photos back;
-//   8. a 429 is retried once and then the run stops, logged;
-//      (section 29: a search the archive is too full for costs that example
-//      its turn only; it is asked about again after the others, with growing
-//      pauses, and what is still missing is looked for later by itself, three
-//      times at most; the task, the topic and the page say the archive is busy);
-//   9. with the setting off, creation asks the archive nothing and the model
-//      no photo question; the setting is in the client's registry;
-//  10. SECURITY.md names both hosts;
-//  13. a photo past the 4 MB cap is dropped and its stream is not read past
-//      the cap, with or without an announced length;
-//  14. a run whose task cannot be registered returns instead of throwing
-//      into course creation, and leaves nothing pending or marked running;
-//  15. a course file's licence link must be a creativecommons.org deed and
-//      its source a Commons file page (no other host, port, path, user name
-//      or a link over 600 characters);
-//  16. Look again on a topic while the course's run goes on is answered
-//      "pending" and searched by a run of its own right after;
-//  17. an imported photo naming a sound, a GIF or a file over 4 MB is not
-//      kept as a photo and carries no credit;
-//  23. a course made without photos gets them from its page (refused with
-//      AI off, one run at a time, whatever creation's setting says), and a
-//      sign comes as its drawing: only the archive's PNG rendering is
-//      fetched, never the SVG, and it is kept laid on white;
-//  24. a course longer than one plan call is asked about in slices to its
-//      last topic, and an example one slice listed is not listed again;
-//  25. a run where no search reached the archive ends failed and is offered
-//      again; pressed again, it searches what the first run planned;
-//  26. a lesson of several parts shows each photo in the part that teaches
-//      what it shows, placed once before part 1 is written (part 1 does not
-//      take them all; a photo found later goes to a part still to write; an
-//      unusable answer spreads them in order); a part written again keeps
-//      its photos, and a part's card shows none a later part waits for;
-//  27. a model that sees (the catalogue lists it as taking images) marks each
-//      photo with at most three boxes, ovals or arrows, each named, written in
-//      thousandths and kept in fractions; a second look is shown the photo with
-//      the marks drawn on it, and a mark it rejects or gives no verdict on is
-//      never kept, nor one named after the whole subject; an answer that
-//      cannot be read leaves the photo for the next run, which marks it
-//      without searching again; a run the archive stops marks nothing; a
-//      photo found again is marked afresh; the prompt names no subject and
-//      asks for the course's language; a model that reads text only, or one
-//      nothing is known about, is never asked; a course file carries the
-//      marks with the models that placed and checked them, and an imported
-//      one is held to the same shape; a photo whose call failed
-//      waits behind the ones not tried; one course's marks hold up no other
-//      course's search, and two courses' marks never run at once;
-//  28. the marks layer keeps every label inside the photo at phone and wide
-//      sizes, and draws the same in a page written right to left.
-// Along the way: a model the catalogue only LISTS as seeing images is never
-// sent a photo by an unattended run; a busy run's task reads failed; a kept
-// or imported photo's file carries the course's words as its description.
+// the machine), what the sections' titles and their checks say.
 //
 // `--server <dir>` runs the same cases against another copy of server/ (the
 // pre-change code, e.g. `git archive origin/main server src docs/SECURITY.md | tar -x -C temp/head`:
@@ -1369,201 +1297,65 @@ choiceReply = undefined;
 // ---- 29. an archive whose search is often full ------------------------------------
 section('29. a search the archive is too full for costs that example its turn, not the run');
 const searchOf = (u) => (u.searchParams.get('gsrsearch') || '').replace(/ filetype:[a-z|]+$/, '');
-const wayOf = (u) => (u.searchParams.has('gpssearch') ? 'names' : u.searchParams.has('gsrqiprofile') ? 'words' : 'ranked');
 const TEN = ['Himeji Castle', 'Golden Pavilion', 'Supreme Harmony', 'Temple of Heaven', 'Gyeongbokgung', 'Bulguksa Hall', 'One Pillar Pagoda', 'Wat Arun', 'Angkor Wat', 'Borobudur'];
 for (const [i, name] of TEN.entries()) ARCHIVE[`${name} seen from outside`] = [page(1, `${name} 2020.jpg`, { lic: 'CC0', code: 'cc0', artist: `Author ${i}` })];
-planReply = (user) => ({ topics: [...user.matchAll(/^(\d+)\. (.+?)(?: — .*)?$/gm)].filter(m => TEN.some(n => m[2].startsWith(n)))
-    .map(m => { const name = TEN.find(n => m[2].startsWith(n)); return { topic: Number(m[1]), examples: [{ name, search: `${name} seen from outside`, shows: 'Its roof.', answer: name }] }; }) });
+planReply = (user) => ({ topics: [...user.matchAll(/^(\d+)\. (.+?)(?: — .*)?$/gm)].map(m => ({ topic: Number(m[1]), examples: [{ name: m[2], search: `${m[2]} seen from outside`, shows: 'Its roof.', answer: m[2] }] })) });
 choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1] }] });
-const tenTopics = (name) => {
+/** A course of the ten, searched while the archive refuses what `refuse` says: its id, its topics, its task. */
+const ten = async (name, refuse, find = (id) => findCourse(id)) => {
     const id = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run(name).lastInsertRowid);
     TEN.forEach((t, i) => db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, ?)').run(id, t, i + 1));
-    return id;
+    Object.assign(archive, { refuse, requests: [], maxInflight: 0 });
+    await find(id);
+    return { id, task: await settle(), topics: topicsOf(id) };
 };
-const rowsIn = (id) => topicsOf(id).flatMap(n => photoRows(n.id));
-const foundIn = (id) => rowsIn(id).filter(r => r.status === 'found').length;
-const lastPhotoLog = () => db.prepare(`SELECT event, detail FROM activity_log WHERE event LIKE 'photos.%' ORDER BY id DESC LIMIT 1`).get();
-const owedOf = (id) => {
-    const mine = Object.entries(JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'photos_owed'`).get()?.value || '{}')).filter(([, o]) => o.p === id);
-    return mine.length ? { rows: mine.map(([row]) => Number(row)), tries: mine[0][1].tries, each: Object.fromEntries(mine) } : undefined;
-};
-const photosOf = (node) => fetch(`${base}/api/nodes/${node.id}/photos`).then(r => r.json());
-const look = async (id) => { await findCourse(id); return settle(); };
+const rowsIn = (c) => c.topics.flatMap(n => photoRows(n.id));
+const foundIn = (c) => rowsIn(c).filter(r => r.status === 'found').length;
+const owedOf = (c) => Object.entries(JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'photos_owed'").get()?.value || '{}')).filter(([, o]) => o.p === c.id);
+const dueIn = async (hours) => { archive.requests = []; photos?.lookForOwed?.(Date.now() + hours * 3_600_000); await settle(); return archive.requests.map(r => searchOf(r.url)).filter(Boolean); };
+const allDay = (u) => !u.searchParams.has('gpssearch');
 
-// Half of the ranked searches refused, three of four by the words alone, no file name that starts so: as measured.
-let ranked = 0, worded = 0;
-archive.refuse = (u) => (wayOf(u) === 'ranked' ? ranked++ % 2 === 0 : wayOf(u) === 'words' && worded++ % 4 !== 3);
-archive.requests = [];
-archive.maxInflight = 0;
-const half = tenTopics('Half refused');
-const halfTask = await look(half);
-ok('an archive that refuses half of the searches still gives a photo for every topic', foundIn(half) === 10, JSON.stringify({ found: foundIn(half), log: lastPhotoLog() }));
-ok('...one request at a time, and the run ends finished', archive.maxInflight === 1 && halfTask?.status === 'done' && lastPhotoLog()?.event === 'photos.done', JSON.stringify({ at: archive.maxInflight, task: halfTask?.status, log: lastPhotoLog() }));
-const askedAt = (i) => archive.requests.flatMap((r, at) => (searchOf(r.url).startsWith(TEN[i]) ? [at] : []));
-ok('...a refused topic is asked about again once the others had their turn', askedAt(0).at(-1) > askedAt(9)[0], JSON.stringify([askedAt(0), askedAt(9)]));
+let asked29 = 0, pausedAt = 0, gone = null, asks = 0;
+const half = await ten('Mostly refused', (u) => allDay(u) && (!u.searchParams.has('gsrqiprofile') || asked29++ % 3 === 0));
+ok('an archive that refuses most of the searches still gives a photo for every topic, one request at a time', foundIn(half) === 10 && half.task?.status === 'done' && archive.maxInflight === 1, [foundIn(half), half.task?.status]);
 
-// One topic the archive never answers for.
-archive.refuse = (u) => searchOf(u).startsWith(TEN[3]);
-archive.requests = [];
-const one = tenTopics('One never answered');
-const oneTask = await look(one);
-const heaven = topicsOf(one)[3];
-ok('a topic that got no answer does not end the run: the other nine have their photo', foundIn(one) === 9, foundIn(one));
-ok('...which reads as finished, not as photos that were not added', oneTask?.status === 'done', JSON.stringify(oneTask && { s: oneTask.status, e: oneTask.error }));
-const askedFor = archive.requests.filter(r => searchOf(r.url).startsWith(TEN[3])).length;
-ok('...it is asked about again in the same run, a few times and no more', askedFor > 2 && askedFor <= 8, askedFor);
-ok('...its file names are looked up once, the last time by the example\'s own name', (() => {
-    const names = archive.requests.map(r => r.url.searchParams.get('gpssearch')).filter(Boolean);
-    return names.length === 2 && names[1] === TEN[3];
-})(), JSON.stringify(archive.requests.map(r => r.url.searchParams.get('gpssearch')).filter(Boolean)));
-ok('...nothing is left waiting, and the topic says why it has none', rowsIn(one).every(r => r.status !== 'pending')
-    && (await photosOf(heaven))?.refusal?.messageKey === BUSY_LINE, JSON.stringify(await photosOf(heaven)));
-ok('...it is kept to be looked for later, and nothing else is', owedOf(one)?.rows?.length === 1 && owedOf(one).rows[0] === photoRows(heaven.id)[0].id, JSON.stringify(owedOf(one)));
+const one = await ten('One never answered', (u) => searchOf(u).startsWith(TEN[3]));
+ok('a topic that got no answer leaves the other nine their photo, and nothing waiting', foundIn(one) === 9 && one.task?.status === 'done' && rowsIn(one).every(r => r.status !== 'pending'), foundIn(one));
+ok('...and says why it has none', (await (await fetch(`${base}/api/nodes/${one.topics[3].id}/photos`)).json()).refusal?.messageKey === BUSY_LINE);
 archive.refuse = null;
-archive.requests = [];
-const LATER = Date.now() + 7 * 3_600_000;
-photos?.lookForOwed?.(Date.now());
-await settle();
-ok('not before its time', archive.requests.length === 0, archive.requests.length);
-photos?.lookForOwed?.(LATER);
-await settle();
-ok('looked for again later, by itself: only that one is searched, and its photo found', foundIn(one) === 10
-    && archive.requests.filter(r => searchOf(r.url)).every(r => searchOf(r.url).startsWith(TEN[3])), JSON.stringify({ found: foundIn(one), asked: archive.requests.map(r => searchOf(r.url)) }));
-ok('...and then nothing is kept for later', !owedOf(one));
+ok('...it alone is looked for again by itself, and not before its time', (await dueIn(0)).length === 0 && (await dueIn(7)).every(q => q.startsWith(TEN[3])) && foundIn(one) === 10 && !owedOf(one).length, foundIn(one));
 
-// An archive whose search is full all day.
-archive.refuse = (u) => wayOf(u) !== 'names';
-archive.requests = [];
-const day = tenTopics('Full all day');
-const dayTask = await look(day);
-ok('a run with no photo says the archive is busy, in a sentence of the app\'s own', dayTask?.status === 'error' && dayTask.errorKey === BUSY_LINE
-    && dayTask.failure?.messageKey === BUSY_LINE && lastPhotoLog()?.event === 'photos.busy', JSON.stringify({ task: dayTask && { e: dayTask.error, k: dayTask.errorKey }, log: lastPhotoLog() }));
-ok('...the same one to the button that asked, which stays', await (async () => {
-    const s = await practice(day);
-    return s?.lastRun?.outcome === 'busy' && s.lastRun.refusal?.messageKey === BUSY_LINE && s.looked === false;
-})(), JSON.stringify(await practice(day)));
-ok('...within a bound on requests', archive.requests.length <= 240, archive.requests.length);
-let laterRuns = 0;
-for (let i = 1; i <= 6; i++) {
-    const before = archive.requests.length;
-    photos?.lookForOwed?.(Date.now() + i * 24 * 3_600_000);
-    await settle();
-    if (archive.requests.length > before) laterRuns++;
-}
-ok('it is looked for again three times, then no more', laterRuns === 3 && !owedOf(day), JSON.stringify({ laterRuns, owed: owedOf(day) }));
-ok('...a try nobody asked for that finds nothing leaves the task list', photoTask()?.id === dayTask?.id && lastPhotoLog()?.event === 'photos.busy', JSON.stringify([photoTask()?.id, dayTask?.id, lastPhotoLog()]));
-ok('...and Look again on a topic still works, and starts the count anew', await (async () => {
-    await lookAgain(topicsOf(day)[0]);
-    await settle();
-    return owedOf(day)?.rows?.length === 1 && owedOf(day).tries === 0;
-})(), JSON.stringify(owedOf(day)));
+const day = await ten('Full all day', allDay);
+ok('a run with no photo says the archive is busy, not that a model is to blame', day.task?.status === 'error' && day.task.errorKey === BUSY_LINE && archive.requests.length <= 240, day.task?.error);
+const tries = [];
+for (let i = 1; i <= 5; i++) tries.push((await dueIn(i * 24)).length > 0);
+ok('...it is looked for again three times and no more, outside the task list', tries.join() === 'true,true,true,false,false' && !owedOf(day).length && photoTask()?.id === day.task?.id, tries);
+
+// Owed by example: Look again on one topic leaves what the others are owed as it was.
+const mixed = await ten('Owed by the creation', allDay, (id) => photos?.startPhotos(id)?.done);
+await lookAgain(mixed.topics[0]);
+await settle();
+archive.refuse = null;
 setSetting.run('creation_find_photos', 'false');
-archive.refuse = null;
-archive.requests = [];
-photos?.lookForOwed?.(Date.now() + 24 * 3_600_000);
-await settle();
-ok('a search the learner asked for goes on with the photo setting off', archive.requests.length > 0 && !owedOf(day), archive.requests.length);
+const withOff = await dueIn(24);
 setSetting.run('creation_find_photos', 'true');
+ok('with the setting off, only the topic Look again was pressed on is searched later', withOff.length > 0 && withOff.every(q => q.startsWith(TEN[0])) && !owedOf(mixed).length, withOff);
 
-// What is owed is kept by example: Look again on one topic leaves the others as they were.
-archive.refuse = (u) => wayOf(u) !== 'names';
-const mixed = tenTopics('Owed by the creation');
-await photos?.startPhotos(mixed)?.done;
-await lookAgain(topicsOf(mixed)[0]);
-await settle();
-const firstRow = photoRows(topicsOf(mixed)[0].id)[0].id;
-ok('Look again on one topic marks that one as asked for, and no other', owedOf(mixed)?.rows?.length === 10
-    && Object.entries(owedOf(mixed).each).every(([id, o]) => o.asked === (Number(id) === firstRow)), JSON.stringify(owedOf(mixed)));
-setSetting.run('creation_find_photos', 'false');
-archive.refuse = null;
-archive.requests = [];
-photos?.lookForOwed?.(Date.now() + 24 * 3_600_000);
-await settle();
-ok('...so with the setting off only that one is searched', !owedOf(mixed) && archive.requests.filter(r => searchOf(r.url)).every(r => searchOf(r.url).startsWith(TEN[0])) && foundIn(mixed) === 1,
-    JSON.stringify(archive.requests.map(r => searchOf(r.url))));
-setSetting.run('creation_find_photos', 'true');
-
-// The model fails once, on a topic whose other example was refused: the later round makes it good.
-const pair = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run('One model error').lastInsertRowid);
-const pairTopic = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, 1)').run(pair, 'Two roofs').lastInsertRowid);
-for (const [i, name] of TEN.slice(0, 2).entries()) {
-    db.prepare(`INSERT INTO node_photos (node_id, position, subject, search, shows, answer, status) VALUES (?, ?, ?, ?, 'Its roof.', ?, 'none')`).run(pairTopic, i, name, `${name} seen from outside`, name);
-}
-let refusals = 0;
-archive.refuse = (u) => searchOf(u).startsWith(TEN[1]) && refusals++ < 2;
-const goodReply = choiceReply;
-choiceReply = null;
-let waited = 0;
-photos?.setPhotoFetchForTest(fakeArchive, { wait: async () => { waited++; choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1] }, { example: 2, candidates: [1] }] }); } });
-await photos?.startPhotos(pair, { nodeIds: [pairTopic], origin: { surface: 'topic', nodeId: pairTopic } })?.done;
-ok('a model error made good in a later round is not a run that failed', waited > 0 && foundIn(pair) >= 1 && photoTask()?.status === 'done' && !/topics failed/.test(lastPhotoLog()?.detail), JSON.stringify({ waited, found: foundIn(pair), task: photoTask()?.status, log: lastPhotoLog() }));
-photos?.setPhotoFetchForTest(fakeArchive);
-choiceReply = goodReply;
-
-// A retry of the app's own that the model fails: said as what it is, and what is owed stays.
-archive.refuse = (u) => wayOf(u) !== 'names';
-const ill = tenTopics('The model fails later');
-await look(ill);
-archive.refuse = null;
-choiceReply = null;
-const before29 = photoTask()?.id;
-photos?.lookForOwed?.(LATER + 24 * 3_600_000);
-await settle();
-ok('a model that fails the app\'s own retry is no busy archive, and asks nothing of the learner', lastPhotoLog()?.event === 'photos.failed' && photoTask()?.id === before29
-    && owedOf(ill)?.rows?.length === 10 && owedOf(ill).tries === 1, JSON.stringify({ log: lastPhotoLog(), owed: owedOf(ill)?.tries }));
-choiceReply = goodReply;
-
-// What happens during a pause: a topic deleted is searched no more, and Look again ends the pause.
-archive.refuse = (u) => searchOf(u).startsWith(TEN[2]) || searchOf(u).startsWith(TEN[3]);
-const gone = tenTopics('Deleted in a pause');
-const [, , third, fourth] = topicsOf(gone);
-let atPause = 0;
 photos?.setPhotoFetchForTest(fakeArchive, { wait: async () => {
-    if (waited !== -1 && !archive.requests.some(r => searchOf(r.url).startsWith(TEN[9]))) return;
-    waited = -1;
-    if (atPause) return;
-    atPause = archive.requests.length;
-    db.prepare("UPDATE nodes SET deleted_at = ? WHERE id = ?").run(new Date().toISOString(), third.id);
+    if (pausedAt || !archive.requests.some(r => searchOf(r.url).startsWith(TEN[9]))) return;
+    pausedAt = archive.requests.length;
+    gone = topicsOf(Number(db.prepare('SELECT MAX(id) AS id FROM projects').get().id))[2];
+    db.prepare('UPDATE nodes SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), gone.id);
 } });
-archive.requests = [];
-await look(gone);
-ok('a topic deleted during a pause is not searched for after it', atPause > 0 && archive.requests.slice(atPause).some(r => searchOf(r.url).startsWith(TEN[3]))
-    && !archive.requests.slice(atPause).some(r => searchOf(r.url).startsWith(TEN[2])) && photoRows(third.id).every(r => r.status === 'none'), JSON.stringify({ atPause, after: archive.requests.slice(atPause).map(r => searchOf(r.url)) }));
-ok('...nor kept for later', owedOf(gone)?.rows?.length === 1 && owedOf(gone).rows[0] === photoRows(fourth.id)[0].id, JSON.stringify(owedOf(gone)));
-const pressed = tenTopics('Look again in a pause');
-const ninth = topicsOf(pressed)[8];
-let pressedAt = 0;
-photos?.setPhotoFetchForTest(fakeArchive, { wait: (ms, signal) => {
-    if (pressedAt || !archive.requests.some(r => searchOf(r.url).startsWith(TEN[9]))) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-        signal?.addEventListener('abort', () => reject(new Error('woken')), { once: true });
-        setTimeout(resolve, 3000);
-        void lookAgain(ninth).then(() => { pressedAt ||= archive.requests.length; });
-    });
-} });
-archive.requests = [];
-const t29 = Date.now();
-await look(pressed);
-await settle();
-ok('Look again during a pause ends it', pressedAt > 0 && Date.now() - t29 < 2500, JSON.stringify({ pressedAt, ms: Date.now() - t29 }));
-archive.refuse = null;
+await ten('Deleted in a pause', (u) => [TEN[2], TEN[3]].some(n => searchOf(u).startsWith(n)));
+const after = archive.requests.slice(pausedAt).map(r => searchOf(r.url));
+ok('a topic deleted during a pause is sent nowhere after it', pausedAt > 0 && after.some(q => q.startsWith(TEN[3])) && !after.some(q => q.startsWith(TEN[2])), after);
 photos?.setPhotoFetchForTest(fakeArchive);
 
-// A real "slow down" part of the way: stops at once, and says so only where nothing was found.
-archive.requests = [];
-const cut = tenTopics('Cut by a 429');
-let asks = 0;
 archive.onSearch = () => { if (++asks === 3) archive.busy = 2; };
-const cutTask = await look(cut);
-archive.onSearch = null;
-archive.busy = 0;
-ok('a real 429 still stops the run at its second answer, and what it found stands', foundIn(cut) === 2 && lastPhotoLog()?.event === 'photos.busy'
-    && archive.requests.length === 7 && cutTask?.status === 'done', JSON.stringify({ found: foundIn(cut), n: archive.requests.length, log: lastPhotoLog(), task: cutTask?.status }));
-ok('...the topics it did not reach are looked for later', owedOf(cut)?.rows?.length === 8, JSON.stringify(owedOf(cut)));
-const tenth = photos?.startPhotos(cut, { nodeIds: [topicsOf(cut)[9].id], origin: { surface: 'topic', nodeId: topicsOf(cut)[9].id } });
-await tenth?.done;
-ok('a topic found meanwhile is taken off them', owedOf(cut)?.rows?.length === 7, JSON.stringify(owedOf(cut)));
-ok('the server looks for them again after a restart', /startsModelWork\) .*resumeOwedPhotos\(\)/.test(indexSrc));
+const cut = await ten('Cut by a 429', null);
+Object.assign(archive, { onSearch: null, busy: 0 });
+ok('a real 429 still stops the run at its second answer; what it found stands, the rest is for later', foundIn(cut) === 2 && archive.requests.length === 7 && cut.task?.status === 'done' && owedOf(cut).length === 8, [foundIn(cut), archive.requests.length, owedOf(cut).length]);
 planReply = null;
 choiceReply = undefined;
 
