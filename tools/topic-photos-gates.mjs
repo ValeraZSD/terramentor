@@ -471,7 +471,7 @@ ok('...its size is the rendering\'s, not the nominal one', sign?.width === 960 &
 ok('kept: a tall sign (taller than a photo may be)', kept(drawingPage(1, 'tall sign.svg', { w: 240, h: 300 })));
 ok('a photo is not marked as a drawing', photos?.candidateOf(HALL)?.drawing === false);
 const credit = photos?.candidateOf(HALL);
-ok('the author is the archive\'s, as plain text', credit?.author === 'Ann Lee', JSON.stringify(credit?.author));
+ok('the author is the archive\'s, as plain text, unescaped once', credit?.author === 'Ann Lee' && photos.plainText('Ann &amp; Lee &amp;lt;b&amp;gt;') === 'Ann & Lee &lt;b&gt;', JSON.stringify(credit?.author));
 ok('the source is the file\'s page on the archive', /^https:\/\/commons\.wikimedia\.org\/wiki\/File:/.test(credit?.source || ''), credit?.source);
 const ASSUMED = 'No machine-readable author provided. <a href="//commons.wikimedia.org/wiki/User:Kev">Kev Lyfellow</a> assumed (based on copyright claims).';
 const assumed = photos?.candidateOf(page(1, 'm.jpg', { artist: ASSUMED }));
