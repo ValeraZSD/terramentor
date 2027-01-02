@@ -11,7 +11,7 @@
 // from a name, a goal and files, and a link field on Projects made a SHORT
 // course (one level of a few topics) from one link or one file. The learner had
 // to know which door gave which size. Now there is one: the New course window
-// opens on a choice (create or import), its Create form takes any mix of links
+// opens on its form, with Import a course beside Create; the form takes any mix of links
 // and files, and the run decides the size itself (server/courseShape.js).
 //
 // This asserts, with a stub model on loopback, a scratch library and no
@@ -589,15 +589,13 @@ try {
     aiStatus = { enabled: true, connected: false, chatReady: false, coursesReady: false, available: false, provider: 'ollama', model: '' };
     await act(async () => { r = mountModal(el, null); });
     await settle();
-    const start = buttons().find(b => b.textContent.includes('Create a course'));
-    if (start) await click(start);
     const noticeTitle = () => [...all().querySelectorAll('p')].find(p => p.textContent === 'Writing a course needs an AI model');
     const notice = noticeTitle()?.parentElement?.parentElement;
     const named = (re) => buttons().filter(b => re.test(b.textContent.trim()));
     const connectBtn = named(/^Connect OpenRouter$/).find(b => notice?.contains(b));
     const otherBtn = named(/^Other ways$/).find(b => notice?.contains(b));
     ok('with no model, the notice says the ways on, its two connect buttons in one group and no chatbot button',
-        !!connectBtn && connectBtn.parentElement === otherBtn?.parentElement && /go back and import a course file/.test(notice?.textContent) && named(/chatbot/i).length === 0, notice?.textContent ?? 'no notice');
+        !!connectBtn && connectBtn.parentElement === otherBtn?.parentElement && /^Connect one, or import a course file/.test(notice?.querySelectorAll('p')[1]?.textContent) && named(/chatbot/i).length === 0, notice?.textContent ?? 'no notice');
     act(() => r.unmount());
 
     // The two connect buttons leave the form for another page, so with
@@ -607,8 +605,6 @@ try {
     useStore.setState({ showConfirm: async () => { asked++; return answer; } });
     await act(async () => { r = mountModal(el, null, () => { closes++; }); });
     await settle();
-    const begin = buttons().find(b => b.textContent.includes('Create a course'));
-    if (begin) await click(begin);
     const inNotice = (re) => { const n = noticeTitle()?.parentElement?.parentElement; return named(re).find(b => n?.contains(b)); };
     await fill(nameField(), 'Dutch greetings');
     const other = inNotice(/^Other ways$/);
@@ -631,8 +627,6 @@ try {
     // An empty form has nothing to lose: it leaves without asking.
     await act(async () => { r = mountModal(el, null, () => { closes++; }); });
     await settle();
-    const beginEmpty = buttons().find(b => b.textContent.includes('Create a course'));
-    if (beginEmpty) await click(beginEmpty);
     const otherEmpty = inNotice(/^Other ways$/);
     if (otherEmpty) await click(otherEmpty);
     ok('…and an empty form leaves without asking', !!otherEmpty && asked === 4 && closes === 2, { asked, closes });
@@ -642,39 +636,40 @@ try {
 
     await act(async () => { r = mountModal(el, null); });
     await settle();
-    ok('a plain open asks first: create a course, or import one', (buttons().some(b => b.textContent.includes('Create a course')) && buttons().some(b => b.textContent.includes('Import a course'))), all().textContent.slice(0, 300));
-    ok('the choice comes before the form: no Name field yet', !nameField());
-    ok('the first step has no way back', !buttonNamed('Back'));
+    ok('a plain open is the form itself, with Import beside Create', !!nameField() && !!linkField() && buttonNamed('Import a course')?.nextElementSibling === buttonNamed('Create with AI'), all().textContent.slice(0, 300));
+    ok('the form has no way back: it is the first view', !buttonNamed('Back'));
     act(() => r.unmount());
     await act(async () => { r = mountModal(el, { name: 'Knots', description: '', color: '', icon: '', language: '', documents: [] }); });
     await settle();
     ok('a handed-back form opens on the form itself', nameField()?.value === 'Knots', nameField()?.value);
     // On a touchscreen the dialog itself takes the focus (no on-screen keyboard
     // over the form); with a keyboard, the first field does. Never the ←.
-    ok('…with its ← drawn; on a touchscreen the focus is on the dialog, not the ←', !!buttonNamed('Back') && focused()?.getAttribute?.('role') === 'dialog', focused()?.outerHTML?.slice(0, 120));
+    ok('…and on a touchscreen the focus is on the dialog', focused()?.getAttribute?.('role') === 'dialog', focused()?.outerHTML?.slice(0, 120));
     act(() => r.unmount());
     pointerFine = true;
     await act(async () => { r = mountModal(el, { name: 'Knots', description: '', color: '', icon: '', language: '', documents: [] }); });
     await settle();
-    ok('…and with a keyboard on the Name field', !!buttonNamed('Back') && focused() === nameField(), focused()?.outerHTML?.slice(0, 120));
+    ok('…and with a keyboard on the Name field', focused() === nameField(), focused()?.outerHTML?.slice(0, 120));
     pointerFine = false;
     act(() => r.unmount());
 
     await act(async () => { r = mountModal(el, null); });
     await settle();
-    const create = buttons().find(b => b.textContent.includes('Create a course'));
-    if (create) { await act(async () => { create.focus(); }); await click(create); }
-    ok('Create a course opens one form with a material field', !!nameField() && !!linkField(), all().textContent.slice(0, 300));
-    ok('the focus moves into the form, not onto the page', focused() !== w.document.body && !!focused()?.closest('[role="dialog"]'), focused()?.outerHTML?.slice(0, 120));
+    const title = () => all().querySelector('[role="dialog"] h2')?.textContent;
+    await fill(nameField(), 'Typed before Import');
+    const toImport = buttonNamed('Import a course');
+    await act(async () => { toImport.focus(); });
+    await click(toImport);
+    ok('Import a course takes a file or a link, in the same window', title() === 'Import a course' && !nameField() && /Choose a file/.test(all().querySelector('div[role="button"]')?.textContent), all().textContent.slice(0, 300));
+    ok('the focus moves into it, not onto the page', focused() !== w.document.body && !!focused()?.closest('[role="dialog"]'), focused()?.outerHTML?.slice(0, 120));
     // In the head, before the title: a row of its own in the body held one
     // small button.
     const backHead = buttonNamed('Back')?.parentElement;
     const head = backHead?.closest('.border-b');
-    ok('past the choice, Back is a ← before the title', backHead?.querySelector('h2')?.textContent === 'New course' && !!head && !head.contains(nameField()) && !buttonNamed('Back').textContent.trim(), backHead?.outerHTML?.slice(0, 160));
+    ok('on Import, Back is a ← before the title', !!backHead?.querySelector('h2') && !!head && !buttonNamed('Back').textContent.trim(), backHead?.outerHTML?.slice(0, 160));
     await press('Back');
-    ok('Back puts the focus on the first choice', !!focused()?.hasAttribute?.('data-tile') && focused().textContent.includes('Create a course'), focused()?.outerHTML?.slice(0, 120));
-    const again = buttons().find(b => b.textContent.includes('Create a course'));
-    if (again) await click(again);
+    ok('Back is the form again, with what was typed, the focus on the button that left it', title() === 'New course' && nameField()?.value === 'Typed before Import' && focused() === buttonNamed('Import a course'), focused()?.outerHTML?.slice(0, 120));
+    await fill(nameField(), '');
 
     // A paste with words around its link is the learner's text: left in the field.
     const mixed = await paste(linkField(), 'Watch this first: https://example.org/intro and then the rest');
@@ -719,6 +714,12 @@ try {
     const box = all().querySelector('textarea[aria-label="The video\'s transcript"]');
     ok('the transcript box opens in the row', !!box);
     if (box) await fill(box, 'The words of the video, copied from YouTube.');
+    await press('Import a course');
+    await act(async () => { const drop = new w.Event('drop', { bubbles: true }); drop.dataTransfer = { files: [new w.File(['a,b'], 'words.csv')] }; all().querySelector('div[role="button"]').dispatchEvent(drop); });
+    ok('a file on Import asks before what the form holds is dropped', useStore.getState().confirmDialog.isOpen);
+    await act(async () => { useStore.getState().hideConfirm(false); });
+    await press('Back');
+    ok('a transcript not added yet is still there after a look at Import', all().querySelector('textarea[aria-label="The video\'s transcript"]')?.value === 'The words of the video, copied from YouTube.');
     if (buttonNamed('Add the transcript')) await press('Add the transcript');
     const pasteRead = reads.find(x => x.body.transcript);
     ok('the transcript is sent with the video\'s title and link', pasteRead?.body.transcript === 'The words of the video, copied from YouTube.' && pasteRead.body.title === 'A video with no captions' && pasteRead.body.url === DEAD, pasteRead?.body);
@@ -744,8 +745,6 @@ try {
     // Many links at once are read a few at a time; links over the cap are said.
     await act(async () => { r = mountModal(el, null); });
     await settle();
-    const fresh = buttons().find(b => b.textContent.includes('Create a course'));
-    if (fresh) await click(fresh);
     // Held now: once files are listed the box's placeholder is the first title.
     const nameBox = nameField();
     reads.length = 0;
@@ -858,8 +857,6 @@ try {
     const openForm = async () => {
         await act(async () => { r = mountModal(el, null); });
         await settle();
-        await click(buttons().find(b => b.textContent.includes('Create a course')));
-        await settle();
     };
     await openForm();
     const asksForName = () => [...all().querySelectorAll('p')].some(p => /Type a name, or add/.test(p.textContent) && !p.classList.contains('invisible'));
@@ -902,7 +899,6 @@ try {
         looks.length = 0;
         await act(async () => { r = mountModal(el, null); });
         await settle();
-        await click(buttons().find(b => b.textContent.includes('Create a course')));
     };
     const LEAF = { icon: 'leaf', color: '#5dac7a' }, ATOM = { icon: 'atom', color: '#8b5cf6' };
 
@@ -918,9 +914,9 @@ try {
     await type('Quantum physics');
     await act(async () => tile().focus());   // past the tile with the keyboard
     await leave();
-    await press('Back');
+    await press('Import a course');
     await answer(1, ATOM);
-    await click(buttons().find(b => b.textContent.includes('Create a course')));
+    await press('Back');
     ok('a new title gets a new look, and one that comes while the form is away waits to be seen', looks[1]?.about === 'Quantum physics' && drawn() === 'atom' && glows(), [looks.map(l => l.about), drawn(), glows()]);
     await type('Greek myths');
     await leave();

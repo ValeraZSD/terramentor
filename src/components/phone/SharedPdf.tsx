@@ -306,7 +306,7 @@ export default function SharedPdf() {
                     )}
                 </div>
             </Modal>
-            {form && <Suspense fallback={null}><NewProjectModal isOpen draft={null} toForm layer={LAYER} onClose={() => setForm(false)} /></Suspense>}
+            {form && <Suspense fallback={null}><NewProjectModal isOpen draft={null} layer={LAYER} onClose={() => setForm(false)} /></Suspense>}
         </>
     );
 }

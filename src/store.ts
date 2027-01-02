@@ -4706,8 +4706,8 @@ onServerReachChange(() => { if (authUnknown && !serverDown()) void useStore.getS
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from
-// the failed load (the app's first load, often) read "No courses yet" on the
-// Projects page until a reload.
+// the failed load (the app's first load, often) asked for a first course on the
+// Courses page until a reload.
 let reachLost = false;
 const askForCourses = () => useStore.getState().loadProjects({ silent: true });
 onWaitingSent(() => {

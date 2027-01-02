@@ -254,16 +254,13 @@ try {
             await d.evaluate(HIDE_JS);
             await d.send('Page.addScriptToEvaluateOnNewDocument', { source: SLOW_JS });
             await d.evaluate(SLOW_JS);
-            await d.waitFor('text=No courses yet', 20000).catch(() => { });
+            await d.waitFor('text=Create your first course', 20000).catch(() => { });
             await d.wait(300);
         },
     }, async (d) => {
         await d.dwell(500);                                  // the empty library
         await d.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'New course'); if (b) b.setAttribute('data-hero-new', '1'); return !!b; })()`);
         await d.click('[data-hero-new="1"]', { after: 250 });
-        await d.waitFor('[role=dialog] [data-tile]', 10000);
-        await d.dwell(1300);                                 // Create | Import
-        await d.click('[role=dialog] [data-tile]', { after: 250 });
         await d.waitFor('input[placeholder^="e.g., Machine"]', 10000);
         await d.dwell(900);                                  // the empty form
         await lapse(d, 3);

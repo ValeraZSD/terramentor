@@ -706,7 +706,7 @@ const defaultLane = Number(/var\(--lane,\s*([\d.]+)rem\)/.exec(CSS)?.[1]);
 // column's max width, so text never sits on the bare pattern.
 const MAX_W = { sm: 24, md: 28, lg: 32, xl: 36, '2xl': 42, '3xl': 48, '4xl': 56, '5xl': 64, '6xl': 72, '7xl': 80 };
 const CANVAS_FILES = ['src/components/feed/FeedView.tsx', 'src/components/ProjectsGrid.tsx', 'src/components/Settings.tsx',
-    'src/components/StudyDashboard.tsx', 'src/components/deck/DeckDashboard.tsx', 'src/components/deck/DeckStudy.tsx'];
+    'src/components/StudyDashboard.tsx', 'src/components/deck/DeckDashboard.tsx', 'src/components/deck/DeckStudy.tsx', 'src/components/feed/StartHereCard.tsx'];
 let scrollers = 0;
 for (const file of CANVAS_FILES) {
     const src = read(file);

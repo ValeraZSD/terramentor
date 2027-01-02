@@ -524,21 +524,19 @@ export const STATES = {
         await page.go('/projects', 'New');
     },
 
-    async 'new-course'(page) {
+    async 'new-course-form'(page) {
         await page.go('/projects', 'New');
         await page.press(byText('button', '/^New (course|project)$/i'), 'New course');
         await page.waitFor(DIALOG, 'the new course dialog');
-        await sleep(800);
-    },
-
-    // The window opens on the choice; the form is behind "Create a course".
-    async 'new-course-form'(page, ctx) {
-        const create = `document.querySelector('[role="dialog"] [data-tile]')`;
-        await STATES['new-course'](page, ctx);
-        await page.waitFor(create, 'Create a course');
-        await page.press(create, 'Create a course');
         await page.waitFor(`document.querySelector('[role="dialog"] input')`, 'the new course form');
         await sleep(1200);
+    },
+
+    async 'new-course-import'(page, ctx) {
+        await STATES['new-course-form'](page, ctx);
+        await page.press(byText('[role="dialog"] button', '/^Import a course$/'), 'Import a course');
+        await page.waitFor(`document.querySelector('[role="dialog"] input[type="file"][accept*=".studyvault"]')`, 'the import view');
+        await sleep(800);
     },
 
     async 'course-dashboard'(page, { ids }) {

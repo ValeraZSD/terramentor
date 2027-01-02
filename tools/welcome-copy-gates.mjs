@@ -408,7 +408,7 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     await p.press('Continue');
     await p.press('Skip for now');
     check('...About you goes on to the model step', p.text().includes('Connect an AI model') && p.text().includes('3 / 3') && p.at().path === '/', p.text().slice(0, 200));
-    check('...which with no model offers Skip for now, never a first course', !!p.button('Skip for now') && !p.button('Create your first course'));
+    check('...which with no model offers Skip for now, never a first course', !!p.button('Skip for now') && !p.button('Continue'));
     await p.press('Back');
     await p.press('Back');
     check('...Back returns through About you to the language', p.text().includes('Welcome to Terramentor') && p.text().includes('1 / 3'));
@@ -460,7 +460,7 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
 }
 {
     const p = await welcomeAt(2, OWN);
-    await p.press('Create your first course');
+    await p.press('Continue');
     check('with a model that answers, the model step opens Courses', same(p.at(), COURSES), JSON.stringify(p.at()));
     p.close();
 }

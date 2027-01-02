@@ -45,8 +45,7 @@ import { AwayCard } from './projects/AwayCard';
 import { COMPACT_GRID, FEW_CARDS } from './projects/CompactCard';
 import { BehindLine } from './projects/BehindLine';
 import { NoRoomLine } from './projects/NoRoomLine';
-import LivingWater from './welcome/LivingWater';
-import ArrivingCourses from './feed/ArrivingCourses';
+import StartHereCard, { StartHereCanvas } from './feed/StartHereCard';
 import { behindCourses } from './projects/behind';
 import { ReorderList } from './projects/ReorderList';
 import { Project, ScheduleOverviewRow } from '../types';
@@ -117,12 +116,9 @@ export default function ProjectsGrid() {
     const loadProjects = useStore(s => s.loadProjects);
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
-    const confirming = useStore(s => s.confirmDialog.isOpen);
 
     const [showCreate, setShowCreate] = useState(false);
     const [draft, setDraft] = useState<CreationInput | null>(null);
-    // Opened by Today's "Create a course": straight to the form.
-    const [toForm, setToForm] = useState(false);
     // A course link the app was opened with shows its course on a page of its
     // own (`linkPage`, `course` null while it is read). A link that cannot be
     // read opens the dialog on Import instead (`courseLink`), with the link in
@@ -183,10 +179,9 @@ export default function ProjectsGrid() {
     const dragA11y = useDragA11y(projectName, { positions: true });
     const sayMoved = useMovedSay();
 
-    // The Getting started card's "New course" and the assistant's and the
-    // Atlas's arrive asking for the creation dialog, not the list it sits
-    // behind. The request is cleared as it is taken, so Back
-    // and a reload show the list.
+    // New course on Today, in the Atlas and from the assistant arrive asking for
+    // the creation dialog, not the list it sits behind. The request is cleared
+    // as it is taken, so Back and a reload show the list.
     const location = useLocation();
     const navigate = useAppNavigate();
     // The form with what a creation that made no project still holds, if one does.
@@ -198,9 +193,8 @@ export default function ProjectsGrid() {
     // The same request carries a run's "Back": a creation that failed before it
     // made a project hands the form back with what was typed in it.
     useEffect(() => {
-        const request = location.state as { create?: boolean; form?: boolean } | null;
+        const request = location.state as { create?: boolean } | null;
         if (request?.create !== true) return;
-        setToForm(request.form === true);
         openCreate();
         navigate(location.pathname, { replace: true, state: null });
     }, [location.state, location.pathname, navigate, openCreate]);
@@ -218,7 +212,6 @@ export default function ProjectsGrid() {
             pageLink.current = link;
             setShowCreate(false);
             setDraft(null);
-            setToForm(false);
             setCourseLink(null);
             setLinkPage({ link, course: null });
             const token = openedFileToken(link);
@@ -294,7 +287,6 @@ export default function ProjectsGrid() {
     const closeCreate = () => {
         setShowCreate(false);
         setDraft(null);
-        setToForm(false);
         if (courseLink) forgetOpenedCourseLink();
         setCourseLink(null);
     };
@@ -498,7 +490,14 @@ export default function ProjectsGrid() {
         <>
             {/* The classes are the widest column and its veil; a smaller library
                 narrows both together (columnWidth). */}
-            <div className="h-full overflow-auto px-4 py-6 sm:p-8 page-canvas [--lane:36rem]" style={laneStyle(counts.active)} data-page-canvas="">
+            {/* No course yet: the one card, where Today has it. With the computer
+                unreachable the list is unknown, not empty, and so it is before
+                any load has brought it back. */}
+            {empty ? (
+                <StartHereCanvas heading={<h2 className="sr-only">{t("Your Courses")}</h2>}>
+                    <StartHereCard onCreate={openCreate} paused={showCreate || linkPage !== null} />
+                </StartHereCanvas>
+            ) : <div className="h-full overflow-auto px-4 py-6 sm:p-8 page-canvas [--lane:36rem]" style={laneStyle(counts.active)} data-page-canvas="">
                 <div className="mx-auto max-w-6xl" style={{ maxWidth: columnWidth(counts.active) }} data-page-column="">
                     {/* The heading is the page's name, the one the top bar
                         shows: a line under it that explained the cards ("Study
@@ -600,28 +599,13 @@ export default function ProjectsGrid() {
                             </div>
                         );
                     })()}
-
-                    {/* With the computer unreachable the list is unknown, not empty: the
-                        line under the header says so, and "No courses yet" would be false.
-                        So it is before any load has brought the list back. */}
-                    {empty && <div className="max-w-2xl mx-auto"><ArrivingCourses>
-                        <div className="text-center py-16">
-                            <p className="text-slate-500 dark:text-slate-400 text-lg">{t("No courses yet")}</p>
-                            <p className="text-slate-500 dark:text-slate-400 mt-1">
-                                {t("Create your first course to get started")}
-                            </p>
-                            <Button variant="primary" size="lg" block={phoneNav} className="mt-5 relative isolate" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={openCreate}>
-                                <LivingWater paused={showCreate || linkPage !== null || confirming} />
-                                {t("New course")}
-                            </Button>
-                        </div>
-                    </ArrivingCourses></div>}
                 </div>
+            </div>}
 
-                {/* Keyed on the link: one opened while the dialog shows starts it afresh on that link. */}
-                <NewProjectModal key={courseLink ?? ''} isOpen={showCreate} draft={draft} courseLink={courseLink} toForm={toForm} onClose={closeCreate} />
-                {linkPage && <CourseLinkPage course={linkPage.course} busy={importing} onAct={actOnLink} onClose={closeLinkPage} />}
-            </div>
+            {/* Keyed on the link: one opened while the dialog shows starts it afresh on that link.
+                Outside the canvas: the first course changes it, and the dialog stays. */}
+            <NewProjectModal key={courseLink ?? ''} isOpen={showCreate} draft={draft} courseLink={courseLink} onClose={closeCreate} />
+            {linkPage && <CourseLinkPage course={linkPage.course} busy={importing} onAct={actOnLink} onClose={closeLinkPage} />}
         </>
     );
 }

@@ -149,9 +149,9 @@ const SCREENS = {
         await page.waitFor(`${no}.getAttribute('aria-pressed') === 'true'`, 'the thumb-down');
         await sleep(800);
     },
-    'new-course': STATES['new-course'],
-    // The form behind "Create a course": name field, material list, the foot.
+    // Name field, material list, the foot; then the import view behind it.
     'new-course-form': STATES['new-course-form'],
+    'new-course-import': STATES['new-course-import'],
     // A pattern chosen, for its slider rows. Last: the pattern stays on.
     'settings-pattern': async (page, ctx) => {
         await go('/settings#general/colours', 'Colours')(page, ctx);

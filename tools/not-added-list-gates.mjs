@@ -157,7 +157,7 @@ check('the YouTube line is on the video file alone',
 // The dialog's own rows draw the same reasons: one text, said twice.
 globalThis.__setState({ addToast() { } });
 const noop = () => { };
-const list = await mount(h(SourceFiles, { files: ROWS.map(r => r.row), onAdd: noop, onRemove: noop, onLinks: noop, fixes: { onRetry: noop, onTranscript: noop, onUseTitle: noop } }));
+const list = await mount(h(SourceFiles, { files: ROWS.map(r => r.row), onAdd: noop, onRemove: noop, onLinks: noop, fixes: { transcripts: { current: new Map() }, onRetry: noop, onTranscript: noop, onUseTitle: noop } }));
 const names = got.map(g => g.name);
 for (const g of got) {
     // The smallest box holding this row's name and reason and no other row's name.
@@ -202,7 +202,7 @@ await list.unmount();
 // element, until the read ends. Moved mid-read, it mounted anew and the
 // focus fell out of the window.
 {
-    const props = { onAdd: noop, onRemove: noop, onLinks: noop, fixes: { onRetry: noop, onTranscript: noop, onUseTitle: noop } };
+    const props = { onAdd: noop, onRemove: noop, onLinks: noop, fixes: { transcripts: { current: new Map() }, onRetry: noop, onTranscript: noop, onUseTitle: noop } };
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -226,7 +226,7 @@ await list.unmount();
     host.remove();
 }
 // Nothing refused: one plain list, no headings.
-const clean = await mount(h(SourceFiles, { files: ROWS.filter(r => !r.listed).map(r => r.row), onAdd: noop, onRemove: noop, onLinks: noop, fixes: { onRetry: noop, onTranscript: noop, onUseTitle: noop } }));
+const clean = await mount(h(SourceFiles, { files: ROWS.filter(r => !r.listed).map(r => r.row), onAdd: noop, onRemove: noop, onLinks: noop, fixes: { transcripts: { current: new Map() }, onRetry: noop, onTranscript: noop, onUseTitle: noop } }));
 check('nothing refused: no group heading', clean.host.querySelectorAll('h3').length === 0 && clean.host.querySelectorAll('li').length === ROWS.length - got.length);
 await clean.unmount();
 

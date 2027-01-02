@@ -11,9 +11,9 @@
 export const READY = {
     home: `document.querySelector('main [aria-label^="Open "]')`,
     projects: `document.querySelector('[data-card-grid] h3')`,
-    // The window opens on its two choices; the form is one press further.
-    'new-course': `document.querySelector('[role="dialog"] [data-tile]')`,
-    'new-course-form': `document.querySelector('[role="dialog"] input, [role="dialog"] textarea')`,
+    // The window opens on its form; the import view is one press further.
+    'new-course-form': `document.querySelector('[role="dialog"] textarea')`,
+    'new-course-import': `document.querySelector('[role="dialog"] input[type="file"][accept*=".studyvault"]')`,
     'course-dashboard': `document.querySelector('main [data-band]')`,
     outline: `document.querySelector('main [data-category-id]')`,
     topic: `document.querySelector('[data-close]')`,

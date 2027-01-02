@@ -148,8 +148,8 @@ const settings = (section) => thenPress(go('/settings', 'Settings'), byText('but
 const SCREENS = {
     home: go('/'),
     projects: go('/projects', 'New'),
-    'new-course': STATES['new-course'],
     'new-course-form': STATES['new-course-form'],
+    'new-course-import': STATES['new-course-import'],
     'course-dashboard': go((ids) => `/project/${ids.project}/dashboard`, 'Dashboard', 1800),
     outline: go((ids) => `/project/${ids.project}/tree`),
     topic,
