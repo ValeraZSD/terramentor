@@ -10,7 +10,7 @@ import CardMedia, { CardMediaSides, CardAudioProvider, LineClipsButton, SpeakLin
 import { useContentLang, useCourseLanguages } from '../utils/contentLang';
 import { contentDirection } from '../utils/direction';
 import { spokenLine } from '../utils/pronunciation';
-import { lineKey, parseSpeechMarks } from '../../server/speechMarks.js';
+import { isVoiceClip, lineKey, parseSpeechMarks } from '../../server/speechMarks.js';
 import { isPhotoPromptCard } from '../utils/photoCard';
 import { parseCovers } from '../utils/covers';
 import CoverFace from './covers/CoverFace';
@@ -321,6 +321,10 @@ function WordsFace({ front, back, extra, extraFront, flipped, media, say, autoPl
                     <PhotoCredit photo={c.credit!} recording />
                 </div>
             ))}
+            {/* A clip a computer made says so, in the same place. */}
+            {flipped && !inList && [...media.front, ...media.back].some(isVoiceClip) && (
+                <p data-read-skip className="text-caption text-muted">{t("Read by a computer voice")}</p>
+            )}
         </div>
         </CardAudioProvider>
     );
