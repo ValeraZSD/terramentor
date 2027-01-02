@@ -272,7 +272,7 @@ async function runSync({ force = false, only = null } = {}) {
         markFailed(whole && !embedded ? its : pending.slice(embedded), status, model);
         if (status === 'unavailable') {
             console.warn(`[VEC] topic mapping paused — no embedding model: ${err.message}`);
-            handle?.finish();
+            handle?.withdraw();
         } else {
             console.error(`[VEC] topic mapping failed: ${err.message}`);
             handle?.fail(err.message, err);

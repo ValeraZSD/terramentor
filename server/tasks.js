@@ -751,6 +751,13 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             return task.failure;
         },
         cancelled() { settle(task, 'cancelled', { cancelled: true }); },
+        // Nothing could be done and nobody has to know: it leaves the list. Finished
+        // would say that it was done.
+        withdraw() {
+            if (!isActive(task)) return;
+            settle(task, 'cancelled', { cancelled: true });
+            dismissTask(task.id);
+        },
     };
 }
 

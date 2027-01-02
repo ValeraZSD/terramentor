@@ -364,7 +364,7 @@ async function runIndex(documentId) {
         if (status === 'unavailable') {
             healWanted = true;
             console.warn(`[VEC] indexing doc ${documentId} skipped — no embedding model: ${err.message}`);
-            handle.finish();
+            handle.withdraw();
         }
         else { console.error(`[VEC] indexing doc ${documentId} failed: ${err.message}`); handle.fail(err.message, err); }
     }
