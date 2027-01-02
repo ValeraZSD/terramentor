@@ -30,9 +30,7 @@ const SERVER_DIR = argOf('--server') ? resolve(argOf('--server')) : null;
 const B = SERVER_DIR ? pathToFileURL(SERVER_DIR + '/').href : new URL('../server/', import.meta.url).href;
 
 const scratch = mkdtempSync(join(tmpdir(), 'topic-photos-gates-'));
-process.env.DB_PATH = join(scratch, 'test.db');
-process.env.VAULT_ROOT = join(scratch, 'vault');
-process.env.DATA_DIR = scratch;
+Object.assign(process.env, { DB_PATH: join(scratch, 'test.db'), VAULT_ROOT: join(scratch, 'vault'), DATA_DIR: scratch });
 const PHOTO_ENV = ['OPENVERSE_CLIENT_ID', 'OPENVERSE_CLIENT_SECRET', 'TERRAMENTOR_OPENVERSE', 'TERRAMENTOR_PHOTO_MEMORY'];
 for (const k of PHOTO_ENV) delete process.env[k];
 
