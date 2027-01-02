@@ -70,7 +70,7 @@ Then one of:
 # development: the app on http://localhost:5173, the API on 3001
 npm run dev
 
-# build and serve the installable app on one origin
+# build and serve the installable app on http://127.0.0.1:3001
 npm run standalone
 
 # the built app in the desktop window (after standalone or npm run build)
