@@ -31,6 +31,7 @@ import { INSTANCE_KEY_FILE, OWNER_PROOF_HEADER, OWNER_PROOF_TTL_S, newNonce, own
 import { appPlacement } from '../server/appPlacement.js';
 import { bootMark } from '../server/bootTimes.js';
 import { buildId as buildIdOf } from '../server/buildId.js';
+import { readJson, recoverSwap, startsMidSwap, updaterRunning } from './updateCore.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, '..');
@@ -49,17 +50,6 @@ if (process.platform !== 'win32') process.umask(0o077);
 // logs the details (server/clientError.js). A developer's own NODE_ENV is kept.
 process.env.NODE_ENV ||= 'production';
 
-/** Whether the updater that wrote `.update/updater.pid` is still at work: its
- *  process answers (EPERM means it exists under another account, which still
- *  counts), and the file is younger than any update takes (the updater waits
- *  up to 30 minutes for a start on a large library), so a pid the system
- *  has since given to something else does not keep a dead swap "in progress". */
-function updaterRunning(now = Date.now()) {
-    let pid = 0, started = 0;
-    try { [pid, started] = readFileSync(join(updateDir, 'updater.pid'), 'utf8').trim().split(/\s+/).map(Number); } catch { return false; }
-    if (!pid || !(now - started < 60 * 60_000)) return false;
-    try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
-}
 
 const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
@@ -204,7 +194,7 @@ function fatal(message, code = 2) {
     // A version on trial after an update does not show the tray box: it would
     // keep the tray process alive and the updater would wait out its whole
     // limit. It leaves the reason in start-failed.txt for the updater instead.
-    if (packaged && existsSync(join(updateDir, 'swap.json')) && updaterRunning()) {
+    if (packaged && existsSync(join(updateDir, 'swap.json')) && updaterRunning(updateDir)) {
         console.error(message);
         try { writeFileSync(join(updateDir, 'start-failed.txt'), String(message)); } catch { /* the exit still ends the trial */ }
         process.exit(code);
@@ -499,7 +489,7 @@ async function windowAddress(url, port) {
 // The server stages the next version (server/appUpdate.js) and never installs it.
 // 'Restart to update' calls this, which starts desktop/updater.js detached and lets this
 // process exit. The updater runs from `.update/runner/` (the runtime,
-// the updater and the three modules it imports) because Windows refuses to rename a
+// the updater, recover.js and the modules they import) because Windows refuses to rename a
 // folder while a program inside it is open. `request.channels` are the release channels the copy follows.
 function startUpdater(request) {
     const runner = join(updateDir, 'runner');
@@ -512,7 +502,8 @@ function startUpdater(request) {
     try { linkSync(process.execPath, node); } catch { copyFileSync(process.execPath, node); }
     copyFileSync(join(here, 'updater.js'), join(runner, 'desktop', 'updater.js'));
     copyFileSync(join(here, 'updateCore.js'), join(runner, 'desktop', 'updateCore.js'));
-    copyFileSync(join(appRoot, 'server', 'version.js'), join(runner, 'server', 'version.js'));
+    copyFileSync(join(here, 'recover.js'), join(runner, 'desktop', 'recover.js'));
+    for (const f of ['version.js', 'versionOrder.js']) copyFileSync(join(appRoot, 'server', f), join(runner, 'server', f));
     // How the updater tells the new version from anything else on its ports.
     copyFileSync(join(appRoot, 'server', 'instanceKey.js'), join(runner, 'server', 'instanceKey.js'));
     writeFileSync(join(runner, 'package.json'), '{"type":"module"}\n');
@@ -556,16 +547,12 @@ function startUpdater(request) {
 }
 
 /* A swap cut short — power lost, or the updater killed, between its first and
- * last rename — leaves a journal and no updater. Undo it before anything else
- * reads the app's files, so this start is the old version, whole. */
+ * last rename — leaves a journal and no updater. The entry points undo it
+ * before they start this file (recover.js); this is for one that does not: a
+ * macOS bundle downloaded before they did, whose executable no update replaces. */
 async function finishInterruptedSwap() {
-    const journalFile = join(updateDir, 'swap.json');
-    if (!existsSync(journalFile)) return;
-    if (updaterRunning()) return;
     try {
-        const core = await import('./updateCore.js');
-        await core.undoSwap({ journal: JSON.parse(readFileSync(journalFile, 'utf8')), journalFile });
-        console.warn('An update was interrupted while it replaced the app; the previous version was put back.');
+        if (await recoverSwap(updateDir) === 'undone') console.warn('An update was interrupted while it replaced the app; the previous version was put back.');
     } catch (e) {
         console.error(`An update was interrupted and could not be undone: ${e.message}`);
     }
@@ -578,14 +565,7 @@ async function startedMidSwap() {
     // The updater's mark is for this start alone, not for whatever it starts in turn.
     const env = { ...process.env };
     delete process.env.TERRAMENTOR_UPDATER_START;
-    if (!existsSync(join(updateDir, 'swap.json'))) return false;
-    try {
-        const core = await import('./updateCore.js');
-        return core.startsMidSwap({ updateDir, startedAt: performance.timeOrigin, updaterAlive: () => updaterRunning(), env });
-    } catch {
-        // Its own module could not be read: the files are moving under it.
-        return env.TERRAMENTOR_UPDATER_START !== '1' && updaterRunning();
-    }
+    return startsMidSwap({ updateDir, startedAt: performance.timeOrigin, updaterAlive: () => updaterRunning(updateDir), env });
 }
 
 // --- main --------------------------------------------------------------------------
@@ -653,6 +633,10 @@ async function startedMidSwap() {
     // reads it below.
     let ready, server;
     bootMark('launcher');
+    // An update that did not start may have changed the library before this
+    // version was put back: it opens all the same (server/schemaGuard.js).
+    const last = readJson(join(updateDir, 'result.json'));
+    if (last?.ok === false && last.step === 'start' && last.failed) process.env.TERRAMENTOR_WENT_BACK_FROM = last.failed;
     try {
         server = await import(pathToFileURL(join(appRoot, 'server', 'index.js')).href);
         ready = await server.serverReady;

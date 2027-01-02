@@ -1167,7 +1167,9 @@ Docker and git installs are shown the command to run instead (see below).
   from a key kept in the data folder (`instance.key`, see "In the desktop app, 'this computer'
   means the account that owns the library" for who can read it), the same
   check the launcher uses to decide that a copy is already running; another program answering
-  on the port does not count.
+  on the port does not count. A swap cut short (power lost) is undone by the app's next start,
+  which runs `desktop/recover.js` from the updater's folder before anything else: it only moves
+  back the files the updater's own record names.
 - **Who may press it:** this computer, or a session signed in with the password. While no
   password is set, a device that is in (see "What is protected") may press it too: it has no
   password to sign in with. Once one is set, a device connected by its key without the password

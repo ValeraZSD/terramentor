@@ -159,7 +159,10 @@ The app updates itself, in two presses:
    installed until it has arrived.
 
 If the new version does not start, the updater puts the previous one back,
-starts it, and the app says so. The previous version is kept in `.update/previous`
+starts it, and the app says so. The same happens when the computer loses power
+while an update goes in: open the app as always, and it starts as the version
+you had. (On a Mac this needs a copy downloaded after 2.0.1 once, since an
+update never replaces the part of the app that macOS starts.) The previous version is kept in `.update/previous`
 inside the app's folder until the next update.
 
 *Channel* in the same panel picks Stable (tested releases) or Nightly (a build
@@ -181,7 +184,9 @@ The first time a new release or nightly starts, before it may change the
 database format, the app copies the file next to it (the three most recent
 copies are kept). If that copy cannot be
 written, the app does not start, and its message says why and what to do
-([INSTALL.md](INSTALL.md#updates)).
+([INSTALL.md](INSTALL.md#updates)). An older version does not open a library
+whose database format a newer one has changed: it says which version to
+install, and changes nothing.
 
 ### The notification-area icon (Windows)
 

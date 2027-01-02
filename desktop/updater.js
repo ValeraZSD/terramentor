@@ -8,7 +8,7 @@
 // as a DETACHED process running from the runtime linked (or copied) under
 // `.update/runner/`, because nothing can rename a folder while a program inside
 // it is running — and the folders this moves are the ones the app runs from.
-// The copy holds this file, updateCore.js, server/version.js (for the version
+// The copy holds this file, updateCore.js, recover.js, server/version.js (for the version
 // comparison) and server/instanceKey.js (to tell the new version from anything
 // else on its ports), laid out as in the app so the imports below resolve.
 //
@@ -31,7 +31,8 @@
 //   2. verify `.update/next` against the release's file list (while 1 waits;
 //      acted on only after it)
 //   3. move the app's own top-level entries to `.update/previous`, the staged
-//      ones into the app folder — journalled, so a cut can be undone; the
+//      ones into the app folder — journalled, so a cut can be undone (by
+//      recover.js, which the app's entry points run first); the
 //      `previous` of the update before is set aside, and removed once 5 passes
 //   4. start the new version with the same command line the person used
 //   5. wait for it to answer as THIS library on THAT version; if it does not
@@ -41,12 +42,12 @@
 //      version shows the person.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { join } from 'node:path';
 import {
-    SIGNATURE_NAME, UPDATER_START_ENV, UPDATE_DIR, appTopLevel, fileListRef, parseFileList, readJson, safeRelPath, sha256, swapIn, sweepAside, undoSwap, verifySignedManifest, verifyTree,
+    SIGNATURE_NAME, UPDATER_START_ENV, UPDATE_DIR, appTopLevel, fileListRef, flushFile, parseFileList, readJson, safeRelPath, sha256, swapIn, sweepAside, undoSwap, verifySignedManifest, verifyTree,
 } from './updateCore.js';
 import { compareVersions } from '../server/version.js';
 import { newNonce, provesInstance, readInstanceKeyFile } from '../server/instanceKey.js';
@@ -282,6 +283,11 @@ function finish(result) {
     let installedList = null;
     try { installedList = parseFileList(readFileSync(join(appRoot, 'files.json'), 'utf8')); } catch { /* the new list alone */ }
     const names = appTopLevel(installedList, list);
+    // What recovers a swap cut short (recover.js) was written a moment ago: on
+    // the disk before anything moves. The runtime beside it is a link, or in use.
+    for (const d of ['.', 'desktop', 'server']) for (const f of readdirSync(join(upd, 'runner', d), { withFileTypes: true })) {
+        if (f.isFile()) try { flushFile(join(upd, 'runner', d, f.name)); } catch { /* the swap itself does not need it */ }
+    }
     let journal;
     const swapStarted = Date.now();
     try {

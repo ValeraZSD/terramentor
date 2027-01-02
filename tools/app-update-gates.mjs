@@ -28,7 +28,7 @@
 import { createServer } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign as edSign } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -228,7 +228,7 @@ function makeApp(dir, version, { dies = false, changed = 'one', handsOff = false
     put('package.json', JSON.stringify({ name: 'terramentor', version, type: 'module' }));
     put('build.json', JSON.stringify({ version, commit: 'gate' }));
     put('app.js', APP_JS(dies, handsOff, slow));
-    put('server/version.js', readFileSync(join(repoRoot, 'server/version.js')));
+    for (const f of ['server/version.js', 'server/versionOrder.js', 'desktop/recover.js']) put(f, readFileSync(join(repoRoot, f)));
     put('server/instanceKey.js', readFileSync(join(repoRoot, 'server/instanceKey.js')));
     put('desktop/updateCore.js', withGateKeys(readFileSync(join(repoRoot, 'desktop/updateCore.js'), 'utf8')));
     put('desktop/updater.js', readFileSync(join(repoRoot, 'desktop/updater.js')));
@@ -1233,7 +1233,7 @@ function runUpdater({ proofless = false, timeoutMs = 15_000, channels, app = app
     mkdirSync(join(runner, 'server'), { recursive: true });
     cpSync(join(app, 'desktop', 'updater.js'), join(runner, 'desktop', 'updater.js'));
     cpSync(join(app, 'desktop', 'updateCore.js'), join(runner, 'desktop', 'updateCore.js'));
-    cpSync(join(app, 'server', 'version.js'), join(runner, 'server', 'version.js'));
+    for (const f of ['server/version.js', 'server/versionOrder.js', 'desktop/recover.js']) cpSync(join(app, f), join(runner, f));
     if (existsSync(join(app, 'server', 'instanceKey.js'))) cpSync(join(app, 'server', 'instanceKey.js'), join(runner, 'server', 'instanceKey.js'));
     writeFileSync(join(runner, 'package.json'), '{"type":"module"}');
     // `proofless` starts the app without the key: it answers with the right
@@ -1343,6 +1343,78 @@ await killApp();
         && readFileSync(join(app, 'dist', 'index.html'), 'utf8').includes('2.0.0') && existsSync(join(next, 'dist', 'index.html')) && !existsSync(jf));
 }
 
+// 3d2. Power lost at any moment of a swap: the next start of the app, by the
+// file a person opens, is the old version, whole. That file is run for real
+// (desktop/wrappers/), and the cut is a process that ends at the n-th rename.
+{
+    const wrapper = process.platform === 'win32' ? 'Terramentor.cmd' : 'terramentor.sh';
+    const runtime = process.platform === 'win32' ? 'node.exe' : 'node';
+    const wrapperText = readFileSync(join(repoRoot, 'desktop', 'wrappers', wrapper), 'utf8').replace(/\r?\n/g, process.platform === 'win32' ? '\r\n' : '\n');
+    const app = join(scratch, 'power'), upd = join(app, '.update'), ownNode = join(scratch, runtime);
+    cpSync(process.execPath, ownNode);
+    const version = (dir, v) => {
+        for (const [f, text] of Object.entries({ [wrapper]: `${wrapperText}${process.platform === 'win32' ? 'rem' : '#'} ${v}`, 'desktop/launcher.js': `console.log('started ${v}');`,
+            'package.json': JSON.stringify({ version: v, type: 'module' }), 'dist/index.html': v, 'server/index.js': v, [`only-${v}/x`]: v })) {
+            mkdirSync(dirname(join(dir, f)), { recursive: true });
+            writeFileSync(join(dir, f), text);
+        }
+        chmodSync(join(dir, wrapper), 0o755);
+        link(dir);
+    };
+    const link = (dir) => { mkdirSync(join(dir, 'runtime')); linkSync(ownNode, join(dir, 'runtime', runtime)); };
+    const tree = (dir) => readdirSync(dir, { recursive: true }).map(String).filter((f) => !f.startsWith('.update')).sort()
+        .map((f) => `${f}:${statSync(join(dir, f)).isFile() && !f.endsWith(runtime) ? readFileSync(join(dir, f), 'utf8') : ''}`).join('|');
+    /** The swap from 6.0.0 to 6.0.1, ended at rename `cut`. The journal is then what `after` makes of it. */
+    const cutAt = (cut, after = () => {}) => {
+        rmSync(app, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+        version(app, '6.0.0');
+        version(join(upd, 'next'), '6.0.1');
+        for (const f of ['desktop/updateCore.js', 'desktop/recover.js']) { mkdirSync(join(upd, 'runner', 'desktop'), { recursive: true }); cpSync(join(repoRoot, f), join(upd, 'runner', f)); }
+        link(join(upd, 'runner'));
+        writeFileSync(join(upd, 'runner', 'package.json'), '{"type":"module"}');
+        const before = tree(app);
+        const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import { renameSync, writeFileSync } from 'node:fs';
+            const core = await import(${JSON.stringify(pathToFileURL(join(repoRoot, 'desktop', 'updateCore.js')).href)});
+            const [app, upd] = ${JSON.stringify([app, upd])};
+            writeFileSync(upd + '/updater.pid', process.pid + ' ' + Date.now());
+            let n = 0;
+            await core.swapIn({ appRoot: app, nextDir: upd + '/next', previousDir: upd + '/previous', journalFile: upd + '/swap.json',
+                names: ['Terramentor.cmd', 'desktop', 'dist', 'only-6.0.0', 'package.json', 'runtime', 'server', 'terramentor.sh'],
+                rename: (a, b) => { if (n++ === ${cut}) process.exit(9); renameSync(a, b); } });`], { encoding: 'utf8' });
+        after(join(upd, 'swap.json'));
+        return { before, finished: r.status === 0, err: r.stderr };
+    };
+    const startIt = () => {
+        const w = join(app, wrapper);
+        const r = process.platform === 'win32' ? spawnSync('cmd.exe', ['/d', '/c', w], { encoding: 'utf8' }) : spawnSync(w, [], { encoding: 'utf8' });
+        return `${r.stdout ?? ''}${r.stderr ?? ''}${r.error?.message ?? ''}`.trim().slice(0, 300);
+    };
+    const bad = [];
+    let cuts = 0;
+    for (let done = false; !done; cuts++) {
+        const c = cutAt(cuts), said = startIt();
+        done = c.finished || cuts > 40;
+        const result = core.readJson(join(upd, 'result.json'));
+        if (!said.includes('started 6.0.0') || tree(app) !== c.before || existsSync(join(upd, 'swap.json')) || existsSync(join(upd, 'updater.pid'))
+            || result?.step !== 'start' || result.failed !== '6.0.1' || !existsSync(join(upd, 'next', 'dist', 'index.html'))) bad.push(`${cuts}: ${said || c.err}`);
+    }
+    check('power lost at any rename of a swap, or right after it: the next start is the old version, whole', cuts > 10 && bad.length === 0, `${cuts} cuts; ${bad.join(' / ').slice(0, 900)}`);
+    // Updaters before this one wrote the journal without waiting for the disk: it may be there and empty.
+    const torn = cutAt(8, (jf) => writeFileSync(jf, ''));
+    check('...also when the cut left the journal empty', startIt().includes('started 6.0.0') && tree(app) === torn.before);
+    // While the updater is at work, a start leaves the files to it.
+    cutAt(5);
+    writeFileSync(join(upd, 'updater.pid'), `${process.pid} ${Date.now()}`);
+    const moving = tree(app);
+    check('...and a start while the updater is at work leaves the files and the window to it', startIt() === '' && tree(app) === moving && existsSync(join(upd, 'swap.json')));
+    check('an updater that wrote its mark before the computer started is not at work', core.updaterRunning(upd) === true
+        && core.updaterRunning(upd, Date.now(), Date.now() + 60_000) === false);
+    // The new version had answered; only the cleaning up was cut off.
+    cutAt(99);
+    writeFileSync(join(upd, 'result.json'), JSON.stringify({ ok: true, to: '6.0.1', at: new Date().toISOString() }));
+    check('an update that had already worked is kept', startIt().includes('started 6.0.1') && !existsSync(join(upd, 'swap.json')));
+}
+
 // 3e. A rename that keeps failing undoes what the swap had done.
 {
     const app = join(scratch, 'busy');
@@ -1358,6 +1430,18 @@ await killApp();
     const back = ['app.js', 'build.json', 'desktop', 'dist', 'node_modules', 'package.json', 'server'].every((n) => existsSync(join(app, n)));
     check('a locked file mid-swap: the swap is undone and the old version stands, whole', result === true && back
         && JSON.parse(readFileSync(join(app, 'package.json'), 'utf8')).version === '3.0.0' && readdirSync(join(scratch, 'busy-prev')).length === 0);
+}
+
+// 3e1. A program of the app still runs: Windows does not write over it, but it can be renamed away.
+{
+    const [app, next] = ['held', 'held-next'].map((d) => join(scratch, d));
+    for (const [dir, v] of [[app, 'old'], [next, 'new']]) { mkdirSync(dir); writeFileSync(join(dir, 'Terramentor.exe'), v); }
+    const overRunning = (a, b) => { if (b === join(app, 'Terramentor.exe') && existsSync(b)) throw Object.assign(new Error('in use'), { code: 'EPERM' }); renameSync(a, b); };
+    const text = (...p) => readFileSync(join(...p), 'utf8');
+    const journal = await core.swapIn({ appRoot: app, nextDir: next, previousDir: join(scratch, 'held-prev'), names: ['Terramentor.exe'], journalFile: join(scratch, 'held.json'), rename: overRunning });
+    const now = text(app, 'Terramentor.exe');
+    await core.undoSwap({ journal, rename: overRunning });
+    check('an entry point that still runs is replaced, and put back', [now, text(app, 'Terramentor.exe'), text(next, 'Terramentor.exe')].join() === 'new,old,new');
 }
 
 // 3e2. A start that came while the files were moving steps aside. Such a start
