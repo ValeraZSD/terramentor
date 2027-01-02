@@ -24,7 +24,8 @@
 //     also keeps a migration's DROP COLUMN or table rebuild from tripping
 //     over a trigger that names the table. A trigger that went missing
 //     between two starts (a table rebuilt by a build that did not know it)
-//     marks its table for a compare with the master (`compare:<table>`).
+//     marks its table for a compare with the master (`compare:<table>`); on
+//     the master itself, for numbering all of it again (syncMaster.js).
 //
 // No database import: database.js calls this while it opens the library.
 
@@ -241,6 +242,22 @@ export function restoreChangeTriggers(db) {
         db.prepare("DELETE FROM sync_meta WHERE name = 'lifted'").run();
     })();
     return want.size;
+}
+
+/** The tables of `tables` marked for a compare (`liftChangeTriggers`). */
+export function markedTables(db, tables) {
+    const marked = db.prepare("SELECT substr(name, 9) FROM sync_meta WHERE name LIKE 'compare:%'").pluck().all();
+    return marked.length ? tables.filter(t => marked.includes(t)) : [];
+}
+
+/**
+ * Their marks go: the tables were compared, or go whole. Only ever the tables
+ * named: one that does not travel yet (syncWire.js LATER_TABLES) keeps its
+ * mark until it does, or the edit no line was written for would never go up.
+ */
+export function clearMarks(db, tables) {
+    const drop = db.prepare('DELETE FROM sync_meta WHERE name = ?');
+    for (const t of tables) drop.run(`compare:${t}`);
 }
 
 /**

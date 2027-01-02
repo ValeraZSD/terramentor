@@ -52,12 +52,7 @@ const { addDevice, listDevices } = await import(B + 'devices.js');
 const { startSync, stopSync } = await import(B + 'routes/sync.js');
 const { WIRE_PROTOCOL: PROTOCOL } = await import(B + 'syncWire.js');
 
-let pass = 0, fail = 0;
-const check = (name, got, want) => {
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (ok) pass++; else fail++;
-    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
-};
+const { check, finish } = await import('./lib/syncGate.mjs');
 
 if (!DB_PATH.startsWith(scratch)) { console.error(`refusing: the library is ${DB_PATH}, not the scratch one`); process.exit(2); }
 
@@ -243,5 +238,4 @@ try {
     try { db.close(); } catch { /* closing a closed handle */ }
     try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a temp dir */ }
 }
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+finish();

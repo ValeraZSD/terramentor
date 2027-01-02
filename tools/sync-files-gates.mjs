@@ -34,7 +34,6 @@ import { mkdtempSync, readFileSync, rmSync, statSync, existsSync, openSync, read
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import Database from 'better-sqlite3';
@@ -57,12 +56,7 @@ const F = await import(B + 'syncFiles.js');
 const { LocalDiskDriver } = await import(B + 'blobStore.js');
 const { originalKind } = await import(B + 'fileKinds.js');
 
-let pass = 0, fail = 0;
-const check = (name, got, want) => {
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (ok) pass++; else fail++;
-    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
-};
+const { check, finish, leave, summary, sizeRunOn, failed } = await import('./lib/syncGate.mjs');
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 const MB = 1_048_576;
 
@@ -97,7 +91,7 @@ class ReadOnlyStore {
 if (process.argv[2] === '--size-run') {
     await sizeRun(process.argv[3], process.argv[4], process.argv[5]);
     rmSync(scratch, { recursive: true, force: true });
-    process.exit(fail ? 1 : 0);
+    leave();
 }
 
 /** Bytes of a kind: a picture, a sound, an original. */
@@ -292,11 +286,11 @@ console.log('--- the round ---');
     // Cut short on the site's disk: another computer that has it whole sends it again.
     writeFileSync(w.master.stores.vault.pathFor(files.original.hash), files.original.bytes.subarray(0, 40));
     const ask = { files: [{ store: 'vault', hash: files.original.hash, size: files.original.bytes.length }] };
-    check('a file the site holds cut short is asked for again', w.net.files(req(d2, ask)).answers?.[0]?.lack, true);
+    check('a file the site holds cut short is asked for again', (await w.net.files(req(d2, ask))).answers?.[0]?.lack, true);
     w.net.put(req(d2, { store: 'vault', hash: files.original.hash, size: files.original.bytes.length, offset: 0 }), files.original.bytes);
     check('...and is whole after it', holds(w.master, files.original), true);
     ask.files[0].size = 40;
-    check('...while a computer whose own copy is the short one is told the site has it', w.net.files(req(d2, ask)).answers?.[0]?.have, true);
+    check('...while a computer whose own copy is the short one is told the site has it', (await w.net.files(req(d2, ask))).answers?.[0]?.have, true);
 
     // A file the site itself stored (an upload on the master) comes down too.
     const siteFile = jpeg();
@@ -351,7 +345,7 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     const cut = await w.files(d1, { fault: (p) => { if (p === 'part' && ++parts === 1) throw new S.Fault('cut'); } }).catch(e => e);
     check('an upload cut after a part', cut instanceof S.Fault, true);
     check('...the master keeps the part it has', w.master.stores.media.partSize(files.picture.hash), 2 * MB);
-    const ask = F.masterFiles(w.master.db, w.master.stores, req(d1, { files: [{ store: 'media', hash: files.picture.hash, size: big.length }] }));
+    const ask = await F.masterFiles(w.master.db, w.master.stores, req(d1, { files: [{ store: 'media', hash: files.picture.hash, size: big.length }] }));
     check('...and an ask names the offset it holds', ask.answers, [{ lack: true, from: 2 * MB }]);
     w.requests.length = 0;
     const resumed = await w.files(d1);
@@ -389,6 +383,16 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     const gets = w.requests.filter(r => r[0] === 'get' && r[1].hash === files.picture.hash).map(r => r[1].offset);
     check('...the next round fetches from where it stopped', gets, [2 * MB, 4 * MB]);
     check('...and the file is whole here', [holds(d2, files.picture), d2.stores.media.partSize(files.picture.hash)], [true, 0]);
+
+    // Another program takes the whole part just before it is put under its name.
+    const taken = (store) => { store.adoptPart = function (h) { delete store.adoptPart; this.dropPart(h); return this.adoptPart(h); }; };
+    w.master.stores.media.remove(files.picture.hash); taken(w.master.stores.media);
+    const again = await w.files(d1, { recheck: true });
+    check('a part that vanished on the master is no stored file: it is sent again', [again.sent, holds(w.master, files.picture)], [1, true]);
+    d2.stores.media.remove(files.picture.hash); await w.files(d2, { recheck: 'settled', fault: () => { throw new S.Fault('cut'); } }).catch(() => {});
+    taken(d2.stores.media);
+    const gone = await w.files(d2);
+    check('...nor is one that vanished here: it waits, and the next round fetches it', [gone.fetched, gone.waiting, (await w.files(d2)).fetched, holds(d2, files.picture)], [0, 1, 1, true]);
 
     // A fetch cut, and its row then deleted: no round visits that part again,
     // so a week without an append drops it here as on the master.
@@ -491,7 +495,7 @@ console.log('--- on this computer only ---');
     await w.rows(d1);
     const r4 = await w.files(d1);
     check('a file mended before its row reached the master goes up in an ordinary round', [r4.sent, holds(w.master, { store: 'media', hash: laterHash, bytes: later })], [1, true]);
-    const tooBig = F.masterFiles(w.master.db, w.master.stores, req(d1, { files: [{ store: 'media', hash: files.picture.hash.replace(/^./, 'f'), size: F.FILE_CAPS.media + 1 }] }));
+    const tooBig = await F.masterFiles(w.master.db, w.master.stores, req(d1, { files: [{ store: 'media', hash: files.picture.hash.replace(/^./, 'f'), size: F.FILE_CAPS.media + 1 }] }));
     check('a file over the store\'s cap is refused at the ask', tooBig.answers, [{ refused: 'too_large' }]);
     w.close();
 }
@@ -538,15 +542,32 @@ console.log('--- hostile requests ---');
     check('no bytes', put({ store: 'media', hash: h, size: 10, offset: 0 }, 'abc'), 'bad_value');
     check('a file no row here names', put({ store: 'media', hash: sha(Buffer.from('x')), size: 14, offset: 0 }), 'not_named');
     check('...nor is it served', F.masterFileGet(m.db, m.stores, req(d1, { store: 'media', hash: sha(Buffer.from('x')), offset: 0 })).refused, 'not_named');
-    check('an ask of more than 500 files', F.masterFiles(m.db, m.stores, req(d1, { files: Array(501).fill({ store: 'media', hash: h, size: 1 }) })).refused, 'bad_value');
-    check('a protocol this master cannot speak', F.masterFiles(m.db, m.stores, { protocol: WIRE_PROTOCOL + 1, device: d1.device, files: [] }).refused, 'update_needed');
-    check('a library that is not a master', F.masterFiles(d1.db, d1.stores, req(d1, { files: [] })).refused, 'not_master');
-    const odd = F.masterFiles(m.db, m.stores, req(d1, { files: [null, { store: 'media', hash: h, size: -1 }, { store: 'media', hash: h, size: 1.5 }] }));
+    check('an ask of more than 500 files', (await F.masterFiles(m.db, m.stores, req(d1, { files: Array(501).fill({ store: 'media', hash: h, size: 1 }) }))).refused, 'bad_value');
+    check('a protocol this master cannot speak', (await F.masterFiles(m.db, m.stores, { protocol: WIRE_PROTOCOL + 1, device: d1.device, files: [] })).refused, 'update_needed');
+    check('a library that is not a master', (await F.masterFiles(d1.db, d1.stores, req(d1, { files: [] }))).refused, 'not_master');
+    const odd = await F.masterFiles(m.db, m.stores, req(d1, { files: [null, { store: 'media', hash: h, size: -1 }, { store: 'media', hash: h, size: 1.5 }] }));
     check('malformed entries each get bad_value', odd.answers.map(a => a.refused), ['bad_value', 'bad_value', 'bad_value']);
     check('a get past the file\'s end', F.masterFileGet(m.db, m.stores, req(d1, { store: 'media', hash: h, offset: -1 })).refused, 'bad_value');
     const stray = jpeg(20);
     m.stores.media.put(stray);
-    check('a file the master holds but no row names is not confirmed', F.masterFiles(m.db, m.stores, req(d1, { files: [{ store: 'media', hash: sha(stray), size: stray.length }] })).answers, [{ refused: 'not_named' }]);
+    check('a file the master holds but no row names is not confirmed', (await F.masterFiles(m.db, m.stores, req(d1, { files: [{ store: 'media', hash: sha(stray), size: stray.length }] }))).answers, [{ refused: 'not_named' }]);
+    // Files asked about at another length are read whole here. On a slow disk (each
+    // part 30 ms by this clock) the app still answers others between two parts.
+    await w.files(d1);
+    const clock = performance.now;
+    let ms = 0, turns = 0, asking = true;
+    performance.now = () => (ms += 30);
+    (function other() { if (asking) { turns++; setImmediate(other); } })();
+    const other = await F.masterFiles(m.db, m.stores, req(d1, { files: Array(500).fill({ store: 'media', hash: h, size: 1 }) }));
+    asking = false;
+    writeFileSync(m.stores.media.pathFor(h), Buffer.alloc(5 * MB)); setImmediate(() => m.stores.media.remove(h));
+    const left = await F.masterFiles(m.db, m.stores, req(d1, { files: [{ store: 'media', hash: h, size: 1 }] })).catch(e => e);
+    performance.now = clock;
+    check('a file removed while it is read is one not here, and the ask is answered', left.answers?.map(a => a.have ?? false) ?? String(left), [false]);
+    check('500 files asked about at another length: each is found whole, and the app answers others meanwhile',
+        [other.answers.filter(a => a.have).length, turns > 400 || turns], [500, true]);
+    for (const [s, f] of [['media', files.picture], ['vault', files.original]]) m.stores[s].remove(f.hash);
+    d1.run('DELETE FROM sync_files');
     // A part already whole that was never put under its name (a rename that
     // failed, a master stopped in between), and one longer than the file.
     m.stores.media.appendPart(h, files.picture.bytes);
@@ -624,34 +645,13 @@ console.log('--- the routes serve a file under the type its bytes show ---');
 }
 
 // ---- the size run ---------------------------------------------------------------------
-const libraryArg = process.argv.indexOf('--library');
-if (libraryArg > 0) {
-    const source = process.argv[libraryArg + 1];
-    const vaultArg = process.argv.indexOf('--vault');
-    const vault = vaultArg > 0 ? process.argv[vaultArg + 1] : null;
-    if (!vault || !existsSync(join(vault, 'media'))) { fail++; console.log(' FAIL  --vault names the library\'s vault folder (it holds blobs/ and media/)'); }
-    else {
-        const dir = mkdtempSync(join(tmpdir(), 'sync-files-size-'));
-        try {
-            const copy = join(dir, 'library.db');
-            const src = new Database(source, { readonly: true, fileMustExist: true });
-            src.prepare('VACUUM INTO ?').run(copy);
-            src.close();
-            console.log(`--- a library file of ${(statSync(copy).size / 1e6).toFixed(1)} MB and its files up to an empty master ---`);
-            const r = spawnSync(process.execPath, ['--max-old-space-size=256', SELF, '--size-run', copy, dir, vault], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-            if (r.error) { fail++; console.log(' FAIL  the size run did not start:', r.error.message); }
-            else if (r.stdout) process.stdout.write(r.stdout);
-            if (r.error) { /* counted */ } else if (r.status !== 0) { fail++; console.log(' FAIL  the size run ended with status', r.status); }
-            else pass += Number(/(\d+) passed/.exec(r.stdout)?.[1] ?? 0);
-        } finally {
-            rmSync(dir, { recursive: true, force: true });
-        }
-    }
-}
+const argAfter = (flag) => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] : null);
+const library = argAfter('--library'), vaultOfIt = argAfter('--vault');
+if (library && !(vaultOfIt && existsSync(join(vaultOfIt, 'media')))) failed('--vault names the library\'s vault folder (it holds blobs/ and media/)');
+else if (library) sizeRunOn(library, SELF, 'and its files up to an empty master', [vaultOfIt]);
 
 rmSync(scratch, { recursive: true, force: true });
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+finish();
 
 async function sizeRun(copy, dir, vault) {
     const peakNow = () => process.resourceUsage().maxRSS * 1024;
@@ -699,5 +699,5 @@ async function sizeRun(copy, dir, vault) {
         + ` (${kinds.files} asks, ${kinds.put} parts). A second round: ${again.requests} requests, ${(againMs / 1000).toFixed(2)} s.`
         + `\n  Peak memory of the one process holding both libraries: ${mb(rowsPeak)} after the rows, ${mb(upPeak)} after the files (heap limit 256 MB).`);
     for (const c of [desk, master]) c.close();
-    console.log(`\n${pass} passed, ${fail} failed`);
+    summary();
 }

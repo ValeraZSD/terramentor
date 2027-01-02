@@ -65,12 +65,7 @@ const { purge, restore, softDelete } = await import(B + 'softDelete.js');
 const { startSync, stopSync } = await import(B + 'routes/sync.js');
 const freed = await import(B + 'syncFreed.js').catch((e) => ({ missing: e }));
 
-let pass = 0, fail = 0;
-const check = (name, got, want) => {
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (ok) pass++; else fail++;
-    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
-};
+const { check, leave, summary } = await import('./lib/syncGate.mjs');
 /**
  * Wait until `read` gives `want`, ten seconds at most. The site deletes files
  * for 200 ms and goes on after a pause, so on a slow disk the rest are still
@@ -730,6 +725,6 @@ console.log('--- an emptied library, or the wrong one ---');
 for (const d of desktops) await d.driver.stop();
 await stopSync();
 server.close();
-console.log(`\n${pass} passed, ${fail} failed`);
+summary();
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows holds the database open */ }
-process.exit(fail ? 1 : 0);
+leave();

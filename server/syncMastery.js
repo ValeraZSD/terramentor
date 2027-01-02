@@ -280,7 +280,8 @@ export function takeSeeds(ctx, nodeId, seeds, { fresh = false, at = null } = {})
         // placed before every answer here was there first (the copy answered on
         // top of it; answers travel ahead of estimates), and the answers are replayed on it.
         if (measured && !placedBeforeAnswers(ctx, nodeId, seeds[col.at])) continue;
-        if (readableTime(rec[col.at]) && readableTime(seeds[col.at]) && timeMs(seeds[col.at]) < timeMs(rec[col.at])) continue;
+        // The later stands. One with no time says nothing of when: what is dated here stands against it.
+        if (readableTime(rec[col.at]) && !(readableTime(seeds[col.at]) && timeMs(seeds[col.at]) >= timeMs(rec[col.at]))) continue;
         // The same head start sent again (its answer lost) changes nothing: a
         // replay would drop the claims taken on top of it since.
         if (rec[col.prior] === value && rec[col.at] === (seeds[col.at] ?? null)) continue;

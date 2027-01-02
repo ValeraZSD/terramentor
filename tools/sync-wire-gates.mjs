@@ -107,12 +107,7 @@ function pointersOf(conn, t) {
     return out;
 }
 
-let pass = 0, fail = 0;
-const check = (name, got, want) => {
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (ok) pass++; else fail++;
-    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
-};
+const { check, finish } = await import('./lib/syncGate.mjs');
 
 // ---- a row for every table ------------------------------------------------------------
 // Values valid for their declared kind; pointers at the newest row of their
@@ -997,5 +992,4 @@ function fillSize(conn) {
 
 (await import(B + 'database.js')).default.close();
 rmSync(scratch, { recursive: true, force: true });
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+finish();

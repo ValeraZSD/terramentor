@@ -45,7 +45,7 @@ import { FSRS7_MODEL_BOUNDS } from 'ts-fsrs/models/fsrs-7';
 import { CONTENT_TABLES, GONE_LINE, NEW_LINE, derivedUuid } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { settingTravels, settingsKept } from './extension.js';
-import { deviceId, enableSync } from './syncChanges.js';
+import { clearMarks, deviceId, enableSync, markedTables } from './syncChanges.js';
 import { SEED_COLUMNS, claimWritten, evidenceWritten, takeSeeds } from './syncMastery.js';
 import {
     DECLARATION_DIGESTS, HOUR_MS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
@@ -53,7 +53,7 @@ import {
 } from './syncWire.js';
 import { ensureUnnamed, namesFiles, notingUnnamed } from './syncFreed.js';
 import {
-    MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_BYTES, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
+    MAX_ANSWER_ROWS_BYTES, MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_BYTES, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
 } from './syncProtocol.js';
 
 // The last schedule line of each copy's each card taken here, by the time the
@@ -150,7 +150,7 @@ function harvest(ctx, device, at) {
     clearLines(ctx);
 }
 
-/** The site's own edits since the last request, numbered in the master's own name, each at its time. */
+/** The site's own edits since the last request, numbered in the master's own name, each at its time. Returns how many. */
 function numberOwnChanges(ctx, now) {
     const own = deviceId(ctx.db);
     const lines = pendingLines(ctx).sort((a, b) => a.changed_at.localeCompare(b.changed_at)
@@ -160,6 +160,35 @@ function numberOwnChanges(ctx, now) {
         append(ctx, l.tbl, l.row_key, l.grp, own, isoOf(Math.min(ms, now)));
     }
     clearLines(ctx);
+    return lines.length + numberMarked(ctx, own, now);
+}
+
+/**
+ * A table marked `compare:` was open to writing here while its triggers were
+ * off (syncChanges.js liftChangeTriggers): an edit made then has no number, so
+ * no computer would ever hear of it. Nothing says which rows it touched, so
+ * each gets a new number and every computer takes it again. Dated 1970, as a
+ * computer dates its own (syncDevice.js queueMarked): an edit a computer
+ * recorded wins over it. A row numbered before and not here was removed, by
+ * the time of the mark at the latest: no older edit of it brings it back.
+ * Returns the changes numbered.
+ */
+function numberMarked(ctx, own, now) {
+    const marked = markedTables(ctx.db, WIRE_TABLES);
+    let numbered = 0;
+    for (const t of marked) {
+        const noticed = ctx.prep('SELECT value FROM sync_meta WHERE name = ?').pluck().get(`compare:${t}`);
+        const at = isoOf(Math.min(readableTime(noticed) ? timeMs(noticed) : now, now));
+        for (const k of rowKeys(ctx, t)) { append(ctx, t, k, NEW_LINE, own, isoOf(0)); numbered++; }
+        for (const k of ctx.prep('SELECT row_key FROM sync_heads WHERE tbl = ? AND gone = 0 ORDER BY row_key').pluck().all(t)) {
+            // A setting that stays on its computer says nothing of theirs (`masterPull`).
+            if (rowExists(ctx, t, k) || (t === 'settings' && !settingTravels(k))) continue;
+            append(ctx, t, k, GONE_LINE, own, at);
+            numbered++;
+        }
+    }
+    if (marked.length) clearMarks(ctx.db, marked);
+    return numbered;
 }
 
 /**
@@ -182,6 +211,7 @@ export function enableMaster(db, { now = Date.now() } = {}) {
             for (const k of rowKeys(ctx, t)) append(ctx, t, k, NEW_LINE, device, at);
         }
         clearLines(ctx);
+        clearMarks(db, WIRE_TABLES);
     })();
     return device;
 }
@@ -331,17 +361,27 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
         }
         numberOwnChanges(ctx, now);
         const answers = new Array(req.lines.length);
+        // A line that loses gets the master's whole row back, so a small push can
+        // ask for a very large answer. Once the rows fill one, the lines left are
+        // not judged and go again, by a reason every desktop keeps a line for.
+        let rows = 0;
+        const judged = (line, final) => {
+            if (rows >= MAX_ANSWER_ROWS_BYTES) return { s: 'refused', reason: 'library_full', seq: null, detail: 'the answer is full, the line goes again' };
+            const a = judge(ctx, req.device, line, now, final);
+            if (a?.row) rows += Buffer.byteLength(JSON.stringify(a.row));
+            return a;
+        };
         const judgeAll = () => {
             let pending = req.lines.map((_, i) => i);
             for (;;) {
                 const again = [];
                 for (const i of pending) {
-                    const a = judge(ctx, req.device, req.lines[i], now, false);
+                    const a = judged(req.lines[i], false);
                     if (a) answers[i] = a; else again.push(i);
                 }
                 if (!again.length) break;
                 if (again.length === pending.length) {
-                    for (const i of again) answers[i] = judge(ctx, req.device, req.lines[i], now, true);
+                    for (const i of again) answers[i] = judged(req.lines[i], true);
                     break;
                 }
                 pending = again;
@@ -369,9 +409,8 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
 export function numberPending(db, { now = Date.now() } = {}) {
     if (!isMaster(db)) return 0;
     const waiting = db.prepare(`SELECT COUNT(*) FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).pluck().get();
-    if (!waiting) return 0;
-    db.transaction(() => numberOwnChanges(wireContext(db, { now }), now))();
-    return waiting;
+    if (!waiting && !markedTables(db, WIRE_TABLES).length) return 0;
+    return db.transaction(() => numberOwnChanges(wireContext(db, { now }), now))();
 }
 
 /**
@@ -568,7 +607,8 @@ const pick = (v, cols) => Object.fromEntries(cols.filter(c => Object.hasOwn(v, c
 //     by its time, as any edit does;
 //   - a line of a compare (syncDevice.js queueMarked, dated 1970) says nothing
 //     of when, or whether, the card was rated there: its schedule gives way to
-//     any recorded one, an undo included, and its counters still add.
+//     any recorded one, an undo included, and its counters still add. The
+//     same goes for a number given again here (numberMarked, dated 1970 too).
 // A sent schedule that gave way is no lost version: its rating is in the history.
 
 const COUNTERS = ['review_count', 'lapses'];
@@ -601,8 +641,9 @@ function judgeSchedule(ctx, device, line, at, rival, head) {
     const sig = lineSignature(line);
     const again = counted?.sent_at === line.at && (typeof was?.sig !== 'string' || was.sig === sig);
     const mine = ratedMs(line.v.last_reviewed), theirs = ratedMs(before.last_reviewed);
-    const compared = line.at < '1970-01-02';
-    const wins = !again && (!rival || (!compared && mine > theirs) || (mine === theirs && at > rival.at));
+    const undated = (/** @type {string} */ when) => when < '1970-01-02';
+    const compared = undated(line.at);
+    const wins = !again && (!rival || (!compared && undated(rival.at)) || (!compared && mine > theirs) || (mine === theirs && at > rival.at));
     const v = wins ? { ...line.v } : {};
     // The copy's counters before this line moved them, and after.
     const from = {}, to = {};
