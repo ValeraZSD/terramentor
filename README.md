@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://github.com/ValeraZSD/terramentor/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/ValeraZSD/terramentor?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/github/license/ValeraZSD/terramentor?style=flat-square"></a>
-  <a href="docs/SECURITY.md"><img alt="on your computer: no account needed, no tracking" src="https://img.shields.io/badge/on_your_computer-no_account_needed%2C_no_tracking-blueviolet?style=flat-square"></a>
+  <a href="docs/SECURITY.md"><img alt="on your computer: no account needed" src="https://img.shields.io/badge/on_your_computer-no_account_needed-blueviolet?style=flat-square"></a>
   <img alt="Windows, macOS and Linux" src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-informational?style=flat-square">
 </p>
 
