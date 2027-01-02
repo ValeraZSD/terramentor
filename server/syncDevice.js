@@ -43,7 +43,7 @@
 import { GONE_LINE, NEW_LINE } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { settingTravels } from './extension.js';
-import { deviceId, quietly, syncIsOn } from './syncChanges.js';
+import { clearMarks, deviceId, markedTables, quietly, syncIsOn } from './syncChanges.js';
 import { forgetFileMarks, uncheckFiles } from './syncFiles.js';
 import { ensureUnnamed, namesFiles, notingUnnamed } from './syncFreed.js';
 import {
@@ -108,7 +108,7 @@ const setMeta = (db, name, value) => cached(db,
     'INSERT INTO sync_meta (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value').run(name, value);
 
 function ensureRoundTables(db) {
-    db.exec(INBOX_SQL);
+    db.exec(INBOX_SQL + OUTBOX_SQL);
     ensureKept(db);
     ensureUnnamed(db);
 }
@@ -149,7 +149,7 @@ export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
         // Every card goes whole: its counts as they stand, no step.
         cached(db, 'DELETE FROM sync_counts').run();
         // A table marked for a compare goes up with the rest.
-        cached(db, "DELETE FROM sync_meta WHERE name LIKE 'compare:%'").run();
+        clearMarks(db, WIRE_TABLES);
     })();
 }
 
@@ -162,11 +162,13 @@ export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
  * was here is kept to look back at. Each compare a millisecond after the one
  * before, or the master would take a second one for the first sent again. A
  * head start withdrawn here did keep its time, and goes up as of that; a kind
- * never placed says nothing. A row missing here is not sent as removed: it may
- * as well never have come. Returns the lines written.
+ * never placed, or with a time the master would refuse, says nothing. A row
+ * whose new line or gravestone waits has its one line already. A row missing
+ * here is not sent as removed: it may as well never have come. Returns the
+ * lines written.
  */
 function queueMarked(db) {
-    const marked = WIRE_TABLES.filter(t => metaOf(db, `compare:${t}`) !== null);
+    const marked = markedTables(db, WIRE_TABLES);
     // A first copy down sends nothing yet (`startOver`): the marks wait for it.
     if (!marked.length || firstCopyOf(db) === 'down') return 0;
     const turn = (Number(metaOf(db, 'compared')) || 0) + 1;
@@ -177,20 +179,24 @@ function queueMarked(db) {
         for (const t of marked) {
             const key = t === 'settings' ? 'x.key' : 'x.uuid';
             const free = `${key} IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM sync_changes c WHERE c.tbl = '${t}' AND c.row_key = ${key} AND c.grp = '${NEW_LINE}')`;
+                AND NOT EXISTS (SELECT 1 FROM sync_changes c WHERE c.tbl = '${t}' AND c.row_key = ${key} AND c.grp IN ('${NEW_LINE}', '${GONE_LINE}'))`;
             for (const g of groupsOf(t).filter(name => name !== NEW_LINE && name !== GONE_LINE)) {
                 const seed = t === 'node_mastery' ? SEEDS[g] : null;
-                const when = seed ? `CASE WHEN x.${seed.prior} IS NULL THEN x.${seed.at} ELSE ? END` : '?';
                 queued += cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at)
-                    SELECT '${t}', ${key}, '${g}', r.rev, ${when} FROM "${t}" x JOIN sync_rows r ON r.tbl = '${t}' AND r.row_key = ${key}
-                    WHERE ${free}${seed ? ` AND (x.${seed.prior} IS NOT NULL OR strftime('%s', x.${seed.at}) IS NOT NULL)` : ''} ON CONFLICT (tbl, row_key, grp) DO NOTHING`).run(at).changes;
+                    SELECT '${t}', ${key}, '${g}', r.rev, ? FROM "${t}" x JOIN sync_rows r ON r.tbl = '${t}' AND r.row_key = ${key}
+                    WHERE ${free}${seed ? ` AND x.${seed.prior} IS NOT NULL` : ''} ON CONFLICT (tbl, row_key, grp) DO NOTHING`).run(at).changes;
+                if (!seed) continue;
+                for (const w of cached(db, `SELECT x.uuid AS k, x.${seed.at} AS at, r.rev FROM node_mastery x JOIN sync_rows r ON r.tbl = '${t}' AND r.row_key = x.uuid
+                    WHERE ${free} AND x.${seed.prior} IS NULL AND x.${seed.at} IS NOT NULL`).all()) {
+                    if (readableTime(w.at)) queued += cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at) VALUES ('${t}', ?, '${g}', ?, ?) ON CONFLICT (tbl, row_key, grp) DO NOTHING`).run(w.k, w.rev, w.at).changes;
+                }
             }
             queued += cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at)
                 SELECT '${t}', ${key}, '${NEW_LINE}', NULL, ? FROM "${t}" x
                 WHERE ${free} AND NOT EXISTS (SELECT 1 FROM sync_rows r WHERE r.tbl = '${t}' AND r.row_key = ${key})
                 AND NOT EXISTS (SELECT 1 FROM sync_inbox i WHERE i.tbl = '${t}' AND i.row_key = ${key})`).run(at).changes;
         }
-        cached(db, "DELETE FROM sync_meta WHERE name LIKE 'compare:%'").run();
+        clearMarks(db, marked);
     })();
     return queued;
 }
@@ -218,21 +224,45 @@ function startOver(db, now) {
 
 // ---- push --------------------------------------------------------------------------------
 
+// The lines of one push as they stood when it began, rows and all. A table of
+// the connection's own, which SQLite keeps in a temporary file once it is
+// large: a whole library going up never sits in memory at once, and an edit
+// made while a request is out changes nothing that is still to be sent.
+const OUTBOX_SQL = `
+  CREATE TEMP TABLE IF NOT EXISTS sync_outbox (
+    id INTEGER PRIMARY KEY,
+    part INTEGER NOT NULL,
+    rank INTEGER NOT NULL,
+    depth INTEGER NOT NULL,
+    ms REAL NOT NULL,
+    tab INTEGER NOT NULL,
+    wrote INTEGER NOT NULL,
+    k TEXT NOT NULL,
+    g TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    body TEXT NOT NULL
+  );
+`;
+function emptyOutbox(db) {
+    // Most rounds have nothing to send, and then write nothing here.
+    if (cached(db, 'SELECT 1 FROM temp.sync_outbox LIMIT 1').get()) cached(db, 'DELETE FROM temp.sync_outbox').run();
+}
+/** Lines read from the change list at a time while the outbox is filled. */
+const LINES_AT_ONCE = 1000;
+const EARLY = 0, LATE = 1, GONE = 2;
+
 /**
- * The lines to send, in an order the master can write: tables in wire order,
- * topics parents first; then a new row's columns that name rows of a later
- * table (`LATE_COLUMNS`), and any line carrying them; gravestones last,
- * children before parents. Each entry: `wire` (what is sent) and `local`
- * (the line it clears). A new row's early part `holds` its line: only its
- * late follow-up, accepted, clears it, so a round cut between the two sends
- * both again. A line whose row is no longer here (taken by a delete applied
- * from the master) is dropped.
+ * Fill the outbox with the lines to send, in an order the master can write:
+ * tables in wire order, topics parents first; then a new row's columns that
+ * name rows of a later table (`LATE_COLUMNS`), and any line carrying them;
+ * gravestones last, children before parents. Each entry (`entriesOf`): `wire`
+ * (what is sent) and `local` (the line it clears). A new row's early part
+ * `holds` its line: only its late follow-up, accepted, clears it, so a round
+ * cut between the two sends both again. A line whose row is no longer here
+ * (taken by a delete applied from the master) is dropped.
  */
-function collectLines(ctx) {
+function fillOutbox(ctx) {
     const db = ctx.db;
-    const lines = cached(db,`SELECT tbl, row_key, grp, base, changed_at FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).all();
-    const early = [], late = [], gone = [];
-    const answeredAt = new Map();
     let depth = null;
     const depthOf = (k) => {
         depth ??= new Map(cached(db,`WITH RECURSIVE d(id, n) AS (
@@ -241,72 +271,83 @@ function collectLines(ctx) {
             SELECT nodes.uuid AS u, MIN(d.n) AS n FROM d JOIN nodes /* with deleted */ ON nodes.id = d.id GROUP BY d.id`).all().map(r => [r.u, r.n]));
         return depth.get(k) ?? 0;
     };
-    for (const l of lines) {
+    const insert = cached(db, `INSERT INTO temp.sync_outbox (part, rank, depth, ms, tab, wrote, k, g, size, body)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    /** `answered`: when an answer or claim was given, and its number here. */
+    const put = (part, entry, answered = null) => {
+        const { t, k, g } = entry.wire;
+        // Gravestones go the other way round.
+        const way = part === GONE ? -1 : 1;
+        insert.run(part, way * pushRank(t), t === 'nodes' ? way * depthOf(k) : 0, answered?.ms ?? 0, way * tableOrder(t), answered?.id ?? 0, k, g,
+            Buffer.byteLength(JSON.stringify(entry.wire), 'utf8'), JSON.stringify(entry));
+    };
+    const collect = (l) => {
         const local = { tbl: l.tbl, row_key: l.row_key, grp: l.grp, changed_at: l.changed_at };
         const head = { t: l.tbl, k: l.row_key, g: l.grp, base: l.base, at: l.changed_at };
         // A topic's estimate is the master's fold: only its head start goes up.
         // Moved here by itself, it asks for the master's row with an empty line.
         if (l.tbl === 'node_mastery' && !ESTIMATE_SENT.includes(l.grp)) {
             if (l.grp === GONE_LINE) cached(db, 'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ?').run(l.tbl, l.row_key, l.grp);
-            else early.push({ wire: { ...head, v: {} }, local });
-            continue;
+            else put(EARLY, { wire: { ...head, v: {} }, local });
+            return;
         }
-        if (l.grp === GONE_LINE) { gone.push({ wire: head, local }); continue; }
+        if (l.grp === GONE_LINE) { put(GONE, { wire: head, local }); return; }
         const w = encodeByKey(ctx, l.tbl, l.row_key);
         if (!w) {
             cached(db,'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ? AND grp = ?').run(l.tbl, l.row_key, l.grp);
-            continue;
+            return;
         }
-        if (ANSWERED.has(l.tbl)) {
-            answeredAt.set(keyOf(l.tbl, l.row_key), {
-                ms: readableTime(w.v?.created_at) ? timeMs(w.v.created_at) : 0,
-                // Answers keep whole seconds: two in one second go in the order this copy wrote them.
-                id: cached(db, `SELECT id FROM ${l.tbl} WHERE uuid = ?`).pluck().get(l.row_key) ?? 0,
-            });
-        }
+        const answered = ANSWERED.has(l.tbl) ? {
+            ms: readableTime(w.v?.created_at) ? timeMs(w.v.created_at) : 0,
+            // Answers keep whole seconds: two in one second go in the order this copy wrote them.
+            id: cached(db, `SELECT id FROM ${l.tbl} WHERE uuid = ?`).pluck().get(l.row_key) ?? 0,
+        } : null;
         const lateCols = LATE_COLUMNS[l.tbl] || [];
         if (l.grp === NEW_LINE) {
             // Both parts of a split new row check the whole row before clearing its one line.
-            early.push({ wire: { ...head, v: omit(w.v, lateCols) }, local, holds: lateCols.length > 0, sent: w.v });
-            if (lateCols.length) {
+            if (!lateCols.length) put(EARLY, { wire: { ...head, v: w.v }, local }, answered);
+            else {
+                put(EARLY, { wire: { ...head, v: omit(w.v, lateCols) }, local, holds: true, sent: w.v }, answered);
                 const g = columnGroup(l.tbl, lateCols[0]) ?? 'row';
-                late.push({ wire: { t: l.tbl, k: l.row_key, g, base: l.base, at: l.changed_at, v: pick(w.v, lateCols) }, local, sent: w.v });
+                put(LATE, { wire: { t: l.tbl, k: l.row_key, g, base: l.base, at: l.changed_at, v: pick(w.v, lateCols) }, local, sent: w.v }, answered);
             }
         } else {
             const cols = groupColumns(l.tbl, l.grp);
             const entry = { wire: { ...head, v: pick(w.v, cols) }, local };
             const was = l.tbl === 'flashcards' && l.grp === 'schedule' ? countsOf(db, l.row_key) : null;
             if (was) entry.wire.add = Object.fromEntries(COUNTERS.map(c => [c, (Number(w.v[c]) || 0) - was[c]]));
-            (cols.some(c => lateCols.includes(c)) ? late : early).push(entry);
+            put(cols.some(c => lateCols.includes(c)) ? LATE : EARLY, entry, answered);
         }
-    }
-    const whenOf = (e) => answeredAt.get(keyOf(e.wire.t, e.wire.k))?.ms ?? 0;
-    const writtenOf = (e) => answeredAt.get(keyOf(e.wire.t, e.wire.k))?.id ?? 0;
-    const order = (a, b) => pushRank(a.wire.t) - pushRank(b.wire.t)
-        || (a.wire.t === 'nodes' ? depthOf(a.wire.k) - depthOf(b.wire.k) : 0)
-        || (ANSWERED.has(a.wire.t) ? whenOf(a) - whenOf(b) : 0)
-        || tableOrder(a.wire.t) - tableOrder(b.wire.t)
-        || (ANSWERED.has(a.wire.t) ? writtenOf(a) - writtenOf(b) : 0)
-        || a.wire.k.localeCompare(b.wire.k) || a.wire.g.localeCompare(b.wire.g);
-    early.sort(order);
-    late.sort(order);
-    gone.sort((a, b) => -order(a, b));
-    return [...early, ...late, ...gone];
+    };
+    const next = cached(db, `SELECT tbl, row_key, grp, base, changed_at FROM sync_changes
+        WHERE tbl IN (${WIRE_LIST}) AND (tbl, row_key, grp) > (?, ?, ?) ORDER BY tbl, row_key, grp LIMIT ${LINES_AT_ONCE}`);
+    db.transaction(() => {
+        emptyOutbox(db);
+        for (let at = ['', '', '']; ;) {
+            const lines = next.all(...at);
+            lines.forEach(collect);
+            if (lines.length < LINES_AT_ONCE) break;
+            const last = lines.at(-1);
+            at = [last.tbl, last.row_key, last.grp];
+        }
+    })();
 }
 
+/** The entries of one request, by their numbers in the outbox. */
+const entriesOf = (db, ids) => ids.map(id => JSON.parse(cached(db, 'SELECT body FROM temp.sync_outbox WHERE id = ?').pluck().get(id)));
+
 /**
- * Requests of at most MAX_PUSH_LINES lines and MAX_PUSH_BYTES; a larger single
- * line goes alone. Counted in UTF-8 bytes, as the request travels: a text in
+ * The outbox in order, cut into requests, each the numbers of its lines there:
+ * at most MAX_PUSH_LINES lines and MAX_PUSH_BYTES; a larger single line goes alone. Counted in UTF-8 bytes, as the request travels: a text in
  * Chinese or Arabic is two to three times its length in characters. (The
  * master counts characters, which is never more, so a batch cut here passes.)
  */
-function batches(entries) {
+function batches(db) {
     const out = [];
     let cur = [], bytes = 0;
-    for (const e of entries) {
-        const size = Buffer.byteLength(JSON.stringify(e.wire), 'utf8');
+    for (const [id, size] of cached(db, 'SELECT id, size FROM temp.sync_outbox ORDER BY part, rank, depth, ms, tab, wrote, k, g').raw().all()) {
         if (cur.length && (cur.length >= MAX_PUSH_LINES || bytes + size > MAX_PUSH_BYTES)) { out.push(cur); cur = []; bytes = 0; }
-        cur.push(e);
+        cur.push(id);
         bytes += size;
     }
     if (cur.length) out.push(cur);
@@ -642,7 +683,8 @@ export function setFirstCopy(db, step) {
  * was here besides (courses in Recently deleted, their history) is on no
  * master yet, so each such row gets a `new` line. Without one, a course put
  * back from Recently deleted would never go up. Settings are left out: the
- * account's are the ones kept. Returns the lines written.
+ * account's are the ones kept, so a mark to compare them goes too. Returns
+ * the lines written.
  */
 export function queueUnknownRows(db, { at = isoOf(Date.now()) } = {}) {
     ensureRoundTables(db);
@@ -656,6 +698,7 @@ export function queueUnknownRows(db, { at = isoOf(Date.now()) } = {}) {
                 AND NOT EXISTS (SELECT 1 FROM sync_changes c WHERE c.tbl = '${t}' AND c.row_key = x.uuid)
                 AND NOT EXISTS (SELECT 1 FROM sync_inbox i WHERE i.tbl = '${t}' AND i.row_key = x.uuid)`).run(at).changes;
         }
+        clearMarks(db, ['settings']);
     })();
     return queued;
 }
@@ -709,7 +752,7 @@ export async function replaceRound(db, master, { now = Date.now(), fault = null,
         db.transaction(() => {
             quietly(db, () => {
                 cached(db, `DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
-                cached(db, "DELETE FROM sync_meta WHERE name LIKE 'compare:%'").run();
+                clearMarks(db, WIRE_TABLES);
                 removeAllButInbox(db, keptThere(hello));
                 out = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
                 setFirstCopy(db, 'down-files');
@@ -797,12 +840,19 @@ export async function syncRound(db, master, { now = Date.now(), fault = null, pa
     const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, requeued: 0, removed: 0, pulled: 0 };
 
     const held = new Set();
-    for (const batch of batches(collectLines(ctx))) {
-        const res = await master.push({ ...base, lines: batch.map(e => e.wire) });
-        if (!res || res.refused) return { paused: res ?? { refused: 'no answer' }, ...tally };
-        tally.sent += batch.length;
-        fault?.('pushed');
-        takeAnswers(ctx, batch, res, tally, now, keptThere(hello), held);
+    try {
+        fillOutbox(ctx);
+        for (const ids of batches(db)) {
+            const batch = entriesOf(db, ids);
+            const res = await master.push({ ...base, lines: batch.map(e => e.wire) });
+            if (!res || res.refused) return { paused: res ?? { refused: 'no answer' }, ...tally };
+            tally.sent += batch.length;
+            fault?.('pushed');
+            takeAnswers(ctx, batch, res, tally, now, keptThere(hello), held);
+        }
+    } finally {
+        // Closed meanwhile, the connection took its table along.
+        if (db.open) emptyOutbox(db);
     }
 
     const stopped = await pullAll(db, master, base, tally, { fault, pageRows });

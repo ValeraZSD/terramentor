@@ -45,7 +45,7 @@ import { FSRS7_MODEL_BOUNDS } from 'ts-fsrs/models/fsrs-7';
 import { CONTENT_TABLES, GONE_LINE, NEW_LINE, derivedUuid } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { settingTravels, settingsKept } from './extension.js';
-import { deviceId, enableSync } from './syncChanges.js';
+import { clearMarks, deviceId, enableSync, markedTables } from './syncChanges.js';
 import { SEED_COLUMNS, claimWritten, evidenceWritten, takeSeeds } from './syncMastery.js';
 import {
     DECLARATION_DIGESTS, HOUR_MS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
@@ -150,7 +150,7 @@ function harvest(ctx, device, at) {
     clearLines(ctx);
 }
 
-/** The site's own edits since the last request, numbered in the master's own name, each at its time. */
+/** The site's own edits since the last request, numbered in the master's own name, each at its time. Returns how many. */
 function numberOwnChanges(ctx, now) {
     const own = deviceId(ctx.db);
     const lines = pendingLines(ctx).sort((a, b) => a.changed_at.localeCompare(b.changed_at)
@@ -160,6 +160,35 @@ function numberOwnChanges(ctx, now) {
         append(ctx, l.tbl, l.row_key, l.grp, own, isoOf(Math.min(ms, now)));
     }
     clearLines(ctx);
+    return lines.length + numberMarked(ctx, own, now);
+}
+
+/**
+ * A table marked `compare:` was open to writing here while its triggers were
+ * off (syncChanges.js liftChangeTriggers): an edit made then has no number, so
+ * no computer would ever hear of it. Nothing says which rows it touched, so
+ * each gets a new number and every computer takes it again. Dated 1970, as a
+ * computer dates its own (syncDevice.js queueMarked): an edit a computer
+ * recorded wins over it. A row numbered before and not here was removed, by
+ * the time of the mark at the latest: no older edit of it brings it back.
+ * Returns the changes numbered.
+ */
+function numberMarked(ctx, own, now) {
+    const marked = markedTables(ctx.db, WIRE_TABLES);
+    let numbered = 0;
+    for (const t of marked) {
+        const noticed = ctx.prep('SELECT value FROM sync_meta WHERE name = ?').pluck().get(`compare:${t}`);
+        const at = isoOf(Math.min(readableTime(noticed) ? timeMs(noticed) : now, now));
+        for (const k of rowKeys(ctx, t)) { append(ctx, t, k, NEW_LINE, own, isoOf(0)); numbered++; }
+        for (const k of ctx.prep('SELECT row_key FROM sync_heads WHERE tbl = ? AND gone = 0 ORDER BY row_key').pluck().all(t)) {
+            // A setting that stays on its computer says nothing of theirs (`masterPull`).
+            if (rowExists(ctx, t, k) || (t === 'settings' && !settingTravels(k))) continue;
+            append(ctx, t, k, GONE_LINE, own, at);
+            numbered++;
+        }
+    }
+    if (marked.length) clearMarks(ctx.db, marked);
+    return numbered;
 }
 
 /**
@@ -182,6 +211,7 @@ export function enableMaster(db, { now = Date.now() } = {}) {
             for (const k of rowKeys(ctx, t)) append(ctx, t, k, NEW_LINE, device, at);
         }
         clearLines(ctx);
+        clearMarks(db, WIRE_TABLES);
     })();
     return device;
 }
@@ -369,9 +399,8 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
 export function numberPending(db, { now = Date.now() } = {}) {
     if (!isMaster(db)) return 0;
     const waiting = db.prepare(`SELECT COUNT(*) FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).pluck().get();
-    if (!waiting) return 0;
-    db.transaction(() => numberOwnChanges(wireContext(db, { now }), now))();
-    return waiting;
+    if (!waiting && !markedTables(db, WIRE_TABLES).length) return 0;
+    return db.transaction(() => numberOwnChanges(wireContext(db, { now }), now))();
 }
 
 /**
