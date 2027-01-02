@@ -716,12 +716,15 @@ function settleOwed(projectId, { outcome, owed = [], searched = [] }, { auto, as
     resumeOwedPhotos();
 }
 let laterTimer = null;
-/** Wait for the next search that is due; also as the server starts, a minute after it at the soonest. */
+/** No search by itself in the server's first minute. Counted from the start, so
+ *  runs that end one after another never push back one that is due. */
+const FIRST_LATER = Date.now() + 60_000;
+/** Wait for the next search that is due; also as the server starts. */
 export function resumeOwedPhotos() {
     clearTimeout(laterTimer);
     const due = Object.values(owedPhotos()).map(o => Number(o?.at) || 0);
     if (!due.length) return;
-    laterTimer = setTimeout(() => { try { lookForOwed(); } catch { /* looked for at the next start */ } }, Math.min(Math.max(Math.min(...due) - Date.now(), 60_000), 24 * 60 * 60_000));
+    laterTimer = setTimeout(() => { try { lookForOwed(); } catch { /* looked for at the next start */ } }, Math.min(Math.max(Math.min(...due), FIRST_LATER, Date.now() + 1000) - Date.now(), 24 * 60 * 60_000));
     laterTimer.unref();
 }
 /** Search again, in the background, for the photos that are due. */
@@ -829,7 +832,7 @@ async function searchAnyWay(e, run) {
         try { return { candidates: await searchCommons(e.search, { ...run, ...how, patient: 'archive' }), byTitle: false }; }
         catch (err) { if (!(err instanceof ArchiveBusy && err.searchFull)) throw err; }
     }
-    const names = e.named ? [] : new Set([e.search, e.name ?? e.subject].map(titleWords));
+    const names = e.named ? [] : [...new Set([e.search, e.name ?? e.subject].map(titleWords))];
     for (const name of names) {
         const candidates = await searchCommons(name, { ...run, titles: true, patient: 'archive' });
         if (candidates.length) return { candidates, byTitle: true, named: true };
