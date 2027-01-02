@@ -606,7 +606,15 @@ turn = chatPhotos.createPhotoTurn(noSight);
     ARCHIVE['Full words'] = [page(1, 'Full words.jpg')];
     turn = chatPhotos.createPhotoTurn(noSight);
     const [busy, beside] = await Promise.all(['Full words', 'Dutch give way sign'].map(q => turn.tool.run(q).catch(e => ({ threw: e.message }))));
-    ok('a search that is only full is asked again after a pause, and stops no other lookup', busy.count === 1 && beside.count > 0 && waits.length === 1, JSON.stringify({ busy, beside, waits }));
+    ok('a search that is only full is asked again after a pause, and stops no other lookup', busy.count === 1 && beside.count > 0 && waits.join() === '2000', JSON.stringify({ busy, beside, waits }));
+    full = -Infinity;
+    waits.length = 0;
+    turn = chatPhotos.createPhotoTurn(noSight);
+    res = await turn.tool.run('Full words').catch(e => ({ threw: e.message }));
+    const after = await turn.tool.run('great tit');
+    ok('one that stays full is given up after four pauses, as not searched, and the next lookup still runs',
+        !!res.threw && waits.join() === '2000,4000,8000,12000' && after.count > 0, JSON.stringify({ res, waits, after: after.summary }));
+    full = 3;
     res = await chatPhotos.createPhotoTurn(noSight).tool.run('Full words nobody filed');
     ok('words that find nothing are tried once more as the name they begin with', res.count === 0 && archive.requests.at(-1).url.searchParams.get('gsrsearch')?.startsWith('Full words nobody filetype'), archive.requests.at(-1)?.url.search);
     topicPhotos.setPhotoFetchForTest(fakeArchive);

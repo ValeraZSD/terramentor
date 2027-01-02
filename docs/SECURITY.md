@@ -1558,7 +1558,7 @@ The assistant can show a real photo in an answer when the look of something is t
   `server/commonsArchive.js`), through `server/netSafety.js`. At most 4 lookups an answer, each
   with at most 4 photo downloads, 2 once three or more run. Where only the archive's search says it is full, the lookup
   asks it by the words alone and by the start of a file's name, and again after 2, 4, 8 and 12
-  seconds; words that find nothing are tried once more as their first three. That is at most 14 searches a
+  seconds; words that find nothing are tried once more as their first three. That is at most 21 searches a
   lookup, one at a time and a second apart. A request answered with "wait" (429, 503 or a lag
   notice) is sent once more after the wait, never a third time, and once the archive has said
   "wait" twice, the answer's other lookups ask it nothing.
