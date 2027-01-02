@@ -597,7 +597,8 @@ const pick = (v, cols) => Object.fromEntries(cols.filter(c => Object.hasOwn(v, c
 //     by its time, as any edit does;
 //   - a line of a compare (syncDevice.js queueMarked, dated 1970) says nothing
 //     of when, or whether, the card was rated there: its schedule gives way to
-//     any recorded one, an undo included, and its counters still add.
+//     any recorded one, an undo included, and its counters still add. The
+//     same goes for a number given again here (numberMarked, dated 1970 too).
 // A sent schedule that gave way is no lost version: its rating is in the history.
 
 const COUNTERS = ['review_count', 'lapses'];
@@ -630,8 +631,9 @@ function judgeSchedule(ctx, device, line, at, rival, head) {
     const sig = lineSignature(line);
     const again = counted?.sent_at === line.at && (typeof was?.sig !== 'string' || was.sig === sig);
     const mine = ratedMs(line.v.last_reviewed), theirs = ratedMs(before.last_reviewed);
-    const compared = line.at < '1970-01-02';
-    const wins = !again && (!rival || (!compared && mine > theirs) || (mine === theirs && at > rival.at));
+    const undated = (/** @type {string} */ when) => when < '1970-01-02';
+    const compared = undated(line.at);
+    const wins = !again && (!rival || (!compared && undated(rival.at)) || (!compared && mine > theirs) || (mine === theirs && at > rival.at));
     const v = wins ? { ...line.v } : {};
     // The copy's counters before this line moved them, and after.
     const from = {}, to = {};

@@ -164,9 +164,11 @@ async function wholeHereInTurns(store, hash, size, turns) {
     const steps = digestSteps((at, n) => store.readRange(hash, at, n), here);
     for (;;) {
         const s = steps.next();
+        if (s.done) return s.value === hash;
+        if (!turns.due()) continue;
+        await turns.give();
         // Removed during a turn, it is not here after all.
-        if (s.done) return s.value === hash && store.size(hash) === here;
-        if (turns.due()) await turns.give();
+        if (store.size(hash) !== here) return false;
     }
 }
 

@@ -559,7 +559,11 @@ console.log('--- hostile requests ---');
     performance.now = () => (ms += 30);
     (function other() { if (asking) { turns++; setImmediate(other); } })();
     const other = await F.masterFiles(m.db, m.stores, req(d1, { files: Array(500).fill({ store: 'media', hash: h, size: 1 }) }));
-    asking = false; performance.now = clock;
+    asking = false;
+    writeFileSync(m.stores.media.pathFor(h), Buffer.alloc(5 * MB)); setImmediate(() => m.stores.media.remove(h));
+    const left = await F.masterFiles(m.db, m.stores, req(d1, { files: [{ store: 'media', hash: h, size: 1 }] })).catch(e => e);
+    performance.now = clock;
+    check('a file removed while it is read is one not here, and the ask is answered', left.answers?.map(a => a.have ?? false) ?? String(left), [false]);
     check('500 files asked about at another length: each is found whole, and the app answers others meanwhile',
         [other.answers.filter(a => a.have).length, turns > 400 || turns], [500, true]);
     for (const [s, f] of [['media', files.picture], ['vault', files.original]]) m.stores[s].remove(f.hash);

@@ -319,8 +319,10 @@ function fillOutbox(ctx) {
             put(cols.some(c => lateCols.includes(c)) ? LATE : EARLY, entry, answered);
         }
     };
+    // The + keeps SQLite on the key as a whole: by table alone, each page would
+    // read that table's lines from the first again.
     const next = cached(db, `SELECT tbl, row_key, grp, base, changed_at FROM sync_changes
-        WHERE tbl IN (${WIRE_LIST}) AND (tbl, row_key, grp) > (?, ?, ?) ORDER BY tbl, row_key, grp LIMIT ${LINES_AT_ONCE}`);
+        WHERE +tbl IN (${WIRE_LIST}) AND (tbl, row_key, grp) > (?, ?, ?) ORDER BY tbl, row_key, grp LIMIT ${LINES_AT_ONCE}`);
     db.transaction(() => {
         emptyOutbox(db);
         for (let at = ['', '', '']; ;) {
@@ -338,7 +340,8 @@ const entriesOf = (db, ids) => ids.map(id => JSON.parse(cached(db, 'SELECT body 
 
 /**
  * The outbox in order, cut into requests, each the numbers of its lines there:
- * at most MAX_PUSH_LINES lines and MAX_PUSH_BYTES; a larger single line goes alone. Counted in UTF-8 bytes, as the request travels: a text in
+ * at most MAX_PUSH_LINES lines and MAX_PUSH_BYTES; a larger single line goes
+ * alone. Counted in UTF-8 bytes, as the request travels: a text in
  * Chinese or Arabic is two to three times its length in characters. (The
  * master counts characters, which is never more, so a batch cut here passes.)
  */

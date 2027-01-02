@@ -197,6 +197,13 @@ console.log('--- the round ---');
     check('...a row removed there stays removed, whatever older edit of it comes', [w.master, d1, d2].map(c => c.one('SELECT COUNT(*) AS n FROM flashcards WHERE uuid = ?', C).n), [0, 0, 0]);
     const numbered = logCount(w); w.later(); await w.settle();
     check('...once', [logCount(w) - numbered, marks(w.master)], [0, LATER_MARKS]);
+    // A rating undone on a computer meanwhile: the new number is no rating that came after it.
+    const card = idOf(d1, 'flashcards', course(d1, 'Cards').C);
+    const rate = (...v) => { d1.stamp(() => d1.run('UPDATE flashcards SET last_reviewed = ?, review_count = ?, stability = ? WHERE id = ?', ...v, card)); w.later(); };
+    const first = d1.iso();
+    rate(first, 1, 2); await w.settle(); w.later(); rate(d1.iso(), 2, 5); await w.settle(); w.later();
+    rate(first, 1, 2); unrecorded(w.master);
+    check('...and a rating undone on a computer stays undone', [await w.settle(), d1.one('SELECT review_count, stability FROM flashcards WHERE id = ?', card), w.same()], [true, { review_count: 1, stability: 2 }, [0, 0]]);
     w.close();
 }
 {
