@@ -31,7 +31,7 @@ import { INSTANCE_KEY_FILE, OWNER_PROOF_HEADER, OWNER_PROOF_TTL_S, newNonce, own
 import { appPlacement } from '../server/appPlacement.js';
 import { bootMark } from '../server/bootTimes.js';
 import { buildId as buildIdOf } from '../server/buildId.js';
-import { readJson, recoverSwap, startsMidSwap, updaterRunning } from './updateCore.js';
+import { readJson, recoverSwap, startsMidSwap, updaterRunning, wentBackFrom } from './updateCore.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, '..');
@@ -635,8 +635,8 @@ async function startedMidSwap() {
     bootMark('launcher');
     // An update that did not start may have changed the library before this
     // version was put back: it opens all the same (server/schemaGuard.js).
-    const last = readJson(join(updateDir, 'result.json'));
-    if (last?.ok === false && last.step === 'start' && last.failed) process.env.TERRAMENTOR_WENT_BACK_FROM = last.failed;
+    const wentBack = wentBackFrom(updateDir, readJson(join(appRoot, 'package.json'))?.version);
+    if (wentBack) process.env.TERRAMENTOR_WENT_BACK_FROM = wentBack;
     try {
         server = await import(pathToFileURL(join(appRoot, 'server', 'index.js')).href);
         ready = await server.serverReady;

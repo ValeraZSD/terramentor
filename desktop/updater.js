@@ -47,7 +47,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { join } from 'node:path';
 import {
-    SIGNATURE_NAME, UPDATER_START_ENV, UPDATE_DIR, appTopLevel, fileListRef, flushFile, parseFileList, readJson, safeRelPath, sha256, swapIn, sweepAside, undoSwap, verifySignedManifest, verifyTree,
+    SIGNATURE_NAME, UPDATER_START_ENV, UPDATE_DIR, appTopLevel, fileListRef, flushFile, parseFileList, readJson, safeRelPath, sha256, swapIn, sweepAside, undoSwap, verifySignedManifest, verifyTree, writeDurably,
 } from './updateCore.js';
 import { compareVersions } from '../server/version.js';
 import { newNonce, provesInstance, readInstanceKeyFile } from '../server/instanceKey.js';
@@ -235,7 +235,8 @@ function stop(child) {
 }
 
 function finish(result) {
-    writeFileSync(resultFile, JSON.stringify({ ...result, at: new Date().toISOString() }, null, 2));
+    const text = JSON.stringify({ ...result, at: new Date().toISOString() }, null, 2);
+    try { writeDurably(resultFile, text); } catch { writeFileSync(resultFile, text); }
     log(result.ok ? `installed ${result.to}` : `${result.to} not installed: ${result.reason}`);
 }
 
@@ -383,8 +384,23 @@ async function rollBack({ base, installed, ready, journal, run, up }) {
     }
     // A copy it handed itself to, if one still holds the lock, is not this
     // updater's to stop; the old version's start below hands itself to it in turn.
+    const note = () => {
+        rmSync(join(upd, 'ready.json'), { force: true });
+        let said = '';
+        try { said = readFileSync(join(upd, 'start-failed.txt'), 'utf8').trim().split(/\r?\n/).filter(Boolean).slice(0, 3).join(' ').slice(0, 300); } catch { /* it only exited */ }
+        rmSync(join(upd, 'start-failed.txt'), { force: true });
+        finish({
+            ...base, ok: false, step: 'start', failed: ready.version,
+            reason: up.why === 'exited'
+                ? `Version ${ready.version} stopped while starting, so Terramentor went back to ${installed}.`
+                : `Version ${ready.version} did not start within ${up.seconds} seconds, so Terramentor went back to ${installed}.`,
+            // What the new version itself reported, kept apart so the note can
+            // show it under Details without repeating the sentence above.
+            ...(said ? { said } : {}),
+        });
+    };
     try {
-        await undoSwap({ journal, journalFile });
+        await undoSwap({ journal, journalFile, whenBack: note });
     } catch (e) {
         finish({ ...base, ok: false, step: 'rollback', reason: `The new version did not start and the old one could not be put back (${e.code || e.message}). The old files are in ${previousDir}.` });
         // The journal stays for the next start to undo (launcher.js), but no
@@ -392,19 +408,6 @@ async function rollBack({ base, installed, ready, journal, run, up }) {
         // launcher reads a live updater pid for that, which goes with this exit.
         return;
     }
-    rmSync(join(upd, 'ready.json'), { force: true });
-    let said = '';
-    try { said = readFileSync(join(upd, 'start-failed.txt'), 'utf8').trim().split(/\r?\n/).filter(Boolean).slice(0, 3).join(' ').slice(0, 300); } catch { /* it only exited */ }
-    rmSync(join(upd, 'start-failed.txt'), { force: true });
-    finish({
-        ...base, ok: false, step: 'start', failed: ready.version,
-        reason: up.why === 'exited'
-            ? `Version ${ready.version} stopped while starting, so Terramentor went back to ${installed}.`
-            : `Version ${ready.version} did not start within ${up.seconds} seconds, so Terramentor went back to ${installed}.`,
-        // What the new version itself reported, kept apart so the note can
-        // show it under Details without repeating the sentence above.
-        ...(said ? { said } : {}),
-    });
     // No second start here: a tray older than this updater ends with 0 after
     // showing why it could not start, and a retry would only show that box again.
     const back = start();

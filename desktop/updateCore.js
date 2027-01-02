@@ -367,7 +367,7 @@ export async function renameWithRetry(from, to, { tries = 40, delayMs = 250, ren
 
 /** Write a file so that a power cut leaves the old text or the new, never an
  *  empty or half-written one: on the disk under another name first. */
-function writeDurably(file, text) {
+export function writeDurably(file, text) {
     const partial = `${file}.new`;
     writeFileSync(partial, text);
     flushFile(partial);
@@ -395,6 +395,15 @@ async function replaceEntry({ from, to }, copy, rename) {
         await renameWithRetry(to, `${copy}.running`, { rename });
         await renameWithRetry(from, to, { rename });
     }
+}
+
+/** Give an entry point a second name, or where the disk has none (exFAT) a
+ *  copy: under a name of its own until it is whole, so a cut leaves none. */
+function secondName(file, copy) {
+    try { linkSync(file, copy); return; } catch { /* copied instead */ }
+    copyFileSync(file, `${copy}.new`);
+    flushFile(`${copy}.new`);
+    renameSync(`${copy}.new`, copy);
 }
 
 /** What swapIn puts after `previous` when it sets one aside (sweepAside looks for it). */
@@ -442,7 +451,7 @@ export async function swapIn({ appRoot, nextDir, previousDir, names, journalFile
     save();
     try {
         for (const m of journal.moves) {
-            if (m.kept) { try { linkSync(m.from, m.to); } catch { copyFileSync(m.from, m.to); } }
+            if (m.kept) secondName(m.from, m.to);
             else if (entry(basename(m.to)) && m.arrives) await replaceEntry(m, join(previousDir, basename(m.to)), rename);
             else await renameWithRetry(m.from, m.to, { rename });
         }
@@ -523,16 +532,22 @@ export function updaterRunning(updateDir, now = Date.now(), bootedAt = now - upt
 /** Ends the claim of a start that recovers, in `updater.pid`. */
 const RECOVERS = ' recovers';
 
-/** What a swap did, read from where the files are: for a journal the cut left
- *  unreadable (an updater before this one did not wait for the disk). */
-function journalFromFiles(updateDir) {
+/**
+ * The moves of a swap that was cut short, at the folder's place of today: it
+ * may have been moved since, or be on a drive with another letter. What each
+ * one is comes from its folders, as journals up to 2.0.1 do not say it. A
+ * journal the cut left unreadable (those updaters did not wait for the disk)
+ * is replaced by where the files are.
+ */
+function movesOf(journal, updateDir) {
     const appRoot = dirname(updateDir), nextDir = join(updateDir, 'next'), previousDir = join(updateDir, 'previous');
-    const names = existsSync(previousDir) ? readdirSync(previousDir) : [];
-    const staged = (n) => existsSync(join(nextDir, n));
-    return { moves: [
-        ...names.map((n) => ({ from: join(appRoot, n), to: join(previousDir, n), kept: staged(n) })),
-        ...names.filter((n) => !staged(n) && existsSync(join(appRoot, n))).map((n) => ({ from: join(nextDir, n), to: join(appRoot, n), arrives: true })),
-    ] };
+    const out = (n) => ({ from: join(appRoot, n), to: join(previousDir, n), kept: ENTRY_POINT.test(n) });
+    const into = (n) => ({ from: join(nextDir, n), to: join(appRoot, n), arrives: true });
+    if (Array.isArray(journal?.moves)) {
+        return journal.moves.map(({ to }) => (basename(dirname(to)) === 'previous' ? out : into)(basename(to)));
+    }
+    const names = (existsSync(previousDir) ? readdirSync(previousDir) : []).filter((n) => !/\.(running|new)$/.test(n));
+    return [...names.map(out), ...names.filter((n) => existsSync(join(appRoot, n))).map(into)];
 }
 
 /**
@@ -555,30 +570,48 @@ export async function recoverSwap(updateDir, { rename } = {}) {
     await new Promise((r) => setTimeout(r, 50));
     if (held() !== claim) return 'recovering';
     try {
-        const journal = readJson(journalFile) ?? journalFromFiles(updateDir);
+        const journal = readJson(journalFile);
         // The new version had answered, and only the cleaning up was cut off.
         const result = readJson(resultFile);
         if (result?.ok === true && Date.parse(result.at) >= journal?.swappedAt) {
             rmSync(journalFile, { force: true });
             return 'none';
         }
-        await undoSwap({ journal, journalFile, rename });
         const version = (dir) => readJson(join(dir, 'package.json'))?.version || null;
-        const from = version(dirname(updateDir)), to = version(join(updateDir, 'next'));
-        // The same words as for an update that did not start: the previous version is back.
-        if (to) writeFileSync(resultFile, JSON.stringify({ ok: false, step: 'start', from, to, failed: to,
-            reason: `The update to ${to} was interrupted, so Terramentor went back to ${from}.`, at: new Date().toISOString() }, null, 2));
+        await undoSwap({ journal: { ...journal, moves: movesOf(journal, updateDir) }, journalFile, rename, whenBack: () => {
+            const from = version(dirname(updateDir)), to = version(join(updateDir, 'next'));
+            // The same words as for an update that did not start: the previous version is back.
+            if (to) writeDurably(resultFile, JSON.stringify({ ok: false, step: 'start', from, to, failed: to,
+                reason: `The update to ${to} was interrupted, so Terramentor went back to ${from}.`, at: new Date().toISOString() }, null, 2));
+        } });
         return 'undone';
     } finally {
         rmSync(pidFile, { force: true });
     }
 }
 
+/**
+ * The version an update went back from, for as long as its note stands: it may
+ * have changed the library, which the version put back then opens all the same
+ * (server/schemaGuard.js). Once that newer version runs after all, installed
+ * by hand, the note is over.
+ */
+export function wentBackFrom(updateDir, running) {
+    const file = join(updateDir, 'result.json'), last = readJson(file);
+    if (last?.ok !== false || last.step !== 'start' || !last.failed) return null;
+    if (last.failed !== running) return last.failed;
+    rmSync(file, { force: true });
+    return null;
+}
+
 /** Undo a swap from its journal, last move first. A move that never happened
  *  is skipped, so it is safe on a swap cut short anywhere, and on an undo cut
  *  short. The staged files go back to `nextDir`, which a failed version keeps
- *  for the report and a retry. */
-export async function undoSwap({ journal, journalFile, rename }) {
+ *  for the report and a retry. An entry point is never away: the new one gets
+ *  a second name in `nextDir`, and the old one is written over it last.
+ *  `whenBack` runs once every file is back, before the journal goes: cut short
+ *  there, the next start does it again. */
+export async function undoSwap({ journal, journalFile, rename, whenBack = () => {} }) {
     // Files are moving again: a start from now on is not one version whole.
     // Only a hint for a start (startsMidSwap): a write that fails does not stop the undo.
     if (journalFile && journal.swappedAt !== undefined) {
@@ -586,14 +619,19 @@ export async function undoSwap({ journal, journalFile, rename }) {
         delete moving.swappedAt;
         try { writeDurably(journalFile, JSON.stringify(moving)); } catch { /* the undo matters more */ }
     }
+    const kept = new Set(journal.moves.filter((m) => m.kept).map((m) => m.from));
     for (const m of [...journal.moves].reverse()) {
         if (!existsSync(m.to)) continue;
-        // Never made: the staged entry is still staged, and what stands at its
-        // target is the old version's; or an entry point the swap did not reach.
-        if (existsSync(m.from) && (m.kept || m.arrives)) {
-            if (m.kept) rmSync(m.to, { force: true });
+        if (m.kept) {
+            // The same file still: the swap did not reach it, and it may be running.
+            if (!existsSync(m.from) || !readFileSync(m.from).equals(readFileSync(m.to))) await replaceEntry({ from: m.to, to: m.from }, m.to, rename);
+            rmSync(m.to, { force: true });
             continue;
         }
+        // Never made: the staged entry is still staged, and what stands at its
+        // target is the old version's.
+        if (m.arrives && existsSync(m.from)) continue;
+        if (m.arrives && kept.has(m.to)) { secondName(m.to, m.from); continue; }
         // Moves are undone newest first, so nothing should stand where this one
         // goes back to. If something does, it is set aside rather than deleted:
         // an undo must never be the step that destroys a file.
@@ -601,6 +639,7 @@ export async function undoSwap({ journal, journalFile, rename }) {
         mkdirSync(dirname(m.from), { recursive: true });
         await renameWithRetry(m.to, m.from, { rename });
     }
+    whenBack();
     if (journalFile) rmSync(journalFile, { force: true });
 }
 
